@@ -23,7 +23,7 @@ type Emitter struct {
 	preStmts  []string        // statements hoisted before the current statement
 }
 
-// EmitC11 generates a self-contained C11 translation unit for a checked file.
+// EmitC11 generates a self-contained C11 translation unit for a checked single file.
 func EmitC11(pkgName string, checked *types.CheckedFile, drops *borrow.DropPlan) string {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
@@ -36,6 +36,152 @@ func EmitC11(pkgName string, checked *types.CheckedFile, drops *borrow.DropPlan)
 	}
 	e.emitFile()
 	return e.sb.String()
+}
+
+// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package.
+func EmitPackage(pkgName string, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, isMainPkg bool) (string, string) {
+	if drops == nil {
+		drops = borrow.NewDropPlan()
+	}
+	// 1. Header (pkg.h)
+	h := &Emitter{pkgName: pkgName, checked: checked, drops: drops, file: checked.File}
+	guard := "ASTER_PKG_" + strings.ToUpper(sanitizeIdent(pkgName)) + "_H"
+	h.line("#ifndef %s", guard)
+	h.line("#define %s", guard)
+	h.line("#include \"runtime.h\"")
+	for _, dh := range depHeaders {
+		h.line("#include %q", dh)
+	}
+	h.sb.WriteByte('\n')
+	h.emitTypes()
+	h.emitWitnessDecls(true)
+
+	// Exported prototypes & witness externs.
+	for _, did := range h.file.Top {
+		d := h.file.Decls[did]
+		switch d.Kind {
+		case ast.DeclFn:
+			if d.Pub {
+				h.emitFnProto(h.checked.DeclSigs[did], false)
+				h.sb.WriteString(";\n")
+			}
+		case ast.DeclImpl:
+			for _, mid := range d.Methods {
+				md := h.file.Decls[mid]
+				if md.Pub || d.TraitName != "" {
+					h.emitFnProto(h.checked.DeclSigs[mid], false)
+					h.sb.WriteString(";\n")
+				}
+			}
+		}
+	}
+	for _, t := range h.checked.TypeOrder {
+		if t.Pub && t.PkgPath == pkgName && t.NeedsDrop() {
+			h.line("void %s(%s* self);", MangleDrop(pkgName, t.Name), h.cType(t, false))
+		}
+		if t.Pub && t.PkgPath == pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) {
+			h.line("extern const AsterTypeInfo %s;", MangleTypeInfo(pkgName, t.Name))
+		}
+	}
+	for _, impl := range h.checked.TraitImplOrder {
+		if impl.Imported || impl.IsBuiltin {
+			continue
+		}
+		if impl.Target.Pub || impl.Target.PkgPath == "" {
+			if impl.Synthesized {
+				for _, tm := range impl.Trait.Methods {
+					h.emitFnProto(impl.Methods[tm.Name], false)
+					h.sb.WriteString(";\n")
+				}
+			}
+			h.line("extern const %s %s;",
+				MangleWitnessType(h.pkgOf(impl.Trait.PkgPath), impl.Trait.Name),
+				MangleWitnessInst(pkgName, impl.Target.Name, impl.Trait.Name))
+		}
+	}
+	h.line("#endif // %s", guard)
+
+	// 2. Implementation (pkg.c)
+	c := &Emitter{pkgName: pkgName, checked: checked, drops: drops, file: checked.File}
+	c.line("#include %q", sanitizeIdent(pkgName)+".h")
+	c.sb.WriteByte('\n')
+	for _, did := range c.file.Top {
+		d := c.file.Decls[did]
+		switch d.Kind {
+		case ast.DeclExternFn:
+			c.emitFnProto(c.checked.DeclSigs[did], true)
+			c.sb.WriteString(";\n")
+		case ast.DeclFn:
+			if !d.Pub {
+				c.emitFnProto(c.checked.DeclSigs[did], false)
+				c.sb.WriteString(";\n")
+			}
+		case ast.DeclImpl:
+			for _, mid := range d.Methods {
+				md := c.file.Decls[mid]
+				if !md.Pub && d.TraitName == "" {
+					c.emitFnProto(c.checked.DeclSigs[mid], false)
+					c.sb.WriteString(";\n")
+				}
+			}
+		}
+	}
+	for _, impl := range c.checked.TraitImplOrder {
+		if impl.Imported || !impl.Synthesized {
+			continue
+		}
+		if impl.IsBuiltin {
+			for _, tm := range impl.Trait.Methods {
+				c.sb.WriteString("static ")
+				c.emitFnProto(impl.Methods[tm.Name], false)
+				c.sb.WriteString(";\n")
+			}
+		}
+	}
+	for _, t := range c.checked.TypeOrder {
+		if t.NeedsDrop() && !(t.Pub && t.PkgPath == pkgName) {
+			c.line("static void %s(%s* self);", MangleDrop(pkgName, t.Name), c.cType(t, false))
+		}
+	}
+	c.sb.WriteByte('\n')
+	c.emitDropHelpers(true)
+	c.emitSynthesizedImpls()
+	c.emitWitnessInstances(true)
+
+	for _, did := range c.file.Top {
+		d := c.file.Decls[did]
+		switch d.Kind {
+		case ast.DeclFn:
+			c.emitFnDef(did, d)
+		case ast.DeclImpl:
+			for _, mid := range d.Methods {
+				c.emitFnDef(mid, c.file.Decls[mid])
+			}
+		}
+	}
+	if isMainPkg {
+		if mainSig, ok := c.checked.Fns["main"]; ok && !mainSig.IsExtern {
+			mangled := MangleFn(pkgName, "main")
+			c.line("int main(void) {")
+			c.indent++
+			if mainSig.Return == types.Void {
+				c.line("%s();", mangled)
+				c.line("return 0;")
+			} else {
+				c.line("return (int)%s();", mangled)
+			}
+			c.indent--
+			c.line("}")
+		}
+	}
+	return h.sb.String(), c.sb.String()
+}
+
+func (e *Emitter) pkgOf(p string) string {
+	if p != "" {
+		return p
+	}
+	return e.pkgName
 }
 
 func (e *Emitter) freshTmp(prefix string) string {
@@ -69,10 +215,11 @@ func (e *Emitter) dropCallStmt(op borrow.DropOp) string {
 	if op.Type != nil && op.Type.Kind == types.KindTypeParam {
 		return fmt.Sprintf("aster_drop_any(%s, %s);", e.typeInfoExpr(op.Type), MangleLocal(op.Name))
 	}
+	dropFn := MangleDrop(e.pkgOf(op.Type.PkgPath), op.Type.Name)
 	if e.ptrParams[op.Name] {
-		return fmt.Sprintf("%s(%s);", MangleDrop(e.pkgName, op.Type.Name), MangleLocal(op.Name))
+		return fmt.Sprintf("%s(%s);", dropFn, MangleLocal(op.Name))
 	}
-	return fmt.Sprintf("%s(&%s);", MangleDrop(e.pkgName, op.Type.Name), MangleLocal(op.Name))
+	return fmt.Sprintf("%s(&%s);", dropFn, MangleLocal(op.Name))
 }
 
 func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
@@ -160,7 +307,7 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 		}
 		return "AsterStr"
 	case types.KindStruct, types.KindEnum, types.KindSlice:
-		return MangleType(e.pkgName, t.Name)
+		return MangleType(e.pkgOf(t.PkgPath), t.Name)
 	default:
 		return "void"
 	}
@@ -170,10 +317,11 @@ func (e *Emitter) fnCSymbol(sig *types.FnSig) string {
 	if sig.IsExtern {
 		return sig.Name
 	}
+	pkg := e.pkgOf(sig.PkgPath)
 	if sig.OwnerType != nil {
-		return MangleMethod(e.pkgName, sig.OwnerType.Name, sig.TraitName, sig.Name)
+		return MangleMethod(pkg, sig.OwnerType.Name, sig.TraitName, sig.Name)
 	}
-	return MangleFn(e.pkgName, sig.Name)
+	return MangleFn(pkg, sig.Name)
 }
 
 func (e *Emitter) emitFile() {
@@ -184,7 +332,7 @@ func (e *Emitter) emitFile() {
 	e.emitTypes()
 
 	// 1b. Emit trait witness struct typedefs.
-	e.emitWitnessDecls()
+	e.emitWitnessDecls(false)
 
 	// 2. Emit extern declarations and forward prototypes (functions + methods + synthesized + drop helpers).
 	for _, did := range e.file.Top {
@@ -207,6 +355,9 @@ func (e *Emitter) emitFile() {
 			continue
 		}
 		for _, tm := range impl.Trait.Methods {
+			if impl.IsBuiltin {
+				e.sb.WriteString("static ")
+			}
 			e.emitFnProto(impl.Methods[tm.Name], false)
 			e.sb.WriteString(";\n")
 		}
@@ -219,9 +370,9 @@ func (e *Emitter) emitFile() {
 	e.sb.WriteByte('\n')
 
 	// 3. Emit drop helper definitions, synthesized @derive impls, and static witness tables.
-	e.emitDropHelpers()
+	e.emitDropHelpers(false)
 	e.emitSynthesizedImpls()
-	e.emitWitnessInstances()
+	e.emitWitnessInstances(false)
 
 	// 4. Emit function and method definitions.
 	for _, did := range e.file.Top {
@@ -252,12 +403,16 @@ func (e *Emitter) emitFile() {
 	}
 }
 
-func (e *Emitter) emitDropHelpers() {
+func (e *Emitter) emitDropHelpers(exportPub bool) {
 	for _, t := range e.checked.TypeOrder {
 		if !t.NeedsDrop() {
 			continue
 		}
-		e.line("static void %s(%s* self) {", MangleDrop(e.pkgName, t.Name), e.cType(t, false))
+		linkage := "static "
+		if exportPub && t.Pub && t.PkgPath == e.pkgName {
+			linkage = ""
+		}
+		e.line("%svoid %s(%s* self) {", linkage, MangleDrop(e.pkgName, t.Name), e.cType(t, false))
 		e.indent++
 		if t.HasDrop && t.DropFn != nil {
 			e.line("%s(self);", e.fnCSymbol(t.DropFn))
@@ -395,7 +550,7 @@ func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {
 	var cParams []string
 	for _, tp := range sig.TypeParams {
 		if tp.Bound != nil {
-			cParams = append(cParams, fmt.Sprintf("const %s* %s", MangleWitnessType(e.pkgName, tp.Bound.Name), e.witnessParamName(tp)))
+			cParams = append(cParams, fmt.Sprintf("const %s* %s", MangleWitnessType(e.pkgOf(tp.Bound.PkgPath), tp.Bound.Name), e.witnessParamName(tp)))
 		} else {
 			cParams = append(cParams, fmt.Sprintf("const AsterTypeInfo* %s", e.witnessParamName(tp)))
 		}
@@ -771,15 +926,23 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 			}
 			return fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(args, ", "))
 		}
-		sig := e.checked.Fns[callee.Text]
+		sig := e.checked.PkgFnCalls[eid]
+		if sig == nil {
+			sig = e.checked.Fns[callee.Text]
+		}
 		if targs, isGen := e.checked.GenericCalls[eid]; isGen {
 			var args []string
 			for i, tp := range sig.TypeParams {
 				ct := targs[i]
 				if tp.Bound != nil {
-					args = append(args, "&"+MangleWitnessInst(e.pkgName, ct.Name, tp.Bound.Name))
+					impl := e.checked.LookupTraitImpl(tp.Bound.Name, ct)
+					wPkg := e.pkgName
+					if impl != nil {
+						wPkg = e.pkgOf(impl.PkgPath)
+					}
+					args = append(args, "&"+MangleWitnessInst(wPkg, ct.Name, tp.Bound.Name))
 				} else {
-					args = append(args, "&"+MangleTypeInfo(e.pkgName, ct.Name))
+					args = append(args, "&"+MangleTypeInfo(e.pkgOf(ct.PkgPath), ct.Name))
 				}
 			}
 			retTmp := ""

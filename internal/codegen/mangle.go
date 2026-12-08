@@ -18,6 +18,11 @@ func sanitizeIdent(s string) string {
 	return sb.String()
 }
 
+// SanitizePkgName returns the C-safe filename stem for a package path.
+func SanitizePkgName(pkgPath string) string {
+	return sanitizeIdent(pkgPath)
+}
+
 // MangleFn produces a deterministic, C-safe symbol name for an Aster function.
 func MangleFn(pkgName, fnName string) string {
 	return fmt.Sprintf("aster_%s_%s", sanitizeIdent(pkgName), sanitizeIdent(fnName))

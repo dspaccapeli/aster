@@ -22,9 +22,12 @@ func (e *Emitter) witnessParamName(tp *types.Type) string {
 	return "ti_" + tp.Name
 }
 
-// emitWitnessDecls emits witness struct typedefs for all traits.
-func (e *Emitter) emitWitnessDecls() {
+// emitWitnessDecls emits witness struct typedefs for all traits defined in this package.
+func (e *Emitter) emitWitnessDecls(onlyLocal bool) {
 	for _, tr := range e.checked.TraitOrder {
+		if onlyLocal && tr.PkgPath != "" && tr.PkgPath != e.pkgName {
+			continue
+		}
 		e.line("typedef struct {")
 		e.indent++
 		e.line("const AsterTypeInfo* type;")
@@ -32,7 +35,7 @@ func (e *Emitter) emitWitnessDecls() {
 			e.line("%s;", e.witnessMethodField(m))
 		}
 		e.indent--
-		e.line("} %s;", MangleWitnessType(e.pkgName, tr.Name))
+		e.line("} %s;", MangleWitnessType(e.pkgOf(tr.PkgPath), tr.Name))
 		e.sb.WriteByte('\n')
 	}
 }
@@ -61,11 +64,14 @@ func (e *Emitter) witnessMethodField(m *types.FnSig) string {
 // emitSynthesizedImpls emits concrete C functions for @derive(Eq, Clone, Debug) and primitive built-ins.
 func (e *Emitter) emitSynthesizedImpls() {
 	for _, impl := range e.checked.TraitImplOrder {
-		if !impl.Synthesized {
+		if !impl.Synthesized || impl.Imported {
 			continue
 		}
 		for _, tm := range impl.Trait.Methods {
 			sig := impl.Methods[tm.Name]
+			if impl.IsBuiltin {
+				e.sb.WriteString("static ")
+			}
 			e.emitFnProto(sig, false)
 			e.sb.WriteString(" {\n")
 			e.indent++
@@ -248,12 +254,16 @@ func (e *Emitter) emitSynthDebug(t *types.Type) {
 	}
 }
 
-// emitWitnessInstances emits AsterTypeInfo, void* thunks, and static TraitWitness tables.
-func (e *Emitter) emitWitnessInstances() {
+// emitWitnessInstances emits AsterTypeInfo, void* thunks, and static/exported TraitWitness tables.
+func (e *Emitter) emitWitnessInstances(exportPub bool) {
 	// 1. Collect all concrete types needing AsterTypeInfo.
 	emittedTI := make(map[string]bool)
 	emitTI := func(t *types.Type) {
 		if t == nil || t.Kind == types.KindVoid || t.Kind == types.KindInvalid || emittedTI[t.Name] {
+			return
+		}
+		// Imported user types already define their AsterTypeInfo in their own .o file.
+		if t.PkgPath != "" && t.PkgPath != e.pkgName {
 			return
 		}
 		emittedTI[t.Name] = true
@@ -264,11 +274,17 @@ func (e *Emitter) emitWitnessInstances() {
 			e.line("static void %s(void* p) { %s((%s*)p); }", dt, MangleDrop(e.pkgName, t.Name), ct)
 			dropRef = dt
 		}
-		e.line("static const AsterTypeInfo %s = { sizeof(%s), _Alignof(%s), %s };", MangleTypeInfo(e.pkgName, t.Name), ct, ct, dropRef)
+		linkage := "static "
+		if exportPub && t.Pub && t.PkgPath == e.pkgName {
+			linkage = ""
+		}
+		e.line("%sconst AsterTypeInfo %s = { sizeof(%s), _Alignof(%s), %s };", linkage, MangleTypeInfo(e.pkgName, t.Name), ct, ct, dropRef)
 	}
 
 	for _, impl := range e.checked.TraitImplOrder {
-		emitTI(impl.Target)
+		if !impl.Imported {
+			emitTI(impl.Target)
+		}
 	}
 	for _, targs := range e.checked.GenericCalls {
 		for _, ta := range targs {
@@ -277,8 +293,11 @@ func (e *Emitter) emitWitnessInstances() {
 	}
 	e.sb.WriteByte('\n')
 
-	// 2. Emit thunks + witness instances for every TraitImpl.
+	// 2. Emit thunks + witness instances for every local TraitImpl.
 	for _, impl := range e.checked.TraitImplOrder {
+		if impl.Imported {
+			continue
+		}
 		t := impl.Target
 		ct := e.cType(t, false)
 		for _, tm := range impl.Trait.Methods {
@@ -330,12 +349,17 @@ func (e *Emitter) emitWitnessInstances() {
 		}
 
 		var fields []string
-		fields = append(fields, fmt.Sprintf(".type = &%s", MangleTypeInfo(e.pkgName, t.Name)))
+		fields = append(fields, fmt.Sprintf(".type = &%s", MangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)))
 		for _, tm := range impl.Trait.Methods {
 			fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)))
 		}
-		e.line("static const %s %s = { %s };",
-			MangleWitnessType(e.pkgName, impl.Trait.Name),
+		linkage := "static "
+		if exportPub && !impl.IsBuiltin && (t.Pub || t.PkgPath == "") {
+			linkage = ""
+		}
+		e.line("%sconst %s %s = { %s };",
+			linkage,
+			MangleWitnessType(e.pkgOf(impl.Trait.PkgPath), impl.Trait.Name),
 			MangleWitnessInst(e.pkgName, t.Name, impl.Trait.Name),
 			strings.Join(fields, ", "))
 		e.sb.WriteByte('\n')

@@ -93,6 +93,7 @@ func (c *Checker) registerSynthesizedImpl(tr *TraitInfo, target *Type, isBuiltin
 		}
 	}
 	impl := &TraitImpl{
+		PkgPath:     c.pkgPath,
 		Trait:       tr,
 		Target:      target,
 		Methods:     methods,

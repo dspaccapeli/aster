@@ -16,6 +16,7 @@ const (
 
 	// Keywords
 	KwPub
+	KwImport
 	KwStruct
 	KwEnum
 	KwTrait
@@ -82,6 +83,7 @@ const (
 
 var keywords = map[string]Kind{
 	"pub":      KwPub,
+	"import":   KwImport,
 	"struct":   KwStruct,
 	"enum":     KwEnum,
 	"trait":    KwTrait,
@@ -144,6 +146,8 @@ func (k Kind) String() string {
 		return "string"
 	case KwPub:
 		return "pub"
+	case KwImport:
+		return "import"
 	case KwStruct:
 		return "struct"
 	case KwEnum:

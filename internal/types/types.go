@@ -47,15 +47,17 @@ type VariantInfo struct {
 }
 
 type Type struct {
-	Kind     Kind
-	Name     string // canonical display/registry name (e.g. "Point", "Option<i32>")
-	BaseName string // unparameterized name for enums/structs (e.g. "Option", "Result")
-	Fields   []FieldInfo
-	Variants []VariantInfo
-	Elem     *Type // for KindSlice, Option<T> (Elem=T), Result<T,E> (Elem=T)
-	ErrType  *Type // for Result<T,E> (ErrType=E)
-	IsOption bool
-	IsResult bool
+	Kind           Kind
+	PkgPath        string // defining package ("" for primitives)
+	Pub            bool
+	Name           string // canonical display/registry name (e.g. "Point", "Option<i32>")
+	BaseName       string // unparameterized name for enums/structs (e.g. "Option", "Result")
+	Fields         []FieldInfo
+	Variants       []VariantInfo
+	Elem           *Type // for KindSlice, Option<T> (Elem=T), Result<T,E> (Elem=T)
+	ErrType        *Type // for Result<T,E> (ErrType=E)
+	IsOption       bool
+	IsResult       bool
 	IsCopy         bool
 	HasDrop        bool
 	DropFn         *FnSig
@@ -194,6 +196,8 @@ type ParamInfo struct {
 }
 
 type TraitInfo struct {
+	PkgPath string
+	Pub     bool
 	Name    string
 	Methods []*FnSig
 	Span    diag.Span
@@ -214,11 +218,13 @@ type TraitImplKey struct {
 }
 
 type TraitImpl struct {
+	PkgPath     string
 	Trait       *TraitInfo
 	Target      *Type
 	Methods     map[string]*FnSig
 	Synthesized bool // true for @derive(...) or primitive built-ins
 	IsBuiltin   bool // true for primitive built-in Eq/Clone/Debug
+	Imported    bool // true when loaded from an imported package's .iface
 	Span        diag.Span
 }
 
@@ -229,6 +235,8 @@ type TraitMethodRef struct {
 }
 
 type FnSig struct {
+	PkgPath    string
+	Pub        bool
 	Name       string
 	OwnerType  *Type // non-nil for methods in impl blocks
 	TraitName  string
@@ -249,6 +257,7 @@ type VariantRef struct {
 
 // CheckedFile carries resolved types and metadata for an ast.File.
 type CheckedFile struct {
+	PkgPath          string
 	File             *ast.File
 	Fns              map[string]*FnSig
 	NamedTypes       map[string]*Type
@@ -262,6 +271,7 @@ type CheckedFile struct {
 	VariantExprs     map[ast.ExprID]VariantRef
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
+	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
 	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)

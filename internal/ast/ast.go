@@ -17,14 +17,21 @@ const (
 	NoType TypeID = -1
 )
 
+type ImportDecl struct {
+	Path  string
+	Alias string
+	Span  diag.Span
+}
+
 // File is a flat, arena-indexed AST for a single .aster source file.
 type File struct {
-	FileID int
-	Decls  []Decl
-	Stmts  []Stmt
-	Exprs  []Expr
-	Types  []TypeExpr
-	Top    []DeclID
+	FileID  int
+	Imports []ImportDecl
+	Decls   []Decl
+	Stmts   []Stmt
+	Exprs   []Expr
+	Types   []TypeExpr
+	Top     []DeclID
 }
 
 func (f *File) AddDecl(d Decl) DeclID {
@@ -220,6 +227,7 @@ type FieldInit struct {
 type Expr struct {
 	Kind      ExprKind
 	Span      diag.Span
+	Pkg       string      // optional package qualifier for ExprStructLit (e.g. "math")
 	Text      string      // IntLit digits, StrLit value, Ident name, Field name, StructLit type name
 	BoolVal   bool        // BoolLit
 	Op        lexer.Kind  // Unary / Binary op
@@ -243,6 +251,7 @@ const (
 type TypeExpr struct {
 	Kind TypeKind
 	Span diag.Span
+	Pkg  string // optional package qualifier (e.g. "math" in math.Vec2)
 	Name string
 	Args []TypeID
 }

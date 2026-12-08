@@ -1,9 +1,12 @@
 package types
 
 import (
+	"strings"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
+	"aster-lang/internal/pkg"
 )
 
 type localVar struct {
@@ -13,9 +16,11 @@ type localVar struct {
 }
 
 type Checker struct {
+	pkgPath    string
 	file       *ast.File
 	diags      *diag.Bag
 	checked    *CheckedFile
+	imported   map[string]*importedPkg
 	scopes     []map[string]localVar
 	typeParams map[string]*Type // active generic type params inside current fn
 	curFn      *FnSig
@@ -23,7 +28,12 @@ type Checker struct {
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
+	return CheckWithImports("main", file, nil, diags)
+}
+
+func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.Interface, diags *diag.Bag) *CheckedFile {
 	cf := &CheckedFile{
+		PkgPath:          pkgPath,
 		File:             file,
 		Fns:              make(map[string]*FnSig),
 		NamedTypes:       make(map[string]*Type),
@@ -34,18 +44,21 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 		VariantExprs:     make(map[ast.ExprID]VariantRef),
 		BuiltinMethods:   make(map[ast.ExprID]string),
 		MethodCalls:      make(map[ast.ExprID]*FnSig),
+		PkgFnCalls:       make(map[ast.ExprID]*FnSig),
 		TraitMethodCalls: make(map[ast.ExprID]TraitMethodRef),
 		GenericCalls:     make(map[ast.ExprID][]*Type),
 		DeclSigs:         make(map[ast.DeclID]*FnSig),
 		ArmVariantIdx:    make(map[ast.StmtID][]int),
 	}
 	c := &Checker{
+		pkgPath: pkgPath,
 		file:    file,
 		diags:   diags,
 		checked: cf,
 	}
 
 	c.registerBuiltinTraits()
+	c.loadImports(imports)
 
 	// Pass 1a: register user struct/enum names (forward declarations).
 	for _, did := range file.Top {
@@ -144,7 +157,7 @@ func (c *Checker) registerTrait(d ast.Decl) {
 			Span:      md.Span,
 		})
 	}
-	tr := &TraitInfo{Name: d.Name, Methods: methods, Span: d.Span}
+	tr := &TraitInfo{PkgPath: c.pkgPath, Pub: d.Pub, Name: d.Name, Methods: methods, Span: d.Span}
 	c.checked.Traits[d.Name] = tr
 	c.checked.TraitOrder = append(c.checked.TraitOrder, tr)
 }
@@ -160,6 +173,8 @@ func (c *Checker) registerTypeName(d ast.Decl) {
 	}
 	t := &Type{
 		Kind:     kind,
+		PkgPath:  c.pkgPath,
+		Pub:      d.Pub,
 		Name:     d.Name,
 		BaseName: d.Name,
 		IsCopy:   hasAttr(d.Attrs, "copy"),
@@ -289,6 +304,8 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	}
 	c.typeParams = nil
 	sig := &FnSig{
+		PkgPath:    c.pkgPath,
+		Pub:        d.Pub,
 		Name:       d.Name,
 		DeclID:     did,
 		IsExtern:   d.Kind == ast.DeclExternFn,
@@ -303,6 +320,11 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 }
 
 func (c *Checker) registerImpl(d ast.Decl) {
+	// Coherence rule: cannot implement a trait for a foreign type (e.g. `impl Trait for other.Type`).
+	if strings.Contains(d.Name, ".") {
+		c.diags.Add(d.Span, "coherence violation: cannot implement trait %q for foreign type %q (must be in the type's defining package)", d.TraitName, d.Name)
+		return
+	}
 	target, ok := c.checked.NamedTypes[d.Name]
 	if !ok {
 		if pt := LookupPrimitive(d.Name); pt != nil && d.TraitName != "" && d.TraitName != "Drop" {
@@ -312,6 +334,10 @@ func (c *Checker) registerImpl(d ast.Decl) {
 	}
 	if !ok {
 		c.diags.Add(d.Span, "impl target type %q not found", d.Name)
+		return
+	}
+	if target.PkgPath != "" && target.PkgPath != c.pkgPath {
+		c.diags.Add(d.Span, "coherence violation: cannot implement trait %q for foreign type %q", d.TraitName, d.Name)
 		return
 	}
 
@@ -355,6 +381,8 @@ func (c *Checker) registerImpl(d ast.Decl) {
 			}
 		}
 		sig := &FnSig{
+			PkgPath:   c.pkgPath,
+			Pub:       md.Pub,
 			Name:      md.Name,
 			OwnerType: target,
 			TraitName: d.TraitName,
@@ -428,6 +456,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 			return
 		}
 		impl := &TraitImpl{
+			PkgPath: c.pkgPath,
 			Trait:   traitInfo,
 			Target:  target,
 			Methods: implMethods,
@@ -477,6 +506,18 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		return c.checked.InternResult(okT, errT)
 	}
 
+	if te.Pkg != "" {
+		ip, ok := c.imported[te.Pkg]
+		if !ok {
+			c.diags.Add(te.Span, "unknown imported package %q", te.Pkg)
+			return Invalid
+		}
+		if t, ok := ip.types[te.Name]; ok {
+			return t
+		}
+		c.diags.Add(te.Span, "type %q is not exported by package %q", te.Name, te.Pkg)
+		return Invalid
+	}
 	if len(te.Args) > 0 {
 		c.diags.Add(te.Span, "type %q does not take type arguments", te.Name)
 		return Invalid
@@ -845,11 +886,28 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		}
 
 	case ast.ExprStructLit:
-		st, ok := c.checked.NamedTypes[e.Text]
-		if !ok || st.Kind != KindStruct {
-			c.diags.Add(e.Span, "unknown struct %q", e.Text)
-			t = Invalid
-			break
+		var st *Type
+		var ok bool
+		if e.Pkg != "" {
+			ip, hasPkg := c.imported[e.Pkg]
+			if !hasPkg {
+				c.diags.Add(e.Span, "unknown imported package %q", e.Pkg)
+				t = Invalid
+				break
+			}
+			st, ok = ip.types[e.Text]
+			if !ok || st.Kind != KindStruct {
+				c.diags.Add(e.Span, "struct %q is not exported by package %q", e.Text, e.Pkg)
+				t = Invalid
+				break
+			}
+		} else {
+			st, ok = c.checked.NamedTypes[e.Text]
+			if !ok || st.Kind != KindStruct {
+				c.diags.Add(e.Span, "unknown struct %q", e.Text)
+				t = Invalid
+				break
+			}
 		}
 		seen := make(map[string]bool)
 		for _, fi := range e.Fields {
@@ -863,6 +921,9 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 				c.diags.Add(fi.Span, "struct %s has no field %q", st.Name, fi.Name)
 				c.checkExpr(fi.Expr, nil)
 				continue
+			}
+			if st.PkgPath != "" && st.PkgPath != c.pkgPath && !fInfo.Pub {
+				c.diags.Add(fi.Span, "field %q of struct %s.%s is private", fi.Name, st.PkgPath, st.Name)
 			}
 			vt := c.checkExpr(fi.Expr, fInfo.Type)
 			if vt != Invalid && fInfo.Type != Invalid && vt != fInfo.Type {
@@ -942,6 +1003,9 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			c.diags.Add(e.Span, "struct %s has no field %q", recvT, e.Text)
 			t = Invalid
 			break
+		}
+		if recvT.PkgPath != "" && recvT.PkgPath != c.pkgPath && !fInfo.Pub {
+			c.diags.Add(e.Span, "field %q of struct %s.%s is private", e.Text, recvT.PkgPath, recvT.Name)
 		}
 		t = fInfo.Type
 
@@ -1099,8 +1163,23 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		return Void
 	}
 
-	// Enum payload constructor: Enum.Variant(payload) or Option<i32>.Some(payload).
+	// Enum payload constructor OR cross-package function call (e.g. math.dot(a, b)).
 	if callee.Kind == ast.ExprField {
+		if recvIdent := c.file.Exprs[callee.LHS]; recvIdent.Kind == ast.ExprIdent {
+			if ip, isPkg := c.imported[recvIdent.Text]; isPkg {
+				sig, ok := ip.fns[callee.Text]
+				if !ok {
+					c.diags.Add(callee.Span, "function %q is not exported by package %q", callee.Text, recvIdent.Text)
+					return Invalid
+				}
+				c.checked.PkgFnCalls[eid] = sig
+				if len(sig.TypeParams) > 0 {
+					return c.checkGenericCall(eid, e, sig)
+				}
+				c.checkCallArgs(e, sig, 0)
+				return sig.Return
+			}
+		}
 		if enumT := c.resolveEnumQualifier(c.file.Exprs[callee.LHS], expected); enumT != nil {
 			if enumT == Invalid {
 				return Invalid

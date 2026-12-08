@@ -55,3 +55,47 @@ func CompileC(cfg CCConfig, cFile, includeDir, outBin string) error {
 	}
 	return nil
 }
+
+// CompileToObject compiles a single C11 translation unit into a `.o` object file.
+func CompileToObject(cfg CCConfig, cFile string, includeDirs []string, outObj string) error {
+	args := []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
+	if cfg.Release {
+		args = append(args, "-O2", "-flto")
+	} else {
+		args = append(args, "-O0", "-g")
+	}
+	if cfg.Sysroot != "" {
+		args = append(args, "-isysroot", cfg.Sysroot)
+	}
+	for _, inc := range includeDirs {
+		args = append(args, "-I", inc)
+	}
+	args = append(args, "-c", cFile, "-o", outObj)
+
+	cmd := exec.Command(cfg.Compiler, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("C object compilation failed (%s): %v\n%s", cfg.Compiler, err, string(out))
+	}
+	return nil
+}
+
+// LinkObjects links one or more `.o` files into a native executable.
+func LinkObjects(cfg CCConfig, objFiles []string, outBin string) error {
+	var args []string
+	if cfg.Release {
+		args = append(args, "-flto")
+	}
+	if cfg.Sysroot != "" {
+		args = append(args, "-isysroot", cfg.Sysroot)
+	}
+	args = append(args, objFiles...)
+	args = append(args, "-o", outBin)
+
+	cmd := exec.Command(cfg.Compiler, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("linking failed (%s): %v\n%s", cfg.Compiler, err, string(out))
+	}
+	return nil
+}

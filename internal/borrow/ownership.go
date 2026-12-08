@@ -417,7 +417,9 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 	var paths []accessPath
 	paramOffset := 0
 
-	if tmRef, ok := c.checked.TraitMethodCalls[eid]; ok {
+	if pSig, ok := c.checked.PkgFnCalls[eid]; ok {
+		sig = pSig
+	} else if tmRef, ok := c.checked.TraitMethodCalls[eid]; ok {
 		sig = tmRef.Method
 		paramOffset = 1
 		recvMode := sig.Params[0].Mode

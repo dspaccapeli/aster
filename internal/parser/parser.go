@@ -1,6 +1,8 @@
 package parser
 
 import (
+	"strings"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
@@ -64,6 +66,22 @@ func (p *Parser) expect(k lexer.Kind) (lexer.Token, bool) {
 
 func (p *Parser) parseFile() {
 	p.skipSemis()
+	for p.cur().Kind == lexer.KwImport {
+		impTok := p.advance()
+		pathTok, ok := p.expect(lexer.StrLit)
+		if ok {
+			alias := pathTok.Text
+			if idx := strings.LastIndex(alias, "/"); idx >= 0 {
+				alias = alias[idx+1:]
+			}
+			p.file.Imports = append(p.file.Imports, ast.ImportDecl{
+				Path:  pathTok.Text,
+				Alias: alias,
+				Span:  diag.Span{File: impTok.Span.File, Start: impTok.Span.Start, End: pathTok.Span.End},
+			})
+		}
+		p.skipSemis()
+	}
 	for p.cur().Kind != lexer.EOF {
 		attrs := p.parseAttrs()
 		pub := false
@@ -195,6 +213,14 @@ func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
 		}
 		traitName = first.Text
 		targetName = tTok.Text
+		if p.cur().Kind == lexer.Dot {
+			p.advance()
+			subTok, ok := p.expect(lexer.Ident)
+			if !ok {
+				return ast.NoDecl
+			}
+			targetName = tTok.Text + "." + subTok.Text
+		}
 	}
 	if _, ok := p.expect(lexer.LBrace); !ok {
 		return ast.NoDecl
@@ -493,8 +519,20 @@ func (p *Parser) parseType() ast.TypeID {
 	tok := p.cur()
 	if tok.Kind == lexer.Ident || tok.Kind == lexer.KwVoid || tok.Kind == lexer.KwSelfType {
 		p.advance()
-		var args []ast.TypeID
+		pkgQual := ""
+		typeName := tok.Text
 		end := tok.Span.End
+		if tok.Kind == lexer.Ident && p.cur().Kind == lexer.Dot {
+			p.advance()
+			subTok, ok := p.expect(lexer.Ident)
+			if !ok {
+				return ast.NoType
+			}
+			pkgQual = tok.Text
+			typeName = subTok.Text
+			end = subTok.Span.End
+		}
+		var args []ast.TypeID
 		if p.cur().Kind == lexer.Lt {
 			p.advance()
 			for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
@@ -515,7 +553,8 @@ func (p *Parser) parseType() ast.TypeID {
 		return p.file.AddType(ast.TypeExpr{
 			Kind: ast.TypeNamed,
 			Span: diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: end},
-			Name: tok.Text,
+			Pkg:  pkgQual,
+			Name: typeName,
 			Args: args,
 		})
 	}
@@ -901,12 +940,18 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			continue
 		}
 
-		// Postfix field access: expr.field
+		// Postfix field access: expr.field (or qualified struct literal: pkg.Type { ... })
 		if p.cur().Kind == lexer.Dot {
 			p.advance()
 			fTok, ok := p.expect(lexer.Ident)
 			if !ok {
 				return ast.NoExpr
+			}
+			if p.allowStructLit && p.cur().Kind == lexer.LBrace && p.file.Exprs[lhs].Kind == ast.ExprIdent {
+				pkgName := p.file.Exprs[lhs].Text
+				startSpan := p.file.Exprs[lhs].Span
+				lhs = p.parseStructLit(pkgName, fTok, startSpan)
+				continue
 			}
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind: ast.ExprField,
@@ -1009,7 +1054,7 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		p.advance()
 		// Struct literal: Name { field: expr, ... }
 		if p.allowStructLit && p.cur().Kind == lexer.LBrace {
-			return p.parseStructLit(tok)
+			return p.parseStructLit("", tok, tok.Span)
 		}
 		// Generic enum qualifier: Option<i32>.Some(...) or Result<i32, E>.Ok(...)
 		if (tok.Text == "Option" || tok.Text == "Result") && p.cur().Kind == lexer.Lt {
@@ -1084,7 +1129,7 @@ func (p *Parser) parsePrefix() ast.ExprID {
 	}
 }
 
-func (p *Parser) parseStructLit(nameTok lexer.Token) ast.ExprID {
+func (p *Parser) parseStructLit(pkgName string, nameTok lexer.Token, startSpan diag.Span) ast.ExprID {
 	p.advance() // '{'
 	var fields []ast.FieldInit
 	p.skipSemis()
@@ -1113,7 +1158,8 @@ func (p *Parser) parseStructLit(nameTok lexer.Token) ast.ExprID {
 	rb, _ := p.expect(lexer.RBrace)
 	return p.file.AddExpr(ast.Expr{
 		Kind:   ast.ExprStructLit,
-		Span:   diag.Span{File: nameTok.Span.File, Start: nameTok.Span.Start, End: rb.Span.End},
+		Span:   diag.Span{File: startSpan.File, Start: startSpan.Start, End: rb.Span.End},
+		Pkg:    pkgName,
 		Text:   nameTok.Text,
 		Fields: fields,
 	})
