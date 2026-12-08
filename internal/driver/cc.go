@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 )
 
@@ -36,18 +37,30 @@ func ResolveCC(explicit string) CCConfig {
 	return CCConfig{Compiler: "clang"}
 }
 
+func isTCC(compiler string) bool {
+	return filepath.Base(compiler) == "tcc"
+}
+
 // CompileC compiles a C11 source file into a native executable.
 func CompileC(cfg CCConfig, cFile, includeDir, outBin string) error {
-	args := []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
-	if cfg.Release {
-		args = append(args, "-O2", "-flto")
+	var args []string
+	if isTCC(cfg.Compiler) {
+		args = []string{"-I", includeDir, cFile, "-o", outBin}
 	} else {
-		args = append(args, "-O0", "-g")
+		args = []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
+		if cfg.Release {
+			args = append(args, "-O2", "-flto")
+		} else {
+			args = append(args, "-O0", "-g")
+		}
+		if cfg.Sysroot != "" {
+			args = append(args, "-isysroot", cfg.Sysroot)
+		}
+		if cfg.Sanitizer != "" {
+			args = append(args, "-fsanitize="+cfg.Sanitizer)
+		}
+		args = append(args, "-I", includeDir, cFile, "-lpthread", "-o", outBin)
 	}
-	if cfg.Sysroot != "" {
-		args = append(args, "-isysroot", cfg.Sysroot)
-	}
-	args = append(args, "-I", includeDir, cFile, "-o", outBin)
 
 	cmd := exec.Command(cfg.Compiler, args...)
 	out, err := cmd.CombinedOutput()
@@ -59,22 +72,30 @@ func CompileC(cfg CCConfig, cFile, includeDir, outBin string) error {
 
 // CompileToObject compiles a single C11 translation unit into a `.o` object file.
 func CompileToObject(cfg CCConfig, cFile string, includeDirs []string, outObj string) error {
-	args := []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
-	if cfg.Release {
-		args = append(args, "-O2", "-flto")
+	var args []string
+	if isTCC(cfg.Compiler) {
+		for _, inc := range includeDirs {
+			args = append(args, "-I", inc)
+		}
+		args = append(args, "-c", cFile, "-o", outObj)
 	} else {
-		args = append(args, "-O0", "-g")
+		args = []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
+		if cfg.Release {
+			args = append(args, "-O2", "-flto")
+		} else {
+			args = append(args, "-O0", "-g")
+		}
+		if cfg.Sysroot != "" {
+			args = append(args, "-isysroot", cfg.Sysroot)
+		}
+		if cfg.Sanitizer != "" {
+			args = append(args, "-fsanitize="+cfg.Sanitizer)
+		}
+		for _, inc := range includeDirs {
+			args = append(args, "-I", inc)
+		}
+		args = append(args, "-c", cFile, "-o", outObj)
 	}
-	if cfg.Sysroot != "" {
-		args = append(args, "-isysroot", cfg.Sysroot)
-	}
-	if cfg.Sanitizer != "" {
-		args = append(args, "-fsanitize="+cfg.Sanitizer)
-	}
-	for _, inc := range includeDirs {
-		args = append(args, "-I", inc)
-	}
-	args = append(args, "-c", cFile, "-o", outObj)
 
 	cmd := exec.Command(cfg.Compiler, args...)
 	out, err := cmd.CombinedOutput()
@@ -87,14 +108,16 @@ func CompileToObject(cfg CCConfig, cFile string, includeDirs []string, outObj st
 // LinkObjects links one or more `.o` files into a native executable.
 func LinkObjects(cfg CCConfig, objFiles []string, outBin string) error {
 	var args []string
-	if cfg.Release {
-		args = append(args, "-flto")
-	}
-	if cfg.Sysroot != "" {
-		args = append(args, "-isysroot", cfg.Sysroot)
-	}
-	if cfg.Sanitizer != "" {
-		args = append(args, "-fsanitize="+cfg.Sanitizer)
+	if !isTCC(cfg.Compiler) {
+		if cfg.Release {
+			args = append(args, "-flto")
+		}
+		if cfg.Sysroot != "" {
+			args = append(args, "-isysroot", cfg.Sysroot)
+		}
+		if cfg.Sanitizer != "" {
+			args = append(args, "-fsanitize="+cfg.Sanitizer)
+		}
 	}
 	args = append(args, objFiles...)
 	args = append(args, "-lpthread", "-o", outBin)

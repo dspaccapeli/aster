@@ -63,7 +63,7 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 		return "", diags.Format(fs), errors.New("borrow error")
 	}
 
-	cSrc := codegen.EmitC11("main", checked, drops)
+	cSrc := codegen.EmitC11("main", fs, checked, drops)
 	return cSrc, "", nil
 }
 
@@ -287,7 +287,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 		}
 		ifaceHash := pkg.HashBytes(ifaceBytes)
 
-		headerC, sourceC := codegen.EmitPackage(p.ImportPath, checked, drops, depHeaders, p.ImportPath == entryPkg)
+		headerC, sourceC := codegen.EmitPackage(p.ImportPath, fs, checked, drops, depHeaders, p.ImportPath == entryPkg)
 		if err := os.WriteFile(ifacePath, ifaceBytes, 0644); err != nil {
 			return nil, err
 		}

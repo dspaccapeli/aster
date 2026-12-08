@@ -6,18 +6,21 @@ import (
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/borrow"
+	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 	"aster-lang/internal/types"
 )
 
 type Emitter struct {
 	pkgName   string
+	fs        *diag.FileSet
 	checked   *types.CheckedFile
 	drops     *borrow.DropPlan
 	file      *ast.File
 	sb        strings.Builder
 	indent    int
 	tmpID     int
+	lastLine  int
 	curFn     *types.FnSig
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
@@ -25,12 +28,13 @@ type Emitter struct {
 }
 
 // EmitC11 generates a self-contained C11 translation unit for a checked single file.
-func EmitC11(pkgName string, checked *types.CheckedFile, drops *borrow.DropPlan) string {
+func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) string {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
 	e := &Emitter{
 		pkgName: pkgName,
+		fs:      fs,
 		checked: checked,
 		drops:   drops,
 		file:    checked.File,
@@ -40,12 +44,12 @@ func EmitC11(pkgName string, checked *types.CheckedFile, drops *borrow.DropPlan)
 }
 
 // EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package.
-func EmitPackage(pkgName string, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, isMainPkg bool) (string, string) {
+func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, isMainPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
 	// 1. Header (pkg.h)
-	h := &Emitter{pkgName: pkgName, checked: checked, drops: drops, file: checked.File}
+	h := &Emitter{pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File}
 	guard := "ASTER_PKG_" + strings.ToUpper(sanitizeIdent(pkgName)) + "_H"
 	h.line("#ifndef %s", guard)
 	h.line("#define %s", guard)
@@ -103,7 +107,7 @@ func EmitPackage(pkgName string, checked *types.CheckedFile, drops *borrow.DropP
 	h.line("#endif // %s", guard)
 
 	// 2. Implementation (pkg.c)
-	c := &Emitter{pkgName: pkgName, checked: checked, drops: drops, file: checked.File}
+	c := &Emitter{pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File}
 	c.line("#include %q", sanitizeIdent(pkgName)+".h")
 	c.sb.WriteByte('\n')
 	for _, did := range c.file.Top {
@@ -626,8 +630,23 @@ func (e *Emitter) emitBlock(sid ast.StmtID) {
 	e.sb.WriteByte('}')
 }
 
+func (e *Emitter) emitLineDirective(sp diag.Span) {
+	if e.fs == nil {
+		return
+	}
+	pos := e.fs.Position(sp)
+	if pos.Line <= 0 || pos.Line == e.lastLine {
+		return
+	}
+	e.lastLine = pos.Line
+	fmt.Fprintf(&e.sb, "#line %d %s\n", pos.Line, quoteCString(pos.File))
+}
+
 func (e *Emitter) emitStmt(sid ast.StmtID) {
 	s := e.file.Stmts[sid]
+	if s.Kind != ast.StmtBlock {
+		e.emitLineDirective(s.Span)
+	}
 	switch s.Kind {
 	case ast.StmtBlock:
 		e.writeIndent()

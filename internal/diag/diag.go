@@ -108,11 +108,54 @@ func (b *Bag) HasErrors() bool {
 	return len(b.Diags) > 0
 }
 
+func (fs *FileSet) LineText(fileID, line int) string {
+	f := fs.File(fileID)
+	if f == nil || line < 1 || line > len(f.lineOffsets) {
+		return ""
+	}
+	start := f.lineOffsets[line-1]
+	end := len(f.Src)
+	if line < len(f.lineOffsets) {
+		end = f.lineOffsets[line] - 1
+	}
+	if end > start && f.Src[end-1] == '\r' {
+		end--
+	}
+	if end < start {
+		return ""
+	}
+	return string(f.Src[start:end])
+}
+
 func (b *Bag) Format(fs *FileSet) string {
 	var sb strings.Builder
 	for _, d := range b.Diags {
 		p := fs.Position(d.Span)
 		fmt.Fprintf(&sb, "%s:%d:%d: error: %s\n", p.File, p.Line, p.Col, d.Msg)
+		if lineStr := fs.LineText(d.Span.File, p.Line); lineStr != "" {
+			numStr := fmt.Sprintf("%d", p.Line)
+			pad := strings.Repeat(" ", len(numStr))
+			fmt.Fprintf(&sb, " %s | %s\n", numStr, lineStr)
+			caretCol := p.Col - 1
+			if caretCol < 0 {
+				caretCol = 0
+			}
+			spanLen := d.Span.End - d.Span.Start
+			if spanLen < 1 {
+				spanLen = 1
+			}
+			if caretCol+spanLen > len(lineStr) {
+				spanLen = len(lineStr) - caretCol
+				if spanLen < 1 {
+					spanLen = 1
+				}
+			}
+			underline := "^"
+			if spanLen > 1 {
+				underline += strings.Repeat("~", spanLen-1)
+			}
+			fmt.Fprintf(&sb, " %s | %s%s\n", pad, strings.Repeat(" ", caretCol), underline)
+		}
 	}
 	return sb.String()
 }
