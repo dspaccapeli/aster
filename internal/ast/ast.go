@@ -246,12 +246,15 @@ type TypeKind int
 
 const (
 	TypeNamed TypeKind = iota
+	TypeFn
 )
 
 type TypeExpr struct {
-	Kind TypeKind
-	Span diag.Span
-	Pkg  string // optional package qualifier (e.g. "math" in math.Vec2)
-	Name string
-	Args []TypeID
+	Kind       TypeKind
+	Span       diag.Span
+	Pkg        string // optional package qualifier (e.g. "math" in math.Vec2)
+	Name       string
+	Args       []TypeID
+	ParamModes []ParamMode // for TypeFn
+	ReturnType TypeID      // for TypeFn (NoType = void)
 }

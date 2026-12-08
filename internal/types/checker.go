@@ -45,6 +45,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		BuiltinMethods:   make(map[ast.ExprID]string),
 		MethodCalls:      make(map[ast.ExprID]*FnSig),
 		PkgFnCalls:       make(map[ast.ExprID]*FnSig),
+		FnValExprs:       make(map[ast.ExprID]*FnSig),
 		TraitMethodCalls: make(map[ast.ExprID]TraitMethodRef),
 		GenericCalls:     make(map[ast.ExprID][]*Type),
 		DeclSigs:         make(map[ast.DeclID]*FnSig),
@@ -472,6 +473,34 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		return Void
 	}
 	te := c.file.Types[tid]
+	if te.Kind == ast.TypeFn {
+		params := make([]ParamInfo, 0, len(te.Args))
+		var pNames []string
+		for i, a := range te.Args {
+			pt := c.resolveType(a)
+			mode := ast.ModeLet
+			if i < len(te.ParamModes) {
+				mode = te.ParamModes[i]
+			}
+			params = append(params, ParamInfo{Mode: mode, Type: pt})
+			if mode != ast.ModeLet {
+				pNames = append(pNames, mode.String()+" "+pt.Name)
+			} else {
+				pNames = append(pNames, pt.Name)
+			}
+		}
+		ret := Void
+		if te.ReturnType != ast.NoType {
+			ret = c.resolveType(te.ReturnType)
+		}
+		return &Type{
+			Kind:     KindFn,
+			Name:     "fn(" + strings.Join(pNames, ", ") + ") -> " + ret.Name,
+			IsCopy:   true,
+			FnParams: params,
+			FnReturn: ret,
+		}
+	}
 	switch te.Name {
 	case "Slice":
 		if len(te.Args) != 1 {
@@ -549,6 +578,9 @@ func (c *Checker) popScope() {
 }
 
 func (c *Checker) defineVar(name string, v localVar) {
+	if name == "_" {
+		return
+	}
 	top := c.scopes[len(c.scopes)-1]
 	if _, exists := top[name]; exists {
 		c.diags.Add(v.span, "redefinition of variable %q in the same scope", name)
@@ -880,6 +912,23 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 	case ast.ExprIdent:
 		if v, ok := c.lookupVar(e.Text); ok {
 			t = v.typ
+		} else if sig, ok := c.checked.Fns[e.Text]; ok && len(sig.TypeParams) == 0 {
+			c.checked.FnValExprs[eid] = sig
+			var pNames []string
+			for _, p := range sig.Params {
+				if p.Mode != ast.ModeLet {
+					pNames = append(pNames, p.Mode.String()+" "+p.Type.Name)
+				} else {
+					pNames = append(pNames, p.Type.Name)
+				}
+			}
+			t = &Type{
+				Kind:     KindFn,
+				Name:     "fn(" + strings.Join(pNames, ", ") + ") -> " + sig.Return.Name,
+				IsCopy:   true,
+				FnParams: sig.Params,
+				FnReturn: sig.Return,
+			}
 		} else {
 			c.diags.Add(e.Span, "undefined identifier %q", e.Text)
 			t = Invalid
@@ -1335,6 +1384,27 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 				bindings[idx] = got
 			} else if got != Invalid && bindings[idx] != Invalid && bindings[idx] != got {
 				c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s (inferred for %s)", i+1, sig.Name, got, bindings[idx], p.Type.Name)
+			}
+		} else if p.Type.Kind == KindFn && got != nil && got.Kind == KindFn {
+			if len(p.Type.FnParams) != len(got.FnParams) {
+				c.diags.Add(argSpan, "function argument %d to %q has %d param(s), expected %d", i+1, sig.Name, len(got.FnParams), len(p.Type.FnParams))
+			} else {
+				for j, fp := range p.Type.FnParams {
+					gp := got.FnParams[j]
+					if fp.Type.Kind == KindTypeParam {
+						idx := fp.Type.TypeParamIndex
+						if bindings[idx] == nil {
+							bindings[idx] = gp.Type
+						} else if gp.Type != Invalid && bindings[idx] != Invalid && bindings[idx] != gp.Type {
+							c.diags.Add(argSpan, "function argument %d param %d has type %s, expected %s", i+1, j+1, gp.Type, bindings[idx])
+						}
+					} else if fp.Type != gp.Type {
+						c.diags.Add(argSpan, "function argument %d param %d has type %s, expected %s", i+1, j+1, gp.Type, fp.Type)
+					}
+				}
+				if p.Type.FnReturn != got.FnReturn {
+					c.diags.Add(argSpan, "function argument %d returns %s, expected %s", i+1, got.FnReturn, p.Type.FnReturn)
+				}
 			}
 		} else if want != Invalid && got != Invalid && got != want {
 			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)

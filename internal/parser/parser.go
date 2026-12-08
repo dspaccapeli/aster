@@ -517,6 +517,45 @@ func (p *Parser) parseFnSig() (string, []ast.TypeParam, []ast.Param, ast.TypeID,
 
 func (p *Parser) parseType() ast.TypeID {
 	tok := p.cur()
+	if tok.Kind == lexer.KwFn {
+		p.advance()
+		if _, ok := p.expect(lexer.LParen); !ok {
+			return ast.NoType
+		}
+		var args []ast.TypeID
+		var modes []ast.ParamMode
+		for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
+			mode, _ := p.parseParamMode()
+			pt := p.parseType()
+			if pt == ast.NoType {
+				break
+			}
+			args = append(args, pt)
+			modes = append(modes, mode)
+			if p.cur().Kind == lexer.Comma {
+				p.advance()
+			} else {
+				break
+			}
+		}
+		rp, _ := p.expect(lexer.RParen)
+		ret := ast.NoType
+		end := rp.Span.End
+		if p.cur().Kind == lexer.Arrow {
+			p.advance()
+			ret = p.parseType()
+			if ret != ast.NoType {
+				end = p.file.Types[ret].Span.End
+			}
+		}
+		return p.file.AddType(ast.TypeExpr{
+			Kind:       ast.TypeFn,
+			Span:       diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: end},
+			Args:       args,
+			ParamModes: modes,
+			ReturnType: ret,
+		})
+	}
 	if tok.Kind == lexer.Ident || tok.Kind == lexer.KwVoid || tok.Kind == lexer.KwSelfType {
 		p.advance()
 		pkgQual := ""

@@ -21,6 +21,7 @@ type Emitter struct {
 	curFn     *types.FnSig
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
+	fnThunks  strings.Builder // static void* thunks for concrete fn ptrs passed to generic fn(sink T) params
 }
 
 // EmitC11 generates a self-contained C11 translation unit for a checked single file.
@@ -109,8 +110,11 @@ func EmitPackage(pkgName string, checked *types.CheckedFile, drops *borrow.DropP
 		d := c.file.Decls[did]
 		switch d.Kind {
 		case ast.DeclExternFn:
-			c.emitFnProto(c.checked.DeclSigs[did], true)
-			c.sb.WriteString(";\n")
+			// Functions prefixed with `aster_` are already declared as static inline in runtime.h.
+			if !strings.HasPrefix(d.Name, "aster_") {
+				c.emitFnProto(c.checked.DeclSigs[did], true)
+				c.sb.WriteString(";\n")
+			}
 		case ast.DeclFn:
 			if !d.Pub {
 				c.emitFnProto(c.checked.DeclSigs[did], false)
@@ -148,6 +152,10 @@ func EmitPackage(pkgName string, checked *types.CheckedFile, drops *borrow.DropP
 	c.emitSynthesizedImpls()
 	c.emitWitnessInstances(true)
 
+	// Emit function bodies into a temporary buffer first so any fn-ptr thunks appear before them.
+	var bodyBuf strings.Builder
+	savedSB := c.sb
+	c.sb = bodyBuf
 	for _, did := range c.file.Top {
 		d := c.file.Decls[did]
 		switch d.Kind {
@@ -159,6 +167,13 @@ func EmitPackage(pkgName string, checked *types.CheckedFile, drops *borrow.DropP
 			}
 		}
 	}
+	bodyStr := c.sb.String()
+	c.sb = savedSB
+	if c.fnThunks.Len() > 0 {
+		c.sb.WriteString(c.fnThunks.String())
+		c.sb.WriteByte('\n')
+	}
+	c.sb.WriteString(bodyStr)
 	if isMainPkg {
 		if mainSig, ok := c.checked.Fns["main"]; ok && !mainSig.IsExtern {
 			mangled := MangleFn(pkgName, "main")
@@ -251,6 +266,9 @@ func (e *Emitter) cParamType(p types.ParamInfo, isExtern bool) string {
 		}
 		return "void*"
 	}
+	if p.Type != nil && p.Type.Kind == types.KindFn {
+		return e.cFnPtrDecl(p.Type, "")
+	}
 	base := e.cType(p.Type, isExtern)
 	if isExtern {
 		return base
@@ -306,11 +324,27 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 			return "const char*"
 		}
 		return "AsterStr"
+	case types.KindRawPtr:
+		return "void*"
+	case types.KindFn:
+		return e.cFnPtrDecl(t, "")
 	case types.KindStruct, types.KindEnum, types.KindSlice:
 		return MangleType(e.pkgOf(t.PkgPath), t.Name)
 	default:
 		return "void"
 	}
+}
+
+func (e *Emitter) cFnPtrDecl(fnT *types.Type, name string) string {
+	retC := e.cType(fnT.FnReturn, false)
+	var params []string
+	for _, p := range fnT.FnParams {
+		params = append(params, e.cParamType(p, false))
+	}
+	if len(params) == 0 {
+		params = append(params, "void")
+	}
+	return fmt.Sprintf("%s (*%s)(%s)", retC, name, strings.Join(params, ", "))
 }
 
 func (e *Emitter) fnCSymbol(sig *types.FnSig) string {
@@ -559,7 +593,13 @@ func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {
 		cParams = append(cParams, "void* out_ret")
 	}
 	for _, p := range sig.Params {
-		if isExtern {
+		if p.Type != nil && p.Type.Kind == types.KindFn {
+			if isExtern {
+				cParams = append(cParams, e.cFnPtrDecl(p.Type, ""))
+			} else {
+				cParams = append(cParams, e.cFnPtrDecl(p.Type, MangleLocal(p.Name)))
+			}
+		} else if isExtern {
 			cParams = append(cParams, e.cParamType(p, true))
 		} else {
 			cParams = append(cParams, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
@@ -598,7 +638,9 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		t := e.checked.StmtTypes[sid]
 		rhs := e.renderExpr(s.Expr)
 		e.flushPreStmts()
-		if t != nil && t.Kind == types.KindTypeParam {
+		if s.Name == "_" {
+			e.line("(void)(%s);", rhs)
+		} else if t != nil && t.Kind == types.KindTypeParam {
 			e.line("uint8_t %s[%s->size];", MangleLocal(s.Name), e.typeInfoExpr(t))
 			e.line("memcpy(%s, %s, %s->size);", MangleLocal(s.Name), rhs, e.typeInfoExpr(t))
 		} else {
@@ -815,6 +857,9 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		return fmt.Sprintf("aster_str_lit(%s, %d)", quoteCString(ex.Text), len(ex.Text))
 
 	case ast.ExprIdent:
+		if fnSig, ok := e.checked.FnValExprs[eid]; ok {
+			return e.fnCSymbol(fnSig)
+		}
 		if e.ptrParams[ex.Text] {
 			return fmt.Sprintf("(*%s)", MangleLocal(ex.Text))
 		}
@@ -941,6 +986,8 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 						wPkg = e.pkgOf(impl.PkgPath)
 					}
 					args = append(args, "&"+MangleWitnessInst(wPkg, ct.Name, tp.Bound.Name))
+				} else if ct.Kind == types.KindTypeParam {
+					args = append(args, e.typeInfoExpr(ct))
 				} else {
 					args = append(args, "&"+MangleTypeInfo(e.pkgOf(ct.PkgPath), ct.Name))
 				}
@@ -961,10 +1008,26 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 					isLval := argEx.Kind == ast.ExprIdent || argEx.Kind == ast.ExprField || argEx.Kind == ast.ExprIndex
 					if p.Mode == ast.ModeInout || (p.Mode == ast.ModeLet && isLval) {
 						args = append(args, fmt.Sprintf("&(%s)", aStr))
+					} else if concT.Kind == types.KindTypeParam {
+						args = append(args, aStr)
 					} else {
 						garg := e.freshTmp("garg")
 						e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(concT, false), garg, aStr))
 						args = append(args, "&"+garg)
+					}
+				} else if p.Type.Kind == types.KindFn && len(p.Type.FnParams) == 1 && p.Type.FnParams[0].Type.Kind == types.KindTypeParam {
+					// Forwarding a concrete fn(sink Concrete) -> Ret to a generic fn(sink T) -> Ret:
+					// if Concrete is itself a TypeParam (pass-through), forward directly; else emit a void* thunk!
+					concParamT := targs[p.Type.FnParams[0].Type.TypeParamIndex]
+					if concParamT.Kind == types.KindTypeParam {
+						args = append(args, e.renderExpr(arg))
+					} else {
+						fnSym := e.renderExpr(arg)
+						thunk := e.freshTmp("fnth")
+						retC := e.cType(p.Type.FnReturn, false)
+						ct := e.cType(concParamT, false)
+						fmt.Fprintf(&e.fnThunks, "static %s %s(void* _p) { return %s(*(%s*)_p); }\n", retC, thunk, fnSym, ct)
+						args = append(args, thunk)
 					}
 				} else {
 					args = append(args, e.renderCallArg(arg, p, false))

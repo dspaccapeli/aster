@@ -26,9 +26,11 @@ const (
 	KindF32
 	KindF64
 	KindStr
+	KindRawPtr
 	KindStruct
 	KindEnum
 	KindSlice
+	KindFn
 	KindTypeParam
 	KindSelf
 )
@@ -62,8 +64,10 @@ type Type struct {
 	HasDrop        bool
 	DropFn         *FnSig
 	Methods        map[string]*FnSig
-	TypeParamIndex int        // for KindTypeParam
-	Bound          *TraitInfo // for KindTypeParam (nil if unbounded)
+	TypeParamIndex int         // for KindTypeParam
+	Bound          *TraitInfo  // for KindTypeParam (nil if unbounded)
+	FnParams       []ParamInfo // for KindFn
+	FnReturn       *Type       // for KindFn
 }
 
 // NeedsDrop reports whether values of this type require running Drop (directly or recursively).
@@ -162,25 +166,27 @@ var (
 	F32     = &Type{Kind: KindF32, Name: "f32", IsCopy: true}
 	F64      = &Type{Kind: KindF64, Name: "f64", IsCopy: true}
 	Str      = &Type{Kind: KindStr, Name: "str", IsCopy: true}
+	RawPtr   = &Type{Kind: KindRawPtr, Name: "rawptr", IsCopy: true}
 	SelfType = &Type{Kind: KindSelf, Name: "Self"}
 )
 
 var primitives = map[string]*Type{
-	"void":  Void,
-	"bool":  Bool,
-	"i8":    I8,
-	"i16":   I16,
-	"i32":   I32,
-	"i64":   I64,
-	"isize": Isize,
-	"u8":    U8,
-	"u16":   U16,
-	"u32":   U32,
-	"u64":   U64,
-	"usize": Usize,
-	"f32":   F32,
-	"f64":   F64,
-	"str":   Str,
+	"void":   Void,
+	"bool":   Bool,
+	"i8":     I8,
+	"i16":    I16,
+	"i32":    I32,
+	"i64":    I64,
+	"isize":  Isize,
+	"u8":     U8,
+	"u16":    U16,
+	"u32":    U32,
+	"u64":    U64,
+	"usize":  Usize,
+	"f32":    F32,
+	"f64":    F64,
+	"str":    Str,
+	"rawptr": RawPtr,
 }
 
 func LookupPrimitive(name string) *Type {
@@ -272,6 +278,7 @@ type CheckedFile struct {
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
+	FnValExprs       map[ast.ExprID]*FnSig // ExprIdent referencing a function as a first-class fn pointer
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
 	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)

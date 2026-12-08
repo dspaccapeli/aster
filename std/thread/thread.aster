@@ -1,0 +1,138 @@
+extern "C" fn aster_thread_spawn_raw<T>(f: fn(sink T) -> i32, sink arg: T) -> rawptr
+extern "C" fn aster_thread_join_raw(h: rawptr) -> i32
+
+extern "C" fn aster_mutex_i32_new(init: i32) -> rawptr
+extern "C" fn aster_mutex_i32_add(m: rawptr, delta: i32) -> i32
+extern "C" fn aster_mutex_i32_get(m: rawptr) -> i32
+extern "C" fn aster_mutex_i32_free(m: rawptr)
+
+extern "C" fn aster_chan_i32_new(cap: usize) -> rawptr
+extern "C" fn aster_chan_i32_send(c: rawptr, val: i32)
+extern "C" fn aster_chan_i32_recv(c: rawptr) -> i32
+extern "C" fn aster_chan_i32_free(c: rawptr)
+
+extern "C" fn aster_atomic_i64_new(init: i64) -> rawptr
+extern "C" fn aster_atomic_i64_add(a: rawptr, delta: i64) -> i64
+extern "C" fn aster_atomic_i64_load(a: rawptr) -> i64
+extern "C" fn aster_atomic_i64_free(a: rawptr)
+
+pub struct JoinHandle {
+    raw: rawptr,
+}
+
+impl JoinHandle {
+    pub fn join(sink self) -> i32 {
+        return aster_thread_join_raw(self.raw)
+    }
+}
+
+pub fn spawn<T>(f: fn(sink T) -> i32, sink arg: T) -> JoinHandle {
+    let raw = aster_thread_spawn_raw(f, sink arg)
+    return JoinHandle { raw: raw }
+}
+
+// --- MutexI32 ---
+
+pub struct MutexI32 {
+    raw: rawptr,
+}
+
+impl Drop for MutexI32 {
+    fn drop(inout self) {
+        aster_mutex_i32_free(self.raw)
+    }
+}
+
+impl MutexI32 {
+    pub fn add(self, delta: i32) -> i32 {
+        return aster_mutex_i32_add(self.raw, delta)
+    }
+
+    pub fn get(self) -> i32 {
+        return aster_mutex_i32_get(self.raw)
+    }
+
+    pub fn raw_handle(self) -> rawptr {
+        return self.raw
+    }
+}
+
+pub fn new_mutex_i32(init: i32) -> MutexI32 {
+    return MutexI32 { raw: aster_mutex_i32_new(init) }
+}
+
+pub fn mutex_i32_add(h: rawptr, delta: i32) -> i32 {
+    return aster_mutex_i32_add(h, delta)
+}
+
+// --- ChannelI32 ---
+
+pub struct ChannelI32 {
+    raw: rawptr,
+}
+
+impl Drop for ChannelI32 {
+    fn drop(inout self) {
+        aster_chan_i32_free(self.raw)
+    }
+}
+
+impl ChannelI32 {
+    pub fn send(self, val: i32) {
+        aster_chan_i32_send(self.raw, val)
+    }
+
+    pub fn recv(self) -> i32 {
+        return aster_chan_i32_recv(self.raw)
+    }
+
+    pub fn raw_handle(self) -> rawptr {
+        return self.raw
+    }
+}
+
+pub fn new_channel_i32(cap: usize) -> ChannelI32 {
+    return ChannelI32 { raw: aster_chan_i32_new(cap) }
+}
+
+pub fn chan_i32_send(h: rawptr, val: i32) {
+    aster_chan_i32_send(h, val)
+}
+
+pub fn chan_i32_recv(h: rawptr) -> i32 {
+    return aster_chan_i32_recv(h)
+}
+
+// --- AtomicI64 ---
+
+pub struct AtomicI64 {
+    raw: rawptr,
+}
+
+impl Drop for AtomicI64 {
+    fn drop(inout self) {
+        aster_atomic_i64_free(self.raw)
+    }
+}
+
+impl AtomicI64 {
+    pub fn fetch_add(self, delta: i64) -> i64 {
+        return aster_atomic_i64_add(self.raw, delta)
+    }
+
+    pub fn load(self) -> i64 {
+        return aster_atomic_i64_load(self.raw)
+    }
+
+    pub fn raw_handle(self) -> rawptr {
+        return self.raw
+    }
+}
+
+pub fn new_atomic_i64(init: i64) -> AtomicI64 {
+    return AtomicI64 { raw: aster_atomic_i64_new(init) }
+}
+
+pub fn atomic_i64_add(h: rawptr, delta: i64) -> i64 {
+    return aster_atomic_i64_add(h, delta)
+}

@@ -25,6 +25,7 @@ type Options struct {
 	Output     string
 	Release    bool
 	CC         string
+	Sanitizer  string
 }
 
 type BuildReport struct {
@@ -103,6 +104,7 @@ func BuildFile(srcPath string, opts Options) (string, error) {
 
 	ccCfg := ResolveCC(opts.CC)
 	ccCfg.Release = opts.Release
+	ccCfg.Sanitizer = opts.Sanitizer
 	if err := CompileC(ccCfg, cFile, runtimeDir, outBin); err != nil {
 		return "", err
 	}
@@ -180,6 +182,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 
 	ccCfg := ResolveCC(opts.CC)
 	ccCfg.Release = opts.Release
+	ccCfg.Sanitizer = opts.Sanitizer
 
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)

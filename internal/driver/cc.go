@@ -8,9 +8,10 @@ import (
 )
 
 type CCConfig struct {
-	Compiler string
-	Sysroot  string
-	Release  bool
+	Compiler  string
+	Sysroot   string
+	Release   bool
+	Sanitizer string // optional: "thread" or "address"
 }
 
 // ResolveCC finds a working C11 compiler (preferring direct CLT clang on macOS to avoid xcrun shim issues).
@@ -67,6 +68,9 @@ func CompileToObject(cfg CCConfig, cFile string, includeDirs []string, outObj st
 	if cfg.Sysroot != "" {
 		args = append(args, "-isysroot", cfg.Sysroot)
 	}
+	if cfg.Sanitizer != "" {
+		args = append(args, "-fsanitize="+cfg.Sanitizer)
+	}
 	for _, inc := range includeDirs {
 		args = append(args, "-I", inc)
 	}
@@ -89,8 +93,11 @@ func LinkObjects(cfg CCConfig, objFiles []string, outBin string) error {
 	if cfg.Sysroot != "" {
 		args = append(args, "-isysroot", cfg.Sysroot)
 	}
+	if cfg.Sanitizer != "" {
+		args = append(args, "-fsanitize="+cfg.Sanitizer)
+	}
 	args = append(args, objFiles...)
-	args = append(args, "-o", outBin)
+	args = append(args, "-lpthread", "-o", outBin)
 
 	cmd := exec.Command(cfg.Compiler, args...)
 	out, err := cmd.CombinedOutput()

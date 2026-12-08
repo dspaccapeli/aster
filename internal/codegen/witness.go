@@ -259,7 +259,7 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 	// 1. Collect all concrete types needing AsterTypeInfo.
 	emittedTI := make(map[string]bool)
 	emitTI := func(t *types.Type) {
-		if t == nil || t.Kind == types.KindVoid || t.Kind == types.KindInvalid || emittedTI[t.Name] {
+		if t == nil || t.Kind == types.KindVoid || t.Kind == types.KindInvalid || t.Kind == types.KindTypeParam || emittedTI[t.Name] {
 			return
 		}
 		// Imported user types already define their AsterTypeInfo in their own .o file.
