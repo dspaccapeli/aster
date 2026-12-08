@@ -81,6 +81,8 @@ func (p *Parser) parseFile() {
 			id = p.parseStructDecl(pub, attrs)
 		case lexer.KwEnum:
 			id = p.parseEnumDecl(pub, attrs)
+		case lexer.KwTrait:
+			id = p.parseTraitDecl(pub, attrs)
 		case lexer.KwImpl:
 			id = p.parseImplDecl(attrs)
 		default:
@@ -131,6 +133,50 @@ func (p *Parser) parseAttrs() []ast.Attr {
 		p.skipSemis()
 	}
 	return attrs
+}
+
+func (p *Parser) parseTraitDecl(pub bool, attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'trait'
+	nameTok, ok := p.expect(lexer.Ident)
+	if !ok {
+		return ast.NoDecl
+	}
+	if _, ok := p.expect(lexer.LBrace); !ok {
+		return ast.NoDecl
+	}
+	var methods []ast.DeclID
+	p.skipSemis()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		if p.cur().Kind == lexer.KwFn {
+			fnStart := p.advance().Span
+			mName, tparams, params, retType, endSpan, ok := p.parseFnSig()
+			if ok {
+				mid := p.file.AddDecl(ast.Decl{
+					Kind:       ast.DeclFn,
+					Span:       diag.Span{File: fnStart.File, Start: fnStart.Start, End: endSpan.End},
+					Name:       mName,
+					TypeParams: tparams,
+					Params:     params,
+					ReturnType: retType,
+					Body:       ast.NoStmt,
+				})
+				methods = append(methods, mid)
+			}
+		} else {
+			p.diags.Add(p.cur().Span, "expected method signature in trait block, got %s", p.cur().Kind)
+			p.advance()
+		}
+		p.skipSemis()
+	}
+	rb, _ := p.expect(lexer.RBrace)
+	return p.file.AddDecl(ast.Decl{
+		Kind:    ast.DeclTrait,
+		Pub:     pub,
+		Attrs:   attrs,
+		Span:    diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Name:    nameTok.Text,
+		Methods: methods,
+	})
 }
 
 func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
@@ -288,7 +334,7 @@ func (p *Parser) parseExternFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	if _, ok := p.expect(lexer.KwFn); !ok {
 		return ast.NoDecl
 	}
-	name, params, retType, endSpan, ok := p.parseFnSig()
+	name, tparams, params, retType, endSpan, ok := p.parseFnSig()
 	if !ok {
 		return ast.NoDecl
 	}
@@ -299,6 +345,7 @@ func (p *Parser) parseExternFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		Span:       diag.Span{File: start.File, Start: start.Start, End: endSpan.End},
 		Name:       name,
 		ABI:        abiTok.Text,
+		TypeParams: tparams,
 		Params:     params,
 		ReturnType: retType,
 		Body:       ast.NoStmt,
@@ -307,7 +354,7 @@ func (p *Parser) parseExternFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 
 func (p *Parser) parseFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	start := p.advance().Span // 'fn'
-	name, params, retType, _, ok := p.parseFnSig()
+	name, tparams, params, retType, _, ok := p.parseFnSig()
 	if !ok {
 		return ast.NoDecl
 	}
@@ -322,6 +369,7 @@ func (p *Parser) parseFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		Attrs:      attrs,
 		Span:       diag.Span{File: start.File, Start: start.Start, End: end},
 		Name:       name,
+		TypeParams: tparams,
 		Params:     params,
 		ReturnType: retType,
 		Body:       body,
@@ -344,13 +392,47 @@ func (p *Parser) parseParamMode() (ast.ParamMode, bool) {
 	}
 }
 
-func (p *Parser) parseFnSig() (string, []ast.Param, ast.TypeID, diag.Span, bool) {
+func (p *Parser) parseFnSig() (string, []ast.TypeParam, []ast.Param, ast.TypeID, diag.Span, bool) {
 	nameTok, ok := p.expect(lexer.Ident)
 	if !ok {
-		return "", nil, ast.NoType, nameTok.Span, false
+		return "", nil, nil, ast.NoType, nameTok.Span, false
+	}
+	var tparams []ast.TypeParam
+	if p.cur().Kind == lexer.Lt {
+		p.advance()
+		for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
+			tpTok, ok := p.expect(lexer.Ident)
+			if !ok {
+				return "", nil, nil, ast.NoType, tpTok.Span, false
+			}
+			bound := ""
+			end := tpTok.Span.End
+			if p.cur().Kind == lexer.Colon {
+				p.advance()
+				bTok, ok := p.expect(lexer.Ident)
+				if !ok {
+					return "", nil, nil, ast.NoType, bTok.Span, false
+				}
+				bound = bTok.Text
+				end = bTok.Span.End
+			}
+			tparams = append(tparams, ast.TypeParam{
+				Name:  tpTok.Text,
+				Bound: bound,
+				Span:  diag.Span{File: tpTok.Span.File, Start: tpTok.Span.Start, End: end},
+			})
+			if p.cur().Kind == lexer.Comma {
+				p.advance()
+			} else {
+				break
+			}
+		}
+		if _, ok := p.expect(lexer.Gt); !ok {
+			return "", nil, nil, ast.NoType, nameTok.Span, false
+		}
 	}
 	if _, ok := p.expect(lexer.LParen); !ok {
-		return "", nil, ast.NoType, nameTok.Span, false
+		return "", nil, nil, ast.NoType, nameTok.Span, false
 	}
 	var params []ast.Param
 	for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
@@ -368,14 +450,14 @@ func (p *Parser) parseFnSig() (string, []ast.Param, ast.TypeID, diag.Span, bool)
 		} else {
 			pName, ok := p.expect(lexer.Ident)
 			if !ok {
-				return "", nil, ast.NoType, pName.Span, false
+				return "", nil, nil, ast.NoType, pName.Span, false
 			}
 			if _, ok := p.expect(lexer.Colon); !ok {
-				return "", nil, ast.NoType, pName.Span, false
+				return "", nil, nil, ast.NoType, pName.Span, false
 			}
 			pType := p.parseType()
 			if pType == ast.NoType {
-				return "", nil, ast.NoType, pName.Span, false
+				return "", nil, nil, ast.NoType, pName.Span, false
 			}
 			params = append(params, ast.Param{
 				Mode: mode,
@@ -392,7 +474,7 @@ func (p *Parser) parseFnSig() (string, []ast.Param, ast.TypeID, diag.Span, bool)
 	}
 	rp, ok := p.expect(lexer.RParen)
 	if !ok {
-		return "", nil, ast.NoType, rp.Span, false
+		return "", nil, nil, ast.NoType, rp.Span, false
 	}
 	retType := ast.NoType
 	endSpan := rp.Span
@@ -400,16 +482,16 @@ func (p *Parser) parseFnSig() (string, []ast.Param, ast.TypeID, diag.Span, bool)
 		p.advance()
 		retType = p.parseType()
 		if retType == ast.NoType {
-			return "", nil, ast.NoType, rp.Span, false
+			return "", nil, nil, ast.NoType, rp.Span, false
 		}
 		endSpan = p.file.Types[retType].Span
 	}
-	return nameTok.Text, params, retType, endSpan, true
+	return nameTok.Text, tparams, params, retType, endSpan, true
 }
 
 func (p *Parser) parseType() ast.TypeID {
 	tok := p.cur()
-	if tok.Kind == lexer.Ident || tok.Kind == lexer.KwVoid {
+	if tok.Kind == lexer.Ident || tok.Kind == lexer.KwVoid || tok.Kind == lexer.KwSelfType {
 		p.advance()
 		var args []ast.TypeID
 		end := tok.Span.End
@@ -789,6 +871,8 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 		// Postfix call: expr([inout|sink] arg1, ...)
 		if p.cur().Kind == lexer.LParen {
 			p.advance()
+			prev := p.allowStructLit
+			p.allowStructLit = true
 			var args []ast.ExprID
 			var argModes []ast.ParamMode
 			for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
@@ -805,6 +889,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 					break
 				}
 			}
+			p.allowStructLit = prev
 			rp, _ := p.expect(lexer.RParen)
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind:     ast.ExprCall,

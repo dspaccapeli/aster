@@ -32,4 +32,16 @@ static inline void aster_bounds_check(size_t idx, size_t len, const char* file, 
     }
 }
 
+typedef struct {
+    size_t size;
+    size_t align;
+    void (*drop)(void* self);
+} AsterTypeInfo;
+
+static inline void aster_drop_any(const AsterTypeInfo* ti, void* ptr) {
+    if (ti && ti->drop) {
+        ti->drop(ptr);
+    }
+}
+
 #endif // ASTER_RUNTIME_H

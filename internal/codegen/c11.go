@@ -66,6 +66,9 @@ func (e *Emitter) flushPreStmts() {
 }
 
 func (e *Emitter) dropCallStmt(op borrow.DropOp) string {
+	if op.Type != nil && op.Type.Kind == types.KindTypeParam {
+		return fmt.Sprintf("aster_drop_any(%s, %s);", e.typeInfoExpr(op.Type), MangleLocal(op.Name))
+	}
 	if e.ptrParams[op.Name] {
 		return fmt.Sprintf("%s(%s);", MangleDrop(e.pkgName, op.Type.Name), MangleLocal(op.Name))
 	}
@@ -82,6 +85,9 @@ func (e *Emitter) paramIsPtr(p types.ParamInfo, isExtern bool) bool {
 	if isExtern {
 		return false
 	}
+	if p.Type != nil && p.Type.Kind == types.KindTypeParam {
+		return false // generic params are handled directly as void* / const void*
+	}
 	if p.Mode == ast.ModeInout {
 		return true
 	}
@@ -92,6 +98,12 @@ func (e *Emitter) paramIsPtr(p types.ParamInfo, isExtern bool) bool {
 }
 
 func (e *Emitter) cParamType(p types.ParamInfo, isExtern bool) string {
+	if p.Type != nil && p.Type.Kind == types.KindTypeParam {
+		if p.Mode == ast.ModeLet {
+			return "const void*"
+		}
+		return "void*"
+	}
 	base := e.cType(p.Type, isExtern)
 	if isExtern {
 		return base
@@ -171,7 +183,10 @@ func (e *Emitter) emitFile() {
 	// 1. Emit struct, enum, and slice typedefs in dependency order.
 	e.emitTypes()
 
-	// 2. Emit extern declarations and forward prototypes (functions + methods + drop helpers).
+	// 1b. Emit trait witness struct typedefs.
+	e.emitWitnessDecls()
+
+	// 2. Emit extern declarations and forward prototypes (functions + methods + synthesized + drop helpers).
 	for _, did := range e.file.Top {
 		d := e.file.Decls[did]
 		switch d.Kind {
@@ -187,6 +202,15 @@ func (e *Emitter) emitFile() {
 			}
 		}
 	}
+	for _, impl := range e.checked.TraitImplOrder {
+		if !impl.Synthesized {
+			continue
+		}
+		for _, tm := range impl.Trait.Methods {
+			e.emitFnProto(impl.Methods[tm.Name], false)
+			e.sb.WriteString(";\n")
+		}
+	}
 	for _, t := range e.checked.TypeOrder {
 		if t.NeedsDrop() {
 			e.line("static void %s(%s* self);", MangleDrop(e.pkgName, t.Name), e.cType(t, false))
@@ -194,8 +218,10 @@ func (e *Emitter) emitFile() {
 	}
 	e.sb.WriteByte('\n')
 
-	// 3. Emit drop helper definitions.
+	// 3. Emit drop helper definitions, synthesized @derive impls, and static witness tables.
 	e.emitDropHelpers()
+	e.emitSynthesizedImpls()
+	e.emitWitnessInstances()
 
 	// 4. Emit function and method definitions.
 	for _, did := range e.file.Top {
@@ -356,23 +382,38 @@ func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {
 	if isExtern {
 		e.sb.WriteString("extern ")
 	}
-	e.sb.WriteString(e.cType(sig.Return, isExtern))
+	retC := e.cType(sig.Return, isExtern)
+	returnsGeneric := !isExtern && sig.Return != nil && sig.Return.Kind == types.KindTypeParam
+	if returnsGeneric {
+		retC = "void"
+	}
+	e.sb.WriteString(retC)
 	e.sb.WriteByte(' ')
 	e.sb.WriteString(e.fnCSymbol(sig))
 	e.sb.WriteByte('(')
-	if len(sig.Params) == 0 {
+
+	var cParams []string
+	for _, tp := range sig.TypeParams {
+		if tp.Bound != nil {
+			cParams = append(cParams, fmt.Sprintf("const %s* %s", MangleWitnessType(e.pkgName, tp.Bound.Name), e.witnessParamName(tp)))
+		} else {
+			cParams = append(cParams, fmt.Sprintf("const AsterTypeInfo* %s", e.witnessParamName(tp)))
+		}
+	}
+	if returnsGeneric {
+		cParams = append(cParams, "void* out_ret")
+	}
+	for _, p := range sig.Params {
+		if isExtern {
+			cParams = append(cParams, e.cParamType(p, true))
+		} else {
+			cParams = append(cParams, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
+		}
+	}
+	if len(cParams) == 0 {
 		e.sb.WriteString("void")
 	} else {
-		for i, p := range sig.Params {
-			if i > 0 {
-				e.sb.WriteString(", ")
-			}
-			e.sb.WriteString(e.cParamType(p, isExtern))
-			if !isExtern {
-				e.sb.WriteByte(' ')
-				e.sb.WriteString(MangleLocal(p.Name))
-			}
-		}
+		e.sb.WriteString(strings.Join(cParams, ", "))
 	}
 	e.sb.WriteByte(')')
 }
@@ -402,17 +443,33 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		t := e.checked.StmtTypes[sid]
 		rhs := e.renderExpr(s.Expr)
 		e.flushPreStmts()
-		e.line("%s %s = %s;", e.cType(t, false), MangleLocal(s.Name), rhs)
+		if t != nil && t.Kind == types.KindTypeParam {
+			e.line("uint8_t %s[%s->size];", MangleLocal(s.Name), e.typeInfoExpr(t))
+			e.line("memcpy(%s, %s, %s->size);", MangleLocal(s.Name), rhs, e.typeInfoExpr(t))
+		} else {
+			e.line("%s %s = %s;", e.cType(t, false), MangleLocal(s.Name), rhs)
+		}
 
 	case ast.StmtAssign:
 		lhs := e.renderExpr(s.Target)
 		rhs := e.renderExpr(s.Expr)
 		e.flushPreStmts()
 		if dropOp := e.drops.AssignDrops[sid]; dropOp != nil {
-			tmp := e.freshTmp("rhs")
-			e.line("%s %s = %s;", e.cType(dropOp.Type, false), tmp, rhs)
-			e.line("%s", e.dropCallStmt(*dropOp))
-			e.line("%s = %s;", lhs, tmp)
+			if dropOp.Type.Kind == types.KindTypeParam {
+				tmp := e.freshTmp("rhs")
+				sz := e.typeInfoExpr(dropOp.Type) + "->size"
+				e.line("uint8_t %s[%s];", tmp, sz)
+				e.line("memcpy(%s, %s, %s);", tmp, rhs, sz)
+				e.line("%s", e.dropCallStmt(*dropOp))
+				e.line("memcpy(%s, %s, %s);", lhs, tmp, sz)
+			} else {
+				tmp := e.freshTmp("rhs")
+				e.line("%s %s = %s;", e.cType(dropOp.Type, false), tmp, rhs)
+				e.line("%s", e.dropCallStmt(*dropOp))
+				e.line("%s = %s;", lhs, tmp)
+			}
+		} else if tgtT := e.checked.ExprTypes[s.Target]; tgtT != nil && tgtT.Kind == types.KindTypeParam {
+			e.line("memcpy(%s, %s, %s->size);", lhs, rhs, e.typeInfoExpr(tgtT))
 		} else {
 			e.line("%s %s %s;", lhs, s.Op.String(), rhs)
 		}
@@ -420,6 +477,12 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 	case ast.StmtReturn:
 		earlyDrops := e.drops.EarlyExits[sid]
 		if s.Expr == ast.NoExpr {
+			e.emitDropOps(earlyDrops)
+			e.line("return;")
+		} else if e.curFn.Return != nil && e.curFn.Return.Kind == types.KindTypeParam {
+			val := e.renderExpr(s.Expr)
+			e.flushPreStmts()
+			e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(e.curFn.Return))
 			e.emitDropOps(earlyDrops)
 			e.line("return;")
 		} else {
@@ -675,6 +738,31 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
 			return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
 		}
+		if tmRef, ok := e.checked.TraitMethodCalls[eid]; ok {
+			wName := e.witnessParamName(tmRef.TypeParam)
+			var args []string
+			retTmp := ""
+			if tmRef.Method.Return == types.SelfType {
+				retTmp = e.freshTmp("tm")
+				e.preStmts = append(e.preStmts, fmt.Sprintf("uint8_t %s[%s->type->size];", retTmp, wName))
+				args = append(args, retTmp)
+			}
+			args = append(args, e.renderExpr(callee.LHS))
+			for i, arg := range ex.Args {
+				p := tmRef.Method.Params[i+1]
+				if p.Type == types.SelfType {
+					args = append(args, e.renderExpr(arg))
+				} else {
+					args = append(args, e.renderCallArg(arg, p, false))
+				}
+			}
+			call := fmt.Sprintf("%s->m_%s(%s)", wName, tmRef.Method.Name, strings.Join(args, ", "))
+			if retTmp != "" {
+				e.preStmts = append(e.preStmts, call+";")
+				return retTmp
+			}
+			return call
+		}
 		if mSig, ok := e.checked.MethodCalls[eid]; ok {
 			var args []string
 			args = append(args, e.renderCallArg(callee.LHS, mSig.Params[0], false))
@@ -684,6 +772,48 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 			return fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(args, ", "))
 		}
 		sig := e.checked.Fns[callee.Text]
+		if targs, isGen := e.checked.GenericCalls[eid]; isGen {
+			var args []string
+			for i, tp := range sig.TypeParams {
+				ct := targs[i]
+				if tp.Bound != nil {
+					args = append(args, "&"+MangleWitnessInst(e.pkgName, ct.Name, tp.Bound.Name))
+				} else {
+					args = append(args, "&"+MangleTypeInfo(e.pkgName, ct.Name))
+				}
+			}
+			retTmp := ""
+			if sig.Return.Kind == types.KindTypeParam {
+				retCT := e.cType(targs[sig.Return.TypeParamIndex], false)
+				retTmp = e.freshTmp("gret")
+				e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s;", retCT, retTmp))
+				args = append(args, "&"+retTmp)
+			}
+			for i, arg := range ex.Args {
+				p := sig.Params[i]
+				if p.Type.Kind == types.KindTypeParam {
+					concT := targs[p.Type.TypeParamIndex]
+					aStr := e.renderExpr(arg)
+					argEx := e.file.Exprs[arg]
+					isLval := argEx.Kind == ast.ExprIdent || argEx.Kind == ast.ExprField || argEx.Kind == ast.ExprIndex
+					if p.Mode == ast.ModeInout || (p.Mode == ast.ModeLet && isLval) {
+						args = append(args, fmt.Sprintf("&(%s)", aStr))
+					} else {
+						garg := e.freshTmp("garg")
+						e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(concT, false), garg, aStr))
+						args = append(args, "&"+garg)
+					}
+				} else {
+					args = append(args, e.renderCallArg(arg, p, false))
+				}
+			}
+			call := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
+			if retTmp != "" {
+				e.preStmts = append(e.preStmts, call+";")
+				return retTmp
+			}
+			return call
+		}
 		var args []string
 		for i, arg := range ex.Args {
 			args = append(args, e.renderCallArg(arg, sig.Params[i], sig.IsExtern))

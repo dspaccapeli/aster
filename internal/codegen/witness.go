@@ -1,1 +1,343 @@
 package codegen
+
+import (
+	"fmt"
+	"strings"
+
+	"aster-lang/internal/ast"
+	"aster-lang/internal/types"
+)
+
+func (e *Emitter) typeInfoExpr(tp *types.Type) string {
+	if tp.Bound != nil {
+		return fmt.Sprintf("w_%s->type", tp.Name)
+	}
+	return fmt.Sprintf("ti_%s", tp.Name)
+}
+
+func (e *Emitter) witnessParamName(tp *types.Type) string {
+	if tp.Bound != nil {
+		return "w_" + tp.Name
+	}
+	return "ti_" + tp.Name
+}
+
+// emitWitnessDecls emits witness struct typedefs for all traits.
+func (e *Emitter) emitWitnessDecls() {
+	for _, tr := range e.checked.TraitOrder {
+		e.line("typedef struct {")
+		e.indent++
+		e.line("const AsterTypeInfo* type;")
+		for _, m := range tr.Methods {
+			e.line("%s;", e.witnessMethodField(m))
+		}
+		e.indent--
+		e.line("} %s;", MangleWitnessType(e.pkgName, tr.Name))
+		e.sb.WriteByte('\n')
+	}
+}
+
+func (e *Emitter) witnessMethodField(m *types.FnSig) string {
+	retC := e.cType(m.Return, false)
+	var params []string
+	if m.Return == types.SelfType {
+		retC = "void"
+		params = append(params, "void* out_ret")
+	}
+	for _, p := range m.Params {
+		if p.Type == types.SelfType {
+			if p.Mode == ast.ModeLet {
+				params = append(params, "const void*")
+			} else {
+				params = append(params, "void*")
+			}
+		} else {
+			params = append(params, e.cParamType(p, false))
+		}
+	}
+	return fmt.Sprintf("%s (*m_%s)(%s)", retC, m.Name, strings.Join(params, ", "))
+}
+
+// emitSynthesizedImpls emits concrete C functions for @derive(Eq, Clone, Debug) and primitive built-ins.
+func (e *Emitter) emitSynthesizedImpls() {
+	for _, impl := range e.checked.TraitImplOrder {
+		if !impl.Synthesized {
+			continue
+		}
+		for _, tm := range impl.Trait.Methods {
+			sig := impl.Methods[tm.Name]
+			e.emitFnProto(sig, false)
+			e.sb.WriteString(" {\n")
+			e.indent++
+			switch impl.Trait.Name {
+			case "Eq":
+				e.emitSynthEq(impl.Target)
+			case "Clone":
+				e.emitSynthClone(impl.Target)
+			case "Debug":
+				e.emitSynthDebug(impl.Target)
+			}
+			e.indent--
+			e.line("}")
+			e.sb.WriteByte('\n')
+		}
+	}
+}
+
+func (e *Emitter) synthValAccess(name string, t *types.Type) string {
+	if !t.IsCopy {
+		return fmt.Sprintf("(*%s)", MangleLocal(name))
+	}
+	return MangleLocal(name)
+}
+
+func (e *Emitter) emitSynthEq(t *types.Type) {
+	a := e.synthValAccess("self", t)
+	b := e.synthValAccess("other", t)
+	switch t.Kind {
+	case types.KindStr:
+		e.line("return (%s).len == (%s).len && ((%s).len == 0 || memcmp((%s).ptr, (%s).ptr, (%s).len) == 0);", a, b, a, a, b, a)
+	case types.KindStruct:
+		if len(t.Fields) == 0 {
+			e.line("return true;")
+			return
+		}
+		var conds []string
+		for _, f := range t.Fields {
+			impl := e.checked.LookupTraitImpl("Eq", f.Type)
+			eqSig := impl.Methods["eq"]
+			fa := fmt.Sprintf("(%s).%s", a, MangleField(f.Name))
+			fb := fmt.Sprintf("(%s).%s", b, MangleField(f.Name))
+			if !f.Type.IsCopy {
+				fa = "&" + fa
+				fb = "&" + fb
+			}
+			conds = append(conds, fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(eqSig), fa, fb))
+		}
+		e.line("return %s;", strings.Join(conds, " && "))
+	case types.KindEnum:
+		e.line("if ((%s).tag != (%s).tag) return false;", a, b)
+		if !t.HasPayloads() {
+			e.line("return true;")
+			return
+		}
+		e.line("switch ((%s).tag) {", a)
+		e.indent++
+		for i, v := range t.Variants {
+			if v.Payload == nil || v.Payload == types.Void {
+				e.line("case %d: return true;", i)
+				continue
+			}
+			impl := e.checked.LookupTraitImpl("Eq", v.Payload)
+			eqSig := impl.Methods["eq"]
+			fa := fmt.Sprintf("(%s).%s", a, MangleField(v.Name))
+			fb := fmt.Sprintf("(%s).%s", b, MangleField(v.Name))
+			if !v.Payload.IsCopy {
+				fa = "&" + fa
+				fb = "&" + fb
+			}
+			e.line("case %d: return %s(%s, %s);", i, e.fnCSymbol(eqSig), fa, fb)
+		}
+		e.line("default: return false;")
+		e.indent--
+		e.line("}")
+	default:
+		e.line("return (%s) == (%s);", a, b)
+	}
+}
+
+func (e *Emitter) emitSynthClone(t *types.Type) {
+	a := e.synthValAccess("self", t)
+	switch t.Kind {
+	case types.KindStruct:
+		var parts []string
+		for _, f := range t.Fields {
+			impl := e.checked.LookupTraitImpl("Clone", f.Type)
+			clSig := impl.Methods["clone"]
+			fa := fmt.Sprintf("(%s).%s", a, MangleField(f.Name))
+			if !f.Type.IsCopy {
+				fa = "&" + fa
+			}
+			parts = append(parts, fmt.Sprintf(".%s = %s(%s)", MangleField(f.Name), e.fnCSymbol(clSig), fa))
+		}
+		if len(parts) == 0 {
+			e.line("return (%s){ 0 };", e.cType(t, false))
+		} else {
+			e.line("return (%s){ %s };", e.cType(t, false), strings.Join(parts, ", "))
+		}
+	case types.KindEnum:
+		if !t.HasPayloads() {
+			e.line("return %s;", a)
+			return
+		}
+		e.line("switch ((%s).tag) {", a)
+		e.indent++
+		for i, v := range t.Variants {
+			if v.Payload == nil || v.Payload == types.Void {
+				e.line("case %d: return (%s){ .tag = %d };", i, e.cType(t, false), i)
+				continue
+			}
+			impl := e.checked.LookupTraitImpl("Clone", v.Payload)
+			clSig := impl.Methods["clone"]
+			fa := fmt.Sprintf("(%s).%s", a, MangleField(v.Name))
+			if !v.Payload.IsCopy {
+				fa = "&" + fa
+			}
+			e.line("case %d: return (%s){ .tag = %d, .%s = %s(%s) };", i, e.cType(t, false), i, MangleField(v.Name), e.fnCSymbol(clSig), fa)
+		}
+		e.line("default: return %s;", a)
+		e.indent--
+		e.line("}")
+	default:
+		e.line("return %s;", a)
+	}
+}
+
+func (e *Emitter) emitSynthDebug(t *types.Type) {
+	a := e.synthValAccess("self", t)
+	switch t.Kind {
+	case types.KindBool:
+		e.line("printf(\"%%s\", (%s) ? \"true\" : \"false\");", a)
+	case types.KindI8, types.KindI16, types.KindI32:
+		e.line("printf(\"%%d\", (int)(%s));", a)
+	case types.KindI64, types.KindIsize:
+		e.line("printf(\"%%lld\", (long long)(%s));", a)
+	case types.KindU8, types.KindU16, types.KindU32:
+		e.line("printf(\"%%u\", (unsigned int)(%s));", a)
+	case types.KindU64, types.KindUsize:
+		e.line("printf(\"%%llu\", (unsigned long long)(%s));", a)
+	case types.KindF32, types.KindF64:
+		e.line("printf(\"%%g\", (double)(%s));", a)
+	case types.KindStr:
+		e.line("printf(\"\\\"%%.*s\\\"\", (int)(%s).len, (%s).ptr);", a, a)
+	case types.KindStruct:
+		e.line("printf(\"%s { \");", t.Name)
+		for i, f := range t.Fields {
+			if i > 0 {
+				e.line("printf(\", \");")
+			}
+			e.line("printf(\"%s: \");", f.Name)
+			impl := e.checked.LookupTraitImpl("Debug", f.Type)
+			dbgSig := impl.Methods["debug_print"]
+			fa := fmt.Sprintf("(%s).%s", a, MangleField(f.Name))
+			if !f.Type.IsCopy {
+				fa = "&" + fa
+			}
+			e.line("%s(%s);", e.fnCSymbol(dbgSig), fa)
+		}
+		e.line("printf(\" }\");")
+	case types.KindEnum:
+		e.line("switch ((%s).tag) {", a)
+		e.indent++
+		for i, v := range t.Variants {
+			if v.Payload == nil || v.Payload == types.Void {
+				e.line("case %d: printf(\"%s.%s\"); break;", i, t.Name, v.Name)
+			} else {
+				impl := e.checked.LookupTraitImpl("Debug", v.Payload)
+				dbgSig := impl.Methods["debug_print"]
+				fa := fmt.Sprintf("(%s).%s", a, MangleField(v.Name))
+				if !v.Payload.IsCopy {
+					fa = "&" + fa
+				}
+				e.line("case %d: printf(\"%s.%s(\"); %s(%s); printf(\")\"); break;", i, t.Name, v.Name, e.fnCSymbol(dbgSig), fa)
+			}
+		}
+		e.line("default: break;")
+		e.indent--
+		e.line("}")
+	}
+}
+
+// emitWitnessInstances emits AsterTypeInfo, void* thunks, and static TraitWitness tables.
+func (e *Emitter) emitWitnessInstances() {
+	// 1. Collect all concrete types needing AsterTypeInfo.
+	emittedTI := make(map[string]bool)
+	emitTI := func(t *types.Type) {
+		if t == nil || t.Kind == types.KindVoid || t.Kind == types.KindInvalid || emittedTI[t.Name] {
+			return
+		}
+		emittedTI[t.Name] = true
+		ct := e.cType(t, false)
+		dropRef := "NULL"
+		if t.NeedsDrop() {
+			dt := MangleDropThunk(e.pkgName, t.Name)
+			e.line("static void %s(void* p) { %s((%s*)p); }", dt, MangleDrop(e.pkgName, t.Name), ct)
+			dropRef = dt
+		}
+		e.line("static const AsterTypeInfo %s = { sizeof(%s), _Alignof(%s), %s };", MangleTypeInfo(e.pkgName, t.Name), ct, ct, dropRef)
+	}
+
+	for _, impl := range e.checked.TraitImplOrder {
+		emitTI(impl.Target)
+	}
+	for _, targs := range e.checked.GenericCalls {
+		for _, ta := range targs {
+			emitTI(ta)
+		}
+	}
+	e.sb.WriteByte('\n')
+
+	// 2. Emit thunks + witness instances for every TraitImpl.
+	for _, impl := range e.checked.TraitImplOrder {
+		t := impl.Target
+		ct := e.cType(t, false)
+		for _, tm := range impl.Trait.Methods {
+			sig := impl.Methods[tm.Name]
+			thunkName := MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)
+			retC := e.cType(tm.Return, false)
+			var thunkParams []string
+			var callArgs []string
+			if tm.Return == types.SelfType {
+				retC = "void"
+				thunkParams = append(thunkParams, "void* out_ret")
+			}
+			for i, p := range tm.Params {
+				pName := fmt.Sprintf("a%d", i)
+				if p.Type == types.SelfType {
+					if p.Mode == ast.ModeLet {
+						thunkParams = append(thunkParams, "const void* "+pName)
+						if t.IsCopy {
+							callArgs = append(callArgs, fmt.Sprintf("*(const %s*)%s", ct, pName))
+						} else {
+							callArgs = append(callArgs, fmt.Sprintf("(const %s*)%s", ct, pName))
+						}
+					} else if p.Mode == ast.ModeInout {
+						thunkParams = append(thunkParams, "void* "+pName)
+						callArgs = append(callArgs, fmt.Sprintf("(%s*)%s", ct, pName))
+					} else { // ModeSink
+						thunkParams = append(thunkParams, "void* "+pName)
+						callArgs = append(callArgs, fmt.Sprintf("*(%s*)%s", ct, pName))
+					}
+				} else {
+					thunkParams = append(thunkParams, e.cParamType(p, false)+" "+pName)
+					callArgs = append(callArgs, pName)
+				}
+			}
+
+			e.line("static %s %s(%s) {", retC, thunkName, strings.Join(thunkParams, ", "))
+			e.indent++
+			callStr := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(callArgs, ", "))
+			if tm.Return == types.SelfType {
+				e.line("%s _r = %s;", ct, callStr)
+				e.line("memcpy(out_ret, &_r, sizeof(%s));", ct)
+			} else if tm.Return == types.Void {
+				e.line("%s;", callStr)
+			} else {
+				e.line("return %s;", callStr)
+			}
+			e.indent--
+			e.line("}")
+		}
+
+		var fields []string
+		fields = append(fields, fmt.Sprintf(".type = &%s", MangleTypeInfo(e.pkgName, t.Name)))
+		for _, tm := range impl.Trait.Methods {
+			fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)))
+		}
+		e.line("static const %s %s = { %s };",
+			MangleWitnessType(e.pkgName, impl.Trait.Name),
+			MangleWitnessInst(e.pkgName, t.Name, impl.Trait.Name),
+			strings.Join(fields, ", "))
+		e.sb.WriteByte('\n')
+	}
+}

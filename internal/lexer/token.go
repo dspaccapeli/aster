@@ -18,6 +18,7 @@ const (
 	KwPub
 	KwStruct
 	KwEnum
+	KwTrait
 	KwImpl
 	KwFn
 	KwExtern
@@ -26,6 +27,7 @@ const (
 	KwInout
 	KwSink
 	KwSelf
+	KwSelfType
 	KwReturn
 	KwIf
 	KwElse
@@ -82,6 +84,7 @@ var keywords = map[string]Kind{
 	"pub":      KwPub,
 	"struct":   KwStruct,
 	"enum":     KwEnum,
+	"trait":    KwTrait,
 	"impl":     KwImpl,
 	"fn":       KwFn,
 	"extern":   KwExtern,
@@ -90,6 +93,7 @@ var keywords = map[string]Kind{
 	"inout":    KwInout,
 	"sink":     KwSink,
 	"self":     KwSelf,
+	"Self":     KwSelfType,
 	"return":   KwReturn,
 	"if":       KwIf,
 	"else":     KwElse,
@@ -115,7 +119,7 @@ func LookupKeyword(ident string) Kind {
 // CanEndStmt reports whether a newline after this token inserts a synthetic Semi.
 func (k Kind) CanEndStmt() bool {
 	switch k {
-	case Ident, IntLit, StrLit, KwTrue, KwFalse, KwVoid, KwSelf,
+	case Ident, IntLit, StrLit, KwTrue, KwFalse, KwVoid, KwSelf, KwSelfType,
 		KwReturn, KwBreak, KwContinue,
 		RParen, RBrace, RBracket, Question:
 		return true
@@ -144,6 +148,8 @@ func (k Kind) String() string {
 		return "struct"
 	case KwEnum:
 		return "enum"
+	case KwTrait:
+		return "trait"
 	case KwImpl:
 		return "impl"
 	case KwFn:
@@ -160,6 +166,8 @@ func (k Kind) String() string {
 		return "sink"
 	case KwSelf:
 		return "self"
+	case KwSelfType:
+		return "Self"
 	case KwReturn:
 		return "return"
 	case KwIf:

@@ -60,8 +60,15 @@ const (
 	DeclExternFn
 	DeclStruct
 	DeclEnum
+	DeclTrait
 	DeclImpl
 )
+
+type TypeParam struct {
+	Name  string
+	Bound string // optional single flat trait bound (e.g. "Ord")
+	Span  diag.Span
+}
 
 type ParamMode int
 
@@ -114,15 +121,16 @@ type Decl struct {
 	Pub        bool
 	Attrs      []Attr
 	Span       diag.Span
-	Name       string // Fn name, Struct/Enum name, or TargetType for DeclImpl
-	TraitName  string // for DeclImpl: trait name (e.g. "Drop") or "" for inherent impl
-	ABI        string // for DeclExternFn (e.g. "C")
+	Name       string      // Fn name, Struct/Enum/Trait name, or TargetType for DeclImpl
+	TraitName  string      // for DeclImpl: trait name (e.g. "Drop") or "" for inherent impl
+	ABI        string      // for DeclExternFn (e.g. "C")
+	TypeParams []TypeParam // for generic DeclFn
 	Params     []Param
 	ReturnType TypeID // NoType means void
-	Body       StmtID // BlockStmt for DeclFn; NoStmt for DeclExternFn
+	Body       StmtID // BlockStmt for DeclFn; NoStmt for DeclExternFn / trait method sigs
 	Fields     []FieldDecl
 	Variants   []VariantDecl
-	Methods    []DeclID // for DeclImpl
+	Methods    []DeclID // for DeclImpl and DeclTrait
 }
 
 // --- Statements ---

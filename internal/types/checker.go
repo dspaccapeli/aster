@@ -13,32 +13,39 @@ type localVar struct {
 }
 
 type Checker struct {
-	file      *ast.File
-	diags     *diag.Bag
-	checked   *CheckedFile
-	scopes    []map[string]localVar
-	curFn     *FnSig
-	loopDepth int
+	file       *ast.File
+	diags      *diag.Bag
+	checked    *CheckedFile
+	scopes     []map[string]localVar
+	typeParams map[string]*Type // active generic type params inside current fn
+	curFn      *FnSig
+	loopDepth  int
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 	cf := &CheckedFile{
-		File:           file,
-		Fns:            make(map[string]*FnSig),
-		NamedTypes:     make(map[string]*Type),
-		ExprTypes:      make([]*Type, len(file.Exprs)),
-		StmtTypes:      make([]*Type, len(file.Stmts)),
-		VariantExprs:   make(map[ast.ExprID]VariantRef),
-		BuiltinMethods: make(map[ast.ExprID]string),
-		MethodCalls:    make(map[ast.ExprID]*FnSig),
-		DeclSigs:       make(map[ast.DeclID]*FnSig),
-		ArmVariantIdx:  make(map[ast.StmtID][]int),
+		File:             file,
+		Fns:              make(map[string]*FnSig),
+		NamedTypes:       make(map[string]*Type),
+		Traits:           make(map[string]*TraitInfo),
+		TraitImpls:       make(map[TraitImplKey]*TraitImpl),
+		ExprTypes:        make([]*Type, len(file.Exprs)),
+		StmtTypes:        make([]*Type, len(file.Stmts)),
+		VariantExprs:     make(map[ast.ExprID]VariantRef),
+		BuiltinMethods:   make(map[ast.ExprID]string),
+		MethodCalls:      make(map[ast.ExprID]*FnSig),
+		TraitMethodCalls: make(map[ast.ExprID]TraitMethodRef),
+		GenericCalls:     make(map[ast.ExprID][]*Type),
+		DeclSigs:         make(map[ast.DeclID]*FnSig),
+		ArmVariantIdx:    make(map[ast.StmtID][]int),
 	}
 	c := &Checker{
 		file:    file,
 		diags:   diags,
 		checked: cf,
 	}
+
+	c.registerBuiltinTraits()
 
 	// Pass 1a: register user struct/enum names (forward declarations).
 	for _, did := range file.Top {
@@ -48,7 +55,7 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 		}
 	}
 
-	// Pass 1b: resolve struct fields and enum variant payloads.
+	// Pass 1b: resolve struct fields, enum variant payloads, and trait definitions.
 	for _, did := range file.Top {
 		d := file.Decls[did]
 		switch d.Kind {
@@ -56,6 +63,8 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 			c.resolveStructFields(d)
 		case ast.DeclEnum:
 			c.resolveEnumVariants(d)
+		case ast.DeclTrait:
+			c.registerTrait(d)
 		}
 	}
 
@@ -70,10 +79,11 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 		}
 	}
 
-	// Pass 1d: validate @copy constraints (must have all @copy fields and no Drop).
+	// Pass 1d: process @derive(...) attributes and validate @copy constraints.
 	for _, did := range file.Top {
 		d := file.Decls[did]
 		if d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
+			c.processDerives(d)
 			c.validateCopyAttr(d)
 		}
 	}
@@ -92,6 +102,51 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 	}
 
 	return cf
+}
+
+func (c *Checker) registerTrait(d ast.Decl) {
+	if _, exists := c.checked.Traits[d.Name]; exists {
+		c.diags.Add(d.Span, "duplicate trait %q", d.Name)
+		return
+	}
+	var methods []*FnSig
+	seen := make(map[string]bool)
+	for _, mid := range d.Methods {
+		md := c.file.Decls[mid]
+		if seen[md.Name] {
+			c.diags.Add(md.Span, "duplicate method %q in trait %q", md.Name, d.Name)
+			continue
+		}
+		seen[md.Name] = true
+		params := make([]ParamInfo, 0, len(md.Params))
+		for _, p := range md.Params {
+			var pt *Type
+			if p.IsSelf {
+				pt = SelfType
+			} else {
+				pt = c.resolveType(p.Type)
+			}
+			params = append(params, ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt, Span: p.Span})
+		}
+		if len(params) == 0 || !params[0].IsSelf {
+			c.diags.Add(md.Span, "trait method %s.%s must take self as its first parameter", d.Name, md.Name)
+		}
+		ret := Void
+		if md.ReturnType != ast.NoType {
+			ret = c.resolveType(md.ReturnType)
+		}
+		methods = append(methods, &FnSig{
+			Name:      md.Name,
+			TraitName: d.Name,
+			DeclID:    mid,
+			Params:    params,
+			Return:    ret,
+			Span:      md.Span,
+		})
+	}
+	tr := &TraitInfo{Name: d.Name, Methods: methods, Span: d.Span}
+	c.checked.Traits[d.Name] = tr
+	c.checked.TraitOrder = append(c.checked.TraitOrder, tr)
 }
 
 func (c *Checker) registerTypeName(d ast.Decl) {
@@ -197,6 +252,28 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		c.diags.Add(d.Span, "duplicate function %q", d.Name)
 		return
 	}
+	var tparams []*Type
+	if len(d.TypeParams) > 0 {
+		c.typeParams = make(map[string]*Type, len(d.TypeParams))
+		for i, tp := range d.TypeParams {
+			var bound *TraitInfo
+			if tp.Bound != "" {
+				var ok bool
+				bound, ok = c.checked.Traits[tp.Bound]
+				if !ok {
+					c.diags.Add(tp.Span, "unknown trait bound %q", tp.Bound)
+				}
+			}
+			tpt := &Type{
+				Kind:           KindTypeParam,
+				Name:           tp.Name,
+				TypeParamIndex: i,
+				Bound:          bound,
+			}
+			c.typeParams[tp.Name] = tpt
+			tparams = append(tparams, tpt)
+		}
+	}
 	params := make([]ParamInfo, 0, len(d.Params))
 	for _, p := range d.Params {
 		if p.IsSelf {
@@ -210,14 +287,16 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	if d.ReturnType != ast.NoType {
 		ret = c.resolveType(d.ReturnType)
 	}
+	c.typeParams = nil
 	sig := &FnSig{
-		Name:     d.Name,
-		DeclID:   did,
-		IsExtern: d.Kind == ast.DeclExternFn,
-		ABI:      d.ABI,
-		Params:   params,
-		Return:   ret,
-		Span:     d.Span,
+		Name:       d.Name,
+		DeclID:     did,
+		IsExtern:   d.Kind == ast.DeclExternFn,
+		ABI:        d.ABI,
+		TypeParams: tparams,
+		Params:     params,
+		Return:     ret,
+		Span:       d.Span,
 	}
 	c.checked.Fns[d.Name] = sig
 	c.checked.DeclSigs[did] = sig
@@ -226,13 +305,27 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 func (c *Checker) registerImpl(d ast.Decl) {
 	target, ok := c.checked.NamedTypes[d.Name]
 	if !ok {
+		if pt := LookupPrimitive(d.Name); pt != nil && d.TraitName != "" && d.TraitName != "Drop" {
+			target = pt
+			ok = true
+		}
+	}
+	if !ok {
 		c.diags.Add(d.Span, "impl target type %q not found", d.Name)
 		return
 	}
+
+	var traitInfo *TraitInfo
 	if d.TraitName != "" && d.TraitName != "Drop" {
-		c.diags.Add(d.Span, "unknown trait %q (only Drop is built-in before Slice 04)", d.TraitName)
-		return
+		tr, exists := c.checked.Traits[d.TraitName]
+		if !exists {
+			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
+			return
+		}
+		traitInfo = tr
 	}
+
+	implMethods := make(map[string]*FnSig)
 	for _, mid := range d.Methods {
 		md := c.file.Decls[mid]
 		params := make([]ParamInfo, 0, len(md.Params))
@@ -242,6 +335,9 @@ func (c *Checker) registerImpl(d ast.Decl) {
 				pt = target
 			} else {
 				pt = c.resolveType(p.Type)
+				if pt == SelfType {
+					pt = target
+				}
 			}
 			params = append(params, ParamInfo{
 				Mode:   p.Mode,
@@ -254,6 +350,9 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		ret := Void
 		if md.ReturnType != ast.NoType {
 			ret = c.resolveType(md.ReturnType)
+			if ret == SelfType {
+				ret = target
+			}
 		}
 		sig := &FnSig{
 			Name:      md.Name,
@@ -281,6 +380,33 @@ func (c *Checker) registerImpl(d ast.Decl) {
 			}
 			target.HasDrop = true
 			target.DropFn = sig
+		} else if traitInfo != nil {
+			expected := traitInfo.MethodByName(md.Name)
+			if expected == nil {
+				c.diags.Add(md.Span, "method %q is not a member of trait %q", md.Name, traitInfo.Name)
+				continue
+			}
+			if len(params) != len(expected.Params) {
+				c.diags.Add(md.Span, "method %q in impl %s for %s has %d param(s), trait expects %d", md.Name, traitInfo.Name, target.Name, len(params), len(expected.Params))
+			} else {
+				for i, ep := range expected.Params {
+					wantT := ep.Type
+					if wantT == SelfType {
+						wantT = target
+					}
+					if params[i].Mode != ep.Mode || params[i].Type != wantT {
+						c.diags.Add(params[i].Span, "parameter %d of %q has (%s %s), trait %s expects (%s %s)", i+1, md.Name, params[i].Mode, params[i].Type, traitInfo.Name, ep.Mode, wantT)
+					}
+				}
+			}
+			wantRet := expected.Return
+			if wantRet == SelfType {
+				wantRet = target
+			}
+			if ret != wantRet {
+				c.diags.Add(md.Span, "method %q returns %s, trait %s expects %s", md.Name, ret, traitInfo.Name, wantRet)
+			}
+			implMethods[md.Name] = sig
 		} else {
 			if _, exists := target.Methods[md.Name]; exists {
 				c.diags.Add(md.Span, "duplicate method %q on type %q", md.Name, target.Name)
@@ -288,6 +414,27 @@ func (c *Checker) registerImpl(d ast.Decl) {
 			}
 			target.Methods[md.Name] = sig
 		}
+	}
+
+	if traitInfo != nil {
+		for _, req := range traitInfo.Methods {
+			if _, ok := implMethods[req.Name]; !ok {
+				c.diags.Add(d.Span, "missing method %q in impl %s for %s", req.Name, traitInfo.Name, target.Name)
+			}
+		}
+		key := TraitImplKey{Trait: traitInfo.Name, Target: target.Name}
+		if _, exists := c.checked.TraitImpls[key]; exists {
+			c.diags.Add(d.Span, "duplicate impl of trait %q for %q", traitInfo.Name, target.Name)
+			return
+		}
+		impl := &TraitImpl{
+			Trait:   traitInfo,
+			Target:  target,
+			Methods: implMethods,
+			Span:    d.Span,
+		}
+		c.checked.TraitImpls[key] = impl
+		c.checked.TraitImplOrder = append(c.checked.TraitImplOrder, impl)
 	}
 }
 
@@ -334,6 +481,14 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		c.diags.Add(te.Span, "type %q does not take type arguments", te.Name)
 		return Invalid
 	}
+	if te.Name == "Self" {
+		return SelfType
+	}
+	if c.typeParams != nil {
+		if tp, ok := c.typeParams[te.Name]; ok {
+			return tp
+		}
+	}
 	if t := LookupPrimitive(te.Name); t != nil {
 		return t
 	}
@@ -376,6 +531,12 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	c.curFn = sig
+	if len(sig.TypeParams) > 0 {
+		c.typeParams = make(map[string]*Type, len(sig.TypeParams))
+		for _, tp := range sig.TypeParams {
+			c.typeParams[tp.Name] = tp
+		}
+	}
 	c.pushScope()
 	for _, p := range sig.Params {
 		c.defineVar(p.Name, localVar{
@@ -386,6 +547,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 	}
 	c.checkStmt(d.Body)
 	c.popScope()
+	c.typeParams = nil
 	c.curFn = nil
 }
 
@@ -973,6 +1135,30 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			c.checked.BuiltinMethods[eid] = "len"
 			return Usize
 		}
+		// Method call on a generic type parameter `T: Trait`.
+		if recvT != nil && recvT.Kind == KindTypeParam {
+			if recvT.Bound == nil {
+				c.diags.Add(callee.Span, "type parameter %s has no trait bound for method %q", recvT.Name, callee.Text)
+				return Invalid
+			}
+			mSig := recvT.Bound.MethodByName(callee.Text)
+			if mSig == nil {
+				c.diags.Add(callee.Span, "trait %s has no method %q", recvT.Bound.Name, callee.Text)
+				return Invalid
+			}
+			c.checked.TraitMethodCalls[eid] = TraitMethodRef{
+				TypeParam: recvT,
+				Trait:     recvT.Bound,
+				Method:    mSig,
+			}
+			if mSig.Params[0].Mode == ast.ModeInout {
+				c.checkAssignable(callee.LHS)
+			}
+			// Build a substituted signature with Self -> recvT for argument checking.
+			subSig := substituteSelf(mSig, recvT)
+			c.checkCallArgs(e, subSig, 1)
+			return subSig.Return
+		}
 		// Inherent method call on user struct/enum.
 		if recvT != nil && recvT.Methods != nil {
 			if mSig, ok := recvT.Methods[callee.Text]; ok {
@@ -986,6 +1172,21 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				}
 				c.checkCallArgs(e, mSig, 1)
 				return mSig.Return
+			}
+		}
+		// Concrete trait method call (e.g. score.cmp(other), score.eq(other), score.clone()).
+		if recvT != nil && recvT != Invalid {
+			for _, impl := range c.checked.TraitImplOrder {
+				if impl.Target == recvT {
+					if mSig, ok := impl.Methods[callee.Text]; ok {
+						c.checked.MethodCalls[eid] = mSig
+						if mSig.Params[0].Mode == ast.ModeInout {
+							c.checkAssignable(callee.LHS)
+						}
+						c.checkCallArgs(e, mSig, 1)
+						return mSig.Return
+					}
+				}
 			}
 		}
 		c.diags.Add(callee.Span, "type %s has no method %q", recvT, callee.Text)
@@ -1004,7 +1205,106 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		}
 		return Invalid
 	}
+	if len(sig.TypeParams) > 0 {
+		return c.checkGenericCall(eid, e, sig)
+	}
 	c.checkCallArgs(e, sig, 0)
+	return sig.Return
+}
+
+func substituteSelf(sig *FnSig, target *Type) *FnSig {
+	params := make([]ParamInfo, len(sig.Params))
+	for i, p := range sig.Params {
+		pt := p.Type
+		if pt == SelfType {
+			pt = target
+		}
+		params[i] = ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt, Span: p.Span}
+	}
+	ret := sig.Return
+	if ret == SelfType {
+		ret = target
+	}
+	return &FnSig{
+		Name:      sig.Name,
+		TraitName: sig.TraitName,
+		Params:    params,
+		Return:    ret,
+		Span:      sig.Span,
+	}
+}
+
+func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type {
+	if len(e.Args) != len(sig.Params) {
+		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params), len(e.Args))
+		return Invalid
+	}
+	bindings := make([]*Type, len(sig.TypeParams))
+	for i, a := range e.Args {
+		p := sig.Params[i]
+		var want *Type
+		if p.Type.Kind == KindTypeParam {
+			want = bindings[p.Type.TypeParamIndex]
+		} else {
+			want = p.Type
+		}
+		got := c.checkExpr(a, want)
+		argSpan := c.file.Exprs[a].Span
+		if p.Type.Kind == KindTypeParam {
+			idx := p.Type.TypeParamIndex
+			if bindings[idx] == nil {
+				bindings[idx] = got
+			} else if got != Invalid && bindings[idx] != Invalid && bindings[idx] != got {
+				c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s (inferred for %s)", i+1, sig.Name, got, bindings[idx], p.Type.Name)
+			}
+		} else if want != Invalid && got != Invalid && got != want {
+			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
+		}
+
+		// Mode check.
+		var callMode ast.ParamMode
+		if i < len(e.ArgModes) {
+			callMode = e.ArgModes[i]
+		}
+		switch p.Mode {
+		case ast.ModeInout:
+			if callMode != ast.ModeInout {
+				c.diags.Add(argSpan, "argument %d to %q requires 'inout' at call site", i+1, sig.Name)
+			}
+			c.checkAssignable(a)
+		case ast.ModeSink:
+			if callMode == ast.ModeInout {
+				c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
+			} else if got != nil && got != Invalid && !got.IsCopy && callMode != ast.ModeSink {
+				if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
+					c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)
+				}
+			}
+		case ast.ModeLet:
+			if callMode != ast.ModeLet {
+				c.diags.Add(argSpan, "argument %d to %q is a read-only 'let' parameter, cannot pass %s", i+1, sig.Name, callMode)
+			}
+		}
+	}
+
+	// Verify all type params were inferred and satisfy their trait bounds.
+	for i, tp := range sig.TypeParams {
+		concrete := bindings[i]
+		if concrete == nil || concrete == Invalid {
+			c.diags.Add(e.Span, "cannot infer type parameter %s in call to %q", tp.Name, sig.Name)
+			return Invalid
+		}
+		if tp.Bound != nil {
+			if c.checked.LookupTraitImpl(tp.Bound.Name, concrete) == nil {
+				c.diags.Add(e.Span, "type %s does not implement trait %q required by %q", concrete, tp.Bound.Name, sig.Name)
+			}
+		}
+	}
+
+	c.checked.GenericCalls[eid] = bindings
+	if sig.Return.Kind == KindTypeParam {
+		return bindings[sig.Return.TypeParamIndex]
+	}
 	return sig.Return
 }
 

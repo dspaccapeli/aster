@@ -36,6 +36,26 @@ func MangleDrop(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_drop_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName))
 }
 
+func MangleTypeInfo(pkgName, typeName string) string {
+	return fmt.Sprintf("aster_%s_TI_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName))
+}
+
+func MangleDropThunk(pkgName, typeName string) string {
+	return fmt.Sprintf("aster_%s_DT_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName))
+}
+
+func MangleWitnessType(pkgName, traitName string) string {
+	return fmt.Sprintf("aster_%s_W_%s", sanitizeIdent(pkgName), sanitizeIdent(traitName))
+}
+
+func MangleWitnessInst(pkgName, typeName, traitName string) string {
+	return fmt.Sprintf("aster_%s_WI_%s_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName), sanitizeIdent(traitName))
+}
+
+func MangleThunk(pkgName, typeName, traitName, methodName string) string {
+	return fmt.Sprintf("aster_%s_TH_%s_%s_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName), sanitizeIdent(traitName), sanitizeIdent(methodName))
+}
+
 // MangleType produces a deterministic, C-safe typedef name for an Aster struct/enum/slice.
 func MangleType(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_T_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName))

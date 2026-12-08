@@ -29,6 +29,8 @@ const (
 	KindStruct
 	KindEnum
 	KindSlice
+	KindTypeParam
+	KindSelf
 )
 
 type FieldInfo struct {
@@ -54,16 +56,21 @@ type Type struct {
 	ErrType  *Type // for Result<T,E> (ErrType=E)
 	IsOption bool
 	IsResult bool
-	IsCopy   bool
-	HasDrop  bool
-	DropFn   *FnSig
-	Methods  map[string]*FnSig
+	IsCopy         bool
+	HasDrop        bool
+	DropFn         *FnSig
+	Methods        map[string]*FnSig
+	TypeParamIndex int        // for KindTypeParam
+	Bound          *TraitInfo // for KindTypeParam (nil if unbounded)
 }
 
 // NeedsDrop reports whether values of this type require running Drop (directly or recursively).
 func (t *Type) NeedsDrop() bool {
 	if t == nil {
 		return false
+	}
+	if t.Kind == KindTypeParam {
+		return true // generic T may have Drop at runtime (checked dynamically via TypeInfo.drop)
 	}
 	if t.HasDrop {
 		return true
@@ -151,8 +158,9 @@ var (
 	U64     = &Type{Kind: KindU64, Name: "u64", IsCopy: true}
 	Usize   = &Type{Kind: KindUsize, Name: "usize", IsCopy: true}
 	F32     = &Type{Kind: KindF32, Name: "f32", IsCopy: true}
-	F64     = &Type{Kind: KindF64, Name: "f64", IsCopy: true}
-	Str     = &Type{Kind: KindStr, Name: "str", IsCopy: true}
+	F64      = &Type{Kind: KindF64, Name: "f64", IsCopy: true}
+	Str      = &Type{Kind: KindStr, Name: "str", IsCopy: true}
+	SelfType = &Type{Kind: KindSelf, Name: "Self"}
 )
 
 var primitives = map[string]*Type{
@@ -185,6 +193,41 @@ type ParamInfo struct {
 	Span   diag.Span
 }
 
+type TraitInfo struct {
+	Name    string
+	Methods []*FnSig
+	Span    diag.Span
+}
+
+func (tr *TraitInfo) MethodByName(name string) *FnSig {
+	for _, m := range tr.Methods {
+		if m.Name == name {
+			return m
+		}
+	}
+	return nil
+}
+
+type TraitImplKey struct {
+	Trait  string
+	Target string
+}
+
+type TraitImpl struct {
+	Trait       *TraitInfo
+	Target      *Type
+	Methods     map[string]*FnSig
+	Synthesized bool // true for @derive(...) or primitive built-ins
+	IsBuiltin   bool // true for primitive built-in Eq/Clone/Debug
+	Span        diag.Span
+}
+
+type TraitMethodRef struct {
+	TypeParam *Type
+	Trait     *TraitInfo
+	Method    *FnSig
+}
+
 type FnSig struct {
 	Name       string
 	OwnerType  *Type // non-nil for methods in impl blocks
@@ -192,6 +235,7 @@ type FnSig struct {
 	DeclID     ast.DeclID
 	IsExtern   bool
 	ABI        string
+	TypeParams []*Type // non-empty for polymorphic generic functions
 	Params     []ParamInfo
 	Return     *Type
 	Span       diag.Span
@@ -209,13 +253,26 @@ type CheckedFile struct {
 	Fns              map[string]*FnSig
 	NamedTypes       map[string]*Type
 	TypeOrder        []*Type // user + instantiated Slice/Option/Result types in C emission order
+	Traits           map[string]*TraitInfo
+	TraitOrder       []*TraitInfo
+	TraitImpls       map[TraitImplKey]*TraitImpl
+	TraitImplOrder   []*TraitImpl
 	ExprTypes        []*Type // indexed by ast.ExprID
 	StmtTypes        []*Type // indexed by ast.StmtID (Let/Var/For)
 	VariantExprs     map[ast.ExprID]VariantRef
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
-	MethodCalls      map[ast.ExprID]*FnSig // resolved user method call signatures
-	DeclSigs         map[ast.DeclID]*FnSig // DeclID -> FnSig (for both top-level fns and impl methods)
-	ArmVariantIdx    map[ast.StmtID][]int  // per StmtMatch, resolved variant index per arm (-1 for non-variant)
+	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
+	TraitMethodCalls map[ast.ExprID]TraitMethodRef
+	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
+	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)
+	ArmVariantIdx    map[ast.StmtID][]int   // per StmtMatch, resolved variant index per arm (-1 for non-variant)
+}
+
+func (cf *CheckedFile) LookupTraitImpl(traitName string, target *Type) *TraitImpl {
+	if target == nil {
+		return nil
+	}
+	return cf.TraitImpls[TraitImplKey{Trait: traitName, Target: target.Name}]
 }
 
 func (cf *CheckedFile) InternSlice(elem *Type) *Type {
