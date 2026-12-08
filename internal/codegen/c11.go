@@ -521,6 +521,9 @@ func (e *Emitter) emitTypes() {
 		if t.Kind != types.KindStruct && t.Kind != types.KindEnum && t.Kind != types.KindSlice {
 			return
 		}
+		if (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && t.PkgPath != "" && t.PkgPath != e.pkgName {
+			return
+		}
 		visited[t] = true
 		switch t.Kind {
 		case types.KindSlice:

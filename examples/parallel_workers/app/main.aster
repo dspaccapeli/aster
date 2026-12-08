@@ -1,0 +1,59 @@
+// Multi-package + OS-thread parallelism example:
+// Spawns worker threads, sends results over a bounded ChannelI32,
+// updates a MutexI32 and AtomicI64, and uses `geometry` + `std/core`.
+
+import "std/core"
+import "std/thread"
+import "geometry"
+
+extern "C" fn puts(s: str) -> i32
+
+struct Task {
+    a: geometry.Vec2,
+    b: geometry.Vec2,
+    ch: rawptr,
+    mu: rawptr,
+    done: rawptr,
+}
+
+fn worker(sink t: Task) -> i32 {
+    let res = geometry.dot(t.a, t.b)
+    thread.chan_i32_send(t.ch, res)
+    let _ = thread.mutex_i32_add(t.mu, res)
+    let _ = thread.atomic_i64_add(t.done, 1)
+    return res
+}
+
+fn main() -> i32 {
+    let ch = thread.new_channel_i32(4)
+    let mu = thread.new_mutex_i32(0)
+    let done = thread.new_atomic_i64(0)
+
+    let h1 = thread.spawn(worker, sink Task {
+        a: geometry.Vec2 { x: 3, y: 4 },
+        b: geometry.Vec2 { x: 2, y: 5 }, // 6 + 20 = 26
+        ch: ch.raw_handle(),
+        mu: mu.raw_handle(),
+        done: done.raw_handle(),
+    })
+
+    let h2 = thread.spawn(worker, sink Task {
+        a: geometry.Vec2 { x: 2, y: 2 },
+        b: geometry.Vec2 { x: 4, y: 4 }, // 8 + 8 = 16
+        ch: ch.raw_handle(),
+        mu: mu.raw_handle(),
+        done: done.raw_handle(),
+    })
+
+    let r1 = ch.recv()
+    let r2 = ch.recv()
+    let j1 = h1.join()
+    let j2 = h2.join()
+
+    let total = core.max_i32(r1 + r2, j1 + j2)
+    if total == 42 && mu.get() == 42 && done.load() == 2 {
+        puts("Parallel workers finished with 42!")
+        return 0
+    }
+    return 1
+}

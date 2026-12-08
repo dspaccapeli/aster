@@ -160,9 +160,37 @@ func findRuntimeDir(srcPath string) string {
 	return "runtime"
 }
 
+func findStdDir(srcPath string) string {
+	if _, err := os.Stat("std/core/core.aster"); err == nil {
+		abs, _ := filepath.Abs("std")
+		return abs
+	}
+	dir := srcPath
+	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+	for i := 0; i < 6; i++ {
+		cand := filepath.Join(dir, "std", "core", "core.aster")
+		if _, err := os.Stat(cand); err == nil {
+			abs, _ := filepath.Abs(filepath.Join(dir, "std"))
+			return abs
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			break
+		}
+		dir = parent
+	}
+	return "std"
+}
+
 // BuildProject compiles a multi-package project in topological order using `.iface` + `.h` + `.o` caching.
 func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) {
-	pkgs, err := pkg.Discover(rootDir, opts.StdDir, entryPkg)
+	stdDir := opts.StdDir
+	if stdDir == "" {
+		stdDir = findStdDir(rootDir)
+	}
+	pkgs, err := pkg.Discover(rootDir, stdDir, entryPkg)
 	if err != nil {
 		return nil, err
 	}

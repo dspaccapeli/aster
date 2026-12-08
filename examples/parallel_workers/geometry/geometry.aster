@@ -1,0 +1,11 @@
+// Local library package imported by `examples/parallel_workers/app`.
+
+@copy
+pub struct Vec2 {
+    pub x: i32,
+    pub y: i32,
+}
+
+pub fn dot(a: Vec2, b: Vec2) -> i32 {
+    return a.x * b.x + a.y * b.y
+}

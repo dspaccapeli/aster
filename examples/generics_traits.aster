@@ -1,0 +1,66 @@
+// Demonstrates: flat traits, polymorphic witness-table generics (compiled once),
+// `@derive(Eq, Clone, Debug)`, `@copy`, and inherent methods.
+
+extern "C" fn puts(s: str) -> i32
+
+trait Scoreable {
+    fn score(self) -> i32
+}
+
+@copy
+@derive(Eq, Clone, Debug)
+enum Tier {
+    Bronze,
+    Silver,
+    Gold,
+}
+
+@copy
+@derive(Eq, Clone, Debug)
+struct Player {
+    id: i32,
+    points: i32,
+    tier: Tier,
+}
+
+impl Scoreable for Player {
+    fn score(self) -> i32 {
+        return self.points
+    }
+}
+
+impl Scoreable for i32 {
+    fn score(self) -> i32 {
+        return self
+    }
+}
+
+// Compiled ONCE using a Scoreable_Witness table — works for both Player and i32!
+fn pick_higher<T: Scoreable>(sink a: T, sink b: T) -> T {
+    if a.score() >= b.score() {
+        return a
+    }
+    return b
+}
+
+fn duplicate<T: Clone>(x: T) -> T {
+    return x.clone()
+}
+
+fn main() -> i32 {
+    let p1 = Player { id: 1, points: 30, tier: Tier.Silver }
+    let p2 = Player { id: 2, points: 42, tier: Tier.Gold }
+
+    let best = pick_higher(p1, p2)
+    let copy = duplicate(best)
+
+    puts("Best player:")
+    copy.debug_print()
+    puts("")
+
+    let top_num = pick_higher(10, 42)
+    if best.eq(copy) && top_num == 42 {
+        return 0
+    }
+    return 1
+}

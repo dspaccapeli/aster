@@ -1,0 +1,74 @@
+// Demonstrates: structs, enums, Option/Result, `?` propagation, shallow match,
+// Slice<T> indexing, `for` loops, `@copy`, `let`/`inout`/`sink`, and deterministic `Drop`.
+
+extern "C" fn puts(s: str) -> i32
+
+enum ParseErr {
+    Empty,
+    Negative(i32),
+}
+
+struct Session {
+    id: i32,
+}
+
+impl Drop for Session {
+    fn drop(inout self) {
+        puts("[drop] Session closed")
+    }
+}
+
+@copy
+struct Stats {
+    count: i32,
+    total: i32,
+}
+
+fn validate_item(x: i32) -> Result<i32, ParseErr> {
+    if x < 0 {
+        return Result.Err(ParseErr.Negative(x))
+    }
+    return Result.Ok(x)
+}
+
+fn accumulate(inout st: Stats, items: Slice<i32>) -> Result<i32, ParseErr> {
+    if items.len() == 0 {
+        return Result.Err(ParseErr.Empty)
+    }
+    for i in 0..items.len() {
+        let v = validate_item(items[i])?
+        st.count += 1
+        st.total += v
+    }
+    return Result.Ok(st.total)
+}
+
+fn close_session(sink s: Session) -> i32 {
+    puts("Closing session...")
+    return s.id // `s` is dropped right here at scope exit
+}
+
+fn main() -> i32 {
+    let sess = Session { id: 7 }
+    var stats = Stats { count: 0, total: 0 }
+    let items: Slice<i32> = [10, 12, 20]
+
+    match accumulate(inout stats, items) {
+        Result.Ok(sum) => {
+            puts("Accumulate succeeded!")
+            let _ = close_session(sink sess)
+            if sum == 42 && stats.count == 3 {
+                puts("All checks passed!")
+                return 0
+            }
+        }
+        Result.Err(err) => {
+            match err {
+                ParseErr.Empty => puts("Error: empty slice"),
+                ParseErr.Negative(_) => puts("Error: negative item"),
+            }
+            let _ = close_session(sink sess)
+        }
+    }
+    return 1
+}
