@@ -60,11 +60,39 @@ const (
 	DeclExternFn
 	DeclStruct
 	DeclEnum
+	DeclImpl
 )
 
+type ParamMode int
+
+const (
+	ModeLet ParamMode = iota // default: read-only borrow
+	ModeInout
+	ModeSink
+)
+
+func (m ParamMode) String() string {
+	switch m {
+	case ModeInout:
+		return "inout"
+	case ModeSink:
+		return "sink"
+	default:
+		return "let"
+	}
+}
+
 type Param struct {
+	Mode   ParamMode
+	IsSelf bool
+	Name   string
+	Type   TypeID // NoType when IsSelf == true
+	Span   diag.Span
+}
+
+type Attr struct {
 	Name string
-	Type TypeID
+	Args []string
 	Span diag.Span
 }
 
@@ -84,14 +112,17 @@ type VariantDecl struct {
 type Decl struct {
 	Kind       DeclKind
 	Pub        bool
+	Attrs      []Attr
 	Span       diag.Span
-	Name       string
+	Name       string // Fn name, Struct/Enum name, or TargetType for DeclImpl
+	TraitName  string // for DeclImpl: trait name (e.g. "Drop") or "" for inherent impl
 	ABI        string // for DeclExternFn (e.g. "C")
 	Params     []Param
 	ReturnType TypeID // NoType means void
 	Body       StmtID // BlockStmt for DeclFn; NoStmt for DeclExternFn
 	Fields     []FieldDecl
 	Variants   []VariantDecl
+	Methods    []DeclID // for DeclImpl
 }
 
 // --- Statements ---
@@ -187,6 +218,7 @@ type Expr struct {
 	LHS       ExprID      // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start
 	RHS       ExprID      // Binary rhs, Index expr, Range end
 	Args      []ExprID    // Call arguments, SliceLit elements
+	ArgModes  []ParamMode // Call argument explicit modes (ModeLet if omitted, ModeInout, ModeSink)
 	TypeArgs  []TypeID    // optional explicit generic args e.g. Option<i32>.Some(1)
 	CastType  TypeID      // ExprCast target type
 	Fields    []FieldInit // ExprStructLit field initializers

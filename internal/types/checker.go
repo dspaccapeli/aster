@@ -30,6 +30,8 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 		StmtTypes:      make([]*Type, len(file.Stmts)),
 		VariantExprs:   make(map[ast.ExprID]VariantRef),
 		BuiltinMethods: make(map[ast.ExprID]string),
+		MethodCalls:    make(map[ast.ExprID]*FnSig),
+		DeclSigs:       make(map[ast.DeclID]*FnSig),
 		ArmVariantIdx:  make(map[ast.StmtID][]int),
 	}
 	c := &Checker{
@@ -57,19 +59,35 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 		}
 	}
 
-	// Pass 1c: register all top-level function signatures.
+	// Pass 1c: register all top-level function signatures and impl blocks.
 	for _, did := range file.Top {
 		d := file.Decls[did]
-		if d.Kind == ast.DeclFn || d.Kind == ast.DeclExternFn {
-			c.registerFn(d)
+		switch d.Kind {
+		case ast.DeclFn, ast.DeclExternFn:
+			c.registerFn(did, d)
+		case ast.DeclImpl:
+			c.registerImpl(d)
 		}
 	}
 
-	// Pass 2: type-check function bodies.
+	// Pass 1d: validate @copy constraints (must have all @copy fields and no Drop).
 	for _, did := range file.Top {
 		d := file.Decls[did]
-		if d.Kind == ast.DeclFn {
-			c.checkFnBody(d)
+		if d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
+			c.validateCopyAttr(d)
+		}
+	}
+
+	// Pass 2: type-check function and method bodies.
+	for _, did := range file.Top {
+		d := file.Decls[did]
+		switch d.Kind {
+		case ast.DeclFn:
+			c.checkFnBody(did, d)
+		case ast.DeclImpl:
+			for _, mid := range d.Methods {
+				c.checkFnBody(mid, file.Decls[mid])
+			}
 		}
 	}
 
@@ -89,9 +107,40 @@ func (c *Checker) registerTypeName(d ast.Decl) {
 		Kind:     kind,
 		Name:     d.Name,
 		BaseName: d.Name,
+		IsCopy:   hasAttr(d.Attrs, "copy"),
+		Methods:  make(map[string]*FnSig),
 	}
 	c.checked.NamedTypes[d.Name] = t
 	c.checked.TypeOrder = append(c.checked.TypeOrder, t)
+}
+
+func hasAttr(attrs []ast.Attr, name string) bool {
+	for _, a := range attrs {
+		if a.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Checker) validateCopyAttr(d ast.Decl) {
+	t := c.checked.NamedTypes[d.Name]
+	if t == nil || !t.IsCopy {
+		return
+	}
+	if t.HasDrop {
+		c.diags.Add(d.Span, "type %q cannot be @copy because it implements Drop", d.Name)
+	}
+	for _, f := range t.Fields {
+		if f.Type != Invalid && !f.Type.IsCopy {
+			c.diags.Add(f.Span, "type %q cannot be @copy because field %q of type %s is not @copy", d.Name, f.Name, f.Type)
+		}
+	}
+	for _, v := range t.Variants {
+		if v.Payload != nil && v.Payload != Invalid && !v.Payload.IsCopy {
+			c.diags.Add(v.Span, "type %q cannot be @copy because variant %q payload of type %s is not @copy", d.Name, v.Name, v.Payload)
+		}
+	}
 }
 
 func (c *Checker) resolveStructFields(d ast.Decl) {
@@ -143,27 +192,102 @@ func (c *Checker) resolveEnumVariants(d ast.Decl) {
 	}
 }
 
-func (c *Checker) registerFn(d ast.Decl) {
+func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	if _, exists := c.checked.Fns[d.Name]; exists {
 		c.diags.Add(d.Span, "duplicate function %q", d.Name)
 		return
 	}
 	params := make([]ParamInfo, 0, len(d.Params))
 	for _, p := range d.Params {
+		if p.IsSelf {
+			c.diags.Add(p.Span, "'self' parameter is only allowed in impl methods")
+			continue
+		}
 		pt := c.resolveType(p.Type)
-		params = append(params, ParamInfo{Name: p.Name, Type: pt, Span: p.Span})
+		params = append(params, ParamInfo{Mode: p.Mode, Name: p.Name, Type: pt, Span: p.Span})
 	}
 	ret := Void
 	if d.ReturnType != ast.NoType {
 		ret = c.resolveType(d.ReturnType)
 	}
-	c.checked.Fns[d.Name] = &FnSig{
+	sig := &FnSig{
 		Name:     d.Name,
+		DeclID:   did,
 		IsExtern: d.Kind == ast.DeclExternFn,
 		ABI:      d.ABI,
 		Params:   params,
 		Return:   ret,
 		Span:     d.Span,
+	}
+	c.checked.Fns[d.Name] = sig
+	c.checked.DeclSigs[did] = sig
+}
+
+func (c *Checker) registerImpl(d ast.Decl) {
+	target, ok := c.checked.NamedTypes[d.Name]
+	if !ok {
+		c.diags.Add(d.Span, "impl target type %q not found", d.Name)
+		return
+	}
+	if d.TraitName != "" && d.TraitName != "Drop" {
+		c.diags.Add(d.Span, "unknown trait %q (only Drop is built-in before Slice 04)", d.TraitName)
+		return
+	}
+	for _, mid := range d.Methods {
+		md := c.file.Decls[mid]
+		params := make([]ParamInfo, 0, len(md.Params))
+		for _, p := range md.Params {
+			var pt *Type
+			if p.IsSelf {
+				pt = target
+			} else {
+				pt = c.resolveType(p.Type)
+			}
+			params = append(params, ParamInfo{
+				Mode:   p.Mode,
+				IsSelf: p.IsSelf,
+				Name:   p.Name,
+				Type:   pt,
+				Span:   p.Span,
+			})
+		}
+		ret := Void
+		if md.ReturnType != ast.NoType {
+			ret = c.resolveType(md.ReturnType)
+		}
+		sig := &FnSig{
+			Name:      md.Name,
+			OwnerType: target,
+			TraitName: d.TraitName,
+			DeclID:    mid,
+			Params:    params,
+			Return:    ret,
+			Span:      md.Span,
+		}
+		c.checked.DeclSigs[mid] = sig
+
+		if d.TraitName == "Drop" {
+			if md.Name != "drop" {
+				c.diags.Add(md.Span, "Drop trait only defines method 'drop', got %q", md.Name)
+				continue
+			}
+			if len(params) != 1 || !params[0].IsSelf || params[0].Mode != ast.ModeInout || ret != Void {
+				c.diags.Add(md.Span, "Drop.drop must have signature fn drop(inout self)")
+				continue
+			}
+			if target.HasDrop {
+				c.diags.Add(md.Span, "duplicate Drop implementation for %q", target.Name)
+				continue
+			}
+			target.HasDrop = true
+			target.DropFn = sig
+		} else {
+			if _, exists := target.Methods[md.Name]; exists {
+				c.diags.Add(md.Span, "duplicate method %q on type %q", md.Name, target.Name)
+				continue
+			}
+			target.Methods[md.Name] = sig
+		}
 	}
 }
 
@@ -246,15 +370,19 @@ func (c *Checker) lookupVar(name string) (localVar, bool) {
 	return localVar{}, false
 }
 
-func (c *Checker) checkFnBody(d ast.Decl) {
-	sig := c.checked.Fns[d.Name]
+func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
+	sig := c.checked.DeclSigs[did]
 	if sig == nil || d.Body == ast.NoStmt {
 		return
 	}
 	c.curFn = sig
 	c.pushScope()
 	for _, p := range sig.Params {
-		c.defineVar(p.Name, localVar{typ: p.Type, mutable: false, span: p.Span})
+		c.defineVar(p.Name, localVar{
+			typ:     p.Type,
+			mutable: p.Mode == ast.ModeInout,
+			span:    p.Span,
+		})
 	}
 	c.checkStmt(d.Body)
 	c.popScope()
@@ -845,6 +973,21 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			c.checked.BuiltinMethods[eid] = "len"
 			return Usize
 		}
+		// Inherent method call on user struct/enum.
+		if recvT != nil && recvT.Methods != nil {
+			if mSig, ok := recvT.Methods[callee.Text]; ok {
+				c.checked.MethodCalls[eid] = mSig
+				if len(mSig.Params) == 0 || !mSig.Params[0].IsSelf {
+					c.diags.Add(callee.Span, "method %q does not take self", callee.Text)
+					return Invalid
+				}
+				if mSig.Params[0].Mode == ast.ModeInout {
+					c.checkAssignable(callee.LHS)
+				}
+				c.checkCallArgs(e, mSig, 1)
+				return mSig.Return
+			}
+		}
 		c.diags.Add(callee.Span, "type %s has no method %q", recvT, callee.Text)
 		return Invalid
 	}
@@ -861,18 +1004,52 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		}
 		return Invalid
 	}
-	if len(e.Args) != len(sig.Params) {
-		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params), len(e.Args))
+	c.checkCallArgs(e, sig, 0)
+	return sig.Return
+}
+
+func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
+	expectedCount := len(sig.Params) - paramOffset
+	if len(e.Args) != expectedCount {
+		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, expectedCount, len(e.Args))
 	}
 	for i, a := range e.Args {
 		var want *Type
-		if i < len(sig.Params) {
-			want = sig.Params[i].Type
+		var wantMode ast.ParamMode
+		if i+paramOffset < len(sig.Params) {
+			want = sig.Params[i+paramOffset].Type
+			wantMode = sig.Params[i+paramOffset].Mode
 		}
 		got := c.checkExpr(a, want)
+		argSpan := c.file.Exprs[a].Span
 		if want != nil && want != Invalid && got != Invalid && got != want {
-			c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
+			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
+		}
+		var callMode ast.ParamMode
+		if i < len(e.ArgModes) {
+			callMode = e.ArgModes[i]
+		}
+		if i+paramOffset < len(sig.Params) {
+			switch wantMode {
+			case ast.ModeInout:
+				if callMode != ast.ModeInout {
+					c.diags.Add(argSpan, "argument %d to %q requires 'inout' at call site", i+1, sig.Name)
+				}
+				c.checkAssignable(a)
+			case ast.ModeSink:
+				if callMode == ast.ModeInout {
+					c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
+				} else if got != nil && got != Invalid && !got.IsCopy && callMode != ast.ModeSink {
+					// For move-only variables, require explicit `sink` at call site (temporaries like StructLit are already rvalues).
+					if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
+						c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)
+					}
+				}
+			case ast.ModeLet:
+				if callMode != ast.ModeLet {
+					c.diags.Add(argSpan, "argument %d to %q is a read-only 'let' parameter, cannot pass %s", i+1, sig.Name, callMode)
+				}
+			}
 		}
 	}
-	return sig.Return
 }

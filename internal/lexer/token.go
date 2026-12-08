@@ -18,10 +18,14 @@ const (
 	KwPub
 	KwStruct
 	KwEnum
+	KwImpl
 	KwFn
 	KwExtern
 	KwLet
 	KwVar
+	KwInout
+	KwSink
+	KwSelf
 	KwReturn
 	KwIf
 	KwElse
@@ -71,16 +75,21 @@ const (
 	RBracket // ]
 	Comma    // ,
 	Colon    // :
+	At       // @
 )
 
 var keywords = map[string]Kind{
 	"pub":      KwPub,
 	"struct":   KwStruct,
 	"enum":     KwEnum,
+	"impl":     KwImpl,
 	"fn":       KwFn,
 	"extern":   KwExtern,
 	"let":      KwLet,
 	"var":      KwVar,
+	"inout":    KwInout,
+	"sink":     KwSink,
+	"self":     KwSelf,
 	"return":   KwReturn,
 	"if":       KwIf,
 	"else":     KwElse,
@@ -106,7 +115,7 @@ func LookupKeyword(ident string) Kind {
 // CanEndStmt reports whether a newline after this token inserts a synthetic Semi.
 func (k Kind) CanEndStmt() bool {
 	switch k {
-	case Ident, IntLit, StrLit, KwTrue, KwFalse, KwVoid,
+	case Ident, IntLit, StrLit, KwTrue, KwFalse, KwVoid, KwSelf,
 		KwReturn, KwBreak, KwContinue,
 		RParen, RBrace, RBracket, Question:
 		return true
@@ -135,6 +144,8 @@ func (k Kind) String() string {
 		return "struct"
 	case KwEnum:
 		return "enum"
+	case KwImpl:
+		return "impl"
 	case KwFn:
 		return "fn"
 	case KwExtern:
@@ -143,6 +154,12 @@ func (k Kind) String() string {
 		return "let"
 	case KwVar:
 		return "var"
+	case KwInout:
+		return "inout"
+	case KwSink:
+		return "sink"
+	case KwSelf:
+		return "self"
 	case KwReturn:
 		return "return"
 	case KwIf:
@@ -233,6 +250,8 @@ func (k Kind) String() string {
 		return ","
 	case Colon:
 		return ":"
+	case At:
+		return "@"
 	default:
 		return "?"
 	}

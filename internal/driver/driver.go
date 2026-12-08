@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"aster-lang/internal/borrow"
 	"aster-lang/internal/codegen"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
@@ -38,7 +39,12 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 		return "", diags.Format(fs), errors.New("type error")
 	}
 
-	cSrc := codegen.EmitC11("main", checked)
+	drops := borrow.Check(checked, diags)
+	if diags.HasErrors() {
+		return "", diags.Format(fs), errors.New("borrow error")
+	}
+
+	cSrc := codegen.EmitC11("main", checked, drops)
 	return cSrc, "", nil
 }
 

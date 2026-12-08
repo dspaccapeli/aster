@@ -54,6 +54,35 @@ type Type struct {
 	ErrType  *Type // for Result<T,E> (ErrType=E)
 	IsOption bool
 	IsResult bool
+	IsCopy   bool
+	HasDrop  bool
+	DropFn   *FnSig
+	Methods  map[string]*FnSig
+}
+
+// NeedsDrop reports whether values of this type require running Drop (directly or recursively).
+func (t *Type) NeedsDrop() bool {
+	if t == nil {
+		return false
+	}
+	if t.HasDrop {
+		return true
+	}
+	switch t.Kind {
+	case KindStruct:
+		for _, f := range t.Fields {
+			if f.Type.NeedsDrop() {
+				return true
+			}
+		}
+	case KindEnum:
+		for _, v := range t.Variants {
+			if v.Payload != nil && v.Payload.NeedsDrop() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (t *Type) String() string {
@@ -108,22 +137,22 @@ func (t *Type) HasPayloads() bool {
 }
 
 var (
-	Invalid = &Type{Kind: KindInvalid, Name: "<invalid>"}
-	Void    = &Type{Kind: KindVoid, Name: "void"}
-	Bool    = &Type{Kind: KindBool, Name: "bool"}
-	I8      = &Type{Kind: KindI8, Name: "i8"}
-	I16     = &Type{Kind: KindI16, Name: "i16"}
-	I32     = &Type{Kind: KindI32, Name: "i32"}
-	I64     = &Type{Kind: KindI64, Name: "i64"}
-	Isize   = &Type{Kind: KindIsize, Name: "isize"}
-	U8      = &Type{Kind: KindU8, Name: "u8"}
-	U16     = &Type{Kind: KindU16, Name: "u16"}
-	U32     = &Type{Kind: KindU32, Name: "u32"}
-	U64     = &Type{Kind: KindU64, Name: "u64"}
-	Usize   = &Type{Kind: KindUsize, Name: "usize"}
-	F32     = &Type{Kind: KindF32, Name: "f32"}
-	F64     = &Type{Kind: KindF64, Name: "f64"}
-	Str     = &Type{Kind: KindStr, Name: "str"}
+	Invalid = &Type{Kind: KindInvalid, Name: "<invalid>", IsCopy: true}
+	Void    = &Type{Kind: KindVoid, Name: "void", IsCopy: true}
+	Bool    = &Type{Kind: KindBool, Name: "bool", IsCopy: true}
+	I8      = &Type{Kind: KindI8, Name: "i8", IsCopy: true}
+	I16     = &Type{Kind: KindI16, Name: "i16", IsCopy: true}
+	I32     = &Type{Kind: KindI32, Name: "i32", IsCopy: true}
+	I64     = &Type{Kind: KindI64, Name: "i64", IsCopy: true}
+	Isize   = &Type{Kind: KindIsize, Name: "isize", IsCopy: true}
+	U8      = &Type{Kind: KindU8, Name: "u8", IsCopy: true}
+	U16     = &Type{Kind: KindU16, Name: "u16", IsCopy: true}
+	U32     = &Type{Kind: KindU32, Name: "u32", IsCopy: true}
+	U64     = &Type{Kind: KindU64, Name: "u64", IsCopy: true}
+	Usize   = &Type{Kind: KindUsize, Name: "usize", IsCopy: true}
+	F32     = &Type{Kind: KindF32, Name: "f32", IsCopy: true}
+	F64     = &Type{Kind: KindF64, Name: "f64", IsCopy: true}
+	Str     = &Type{Kind: KindStr, Name: "str", IsCopy: true}
 )
 
 var primitives = map[string]*Type{
@@ -149,18 +178,23 @@ func LookupPrimitive(name string) *Type {
 }
 
 type ParamInfo struct {
-	Name string
-	Type *Type
-	Span diag.Span
+	Mode   ast.ParamMode
+	IsSelf bool
+	Name   string
+	Type   *Type
+	Span   diag.Span
 }
 
 type FnSig struct {
-	Name     string
-	IsExtern bool
-	ABI      string
-	Params   []ParamInfo
-	Return   *Type
-	Span     diag.Span
+	Name       string
+	OwnerType  *Type // non-nil for methods in impl blocks
+	TraitName  string
+	DeclID     ast.DeclID
+	IsExtern   bool
+	ABI        string
+	Params     []ParamInfo
+	Return     *Type
+	Span       diag.Span
 }
 
 // VariantRef records a resolved enum variant constructor (unit or payload).
@@ -179,6 +213,8 @@ type CheckedFile struct {
 	StmtTypes        []*Type // indexed by ast.StmtID (Let/Var/For)
 	VariantExprs     map[ast.ExprID]VariantRef
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
+	MethodCalls      map[ast.ExprID]*FnSig // resolved user method call signatures
+	DeclSigs         map[ast.DeclID]*FnSig // DeclID -> FnSig (for both top-level fns and impl methods)
 	ArmVariantIdx    map[ast.StmtID][]int  // per StmtMatch, resolved variant index per arm (-1 for non-variant)
 }
 
@@ -192,6 +228,7 @@ func (cf *CheckedFile) InternSlice(elem *Type) *Type {
 		Name:     name,
 		BaseName: "Slice",
 		Elem:     elem,
+		IsCopy:   true,
 	}
 	cf.NamedTypes[name] = t
 	cf.TypeOrder = append(cf.TypeOrder, t)
@@ -209,6 +246,7 @@ func (cf *CheckedFile) InternOption(elem *Type) *Type {
 		BaseName: "Option",
 		Elem:     elem,
 		IsOption: true,
+		IsCopy:   elem.IsCopy,
 		Variants: []VariantInfo{
 			{Name: "Some", Payload: elem},
 			{Name: "None", Payload: nil},
@@ -231,6 +269,7 @@ func (cf *CheckedFile) InternResult(okType, errType *Type) *Type {
 		Elem:     okType,
 		ErrType:  errType,
 		IsResult: true,
+		IsCopy:   okType.IsCopy && errType.IsCopy,
 		Variants: []VariantInfo{
 			{Name: "Ok", Payload: okType},
 			{Name: "Err", Payload: errType},

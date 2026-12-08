@@ -1,1 +1,466 @@
 package borrow
+
+import (
+	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
+	"aster-lang/internal/lexer"
+	"aster-lang/internal/types"
+)
+
+type varState int
+
+const (
+	stateAlive varState = iota
+	stateMoved
+)
+
+type varSlot struct {
+	name    string
+	typ     *types.Type
+	owned   bool // true for locals & sink params; false for let/inout params
+	isInout bool // true for inout params (must drop old value on reassignment)
+	state   varState
+	movedAt diag.Span
+}
+
+type scope struct {
+	slots []*varSlot
+}
+
+type checker struct {
+	checked    *types.CheckedFile
+	file       *ast.File
+	diags      *diag.Bag
+	plan       *DropPlan
+	scopes     []*scope
+	loopScopes []int // len(scopes) when entering each active loop
+}
+
+// Check runs ownership, exclusivity, and deterministic Drop analysis across all functions and methods.
+func Check(checked *types.CheckedFile, diags *diag.Bag) *DropPlan {
+	c := &checker{
+		checked: checked,
+		file:    checked.File,
+		diags:   diags,
+		plan:    NewDropPlan(),
+	}
+
+	for _, did := range checked.File.Top {
+		d := checked.File.Decls[did]
+		switch d.Kind {
+		case ast.DeclFn:
+			c.checkFn(did, d)
+		case ast.DeclImpl:
+			for _, mid := range d.Methods {
+				c.checkFn(mid, checked.File.Decls[mid])
+			}
+		}
+	}
+	return c.plan
+}
+
+func (c *checker) pushScope() {
+	c.scopes = append(c.scopes, &scope{})
+}
+
+func (c *checker) popScope() *scope {
+	top := c.scopes[len(c.scopes)-1]
+	c.scopes = c.scopes[:len(c.scopes)-1]
+	return top
+}
+
+func (c *checker) define(name string, typ *types.Type, owned bool, isInout bool) {
+	top := c.scopes[len(c.scopes)-1]
+	top.slots = append(top.slots, &varSlot{
+		name:    name,
+		typ:     typ,
+		owned:   owned,
+		isInout: isInout,
+		state:   stateAlive,
+	})
+}
+
+func (c *checker) lookup(name string) (*varSlot, int) {
+	for sIdx := len(c.scopes) - 1; sIdx >= 0; sIdx-- {
+		sc := c.scopes[sIdx]
+		for i := len(sc.slots) - 1; i >= 0; i-- {
+			if sc.slots[i].name == name {
+				return sc.slots[i], sIdx
+			}
+		}
+	}
+	return nil, -1
+}
+
+func (c *checker) snapshot() map[*varSlot]varState {
+	m := make(map[*varSlot]varState)
+	for _, sc := range c.scopes {
+		for _, sl := range sc.slots {
+			m[sl] = sl.state
+		}
+	}
+	return m
+}
+
+func (c *checker) restore(snap map[*varSlot]varState) {
+	for sl, st := range snap {
+		sl.state = st
+	}
+}
+
+func (c *checker) collectDropsFrom(minScope int) []DropOp {
+	var ops []DropOp
+	for sIdx := len(c.scopes) - 1; sIdx >= minScope; sIdx-- {
+		sc := c.scopes[sIdx]
+		for i := len(sc.slots) - 1; i >= 0; i-- {
+			sl := sc.slots[i]
+			if sl.owned && sl.state == stateAlive && sl.typ.NeedsDrop() {
+				ops = append(ops, DropOp{Name: sl.name, Type: sl.typ})
+			}
+		}
+	}
+	return ops
+}
+
+func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
+	sig := c.checked.DeclSigs[did]
+	if sig == nil || d.Body == ast.NoStmt {
+		return
+	}
+	c.scopes = nil
+	c.loopScopes = nil
+	c.pushScope() // scope 0: parameters
+	for _, p := range sig.Params {
+		c.define(p.Name, p.Type, p.Mode == ast.ModeSink, p.Mode == ast.ModeInout)
+	}
+	terminated := c.checkStmt(d.Body)
+	if !terminated {
+		c.plan.FnParamDrops[did] = c.collectDropsFrom(0)
+	}
+	c.popScope()
+}
+
+// checkStmt returns true if the statement unconditionally exits (return/break/continue).
+func (c *checker) checkStmt(sid ast.StmtID) bool {
+	if sid == ast.NoStmt {
+		return false
+	}
+	s := c.file.Stmts[sid]
+	switch s.Kind {
+	case ast.StmtBlock:
+		c.pushScope()
+		terminated := false
+		for _, child := range s.Stmts {
+			if c.checkStmt(child) {
+				terminated = true
+				break
+			}
+		}
+		if !terminated {
+			c.plan.BlockExits[sid] = c.collectDropsFrom(len(c.scopes) - 1)
+		}
+		c.popScope()
+		return terminated
+
+	case ast.StmtLet, ast.StmtVar:
+		c.checkValueUse(s.Expr)
+		t := c.checked.StmtTypes[sid]
+		c.define(s.Name, t, true, false)
+		return false
+
+	case ast.StmtAssign:
+		c.checkValueUse(s.Expr)
+		tgt := c.file.Exprs[s.Target]
+		if tgt.Kind == ast.ExprIdent && s.Op == lexer.Assign {
+			if sl, _ := c.lookup(tgt.Text); sl != nil {
+				if (sl.owned || sl.isInout) && sl.state == stateAlive && sl.typ.NeedsDrop() {
+					c.plan.AssignDrops[sid] = &DropOp{Name: sl.name, Type: sl.typ}
+				}
+				sl.state = stateAlive
+			}
+		} else {
+			// Compound assignment or field/index assignment requires target to be alive.
+			c.checkRead(s.Target)
+		}
+		return false
+
+	case ast.StmtReturn:
+		if s.Expr != ast.NoExpr {
+			c.checkValueUse(s.Expr)
+		}
+		c.plan.EarlyExits[sid] = c.collectDropsFrom(0)
+		return true
+
+	case ast.StmtBreak, ast.StmtContinue:
+		if len(c.loopScopes) > 0 {
+			minScope := c.loopScopes[len(c.loopScopes)-1]
+			c.plan.EarlyExits[sid] = c.collectDropsFrom(minScope)
+		}
+		return true
+
+	case ast.StmtIf:
+		c.checkRead(s.Expr)
+		before := c.snapshot()
+		thenTerm := c.checkStmt(s.Body)
+		thenSnap := c.snapshot()
+
+		c.restore(before)
+		elseTerm := false
+		if s.ElseBody != ast.NoStmt {
+			elseTerm = c.checkStmt(s.ElseBody)
+		}
+		elseSnap := c.snapshot()
+
+		switch {
+		case thenTerm && elseTerm:
+			return true
+		case thenTerm && !elseTerm:
+			c.restore(elseSnap)
+			return false
+		case !thenTerm && elseTerm:
+			c.restore(thenSnap)
+			return false
+		default:
+			for sl := range before {
+				if thenSnap[sl] != elseSnap[sl] {
+					c.diags.Add(s.Span, "conditional move: variable %q is moved in only one branch of if/else", sl.name)
+				}
+			}
+			c.restore(thenSnap)
+			return false
+		}
+
+	case ast.StmtWhile:
+		c.checkRead(s.Expr)
+		c.loopScopes = append(c.loopScopes, len(c.scopes))
+		before := c.snapshot()
+		c.checkStmt(s.Body)
+		c.restore(before)
+		c.loopScopes = c.loopScopes[:len(c.loopScopes)-1]
+		return false
+
+	case ast.StmtFor:
+		rng := c.file.Exprs[s.Expr]
+		c.checkRead(rng.LHS)
+		c.checkRead(rng.RHS)
+		c.pushScope()
+		c.define(s.Name, c.checked.StmtTypes[sid], true, false)
+		c.loopScopes = append(c.loopScopes, len(c.scopes))
+		before := c.snapshot()
+		c.checkStmt(s.Body)
+		c.restore(before)
+		c.loopScopes = c.loopScopes[:len(c.loopScopes)-1]
+		c.popScope()
+		return false
+
+	case ast.StmtMatch:
+		c.checkRead(s.Expr)
+		scrutT := c.checked.ExprTypes[s.Expr]
+		armIndices := c.checked.ArmVariantIdx[sid]
+		before := c.snapshot()
+		var firstLiveSnap map[*varSlot]varState
+		allTerm := len(s.Arms) > 0
+
+		for i, arm := range s.Arms {
+			c.restore(before)
+			c.pushScope()
+			if arm.Pattern.Kind == ast.PatVariant && arm.Pattern.Binding != "" && arm.Pattern.Binding != "_" {
+				if i < len(armIndices) && armIndices[i] >= 0 && scrutT.Kind == types.KindEnum {
+					v := scrutT.Variants[armIndices[i]]
+					// Match payload binding borrows from scrutinee by default in v0.1 (not owned).
+					c.define(arm.Pattern.Binding, v.Payload, false, false)
+				}
+			}
+			armTerm := c.checkStmt(arm.Body)
+			c.popScope()
+			if !armTerm {
+				allTerm = false
+				cur := c.snapshot()
+				if firstLiveSnap == nil {
+					firstLiveSnap = cur
+				} else {
+					for sl := range before {
+						if firstLiveSnap[sl] != cur[sl] {
+							c.diags.Add(arm.Span, "conditional move: variable %q is moved inconsistently across match arms", sl.name)
+						}
+					}
+				}
+			}
+		}
+		if firstLiveSnap != nil {
+			c.restore(firstLiveSnap)
+		}
+		return allTerm
+
+	case ast.StmtExpr:
+		c.checkRead(s.Expr)
+		return false
+	}
+	return false
+}
+
+// checkValueUse checks an expression in a value/owning position (let/var init, return, sink arg, struct field init).
+func (c *checker) checkValueUse(eid ast.ExprID) {
+	if eid == ast.NoExpr {
+		return
+	}
+	t := c.checked.ExprTypes[eid]
+	e := c.file.Exprs[eid]
+	if t != nil && !t.IsCopy {
+		switch e.Kind {
+		case ast.ExprIdent:
+			c.moveIdent(e)
+			return
+		case ast.ExprField:
+			if _, isVariant := c.checked.VariantExprs[eid]; !isVariant {
+				c.diags.Add(e.Span, "partial move out of struct field %q is not allowed", e.Text)
+				return
+			}
+		case ast.ExprIndex:
+			c.diags.Add(e.Span, "cannot move non-@copy value out of slice index")
+			return
+		}
+	}
+	c.checkRead(eid)
+}
+
+func (c *checker) moveIdent(e ast.Expr) {
+	sl, sIdx := c.lookup(e.Text)
+	if sl == nil {
+		return
+	}
+	if !sl.owned {
+		c.diags.Add(e.Span, "cannot move out of borrowed parameter %q", e.Text)
+		return
+	}
+	if sl.state == stateMoved {
+		c.diags.Add(e.Span, "use of moved value %q", e.Text)
+		return
+	}
+	if len(c.loopScopes) > 0 && sIdx < c.loopScopes[len(c.loopScopes)-1] {
+		c.diags.Add(e.Span, "cannot move variable %q defined outside loop", e.Text)
+		return
+	}
+	sl.state = stateMoved
+	sl.movedAt = e.Span
+}
+
+// checkRead checks an expression in a borrowing/non-moving position.
+func (c *checker) checkRead(eid ast.ExprID) {
+	if eid == ast.NoExpr {
+		return
+	}
+	e := c.file.Exprs[eid]
+	switch e.Kind {
+	case ast.ExprIdent:
+		if sl, _ := c.lookup(e.Text); sl != nil && sl.state == stateMoved {
+			c.diags.Add(e.Span, "use of moved value %q", e.Text)
+		}
+
+	case ast.ExprStructLit:
+		for _, fi := range e.Fields {
+			c.checkValueUse(fi.Expr)
+		}
+
+	case ast.ExprSliceLit:
+		for _, a := range e.Args {
+			c.checkRead(a)
+		}
+
+	case ast.ExprField:
+		if _, isVariant := c.checked.VariantExprs[eid]; !isVariant {
+			c.checkRead(e.LHS)
+		}
+
+	case ast.ExprIndex:
+		c.checkRead(e.LHS)
+		c.checkRead(e.RHS)
+
+	case ast.ExprTry:
+		c.checkRead(e.LHS)
+		c.plan.TryDrops[eid] = c.collectDropsFrom(0)
+
+	case ast.ExprCast, ast.ExprUnary:
+		c.checkRead(e.LHS)
+
+	case ast.ExprBinary, ast.ExprRange:
+		c.checkRead(e.LHS)
+		c.checkRead(e.RHS)
+
+	case ast.ExprCall:
+		c.checkCall(eid, e)
+	}
+}
+
+func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
+	// Enum payload constructor: moves the payload.
+	if _, isVariant := c.checked.VariantExprs[eid]; isVariant {
+		for _, a := range e.Args {
+			c.checkValueUse(a)
+		}
+		return
+	}
+
+	callee := c.file.Exprs[e.LHS]
+	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
+		for _, a := range e.Args {
+			c.checkRead(a)
+		}
+		return
+	}
+	if _, isBuiltin := c.checked.BuiltinMethods[eid]; isBuiltin {
+		c.checkRead(callee.LHS)
+		return
+	}
+
+	var sig *types.FnSig
+	var paths []accessPath
+	paramOffset := 0
+
+	if mSig, ok := c.checked.MethodCalls[eid]; ok {
+		sig = mSig
+		paramOffset = 1
+		recvMode := sig.Params[0].Mode
+		paths = append(paths, extractPath(c.file, callee.LHS, recvMode))
+	} else if callee.Kind == ast.ExprIdent {
+		sig = c.checked.Fns[callee.Text]
+	}
+
+	if sig == nil {
+		for _, a := range e.Args {
+			c.checkRead(a)
+		}
+		return
+	}
+
+	for i, a := range e.Args {
+		mode := ast.ModeLet
+		if i+paramOffset < len(sig.Params) {
+			mode = sig.Params[i+paramOffset].Mode
+		}
+		paths = append(paths, extractPath(c.file, a, mode))
+	}
+
+	// 1. Check call-site exclusivity before applying moves.
+	checkCallExclusivity(c.diags, paths)
+
+	// 2. Check receiver & arguments for liveness / moves.
+	if paramOffset == 1 {
+		if sig.Params[0].Mode == ast.ModeSink {
+			c.checkValueUse(callee.LHS)
+		} else {
+			c.checkRead(callee.LHS)
+		}
+	}
+	for i, a := range e.Args {
+		mode := ast.ModeLet
+		if i+paramOffset < len(sig.Params) {
+			mode = sig.Params[i+paramOffset].Mode
+		}
+		if mode == ast.ModeSink {
+			c.checkValueUse(a)
+		} else {
+			c.checkRead(a)
+		}
+	}
+}

@@ -197,6 +197,8 @@ func (l *Lexer) scanAll() []Token {
 			emit(Comma, ",", start, l.pos)
 		case ':':
 			emit(Colon, ":", start, l.pos)
+		case '@':
+			emit(At, "@", start, l.pos)
 		case ';':
 			emit(Semi, ";", start, l.pos)
 		default:

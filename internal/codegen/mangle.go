@@ -23,6 +23,19 @@ func MangleFn(pkgName, fnName string) string {
 	return fmt.Sprintf("aster_%s_%s", sanitizeIdent(pkgName), sanitizeIdent(fnName))
 }
 
+// MangleMethod produces a deterministic, C-safe symbol name for a method on a type.
+func MangleMethod(pkgName, typeName, traitName, methodName string) string {
+	if traitName != "" {
+		return fmt.Sprintf("aster_%s_M_%s_%s_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName), sanitizeIdent(traitName), sanitizeIdent(methodName))
+	}
+	return fmt.Sprintf("aster_%s_M_%s_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName), sanitizeIdent(methodName))
+}
+
+// MangleDrop produces the C helper name for dropping values of a type.
+func MangleDrop(pkgName, typeName string) string {
+	return fmt.Sprintf("aster_%s_drop_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName))
+}
+
 // MangleType produces a deterministic, C-safe typedef name for an Aster struct/enum/slice.
 func MangleType(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_T_%s", sanitizeIdent(pkgName), sanitizeIdent(typeName))
