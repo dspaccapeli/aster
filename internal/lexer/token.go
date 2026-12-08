@@ -15,6 +15,9 @@ const (
 	StrLit
 
 	// Keywords
+	KwPub
+	KwStruct
+	KwEnum
 	KwFn
 	KwExtern
 	KwLet
@@ -23,6 +26,12 @@ const (
 	KwIf
 	KwElse
 	KwWhile
+	KwFor
+	KwIn
+	KwMatch
+	KwBreak
+	KwContinue
+	KwAs
 	KwTrue
 	KwFalse
 	KwVoid
@@ -48,28 +57,43 @@ const (
 	OrOr      // ||
 	Bang      // !
 	Arrow     // ->
+	FatArrow  // =>
+	Dot       // .
+	DotDot    // ..
+	Question  // ?
 
 	// Delimiters
-	LParen // (
-	RParen // )
-	LBrace // {
-	RBrace // }
-	Comma  // ,
-	Colon  // :
+	LParen   // (
+	RParen   // )
+	LBrace   // {
+	RBrace   // }
+	LBracket // [
+	RBracket // ]
+	Comma    // ,
+	Colon    // :
 )
 
 var keywords = map[string]Kind{
-	"fn":     KwFn,
-	"extern": KwExtern,
-	"let":    KwLet,
-	"var":    KwVar,
-	"return": KwReturn,
-	"if":     KwIf,
-	"else":   KwElse,
-	"while":  KwWhile,
-	"true":   KwTrue,
-	"false":  KwFalse,
-	"void":   KwVoid,
+	"pub":      KwPub,
+	"struct":   KwStruct,
+	"enum":     KwEnum,
+	"fn":       KwFn,
+	"extern":   KwExtern,
+	"let":      KwLet,
+	"var":      KwVar,
+	"return":   KwReturn,
+	"if":       KwIf,
+	"else":     KwElse,
+	"while":    KwWhile,
+	"for":      KwFor,
+	"in":       KwIn,
+	"match":    KwMatch,
+	"break":    KwBreak,
+	"continue": KwContinue,
+	"as":       KwAs,
+	"true":     KwTrue,
+	"false":    KwFalse,
+	"void":     KwVoid,
 }
 
 func LookupKeyword(ident string) Kind {
@@ -82,7 +106,9 @@ func LookupKeyword(ident string) Kind {
 // CanEndStmt reports whether a newline after this token inserts a synthetic Semi.
 func (k Kind) CanEndStmt() bool {
 	switch k {
-	case Ident, IntLit, StrLit, KwTrue, KwFalse, KwVoid, KwReturn, RParen, RBrace:
+	case Ident, IntLit, StrLit, KwTrue, KwFalse, KwVoid,
+		KwReturn, KwBreak, KwContinue,
+		RParen, RBrace, RBracket, Question:
 		return true
 	default:
 		return false
@@ -103,6 +129,12 @@ func (k Kind) String() string {
 		return "integer"
 	case StrLit:
 		return "string"
+	case KwPub:
+		return "pub"
+	case KwStruct:
+		return "struct"
+	case KwEnum:
+		return "enum"
 	case KwFn:
 		return "fn"
 	case KwExtern:
@@ -119,6 +151,18 @@ func (k Kind) String() string {
 		return "else"
 	case KwWhile:
 		return "while"
+	case KwFor:
+		return "for"
+	case KwIn:
+		return "in"
+	case KwMatch:
+		return "match"
+	case KwBreak:
+		return "break"
+	case KwContinue:
+		return "continue"
+	case KwAs:
+		return "as"
 	case KwTrue:
 		return "true"
 	case KwFalse:
@@ -165,6 +209,14 @@ func (k Kind) String() string {
 		return "!"
 	case Arrow:
 		return "->"
+	case FatArrow:
+		return "=>"
+	case Dot:
+		return "."
+	case DotDot:
+		return ".."
+	case Question:
+		return "?"
 	case LParen:
 		return "("
 	case RParen:
@@ -173,6 +225,10 @@ func (k Kind) String() string {
 		return "{"
 	case RBrace:
 		return "}"
+	case LBracket:
+		return "["
+	case RBracket:
+		return "]"
 	case Comma:
 		return ","
 	case Colon:

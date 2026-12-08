@@ -13,19 +13,24 @@ type localVar struct {
 }
 
 type Checker struct {
-	file    *ast.File
-	diags   *diag.Bag
-	checked *CheckedFile
-	scopes  []map[string]localVar
-	curFn   *FnSig
+	file      *ast.File
+	diags     *diag.Bag
+	checked   *CheckedFile
+	scopes    []map[string]localVar
+	curFn     *FnSig
+	loopDepth int
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 	cf := &CheckedFile{
-		File:      file,
-		Fns:       make(map[string]*FnSig),
-		ExprTypes: make([]*Type, len(file.Exprs)),
-		StmtTypes: make([]*Type, len(file.Stmts)),
+		File:           file,
+		Fns:            make(map[string]*FnSig),
+		NamedTypes:     make(map[string]*Type),
+		ExprTypes:      make([]*Type, len(file.Exprs)),
+		StmtTypes:      make([]*Type, len(file.Stmts)),
+		VariantExprs:   make(map[ast.ExprID]VariantRef),
+		BuiltinMethods: make(map[ast.ExprID]string),
+		ArmVariantIdx:  make(map[ast.StmtID][]int),
 	}
 	c := &Checker{
 		file:    file,
@@ -33,10 +38,31 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 		checked: cf,
 	}
 
-	// Pass 1: register all top-level function signatures.
+	// Pass 1a: register user struct/enum names (forward declarations).
 	for _, did := range file.Top {
 		d := file.Decls[did]
-		c.registerFn(d)
+		if d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
+			c.registerTypeName(d)
+		}
+	}
+
+	// Pass 1b: resolve struct fields and enum variant payloads.
+	for _, did := range file.Top {
+		d := file.Decls[did]
+		switch d.Kind {
+		case ast.DeclStruct:
+			c.resolveStructFields(d)
+		case ast.DeclEnum:
+			c.resolveEnumVariants(d)
+		}
+	}
+
+	// Pass 1c: register all top-level function signatures.
+	for _, did := range file.Top {
+		d := file.Decls[did]
+		if d.Kind == ast.DeclFn || d.Kind == ast.DeclExternFn {
+			c.registerFn(d)
+		}
 	}
 
 	// Pass 2: type-check function bodies.
@@ -48,6 +74,73 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 	}
 
 	return cf
+}
+
+func (c *Checker) registerTypeName(d ast.Decl) {
+	if _, exists := c.checked.NamedTypes[d.Name]; exists {
+		c.diags.Add(d.Span, "duplicate type %q", d.Name)
+		return
+	}
+	kind := KindStruct
+	if d.Kind == ast.DeclEnum {
+		kind = KindEnum
+	}
+	t := &Type{
+		Kind:     kind,
+		Name:     d.Name,
+		BaseName: d.Name,
+	}
+	c.checked.NamedTypes[d.Name] = t
+	c.checked.TypeOrder = append(c.checked.TypeOrder, t)
+}
+
+func (c *Checker) resolveStructFields(d ast.Decl) {
+	t := c.checked.NamedTypes[d.Name]
+	if t == nil {
+		return
+	}
+	seen := make(map[string]bool)
+	for _, f := range d.Fields {
+		if seen[f.Name] {
+			c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, d.Name)
+			continue
+		}
+		seen[f.Name] = true
+		ft := c.resolveType(f.Type)
+		if ft.Kind == KindSlice {
+			c.diags.Add(f.Span, "cannot store %s inside struct %q in v0.1 (slices are borrowed views)", ft, d.Name)
+		}
+		t.Fields = append(t.Fields, FieldInfo{
+			Pub:  f.Pub,
+			Name: f.Name,
+			Type: ft,
+			Span: f.Span,
+		})
+	}
+}
+
+func (c *Checker) resolveEnumVariants(d ast.Decl) {
+	t := c.checked.NamedTypes[d.Name]
+	if t == nil {
+		return
+	}
+	seen := make(map[string]bool)
+	for _, v := range d.Variants {
+		if seen[v.Name] {
+			c.diags.Add(v.Span, "duplicate variant %q in enum %q", v.Name, d.Name)
+			continue
+		}
+		seen[v.Name] = true
+		var payload *Type
+		if v.Payload != ast.NoType {
+			payload = c.resolveType(v.Payload)
+		}
+		t.Variants = append(t.Variants, VariantInfo{
+			Name:    v.Name,
+			Payload: payload,
+			Span:    v.Span,
+		})
+	}
 }
 
 func (c *Checker) registerFn(d ast.Decl) {
@@ -79,7 +172,48 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		return Void
 	}
 	te := c.file.Types[tid]
+	switch te.Name {
+	case "Slice":
+		if len(te.Args) != 1 {
+			c.diags.Add(te.Span, "Slice expects 1 type argument, got %d", len(te.Args))
+			return Invalid
+		}
+		elem := c.resolveType(te.Args[0])
+		if elem == Invalid {
+			return Invalid
+		}
+		return c.checked.InternSlice(elem)
+	case "Option":
+		if len(te.Args) != 1 {
+			c.diags.Add(te.Span, "Option expects 1 type argument, got %d", len(te.Args))
+			return Invalid
+		}
+		elem := c.resolveType(te.Args[0])
+		if elem == Invalid {
+			return Invalid
+		}
+		return c.checked.InternOption(elem)
+	case "Result":
+		if len(te.Args) != 2 {
+			c.diags.Add(te.Span, "Result expects 2 type arguments, got %d", len(te.Args))
+			return Invalid
+		}
+		okT := c.resolveType(te.Args[0])
+		errT := c.resolveType(te.Args[1])
+		if okT == Invalid || errT == Invalid {
+			return Invalid
+		}
+		return c.checked.InternResult(okT, errT)
+	}
+
+	if len(te.Args) > 0 {
+		c.diags.Add(te.Span, "type %q does not take type arguments", te.Name)
+		return Invalid
+	}
 	if t := LookupPrimitive(te.Name); t != nil {
+		return t
+	}
+	if t, ok := c.checked.NamedTypes[te.Name]; ok {
 		return t
 	}
 	c.diags.Add(te.Span, "unknown type %q", te.Name)
@@ -161,22 +295,15 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		})
 
 	case ast.StmtAssign:
-		v, ok := c.lookupVar(s.Name)
-		if !ok {
-			c.diags.Add(s.Span, "undefined variable %q", s.Name)
-			c.checkExpr(s.Expr, nil)
-			return
-		}
-		if !v.mutable {
-			c.diags.Add(s.Span, "cannot assign to immutable variable %q (declared with let)", s.Name)
-		}
-		rhsType := c.checkExpr(s.Expr, v.typ)
-		if v.typ != Invalid && rhsType != Invalid {
-			if s.Op != lexer.Assign && !v.typ.IsInt() {
-				c.diags.Add(s.Span, "compound assignment %s requires integer type, got %s", s.Op, v.typ)
+		lhsType := c.checkExpr(s.Target, nil)
+		c.checkAssignable(s.Target)
+		rhsType := c.checkExpr(s.Expr, lhsType)
+		if lhsType != Invalid && rhsType != Invalid {
+			if s.Op != lexer.Assign && !lhsType.IsInt() {
+				c.diags.Add(s.Span, "compound assignment %s requires integer type, got %s", s.Op, lhsType)
 			}
-			if v.typ != rhsType {
-				c.diags.Add(s.Span, "cannot assign value of type %s to variable %q of type %s", rhsType, s.Name, v.typ)
+			if lhsType != rhsType {
+				c.diags.Add(s.Span, "cannot assign value of type %s to target of type %s", rhsType, lhsType)
 			}
 		}
 
@@ -207,11 +334,195 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		if condType != Invalid && condType != Bool {
 			c.diags.Add(c.file.Exprs[s.Expr].Span, "while condition must be bool, got %s", condType)
 		}
+		c.loopDepth++
 		c.checkStmt(s.Body)
+		c.loopDepth--
+
+	case ast.StmtFor:
+		iterExpr := c.file.Exprs[s.Expr]
+		if iterExpr.Kind != ast.ExprRange {
+			c.diags.Add(iterExpr.Span, "for loop requires a range expression (start..end)")
+			return
+		}
+		var startT, endT *Type
+		if c.file.Exprs[iterExpr.LHS].Kind == ast.ExprIntLit && c.file.Exprs[iterExpr.RHS].Kind != ast.ExprIntLit {
+			endT = c.checkExpr(iterExpr.RHS, nil)
+			startT = c.checkExpr(iterExpr.LHS, endT)
+		} else {
+			startT = c.checkExpr(iterExpr.LHS, nil)
+			endT = c.checkExpr(iterExpr.RHS, startT)
+		}
+		if startT != Invalid && endT != Invalid {
+			if !startT.IsInt() || startT != endT {
+				c.diags.Add(iterExpr.Span, "range bounds must be matching integer types, got %s and %s", startT, endT)
+			}
+		}
+		c.checked.StmtTypes[sid] = startT
+		c.pushScope()
+		c.defineVar(s.Name, localVar{typ: startT, mutable: false, span: s.Span})
+		c.loopDepth++
+		c.checkStmt(s.Body)
+		c.loopDepth--
+		c.popScope()
+
+	case ast.StmtBreak:
+		if c.loopDepth == 0 {
+			c.diags.Add(s.Span, "break outside of loop")
+		}
+
+	case ast.StmtContinue:
+		if c.loopDepth == 0 {
+			c.diags.Add(s.Span, "continue outside of loop")
+		}
+
+	case ast.StmtMatch:
+		c.checkMatch(sid, s)
 
 	case ast.StmtExpr:
 		c.checkExpr(s.Expr, nil)
 	}
+}
+
+func (c *Checker) checkAssignable(target ast.ExprID) {
+	e := c.file.Exprs[target]
+	switch e.Kind {
+	case ast.ExprIdent:
+		v, ok := c.lookupVar(e.Text)
+		if ok && !v.mutable {
+			c.diags.Add(e.Span, "cannot assign to immutable variable %q (declared with let)", e.Text)
+		}
+	case ast.ExprField:
+		c.checkAssignable(e.LHS)
+	case ast.ExprIndex:
+		recvT := c.checked.ExprTypes[e.LHS]
+		if recvT == Str {
+			c.diags.Add(e.Span, "cannot mutate bytes of immutable str")
+			return
+		}
+		c.checkAssignable(e.LHS)
+	default:
+		c.diags.Add(e.Span, "invalid assignment target")
+	}
+}
+
+func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
+	scrutT := c.checkExpr(s.Expr, nil)
+	if scrutT == Invalid {
+		return
+	}
+	armIndices := make([]int, len(s.Arms))
+	for i := range armIndices {
+		armIndices[i] = -1
+	}
+
+	hasWildcard := false
+	covered := make(map[int]bool)
+	seenTrue, seenFalse := false, false
+
+	for i, arm := range s.Arms {
+		pat := arm.Pattern
+		c.pushScope()
+		switch pat.Kind {
+		case ast.PatWildcard:
+			hasWildcard = true
+
+		case ast.PatInt:
+			if !scrutT.IsInt() {
+				c.diags.Add(pat.Span, "integer pattern cannot match type %s", scrutT)
+			}
+
+		case ast.PatBool:
+			if scrutT != Bool {
+				c.diags.Add(pat.Span, "bool pattern cannot match type %s", scrutT)
+			} else if pat.BoolVal {
+				seenTrue = true
+			} else {
+				seenFalse = true
+			}
+
+		case ast.PatVariant:
+			if scrutT.Kind != KindEnum {
+				c.diags.Add(pat.Span, "variant pattern %q cannot match non-enum type %s", pat.Name, scrutT)
+			} else {
+				if pat.EnumName != "" && pat.EnumName != scrutT.BaseName && pat.EnumName != scrutT.Name {
+					c.diags.Add(pat.Span, "pattern enum %q does not match scrutinee type %s", pat.EnumName, scrutT)
+				}
+				v, vIdx := scrutT.VariantByName(pat.Name)
+				if v == nil {
+					c.diags.Add(pat.Span, "enum %s has no variant %q", scrutT, pat.Name)
+				} else {
+					armIndices[i] = vIdx
+					covered[vIdx] = true
+					if pat.Binding != "" {
+						if v.Payload == nil {
+							c.diags.Add(pat.Span, "unit variant %s.%s has no payload to bind", scrutT, v.Name)
+						} else if pat.Binding != "_" {
+							c.defineVar(pat.Binding, localVar{typ: v.Payload, mutable: false, span: pat.Span})
+						}
+					}
+				}
+			}
+		}
+		c.checkStmt(arm.Body)
+		c.popScope()
+	}
+
+	c.checked.ArmVariantIdx[sid] = armIndices
+
+	// Exhaustiveness check.
+	if !hasWildcard {
+		switch {
+		case scrutT.Kind == KindEnum:
+			for i, v := range scrutT.Variants {
+				if !covered[i] {
+					c.diags.Add(s.Span, "non-exhaustive match on %s: missing variant %q", scrutT, v.Name)
+				}
+			}
+		case scrutT == Bool:
+			if !seenTrue || !seenFalse {
+				c.diags.Add(s.Span, "non-exhaustive match on bool")
+			}
+		case scrutT.IsInt():
+			c.diags.Add(s.Span, "non-exhaustive match on %s: wildcard '_' arm required", scrutT)
+		}
+	}
+}
+
+func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) *Type {
+	if e.Kind != ast.ExprIdent {
+		return nil
+	}
+	if e.Text == "Option" {
+		if len(e.TypeArgs) == 1 {
+			elem := c.resolveType(e.TypeArgs[0])
+			if elem == Invalid {
+				return Invalid
+			}
+			return c.checked.InternOption(elem)
+		}
+		if expected != nil && expected.IsOption {
+			return expected
+		}
+		return nil
+	}
+	if e.Text == "Result" {
+		if len(e.TypeArgs) == 2 {
+			okT := c.resolveType(e.TypeArgs[0])
+			errT := c.resolveType(e.TypeArgs[1])
+			if okT == Invalid || errT == Invalid {
+				return Invalid
+			}
+			return c.checked.InternResult(okT, errT)
+		}
+		if expected != nil && expected.IsResult {
+			return expected
+		}
+		return nil
+	}
+	if t, ok := c.checked.NamedTypes[e.Text]; ok && t.Kind == KindEnum {
+		return t
+	}
+	return nil
 }
 
 func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
@@ -242,6 +553,172 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			c.diags.Add(e.Span, "undefined identifier %q", e.Text)
 			t = Invalid
 		}
+
+	case ast.ExprStructLit:
+		st, ok := c.checked.NamedTypes[e.Text]
+		if !ok || st.Kind != KindStruct {
+			c.diags.Add(e.Span, "unknown struct %q", e.Text)
+			t = Invalid
+			break
+		}
+		seen := make(map[string]bool)
+		for _, fi := range e.Fields {
+			if seen[fi.Name] {
+				c.diags.Add(fi.Span, "duplicate field %q in struct literal %s", fi.Name, st.Name)
+				continue
+			}
+			seen[fi.Name] = true
+			fInfo, _ := st.FieldByName(fi.Name)
+			if fInfo == nil {
+				c.diags.Add(fi.Span, "struct %s has no field %q", st.Name, fi.Name)
+				c.checkExpr(fi.Expr, nil)
+				continue
+			}
+			vt := c.checkExpr(fi.Expr, fInfo.Type)
+			if vt != Invalid && fInfo.Type != Invalid && vt != fInfo.Type {
+				c.diags.Add(fi.Span, "field %q expects %s, got %s", fi.Name, fInfo.Type, vt)
+			}
+		}
+		for _, fInfo := range st.Fields {
+			if !seen[fInfo.Name] {
+				c.diags.Add(e.Span, "missing field %q in struct literal %s", fInfo.Name, st.Name)
+			}
+		}
+		t = st
+
+	case ast.ExprSliceLit:
+		var elemT *Type
+		if expected != nil && expected.Kind == KindSlice {
+			elemT = expected.Elem
+		}
+		if len(e.Args) == 0 {
+			if elemT == nil {
+				c.diags.Add(e.Span, "cannot infer element type of empty slice literal")
+				t = Invalid
+				break
+			}
+			t = c.checked.InternSlice(elemT)
+			break
+		}
+		for _, a := range e.Args {
+			at := c.checkExpr(a, elemT)
+			if elemT == nil && at != Invalid {
+				elemT = at
+			} else if elemT != nil && at != Invalid && at != elemT {
+				c.diags.Add(c.file.Exprs[a].Span, "slice element has type %s, expected %s", at, elemT)
+			}
+		}
+		if elemT == nil {
+			t = Invalid
+		} else {
+			t = c.checked.InternSlice(elemT)
+		}
+
+	case ast.ExprField:
+		// Check if LHS is an enum type qualifier (unit variant: Enum.Variant).
+		if enumT := c.resolveEnumQualifier(c.file.Exprs[e.LHS], expected); enumT != nil {
+			if enumT == Invalid {
+				t = Invalid
+				break
+			}
+			v, vIdx := enumT.VariantByName(e.Text)
+			if v == nil {
+				c.diags.Add(e.Span, "enum %s has no variant %q", enumT, e.Text)
+				t = Invalid
+				break
+			}
+			if v.Payload != nil {
+				c.diags.Add(e.Span, "variant %s.%s requires a payload of type %s", enumT, v.Name, v.Payload)
+				t = Invalid
+				break
+			}
+			c.checked.VariantExprs[eid] = VariantRef{Enum: enumT, VariantIdx: vIdx}
+			t = enumT
+			break
+		}
+
+		recvT := c.checkExpr(e.LHS, nil)
+		if recvT == Invalid {
+			t = Invalid
+			break
+		}
+		if recvT.Kind != KindStruct {
+			c.diags.Add(e.Span, "cannot access field %q on non-struct type %s", e.Text, recvT)
+			t = Invalid
+			break
+		}
+		fInfo, _ := recvT.FieldByName(e.Text)
+		if fInfo == nil {
+			c.diags.Add(e.Span, "struct %s has no field %q", recvT, e.Text)
+			t = Invalid
+			break
+		}
+		t = fInfo.Type
+
+	case ast.ExprIndex:
+		recvT := c.checkExpr(e.LHS, nil)
+		idxT := c.checkExpr(e.RHS, Usize)
+		if idxT != Invalid && !idxT.IsInt() {
+			c.diags.Add(c.file.Exprs[e.RHS].Span, "index must be integer type, got %s", idxT)
+		}
+		if recvT == Invalid {
+			t = Invalid
+		} else if recvT.Kind == KindSlice {
+			t = recvT.Elem
+		} else if recvT == Str {
+			t = U8
+		} else {
+			c.diags.Add(e.Span, "cannot index into type %s (only Slice<T> and str support indexing in v0.1)", recvT)
+			t = Invalid
+		}
+
+	case ast.ExprTry:
+		opT := c.checkExpr(e.LHS, nil)
+		if opT == Invalid {
+			t = Invalid
+			break
+		}
+		switch {
+		case opT.IsOption:
+			if !c.curFn.Return.IsOption {
+				c.diags.Add(e.Span, "operator '?' on %s requires enclosing function to return Option<...>, got %s", opT, c.curFn.Return)
+				t = Invalid
+			} else {
+				t = opT.Elem
+			}
+		case opT.IsResult:
+			if !c.curFn.Return.IsResult || c.curFn.Return.ErrType != opT.ErrType {
+				c.diags.Add(e.Span, "operator '?' on %s requires enclosing function to return Result<..., %s>, got %s", opT, opT.ErrType, c.curFn.Return)
+				t = Invalid
+			} else {
+				t = opT.Elem
+			}
+		default:
+			c.diags.Add(e.Span, "operator '?' requires Option or Result, got %s", opT)
+			t = Invalid
+		}
+
+	case ast.ExprCast:
+		srcT := c.checkExpr(e.LHS, nil)
+		dstT := c.resolveType(e.CastType)
+		if srcT == Invalid || dstT == Invalid {
+			t = Invalid
+			break
+		}
+		if !((srcT.IsNumeric() || srcT == Bool) && dstT.IsNumeric()) {
+			c.diags.Add(e.Span, "cannot cast from %s to %s", srcT, dstT)
+			t = Invalid
+			break
+		}
+		t = dstT
+
+	case ast.ExprRange:
+		lt := c.checkExpr(e.LHS, nil)
+		rt := c.checkExpr(e.RHS, lt)
+		if lt != Invalid && rt != Invalid && (!lt.IsInt() || lt != rt) {
+			c.diags.Add(e.Span, "range requires matching integer bounds, got %s and %s", lt, rt)
+		}
+		t = lt
 
 	case ast.ExprUnary:
 		opType := c.checkExpr(e.LHS, expected)
@@ -309,37 +786,93 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		}
 
 	case ast.ExprCall:
-		callee := c.file.Exprs[e.LHS]
-		if callee.Kind != ast.ExprIdent {
-			c.diags.Add(callee.Span, "callee must be a function name")
-			t = Invalid
-			break
-		}
-		sig, ok := c.checked.Fns[callee.Text]
-		if !ok {
-			c.diags.Add(callee.Span, "undefined function %q", callee.Text)
-			for _, a := range e.Args {
-				c.checkExpr(a, nil)
-			}
-			t = Invalid
-			break
-		}
-		if len(e.Args) != len(sig.Params) {
-			c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params), len(e.Args))
-		}
-		for i, a := range e.Args {
-			var want *Type
-			if i < len(sig.Params) {
-				want = sig.Params[i].Type
-			}
-			got := c.checkExpr(a, want)
-			if want != nil && want != Invalid && got != Invalid && got != want {
-				c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
-			}
-		}
-		t = sig.Return
+		t = c.checkCall(eid, e, expected)
 	}
 
 	c.checked.ExprTypes[eid] = t
 	return t
+}
+
+func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
+	callee := c.file.Exprs[e.LHS]
+
+	// Built-in `panic(msg: str) -> void`.
+	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
+		if len(e.Args) != 1 {
+			c.diags.Add(e.Span, "panic expects 1 argument (str), got %d", len(e.Args))
+			return Void
+		}
+		at := c.checkExpr(e.Args[0], Str)
+		if at != Invalid && at != Str {
+			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "panic expects str, got %s", at)
+		}
+		return Void
+	}
+
+	// Enum payload constructor: Enum.Variant(payload) or Option<i32>.Some(payload).
+	if callee.Kind == ast.ExprField {
+		if enumT := c.resolveEnumQualifier(c.file.Exprs[callee.LHS], expected); enumT != nil {
+			if enumT == Invalid {
+				return Invalid
+			}
+			v, vIdx := enumT.VariantByName(callee.Text)
+			if v == nil {
+				c.diags.Add(callee.Span, "enum %s has no variant %q", enumT, callee.Text)
+				return Invalid
+			}
+			if v.Payload == nil {
+				c.diags.Add(e.Span, "unit variant %s.%s takes no payload", enumT, v.Name)
+				return Invalid
+			}
+			if len(e.Args) != 1 {
+				c.diags.Add(e.Span, "variant %s.%s expects 1 payload argument, got %d", enumT, v.Name, len(e.Args))
+				return Invalid
+			}
+			pt := c.checkExpr(e.Args[0], v.Payload)
+			if pt != Invalid && pt != v.Payload {
+				c.diags.Add(c.file.Exprs[e.Args[0]].Span, "variant %s.%s payload expects %s, got %s", enumT, v.Name, v.Payload, pt)
+			}
+			c.checked.VariantExprs[eid] = VariantRef{Enum: enumT, VariantIdx: vIdx}
+			return enumT
+		}
+
+		// Built-in `.len()` method on Slice<T> and str.
+		recvT := c.checkExpr(callee.LHS, nil)
+		if (recvT.Kind == KindSlice || recvT == Str) && callee.Text == "len" {
+			if len(e.Args) != 0 {
+				c.diags.Add(e.Span, "len() takes no arguments, got %d", len(e.Args))
+			}
+			c.checked.BuiltinMethods[eid] = "len"
+			return Usize
+		}
+		c.diags.Add(callee.Span, "type %s has no method %q", recvT, callee.Text)
+		return Invalid
+	}
+
+	if callee.Kind != ast.ExprIdent {
+		c.diags.Add(callee.Span, "callee must be a function name")
+		return Invalid
+	}
+	sig, ok := c.checked.Fns[callee.Text]
+	if !ok {
+		c.diags.Add(callee.Span, "undefined function %q", callee.Text)
+		for _, a := range e.Args {
+			c.checkExpr(a, nil)
+		}
+		return Invalid
+	}
+	if len(e.Args) != len(sig.Params) {
+		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params), len(e.Args))
+	}
+	for i, a := range e.Args {
+		var want *Type
+		if i < len(sig.Params) {
+			want = sig.Params[i].Type
+		}
+		got := c.checkExpr(a, want)
+		if want != nil && want != Invalid && got != Invalid && got != want {
+			c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
+		}
+	}
+	return sig.Return
 }

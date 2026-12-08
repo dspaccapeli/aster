@@ -136,9 +136,19 @@ func (l *Lexer) scanAll() []Token {
 		case '=':
 			if l.match('=') {
 				emit(Eq, "==", start, l.pos)
+			} else if l.match('>') {
+				emit(FatArrow, "=>", start, l.pos)
 			} else {
 				emit(Assign, "=", start, l.pos)
 			}
+		case '.':
+			if l.match('.') {
+				emit(DotDot, "..", start, l.pos)
+			} else {
+				emit(Dot, ".", start, l.pos)
+			}
+		case '?':
+			emit(Question, "?", start, l.pos)
 		case '!':
 			if l.match('=') {
 				emit(NotEq, "!=", start, l.pos)
@@ -179,6 +189,10 @@ func (l *Lexer) scanAll() []Token {
 			emit(LBrace, "{", start, l.pos)
 		case '}':
 			emit(RBrace, "}", start, l.pos)
+		case '[':
+			emit(LBracket, "[", start, l.pos)
+		case ']':
+			emit(RBracket, "]", start, l.pos)
 		case ',':
 			emit(Comma, ",", start, l.pos)
 		case ':':

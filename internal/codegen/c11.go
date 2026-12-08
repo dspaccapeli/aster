@@ -10,11 +10,14 @@ import (
 )
 
 type Emitter struct {
-	pkgName string
-	checked *types.CheckedFile
-	file    *ast.File
-	sb      strings.Builder
-	indent  int
+	pkgName  string
+	checked  *types.CheckedFile
+	file     *ast.File
+	sb       strings.Builder
+	indent   int
+	tmpID    int
+	curFn    *types.FnSig
+	preStmts []string // statements hoisted before the current statement (e.g. `?` lowering)
 }
 
 // EmitC11 generates a self-contained C11 translation unit for a checked file.
@@ -28,10 +31,20 @@ func EmitC11(pkgName string, checked *types.CheckedFile) string {
 	return e.sb.String()
 }
 
-func (e *Emitter) writeIndent() {
+func (e *Emitter) freshTmp(prefix string) string {
+	id := e.tmpID
+	e.tmpID++
+	return fmt.Sprintf("_%s%d", prefix, id)
+}
+
+func (e *Emitter) writeIndentTo(b *strings.Builder) {
 	for i := 0; i < e.indent; i++ {
-		e.sb.WriteString("    ")
+		b.WriteString("    ")
 	}
+}
+
+func (e *Emitter) writeIndent() {
+	e.writeIndentTo(&e.sb)
 }
 
 func (e *Emitter) line(format string, args ...any) {
@@ -40,7 +53,19 @@ func (e *Emitter) line(format string, args ...any) {
 	e.sb.WriteByte('\n')
 }
 
+func (e *Emitter) flushPreStmts() {
+	for _, st := range e.preStmts {
+		e.writeIndent()
+		e.sb.WriteString(st)
+		e.sb.WriteByte('\n')
+	}
+	e.preStmts = e.preStmts[:0]
+}
+
 func (e *Emitter) cType(t *types.Type, isExtern bool) string {
+	if t == nil {
+		return "void"
+	}
 	switch t.Kind {
 	case types.KindVoid:
 		return "void"
@@ -75,6 +100,8 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 			return "const char*"
 		}
 		return "AsterStr"
+	case types.KindStruct, types.KindEnum, types.KindSlice:
+		return MangleType(e.pkgName, t.Name)
 	default:
 		return "void"
 	}
@@ -84,17 +111,18 @@ func (e *Emitter) emitFile() {
 	e.line("#include \"runtime.h\"")
 	e.sb.WriteByte('\n')
 
+	// Emit struct, enum, and slice typedefs in dependency order.
+	e.emitTypes()
+
 	// Emit extern declarations and forward prototypes.
 	for _, did := range e.file.Top {
 		d := e.file.Decls[did]
-		sig := e.checked.Fns[d.Name]
-		if d.Kind == ast.DeclExternFn {
-			e.emitFnProto(sig, true)
-			e.sb.WriteString(";\n")
-		} else {
-			e.emitFnProto(sig, false)
-			e.sb.WriteString(";\n")
+		if d.Kind != ast.DeclFn && d.Kind != ast.DeclExternFn {
+			continue
 		}
+		sig := e.checked.Fns[d.Name]
+		e.emitFnProto(sig, d.Kind == ast.DeclExternFn)
+		e.sb.WriteString(";\n")
 	}
 	e.sb.WriteByte('\n')
 
@@ -105,10 +133,12 @@ func (e *Emitter) emitFile() {
 			continue
 		}
 		sig := e.checked.Fns[d.Name]
+		e.curFn = sig
 		e.emitFnProto(sig, false)
 		e.sb.WriteString(" ")
 		e.emitBlock(d.Body)
 		e.sb.WriteString("\n\n")
+		e.curFn = nil
 	}
 
 	// Emit C entry point if `main` exists.
@@ -124,6 +154,66 @@ func (e *Emitter) emitFile() {
 		}
 		e.indent--
 		e.line("}")
+	}
+}
+
+func (e *Emitter) emitTypes() {
+	visited := make(map[*types.Type]bool)
+	var emitOne func(t *types.Type)
+	emitOne = func(t *types.Type) {
+		if t == nil || visited[t] {
+			return
+		}
+		if t.Kind != types.KindStruct && t.Kind != types.KindEnum && t.Kind != types.KindSlice {
+			return
+		}
+		visited[t] = true
+		switch t.Kind {
+		case types.KindSlice:
+			emitOne(t.Elem)
+			e.line("typedef struct { %s* ptr; size_t len; } %s;", e.cType(t.Elem, false), e.cType(t, false))
+		case types.KindStruct:
+			for _, f := range t.Fields {
+				emitOne(f.Type)
+			}
+			e.line("typedef struct {")
+			e.indent++
+			if len(t.Fields) == 0 {
+				e.line("uint8_t _empty;")
+			}
+			for _, f := range t.Fields {
+				e.line("%s %s;", e.cType(f.Type, false), MangleField(f.Name))
+			}
+			e.indent--
+			e.line("} %s;", e.cType(t, false))
+		case types.KindEnum:
+			for _, v := range t.Variants {
+				if v.Payload != nil {
+					emitOne(v.Payload)
+				}
+			}
+			e.line("typedef struct {")
+			e.indent++
+			e.line("uint32_t tag;")
+			if t.HasPayloads() {
+				e.line("union {")
+				e.indent++
+				for _, v := range t.Variants {
+					if v.Payload != nil && v.Payload != types.Void {
+						e.line("%s %s;", e.cType(v.Payload, false), MangleField(v.Name))
+					}
+				}
+				e.indent--
+				e.line("};")
+			}
+			e.indent--
+			e.line("} %s;", e.cType(t, false))
+		}
+		e.sb.WriteByte('\n')
+	}
+
+	for _, t := range e.checked.TypeOrder {
+		emitOne(t)
 	}
 }
 
@@ -178,120 +268,255 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 
 	case ast.StmtLet, ast.StmtVar:
 		t := e.checked.StmtTypes[sid]
-		e.writeIndent()
-		fmt.Fprintf(&e.sb, "%s %s = ", e.cType(t, false), MangleLocal(s.Name))
-		e.emitExpr(s.Expr)
-		e.sb.WriteString(";\n")
+		rhs := e.renderExpr(s.Expr)
+		e.flushPreStmts()
+		e.line("%s %s = %s;", e.cType(t, false), MangleLocal(s.Name), rhs)
 
 	case ast.StmtAssign:
-		e.writeIndent()
-		fmt.Fprintf(&e.sb, "%s %s ", MangleLocal(s.Name), s.Op.String())
-		e.emitExpr(s.Expr)
-		e.sb.WriteString(";\n")
+		lhs := e.renderExpr(s.Target)
+		rhs := e.renderExpr(s.Expr)
+		e.flushPreStmts()
+		e.line("%s %s %s;", lhs, s.Op.String(), rhs)
 
 	case ast.StmtReturn:
-		e.writeIndent()
 		if s.Expr == ast.NoExpr {
-			e.sb.WriteString("return;\n")
+			e.line("return;")
 		} else {
-			e.sb.WriteString("return ")
-			e.emitExpr(s.Expr)
-			e.sb.WriteString(";\n")
+			val := e.renderExpr(s.Expr)
+			e.flushPreStmts()
+			e.line("return %s;", val)
 		}
 
 	case ast.StmtIf:
-		e.writeIndent()
-		e.emitIf(sid)
-		e.sb.WriteByte('\n')
+		e.emitIfStmt(sid)
 
 	case ast.StmtWhile:
+		cond := e.renderExpr(s.Expr)
+		e.flushPreStmts()
 		e.writeIndent()
-		e.sb.WriteString("while (")
-		e.emitExpr(s.Expr)
-		e.sb.WriteString(") ")
+		fmt.Fprintf(&e.sb, "while (%s) ", cond)
 		e.emitBlock(s.Body)
 		e.sb.WriteByte('\n')
 
-	case ast.StmtExpr:
+	case ast.StmtFor:
+		rng := e.file.Exprs[s.Expr]
+		t := e.checked.StmtTypes[sid]
+		startStr := e.renderExpr(rng.LHS)
+		endStr := e.renderExpr(rng.RHS)
+		e.flushPreStmts()
+		endTmp := e.freshTmp("end")
+		ct := e.cType(t, false)
+		vName := MangleLocal(s.Name)
 		e.writeIndent()
-		e.emitExpr(s.Expr)
-		e.sb.WriteString(";\n")
+		fmt.Fprintf(&e.sb, "for (%s %s = %s, %s = %s; %s < %s; %s++) ", ct, vName, startStr, endTmp, endStr, vName, endTmp, vName)
+		e.emitBlock(s.Body)
+		e.sb.WriteByte('\n')
+
+	case ast.StmtBreak:
+		e.line("break;")
+
+	case ast.StmtContinue:
+		e.line("continue;")
+
+	case ast.StmtMatch:
+		e.emitMatch(sid, s)
+
+	case ast.StmtExpr:
+		exprStr := e.renderExpr(s.Expr)
+		e.flushPreStmts()
+		e.line("%s;", exprStr)
 	}
 }
 
-func (e *Emitter) emitIf(sid ast.StmtID) {
+func (e *Emitter) emitIfStmt(sid ast.StmtID) {
 	s := e.file.Stmts[sid]
-	e.sb.WriteString("if (")
-	e.emitExpr(s.Expr)
-	e.sb.WriteString(") ")
+	cond := e.renderExpr(s.Expr)
+	e.flushPreStmts()
+	e.writeIndent()
+	fmt.Fprintf(&e.sb, "if (%s) ", cond)
 	e.emitBlock(s.Body)
 	if s.ElseBody != ast.NoStmt {
-		e.sb.WriteString(" else ")
 		es := e.file.Stmts[s.ElseBody]
 		if es.Kind == ast.StmtIf {
-			e.emitIf(s.ElseBody)
-		} else {
-			e.emitBlock(s.ElseBody)
+			e.sb.WriteString(" else {\n")
+			e.indent++
+			e.emitIfStmt(s.ElseBody)
+			e.indent--
+			e.writeIndent()
+			e.sb.WriteString("}\n")
+			return
 		}
+		e.sb.WriteString(" else ")
+		e.emitBlock(s.ElseBody)
 	}
+	e.sb.WriteByte('\n')
 }
 
-func (e *Emitter) emitExpr(eid ast.ExprID) {
+func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
+	scrutT := e.checked.ExprTypes[s.Expr]
+	scrutVal := e.renderExpr(s.Expr)
+	e.flushPreStmts()
+
+	tmp := e.freshTmp("m")
+	e.line("%s %s = %s;", e.cType(scrutT, false), tmp, scrutVal)
+
+	if scrutT.Kind == types.KindEnum {
+		e.line("switch (%s.tag) {", tmp)
+	} else {
+		e.line("switch (%s) {", tmp)
+	}
+	e.indent++
+
+	armIndices := e.checked.ArmVariantIdx[sid]
+	for i, arm := range s.Arms {
+		pat := arm.Pattern
+		switch pat.Kind {
+		case ast.PatWildcard:
+			e.line("default: {")
+		case ast.PatInt:
+			e.line("case %s: {", pat.Name)
+		case ast.PatBool:
+			if pat.BoolVal {
+				e.line("case true: {")
+			} else {
+				e.line("case false: {")
+			}
+		case ast.PatVariant:
+			vIdx := armIndices[i]
+			e.line("case %d: {", vIdx)
+			if pat.Binding != "" && pat.Binding != "_" {
+				v := scrutT.Variants[vIdx]
+				e.indent++
+				e.line("%s %s = %s.%s;", e.cType(v.Payload, false), MangleLocal(pat.Binding), tmp, MangleField(v.Name))
+				e.indent--
+			}
+		}
+		e.indent++
+		e.emitStmt(arm.Body)
+		e.line("break;")
+		e.indent--
+		e.line("}")
+	}
+
+	e.indent--
+	e.line("}")
+}
+
+func (e *Emitter) renderExpr(eid ast.ExprID) string {
 	ex := e.file.Exprs[eid]
+
+	// Enum unit or payload variant constructor.
+	if vref, ok := e.checked.VariantExprs[eid]; ok {
+		v := vref.Enum.Variants[vref.VariantIdx]
+		ct := e.cType(vref.Enum, false)
+		if ex.Kind == ast.ExprField || v.Payload == nil || v.Payload == types.Void {
+			return fmt.Sprintf("((%s){ .tag = %d })", ct, vref.VariantIdx)
+		}
+		payloadStr := e.renderExpr(ex.Args[0])
+		return fmt.Sprintf("((%s){ .tag = %d, .%s = %s })", ct, vref.VariantIdx, MangleField(v.Name), payloadStr)
+	}
+
 	switch ex.Kind {
 	case ast.ExprIntLit:
-		e.sb.WriteString(ex.Text)
+		return ex.Text
 
 	case ast.ExprBoolLit:
 		if ex.BoolVal {
-			e.sb.WriteString("true")
-		} else {
-			e.sb.WriteString("false")
+			return "true"
 		}
+		return "false"
 
 	case ast.ExprStrLit:
-		fmt.Fprintf(&e.sb, "aster_str_lit(%s, %d)", quoteCString(ex.Text), len(ex.Text))
+		return fmt.Sprintf("aster_str_lit(%s, %d)", quoteCString(ex.Text), len(ex.Text))
 
 	case ast.ExprIdent:
-		e.sb.WriteString(MangleLocal(ex.Text))
+		return MangleLocal(ex.Text)
+
+	case ast.ExprStructLit:
+		st := e.checked.ExprTypes[eid]
+		var parts []string
+		for _, fi := range ex.Fields {
+			parts = append(parts, fmt.Sprintf(".%s = %s", MangleField(fi.Name), e.renderExpr(fi.Expr)))
+		}
+		if len(parts) == 0 {
+			return fmt.Sprintf("((%s){ 0 })", e.cType(st, false))
+		}
+		return fmt.Sprintf("((%s){ %s })", e.cType(st, false), strings.Join(parts, ", "))
+
+	case ast.ExprSliceLit:
+		slT := e.checked.ExprTypes[eid]
+		ct := e.cType(slT, false)
+		if len(ex.Args) == 0 {
+			return fmt.Sprintf("((%s){ .ptr = NULL, .len = 0 })", ct)
+		}
+		elemCT := e.cType(slT.Elem, false)
+		var elems []string
+		for _, a := range ex.Args {
+			elems = append(elems, e.renderExpr(a))
+		}
+		return fmt.Sprintf("((%s){ .ptr = (%s[]){ %s }, .len = %d })", ct, elemCT, strings.Join(elems, ", "), len(elems))
+
+	case ast.ExprField:
+		return fmt.Sprintf("(%s).%s", e.renderExpr(ex.LHS), MangleField(ex.Text))
+
+	case ast.ExprIndex:
+		recvT := e.checked.ExprTypes[ex.LHS]
+		recvStr := e.renderExpr(ex.LHS)
+		idxStr := e.renderExpr(ex.RHS)
+		if recvT == types.Str {
+			return fmt.Sprintf("((uint8_t)*(aster_bounds_check((size_t)(%s), (%s).len, __FILE__, __LINE__), &(%s).ptr[(size_t)(%s)]))", idxStr, recvStr, recvStr, idxStr)
+		}
+		return fmt.Sprintf("(*(aster_bounds_check((size_t)(%s), (%s).len, __FILE__, __LINE__), &(%s).ptr[(size_t)(%s)]))", idxStr, recvStr, recvStr, idxStr)
+
+	case ast.ExprTry:
+		opT := e.checked.ExprTypes[ex.LHS]
+		inner := e.renderExpr(ex.LHS)
+		tmp := e.freshTmp("try")
+		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(opT, false), tmp, inner))
+		retCT := e.cType(e.curFn.Return, false)
+		if opT.IsOption {
+			e.preStmts = append(e.preStmts, fmt.Sprintf("if (%s.tag == 1) { return (%s){ .tag = 1 }; }", tmp, retCT))
+			return fmt.Sprintf("%s.%s", tmp, MangleField("Some"))
+		}
+		// Result<T, E>
+		e.preStmts = append(e.preStmts, fmt.Sprintf("if (%s.tag == 1) { return (%s){ .tag = 1, .%s = %s.%s }; }", tmp, retCT, MangleField("Err"), tmp, MangleField("Err")))
+		return fmt.Sprintf("%s.%s", tmp, MangleField("Ok"))
+
+	case ast.ExprCast:
+		dstT := e.checked.ExprTypes[eid]
+		return fmt.Sprintf("((%s)(%s))", e.cType(dstT, false), e.renderExpr(ex.LHS))
 
 	case ast.ExprUnary:
-		e.sb.WriteByte('(')
-		e.sb.WriteString(ex.Op.String())
-		e.emitExpr(ex.LHS)
-		e.sb.WriteByte(')')
+		return fmt.Sprintf("(%s%s)", ex.Op.String(), e.renderExpr(ex.LHS))
 
 	case ast.ExprBinary:
-		e.sb.WriteByte('(')
-		e.emitExpr(ex.LHS)
-		fmt.Fprintf(&e.sb, " %s ", ex.Op.String())
-		e.emitExpr(ex.RHS)
-		e.sb.WriteByte(')')
+		return fmt.Sprintf("(%s %s %s)", e.renderExpr(ex.LHS), ex.Op.String(), e.renderExpr(ex.RHS))
 
 	case ast.ExprCall:
 		callee := e.file.Exprs[ex.LHS]
+		if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
+			argStr := e.renderExpr(ex.Args[0])
+			return fmt.Sprintf("aster_panic((%s).ptr, __FILE__, __LINE__)", argStr)
+		}
+		if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
+			return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
+		}
 		sig := e.checked.Fns[callee.Text]
+		fnName := MangleFn(e.pkgName, sig.Name)
 		if sig.IsExtern {
-			e.sb.WriteString(sig.Name)
-		} else {
-			e.sb.WriteString(MangleFn(e.pkgName, sig.Name))
+			fnName = sig.Name
 		}
-		e.sb.WriteByte('(')
+		var args []string
 		for i, arg := range ex.Args {
-			if i > 0 {
-				e.sb.WriteString(", ")
-			}
-			// When passing Aster `str` to an `extern "C"` function, pass its C string pointer.
+			aStr := e.renderExpr(arg)
 			if sig.IsExtern && i < len(sig.Params) && sig.Params[i].Type == types.Str {
-				e.sb.WriteByte('(')
-				e.emitExpr(arg)
-				e.sb.WriteString(").ptr")
-			} else {
-				e.emitExpr(arg)
+				aStr = fmt.Sprintf("(%s).ptr", aStr)
 			}
+			args = append(args, aStr)
 		}
-		e.sb.WriteByte(')')
+		return fmt.Sprintf("%s(%s)", fnName, strings.Join(args, ", "))
 	}
+	return "0"
 }
 
 func quoteCString(s string) string {
@@ -324,5 +549,4 @@ func quoteCString(s string) string {
 	return sb.String()
 }
 
-// Keep unused import check happy if lexer is referenced via Op.String().
 var _ = lexer.Plus

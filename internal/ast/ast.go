@@ -58,6 +58,8 @@ type DeclKind int
 const (
 	DeclFn DeclKind = iota
 	DeclExternFn
+	DeclStruct
+	DeclEnum
 )
 
 type Param struct {
@@ -66,14 +68,30 @@ type Param struct {
 	Span diag.Span
 }
 
+type FieldDecl struct {
+	Pub  bool
+	Name string
+	Type TypeID
+	Span diag.Span
+}
+
+type VariantDecl struct {
+	Name    string
+	Payload TypeID // NoType for unit variants
+	Span    diag.Span
+}
+
 type Decl struct {
 	Kind       DeclKind
+	Pub        bool
 	Span       diag.Span
 	Name       string
 	ABI        string // for DeclExternFn (e.g. "C")
 	Params     []Param
 	ReturnType TypeID // NoType means void
 	Body       StmtID // BlockStmt for DeclFn; NoStmt for DeclExternFn
+	Fields     []FieldDecl
+	Variants   []VariantDecl
 }
 
 // --- Statements ---
@@ -88,19 +106,49 @@ const (
 	StmtReturn
 	StmtIf
 	StmtWhile
+	StmtFor
+	StmtBreak
+	StmtContinue
+	StmtMatch
 	StmtExpr
 )
+
+type PatternKind int
+
+const (
+	PatWildcard PatternKind = iota
+	PatInt
+	PatBool
+	PatVariant
+)
+
+type Pattern struct {
+	Kind     PatternKind
+	Span     diag.Span
+	EnumName string // optional qualifier e.g. "ParseErr"
+	Name     string // variant name (PatVariant) or digits (PatInt)
+	BoolVal  bool   // PatBool
+	Binding  string // optional payload binding variable name
+}
+
+type MatchArm struct {
+	Pattern Pattern
+	Body    StmtID // single statement or StmtBlock
+	Span    diag.Span
+}
 
 type Stmt struct {
 	Kind     StmtKind
 	Span     diag.Span
-	Name     string     // Let, Var, Assign target
+	Name     string     // Let, Var, For loop variable
 	Type     TypeID     // optional annotation on Let/Var
+	Target   ExprID     // Assign LHS place (Ident, Field, Index)
 	Op       lexer.Kind // Assign op (=, +=, -=, *=, /=)
-	Expr     ExprID     // Let/Var/Assign rhs, Return value (or NoExpr), If/While cond, ExprStmt
-	Body     StmtID     // If then-branch, While body
+	Expr     ExprID     // Let/Var/Assign rhs, Return value, If/While/Match scrutinee, For range, ExprStmt
+	Body     StmtID     // If then-branch, While/For body
 	ElseBody StmtID     // If else-branch (Block or IfStmt, or NoStmt)
 	Stmts    []StmtID   // StmtBlock children
+	Arms     []MatchArm // StmtMatch arms
 }
 
 // --- Expressions ---
@@ -115,17 +163,33 @@ const (
 	ExprUnary
 	ExprBinary
 	ExprCall
+	ExprField
+	ExprIndex
+	ExprTry
+	ExprCast
+	ExprRange
+	ExprStructLit
+	ExprSliceLit
 )
 
+type FieldInit struct {
+	Name string
+	Expr ExprID
+	Span diag.Span
+}
+
 type Expr struct {
-	Kind    ExprKind
-	Span    diag.Span
-	Text    string     // IntLit digits, StrLit value, Ident name
-	BoolVal bool       // BoolLit
-	Op      lexer.Kind // Unary / Binary op
-	LHS     ExprID     // Binary lhs, Call callee, Unary operand
-	RHS     ExprID     // Binary rhs
-	Args    []ExprID   // Call arguments
+	Kind      ExprKind
+	Span      diag.Span
+	Text      string      // IntLit digits, StrLit value, Ident name, Field name, StructLit type name
+	BoolVal   bool        // BoolLit
+	Op        lexer.Kind  // Unary / Binary op
+	LHS       ExprID      // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start
+	RHS       ExprID      // Binary rhs, Index expr, Range end
+	Args      []ExprID    // Call arguments, SliceLit elements
+	TypeArgs  []TypeID    // optional explicit generic args e.g. Option<i32>.Some(1)
+	CastType  TypeID      // ExprCast target type
+	Fields    []FieldInit // ExprStructLit field initializers
 }
 
 // --- Type Expressions ---
@@ -140,4 +204,5 @@ type TypeExpr struct {
 	Kind TypeKind
 	Span diag.Span
 	Name string
+	Args []TypeID
 }
