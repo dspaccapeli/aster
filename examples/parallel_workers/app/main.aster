@@ -3,10 +3,9 @@
 // updates a MutexI32 and AtomicI64, and uses `geometry` + `std/core`.
 
 import "std/core"
+import "std/io"
 import "std/thread"
 import "geometry"
-
-extern "C" fn puts(s: str) -> i32
 
 struct Task {
     a: geometry.Vec2,
@@ -52,7 +51,7 @@ fn main() -> i32 {
 
     let total = core.max_i32(r1 + r2, j1 + j2)
     if total == 42 && mu.get() == 42 && done.load() == 2 {
-        puts("Parallel workers finished with 42!")
+        io.println("Parallel workers finished with 42!")
         return 0
     }
     return 1

@@ -1,7 +1,7 @@
 // Demonstrates: flat traits, polymorphic witness-table generics (compiled once),
 // `@derive(Eq, Clone, Debug)`, `@copy`, and inherent methods.
 
-extern "C" fn puts(s: str) -> i32
+import "std/io"
 
 trait Scoreable {
     fn score(self) -> i32
@@ -54,9 +54,9 @@ fn main() -> i32 {
     let best = pick_higher(p1, p2)
     let copy = duplicate(best)
 
-    puts("Best player:")
+    io.println("Best player:")
     copy.debug_print()
-    puts("")
+    io.println("")
 
     let top_num = pick_higher(10, 42)
     if best.eq(copy) && top_num == 42 {

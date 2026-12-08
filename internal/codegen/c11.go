@@ -247,6 +247,13 @@ func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
 	}
 }
 
+// isRuntimeExtern reports whether sig is an `extern "C"` function provided by runtime.h
+// (names starting with `aster_`). Such functions receive Aster-native types (e.g. `str` as
+// AsterStr with its length) instead of the C-ABI lowering used for foreign libc functions.
+func isRuntimeExtern(sig *types.FnSig) bool {
+	return sig != nil && sig.IsExtern && strings.HasPrefix(sig.Name, "aster_")
+}
+
 func (e *Emitter) paramIsPtr(p types.ParamInfo, isExtern bool) bool {
 	if isExtern {
 		return false
@@ -378,6 +385,9 @@ func (e *Emitter) emitFile() {
 		switch d.Kind {
 		case ast.DeclFn, ast.DeclExternFn:
 			sig := e.checked.DeclSigs[did]
+			if isRuntimeExtern(sig) {
+				continue // already defined in runtime.h
+			}
 			e.emitFnProto(sig, d.Kind == ast.DeclExternFn)
 			e.sb.WriteString(";\n")
 		case ast.DeclImpl:
@@ -1064,7 +1074,7 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		}
 		var args []string
 		for i, arg := range ex.Args {
-			args = append(args, e.renderCallArg(arg, sig.Params[i], sig.IsExtern))
+			args = append(args, e.renderCallArg(arg, sig.Params[i], sig.IsExtern && !isRuntimeExtern(sig)))
 		}
 		return fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
 	}

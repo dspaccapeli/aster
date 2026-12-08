@@ -23,12 +23,14 @@ static inline AsterStr aster_str_lit(const char* ptr, size_t len) {
 }
 
 static inline void aster_panic(const char* msg, const char* file, int line) {
+    fflush(stdout);
     fprintf(stderr, "panic at %s:%d: %s\n", file, line, msg);
     abort();
 }
 
 static inline void aster_bounds_check(size_t idx, size_t len, const char* file, int line) {
     if (idx >= len) {
+        fflush(stdout);
         fprintf(stderr, "panic at %s:%d: index %zu out of bounds (len %zu)\n", file, line, idx, len);
         abort();
     }
@@ -234,6 +236,96 @@ static inline int64_t aster_atomic_i64_load(void* raw) {
 
 static inline void aster_atomic_i64_free(void* raw) {
     free(raw);
+}
+
+// --- std/io: length-aware output (fd 1 = stdout, fd 2 = stderr) ---
+
+static inline FILE* aster_io_stream(int32_t fd) {
+    return fd == 2 ? stderr : stdout;
+}
+
+// Writes `s` (and an optional trailing newline) with a single fwrite call so that a line
+// printed from one thread is never interleaved with output from another thread.
+static inline void aster_io_write(int32_t fd, AsterStr s, bool nl) {
+    FILE* f = aster_io_stream(fd);
+    if (!nl) {
+        if (s.len > 0) {
+            fwrite(s.ptr, 1, s.len, f);
+        }
+        return;
+    }
+    char stackbuf[512];
+    char* buf = (s.len + 1 <= sizeof(stackbuf)) ? stackbuf : (char*)aster_alloc(s.len + 1);
+    if (s.len > 0) {
+        memcpy(buf, s.ptr, s.len);
+    }
+    buf[s.len] = '\n';
+    fwrite(buf, 1, s.len + 1, f);
+    if (buf != stackbuf) {
+        free(buf);
+    }
+}
+
+static inline void aster_io_write_i64(int32_t fd, int64_t v, bool nl) {
+    FILE* f = aster_io_stream(fd);
+    if (nl) {
+        fprintf(f, "%lld\n", (long long)v);
+    } else {
+        fprintf(f, "%lld", (long long)v);
+    }
+}
+
+static inline void aster_io_write_u64(int32_t fd, uint64_t v, bool nl) {
+    FILE* f = aster_io_stream(fd);
+    if (nl) {
+        fprintf(f, "%llu\n", (unsigned long long)v);
+    } else {
+        fprintf(f, "%llu", (unsigned long long)v);
+    }
+}
+
+static inline void aster_io_flush(void) {
+    fflush(stdout);
+    fflush(stderr);
+}
+
+// --- std/mem: raw allocation helpers (aster_alloc / aster_realloc / aster_free are above) ---
+
+static inline void* aster_mem_alloc_zeroed(size_t size) {
+    void* p = calloc(size == 0 ? 1 : size, 1);
+    if (!p) {
+        aster_panic("out of memory", __FILE__, __LINE__);
+    }
+    return p;
+}
+
+// Grows or shrinks a block from old_size to new_size bytes, zero-filling any new tail.
+static inline void* aster_mem_realloc_zeroed(void* ptr, size_t old_size, size_t new_size) {
+    void* p = aster_realloc(ptr, new_size);
+    if (new_size > old_size) {
+        memset((uint8_t*)p + old_size, 0, new_size - old_size);
+    }
+    return p;
+}
+
+static inline void aster_mem_copy(void* dst, const void* src, size_t n) {
+    if (n > 0) {
+        memmove(dst, src, n);
+    }
+}
+
+static inline void aster_mem_set(void* dst, uint8_t v, size_t n) {
+    if (n > 0) {
+        memset(dst, v, n);
+    }
+}
+
+static inline uint8_t aster_mem_load_u8(const void* p, size_t i) {
+    return ((const uint8_t*)p)[i];
+}
+
+static inline void aster_mem_store_u8(void* p, size_t i, uint8_t v) {
+    ((uint8_t*)p)[i] = v;
 }
 
 #endif // ASTER_RUNTIME_H
