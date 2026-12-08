@@ -1,0 +1,331 @@
+# Aster v0.1 Language Specification
+
+> **Status:** Draft v0.1  
+> **Host Compiler:** Go  
+> **Backend:** C11 (`clang -O0` / `tcc` for dev; `clang -O2 -flto` for release)  
+> **File Extension:** `.aster`
+
+---
+
+## 1. Design Goals & Non-Goals
+
+Aster is a memory-safe, garbage-collector-free systems language engineered for **Go-like compile times** and **Rust-like runtime safety and performance**.
+
+### Core Pillars
+1. **No GC, deterministic destruction (`Drop`)** with predictable native performance.
+2. **Memory safety without lifetimes (`'a`):** References cannot be stored in structs or returned from functions; borrowing is expressed via `let` / `inout` / `sink` parameter modes and checked locally.
+3. **Algebraic data types & null safety:** Tagged-union `enum`s, `Option<T>`, `Result<T, E>`, shallow exhaustive `match`, and `?`.
+4. **Separate, incremental compilation:** Acyclic packages with `.iface` summaries, `.h` headers, and polymorphic (witness-table) generics compiled once per package.
+5. **Simple, minimal compiler:** Forward-only type inference, C11 backend, no macro engine, no LLVM API dependency.
+
+### Explicit Non-Goals (v0.1)
+- Stored or returned references (`&T`, `&mut T`, lifetimes `'a`).
+- Partial moves or conditional moves (no runtime drop flags).
+- Unwinding panics (`panic = abort` only).
+- Closures (plain function pointers only in v0.1).
+- `async` / `await` (stackless coroutines).
+- Macros / `comptime` (replaced by compiler built-in `@derive`).
+- Associated types, default trait methods, blanket impls, or `Deref` coercions.
+- Throwaway built-in indexing hacks for `Vec`/`Map` (only primitive `Slice<T>` has built-in `[i]` in v0.1; general `borrow` accessors arrive in v0.2).
+
+---
+
+## 2. Lexical Structure & Grammar
+
+### 2.1 Comments & Semicolons
+- Line comments: `// ...`
+- Block comments: `/* ... */` (nestable)
+- Statements are **newline-terminated** (Go/Swift style); `;` is accepted as an optional explicit separator.
+
+### 2.2 Keywords
+```
+pub   import  struct  enum    trait   impl    fn      extern
+let   var     inout   sink    borrow  return  if      else
+while for     in      match   break   continue true   false
+void  self    Self    as
+```
+*(Note: `borrow` is reserved in v0.1 for v0.2 user-defined container accessors.)*
+
+### 2.3 Attributes
+Compiler-recognized attributes use `@name` or `@name(...)`:
+- `@copy` — marks a `struct` or `enum` as trivially copyable.
+- `@derive(Debug, Eq, Clone)` — generates standard trait implementations.
+
+### 2.4 Core Grammar (EBNF)
+
+```ebnf
+File        = { ImportDecl } { TopDecl } ;
+ImportDecl  = "import" StringLit ;
+
+TopDecl     = [ Attributes ] [ "pub" ]
+              ( StructDecl | EnumDecl | TraitDecl | ImplDecl | FnDecl | ExternFnDecl ) ;
+
+Attributes  = { "@" Ident [ "(" Ident { "," Ident } ")" ] } ;
+
+StructDecl  = "struct" Ident [ TypeParams ] "{" { FieldDecl } "}" ;
+FieldDecl   = [ "pub" ] Ident ":" Type [ "," ] ;
+
+EnumDecl    = "enum" Ident [ TypeParams ] "{" { VariantDecl } "}" ;
+VariantDecl = Ident [ "(" Type ")" ] [ "," ] ;
+
+TraitDecl   = "trait" Ident "{" { FnSig } "}" ;
+ImplDecl    = "impl" [ TypeParams ] [ Ident "for" ] Type "{" { FnDecl } "}" ;
+
+FnDecl      = FnSig Block ;
+ExternFnDecl= "extern" StringLit FnSig ;
+FnSig       = "fn" Ident [ TypeParams ] "(" [ ParamList ] ")" [ "->" Type ] ;
+
+TypeParams  = "<" TypeParam { "," TypeParam } ">" ;
+TypeParam   = Ident [ ":" Ident ] ;               (* at most one flat trait bound in v0.1 *)
+
+ParamList   = Param { "," Param } ;
+Param       = [ ParamMode ] ( "self" | Ident ":" Type ) ;
+ParamMode   = "let" | "inout" | "sink" ;          (* default is "let" *)
+
+Type        = Ident [ "<" Type { "," Type } ">" ]
+            | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
+            | "void" ;
+
+Block       = "{" { Stmt } [ Expr ] "}" ;
+
+Stmt        = LetStmt | VarStmt | ReturnStmt | BreakStmt | ContinueStmt
+            | WhileStmt | ForStmt | AssignStmt | ExprStmt ;
+
+LetStmt     = "let" Ident [ ":" Type ] "=" Expr ;
+VarStmt     = "var" Ident [ ":" Type ] "=" Expr ;
+AssignStmt  = Place ( "=" | "+=" | "-=" | "*=" | "/=" ) Expr ;
+ReturnStmt  = "return" [ Expr ] ;
+WhileStmt   = "while" Expr Block ;
+ForStmt     = "for" Ident "in" Expr Block ;
+
+MatchExpr   = "match" Expr "{" { MatchArm } "}" ;
+MatchArm    = Pattern "=>" ( Expr | Block ) [ "," ] ;
+Pattern     = "_"
+            | Literal
+            | [ Ident "." ] Ident [ "(" [ ParamMode ] Ident ")" ] ;
+```
+
+---
+
+## 3. Type System
+
+### 3.1 Primitive Types (all `@copy`)
+- `bool` (`true`, `false`)
+- Signed integers: `i8`, `i16`, `i32`, `i64`, `isize`
+- Unsigned integers: `u8`, `u16`, `u32`, `u64`, `usize`
+- Floating point: `f32`, `f64`
+- `char` (32-bit Unicode scalar value)
+- `void` (zero-sized unit type)
+
+No implicit numeric coercions. Explicit casts use `expr as Type`.
+
+### 3.2 Built-in Compound Types
+- **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` (panics on out-of-bounds). Cannot be stored in structs in v0.1 (treated as a borrowed view—prevents dangling slices without lifetimes).
+- **`str`**: UTF-8 byte slice (`Slice<u8>`). String literals have type `str`.
+- **`Option<T>`**: `enum Option<T> { Some(T), None }`
+- **`Result<T, E>`**: `enum Result<T, E> { Ok(T), Err(E) }`
+
+### 3.3 User-Defined Types
+- **`struct`**: Named product type. Fields are private to the defining package unless marked `pub`.
+- **`enum`**: Tagged union. Each variant has either no payload or a single payload type (use a struct for multiple fields).
+- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture (no closures).
+
+### 3.4 Type Inference
+Strictly **forward-only** (single pass, no unification or backtracking):
+- All function signatures, struct fields, and enum payloads require explicit types.
+- `let x = expr` and `var x = expr` synthesize the type from `expr`.
+- Generic type arguments are inferred from argument types when unambiguous, or written explicitly (`foo<i32>(x)`).
+
+---
+
+## 4. Ownership, Mutability & Borrowing
+
+### 4.1 Bindings
+- `let x = expr` — immutable binding (cannot be reassigned or passed as `inout`).
+- `var x = expr` — mutable binding (can be reassigned and passed as `inout`).
+
+### 4.2 Copy vs. Move
+- Primitives, function pointers, and types explicitly annotated `@copy` (whose fields are all `@copy`) are **Copy**: assignment and `sink` calls copy bytes without invalidating the source.
+- All other types are **Move-only**: assignment (`let b = a`) or passing to a `sink` parameter transfers ownership and marks the source `Moved`.
+- Because references cannot be stored in structs, **every move is a bitwise `memcpy`**.
+
+### 4.3 Parameter Passing Modes
+Every parameter (including `self`) has one of three modes:
+1. **`let` (default):** Read-only borrow. Callee cannot mutate or consume it.
+2. **`inout`:** Exclusive mutable borrow. Callee may mutate it in place and must leave it initialized upon return. Caller must pass a mutable place (`var` local or field of a `var`/`inout` place) with explicit `inout` at the call site:
+   ```rust
+   advance(inout buf, 4)
+   ```
+3. **`sink`:** Ownership transfer. Caller must write `sink` at the call site for move-only values (`consume(sink buf)`). Caller’s variable becomes `Moved`; callee is responsible for dropping it.
+
+### 4.4 Exclusivity Rule (The Borrow Checker)
+Because references cannot be stored in variables/structs or returned from functions, aliasing can only occur **within a single call expression**.
+
+**Rule:** Given a call `f(arg_1, ..., arg_n)` (including method receiver `recv.m(...)` as `arg_0`):
+- Extract the root variable and field path for each argument (e.g., `s.a.b`).
+- If any argument is `inout`, no other argument in the same call may refer to the same root variable with an overlapping path prefix.
+  - `f(inout s.x, inout s.y)` — **OK** (disjoint fields).
+  - `f(s.x, inout s.x)` — **Compile error** (aliasing `let` + `inout`).
+  - `f(inout s, inout s.x)` — **Compile error** (prefix overlap).
+  - `f(s, s)` — **OK** (both `let`).
+
+### 4.5 Whole-Value Moves & Deterministic `Drop`
+- **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. Use `swap(inout s.field, inout replacement)` instead.
+- **No conditional moves:** At any control-flow merge (`if`/`else`, loop back-edge), every local variable must have the **same** ownership state (`Alive` or `Moved`) along all incoming paths. Moving a variable in only one branch is a compile error.
+  - *Result:* Zero runtime drop flags. Every variable's liveness is known statically at every program point.
+- **Drop order:** On block exit, `return`, `break`, or `continue`, the compiler emits `Drop.drop(inout x)` in **reverse declaration order** for every `Alive`, non-`Copy` local variable leaving scope.
+- **Reassignment:** Assigning to a mutable `Alive` variable (`x = new_val`) drops the old value of `x` before writing `new_val`. Assigning to a `Moved` `var` variable re-initializes it to `Alive` without dropping.
+
+### 4.6 `borrow` Accessors (Reserved for v0.2)
+In v0.1, only `Slice<T>` supports `[i]` indexing (a bounds-checked temporary place valid for one statement).  
+In v0.2, user types (`Vec<T>`, `Map<K, V>`) will define scoped accessors using the reserved `borrow` keyword:
+```rust
+// v0.2 preview (not implemented in v0.1)
+borrow [i: usize](inout self) -> T { ... }
+borrow first(inout self) -> T { ... }
+```
+
+---
+
+## 5. Control Flow & Error Handling
+
+### 5.1 Shallow `match`
+`match` inspects a single enum or primitive value (no nested patterns or guards in v0.1):
+```rust
+match res {
+    Result.Ok(val) => use_val(val),
+    Result.Err(e)  => return Result.Err(e),
+}
+```
+- Payload binding defaults to `let` (borrowing from the matched value); `inout v` or `sink v` may be written if the scrutinee is mutable or owned.
+- Exhaustiveness is checked against the enum's variant set (or requires `_`).
+
+### 5.2 `?` Propagation
+`expr?` is syntactic sugar:
+- On `Result<T, E>`: unwraps `Ok(v)` or executes `return Result.Err(e)`.
+- On `Option<T>`: unwraps `Some(v)` or executes `return Option.None`.
+
+### 5.3 Panics
+`panic(msg: str)` prints the message and source location to `stderr` and calls `abort()`. No stack unwinding.
+
+---
+
+## 6. Generics & Flat Traits
+
+### 6.1 Flat Traits
+A trait declares method signatures only:
+```rust
+trait Ord {
+    fn cmp(self, other: Self) -> i32
+}
+
+trait Drop {
+    fn drop(inout self)
+}
+```
+- No associated types, no default method bodies, no supertraits, no blanket impls.
+- **Coherence:** `impl Trait for Type` is **only allowed in the package that defines `Type`**.
+
+### 6.2 Witness-Table Polymorphism
+- **Generic functions** are compiled **once** per package using witness tables (never monomorphized in dev builds).
+- **Generic structs/enums** emit lightweight concrete C `typedef struct` layout declarations per instantiation, while their methods remain polymorphic.
+- **Built-in derives:** `@derive(Debug, Eq, Clone)` directly synthesizes `impl` methods during type-checking.
+
+---
+
+## 7. Packages & Separate Compilation
+
+- A **package** is a directory of `.aster` files.
+- Imports form a **strictly acyclic DAG** (`import "std/io"`). Cyclic imports are a compile error.
+- Items are package-private by default; `pub` exports them.
+- Compiling a package produces three artifacts in the build cache:
+  1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures (no function bodies).
+  2. **`pkg.h`** — generated C11 header declaring the package's exported types, witness tables, and function prototypes.
+  3. **`pkg.c` → `pkg.o`** — compiled object file.
+- Modifying a function body only recompiles that package's `.c` → `.o` and re-links; dependent packages are not re-parsed or re-typechecked.
+
+---
+
+## 8. C11 Lowering, ABI & Runtime
+
+### 8.1 Core Type Lowering
+
+| Aster Type | C11 Representation |
+| :--- | :--- |
+| `i32`, `u64`, `bool`, `f64` | `int32_t`, `uint64_t`, `bool`, `double` |
+| `Slice<T>` | `typedef struct { T* ptr; size_t len; } Slice_T;` |
+| `struct Point { x: f64, y: f64 }` | `typedef struct { double x; double y; } pkg_Point;` |
+| `enum Res { Ok(i32), Err(u8) }` | `typedef struct { uint32_t tag; union { int32_t Ok; uint8_t Err; }; } pkg_Res;` |
+| `let x: T` param | `const T* x` (or `T x` if `@copy` and `<= 16` bytes) |
+| `inout x: T` param | `T* x` |
+| `sink x: T` param | `T x` (or `T* x` moved into callee) |
+
+### 8.2 Witness-Table ABI
+Every type `T` emits a static `AsterTypeInfo`:
+```c
+typedef struct {
+    size_t size;
+    size_t align;
+    void (*drop)(void* self); // NULL if trivial / no Drop
+} AsterTypeInfo;
+```
+Every trait `Ord` emits a witness struct:
+```c
+typedef struct {
+    const AsterTypeInfo* type;
+    int32_t (*cmp)(const void* self, const void* other);
+} Ord_Witness;
+```
+A polymorphic function `fn min<T: Ord>(a: T, b: T) -> T` lowers using **destination-passing style** (caller allocates stack buffer `out_ret` sized `w->type->size`):
+```c
+void pkg_min(const Ord_Witness* w, void* out_ret, const void* a, const void* b);
+```
+
+### 8.3 Minimal Runtime (`runtime.h`, ~200 LOC)
+Included by generated `.c` files:
+- `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
+- `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
+- `aster_alloc` / `aster_realloc` / `aster_free` (checked `malloc` wrappers)
+- **OS-Thread Parallelism (v0.1):**
+  - `aster_thread_spawn` / `aster_thread_join` (`pthread`)
+  - `AsterMutex` (`pthread_mutex_t` wrapping `T`)
+  - `AsterChannel` (bounded MPMC ring buffer via `pthread_mutex_t` + `pthread_cond_t`)
+  - `AsterAtomic` (`<stdatomic.h>`)
+  *(Because structs cannot store references and `sink` transfers full ownership, values moved into `thread.spawn` or `Channel.send` are data-race free with zero compiler extensions.)*
+
+### 8.4 C11 Compiler Invocations
+- **Dev build (default):**
+  ```sh
+  clang -std=c11 -O0 -g -fwrapv -fno-strict-aliasing -c pkg.c -o pkg.o
+  # (or `tcc -c pkg.c -o pkg.o` on supported x86_64 targets)
+  ```
+- **Release build (`--release`):**
+  ```sh
+  clang -std=c11 -O2 -flto -fwrapv -fno-strict-aliasing -c pkg.c -o pkg.o
+  ```
+
+---
+
+## 9. v0.1 Go Compiler Pipeline
+
+```
+.aster files
+   │
+   ▼
+1. Lexer & Pratt Parser       (cmd/aster/lexer, parser -> flat slice-based AST)
+   │
+   ▼
+2. Package Resolver           (DAG check, load dep .iface files)
+   │
+   ▼
+3. Type & Trait Checker       (forward-only inference, flat trait lookup, @derive)
+   │
+   ▼
+4. Ownership & Drop Checker   (let/inout/sink, call-site exclusivity, move states, drop schedule)
+   │
+   ▼
+5. C11 Emitter                (emit pkg.iface + pkg.h + pkg.c)
+   │
+   ▼
+6. C Compiler & Linker        (per-package .o cache -> final native binary)
+```

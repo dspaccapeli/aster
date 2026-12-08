@@ -1,0 +1,5 @@
+.aster-cache/
+*.o
+*.out
+aster
+hello

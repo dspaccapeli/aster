@@ -1,0 +1,294 @@
+package lexer
+
+import (
+	"strings"
+
+	"aster-lang/internal/diag"
+)
+
+type Lexer struct {
+	fileID int
+	src    []byte
+	pos    int
+	diags  *diag.Bag
+}
+
+func Scan(f *diag.File, diags *diag.Bag) []Token {
+	l := &Lexer{
+		fileID: f.ID,
+		src:    f.Src,
+		diags:  diags,
+	}
+	return l.scanAll()
+}
+
+func (l *Lexer) scanAll() []Token {
+	var toks []Token
+	lastKind := Illegal
+
+	emit := func(k Kind, text string, start, end int) {
+		toks = append(toks, Token{
+			Kind: k,
+			Text: text,
+			Span: diag.Span{File: l.fileID, Start: start, End: end},
+		})
+		lastKind = k
+	}
+
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+
+		// Horizontal whitespace
+		if ch == ' ' || ch == '\t' || ch == '\r' {
+			l.pos++
+			continue
+		}
+
+		// Newline -> Go-style automatic statement termination
+		if ch == '\n' {
+			start := l.pos
+			l.pos++
+			if lastKind.CanEndStmt() {
+				emit(Semi, "\n", start, l.pos)
+			}
+			continue
+		}
+
+		// Comments
+		if ch == '/' && l.peek(1) == '/' {
+			l.pos += 2
+			for l.pos < len(l.src) && l.src[l.pos] != '\n' {
+				l.pos++
+			}
+			continue
+		}
+		if ch == '/' && l.peek(1) == '*' {
+			l.skipBlockComment()
+			continue
+		}
+
+		start := l.pos
+
+		// Identifiers & keywords
+		if isIdentStart(ch) {
+			l.pos++
+			for l.pos < len(l.src) && isIdentCont(l.src[l.pos]) {
+				l.pos++
+			}
+			text := string(l.src[start:l.pos])
+			emit(LookupKeyword(text), text, start, l.pos)
+			continue
+		}
+
+		// Integer literals
+		if isDigit(ch) {
+			l.pos++
+			for l.pos < len(l.src) && (isDigit(l.src[l.pos]) || l.src[l.pos] == '_') {
+				l.pos++
+			}
+			text := strings.ReplaceAll(string(l.src[start:l.pos]), "_", "")
+			emit(IntLit, text, start, l.pos)
+			continue
+		}
+
+		// String literals
+		if ch == '"' {
+			val, ok := l.scanString()
+			if ok {
+				emit(StrLit, val, start, l.pos)
+			} else {
+				emit(Illegal, "", start, l.pos)
+			}
+			continue
+		}
+
+		// Operators & delimiters
+		l.pos++
+		switch ch {
+		case '+':
+			if l.match('=') {
+				emit(PlusEq, "+=", start, l.pos)
+			} else {
+				emit(Plus, "+", start, l.pos)
+			}
+		case '-':
+			if l.match('>') {
+				emit(Arrow, "->", start, l.pos)
+			} else if l.match('=') {
+				emit(MinusEq, "-=", start, l.pos)
+			} else {
+				emit(Minus, "-", start, l.pos)
+			}
+		case '*':
+			if l.match('=') {
+				emit(StarEq, "*=", start, l.pos)
+			} else {
+				emit(Star, "*", start, l.pos)
+			}
+		case '/':
+			if l.match('=') {
+				emit(SlashEq, "/=", start, l.pos)
+			} else {
+				emit(Slash, "/", start, l.pos)
+			}
+		case '%':
+			emit(Percent, "%", start, l.pos)
+		case '=':
+			if l.match('=') {
+				emit(Eq, "==", start, l.pos)
+			} else {
+				emit(Assign, "=", start, l.pos)
+			}
+		case '!':
+			if l.match('=') {
+				emit(NotEq, "!=", start, l.pos)
+			} else {
+				emit(Bang, "!", start, l.pos)
+			}
+		case '<':
+			if l.match('=') {
+				emit(LtEq, "<=", start, l.pos)
+			} else {
+				emit(Lt, "<", start, l.pos)
+			}
+		case '>':
+			if l.match('=') {
+				emit(GtEq, ">=", start, l.pos)
+			} else {
+				emit(Gt, ">", start, l.pos)
+			}
+		case '&':
+			if l.match('&') {
+				emit(AndAnd, "&&", start, l.pos)
+			} else {
+				l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unexpected character '&'")
+				emit(Illegal, "&", start, l.pos)
+			}
+		case '|':
+			if l.match('|') {
+				emit(OrOr, "||", start, l.pos)
+			} else {
+				l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unexpected character '|'")
+				emit(Illegal, "|", start, l.pos)
+			}
+		case '(':
+			emit(LParen, "(", start, l.pos)
+		case ')':
+			emit(RParen, ")", start, l.pos)
+		case '{':
+			emit(LBrace, "{", start, l.pos)
+		case '}':
+			emit(RBrace, "}", start, l.pos)
+		case ',':
+			emit(Comma, ",", start, l.pos)
+		case ':':
+			emit(Colon, ":", start, l.pos)
+		case ';':
+			emit(Semi, ";", start, l.pos)
+		default:
+			l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unexpected character %q", ch)
+			emit(Illegal, string(ch), start, l.pos)
+		}
+	}
+
+	if lastKind.CanEndStmt() {
+		emit(Semi, "", l.pos, l.pos)
+	}
+	emit(EOF, "", l.pos, l.pos)
+	return toks
+}
+
+func (l *Lexer) peek(offset int) byte {
+	idx := l.pos + offset
+	if idx >= len(l.src) {
+		return 0
+	}
+	return l.src[idx]
+}
+
+func (l *Lexer) match(expected byte) bool {
+	if l.pos < len(l.src) && l.src[l.pos] == expected {
+		l.pos++
+		return true
+	}
+	return false
+}
+
+func (l *Lexer) skipBlockComment() {
+	start := l.pos
+	l.pos += 2
+	depth := 1
+	for l.pos < len(l.src) && depth > 0 {
+		if l.src[l.pos] == '/' && l.peek(1) == '*' {
+			depth++
+			l.pos += 2
+		} else if l.src[l.pos] == '*' && l.peek(1) == '/' {
+			depth--
+			l.pos += 2
+		} else {
+			l.pos++
+		}
+	}
+	if depth > 0 {
+		l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unterminated block comment")
+	}
+}
+
+func (l *Lexer) scanString() (string, bool) {
+	start := l.pos
+	l.pos++ // skip opening '"'
+	var sb strings.Builder
+	for l.pos < len(l.src) {
+		ch := l.src[l.pos]
+		if ch == '"' {
+			l.pos++
+			return sb.String(), true
+		}
+		if ch == '\n' {
+			l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unterminated string literal")
+			return "", false
+		}
+		if ch == '\\' {
+			l.pos++
+			if l.pos >= len(l.src) {
+				break
+			}
+			esc := l.src[l.pos]
+			l.pos++
+			switch esc {
+			case 'n':
+				sb.WriteByte('\n')
+			case 'r':
+				sb.WriteByte('\r')
+			case 't':
+				sb.WriteByte('\t')
+			case '"':
+				sb.WriteByte('"')
+			case '\\':
+				sb.WriteByte('\\')
+			case '0':
+				sb.WriteByte(0)
+			default:
+				l.diags.Add(diag.Span{File: l.fileID, Start: l.pos - 2, End: l.pos}, "unknown escape sequence \\%c", esc)
+				return "", false
+			}
+			continue
+		}
+		sb.WriteByte(ch)
+		l.pos++
+	}
+	l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unterminated string literal")
+	return "", false
+}
+
+func isIdentStart(ch byte) bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+}
+
+func isIdentCont(ch byte) bool {
+	return isIdentStart(ch) || isDigit(ch)
+}
+
+func isDigit(ch byte) bool {
+	return ch >= '0' && ch <= '9'
+}

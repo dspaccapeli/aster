@@ -1,0 +1,57 @@
+package driver
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+)
+
+type CCConfig struct {
+	Compiler string
+	Sysroot  string
+	Release  bool
+}
+
+// ResolveCC finds a working C11 compiler (preferring direct CLT clang on macOS to avoid xcrun shim issues).
+func ResolveCC(explicit string) CCConfig {
+	if explicit != "" {
+		return CCConfig{Compiler: explicit}
+	}
+	if envCC := os.Getenv("CC"); envCC != "" {
+		return CCConfig{Compiler: envCC}
+	}
+	if runtime.GOOS == "darwin" {
+		const cltClang = "/Library/Developer/CommandLineTools/usr/bin/clang"
+		const cltSDK = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
+		if _, err := os.Stat(cltClang); err == nil {
+			cfg := CCConfig{Compiler: cltClang}
+			if _, err := os.Stat(cltSDK); err == nil {
+				cfg.Sysroot = cltSDK
+			}
+			return cfg
+		}
+	}
+	return CCConfig{Compiler: "clang"}
+}
+
+// CompileC compiles a C11 source file into a native executable.
+func CompileC(cfg CCConfig, cFile, includeDir, outBin string) error {
+	args := []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
+	if cfg.Release {
+		args = append(args, "-O2", "-flto")
+	} else {
+		args = append(args, "-O0", "-g")
+	}
+	if cfg.Sysroot != "" {
+		args = append(args, "-isysroot", cfg.Sysroot)
+	}
+	args = append(args, "-I", includeDir, cFile, "-o", outBin)
+
+	cmd := exec.Command(cfg.Compiler, args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("C compilation failed (%s): %v\n%s", cfg.Compiler, err, string(out))
+	}
+	return nil
+}
