@@ -1,0 +1,312 @@
+package types
+
+import (
+	"aster-lang/internal/ast"
+)
+
+func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
+	callee := c.file.Exprs[e.LHS]
+
+	// Built-in `panic(msg: str) -> void`.
+	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
+		if len(e.Args) != 1 {
+			c.diags.Add(e.Span, "panic expects 1 argument (str), got %d", len(e.Args))
+			return Void
+		}
+		at := c.checkExpr(e.Args[0], Str)
+		if at != Invalid && at != Str {
+			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "panic expects str, got %s", at)
+		}
+		return Void
+	}
+
+	// Enum payload constructor OR cross-package function call (e.g. math.dot(a, b)).
+	if callee.Kind == ast.ExprField {
+		if recvIdent := c.file.Exprs[callee.LHS]; recvIdent.Kind == ast.ExprIdent {
+			if ip, isPkg := c.imported[recvIdent.Text]; isPkg {
+				sig, ok := ip.fns[callee.Text]
+				if !ok {
+					c.diags.Add(callee.Span, "function %q is not exported by package %q", callee.Text, recvIdent.Text)
+					return Invalid
+				}
+				c.checked.PkgFnCalls[eid] = sig
+				if len(sig.TypeParams) > 0 {
+					return c.checkGenericCall(eid, e, sig)
+				}
+				c.checkCallArgs(e, sig, 0)
+				return sig.Return
+			}
+		}
+		if enumT := c.resolveEnumQualifier(c.file.Exprs[callee.LHS], expected); enumT != nil {
+			if enumT == Invalid {
+				return Invalid
+			}
+			v, vIdx := enumT.VariantByName(callee.Text)
+			if v == nil {
+				c.diags.Add(callee.Span, "enum %s has no variant %q", enumT, callee.Text)
+				return Invalid
+			}
+			if v.Payload == nil {
+				c.diags.Add(e.Span, "unit variant %s.%s takes no payload", enumT, v.Name)
+				return Invalid
+			}
+			if len(e.Args) != 1 {
+				c.diags.Add(e.Span, "variant %s.%s expects 1 payload argument, got %d", enumT, v.Name, len(e.Args))
+				return Invalid
+			}
+			pt := c.checkExpr(e.Args[0], v.Payload)
+			if pt != Invalid && pt != v.Payload {
+				c.diags.Add(c.file.Exprs[e.Args[0]].Span, "variant %s.%s payload expects %s, got %s", enumT, v.Name, v.Payload, pt)
+			}
+			c.checked.VariantExprs[eid] = VariantRef{Enum: enumT, VariantIdx: vIdx}
+			return enumT
+		}
+
+		// Built-in `.len()` method on Slice<T> and str.
+		recvT := c.checkExpr(callee.LHS, nil)
+		if (recvT.Kind == KindSlice || recvT == Str) && callee.Text == "len" {
+			if len(e.Args) != 0 {
+				c.diags.Add(e.Span, "len() takes no arguments, got %d", len(e.Args))
+			}
+			c.checked.BuiltinMethods[eid] = "len"
+			return Usize
+		}
+		// Method call on a generic type parameter `T: Trait`.
+		if recvT != nil && recvT.Kind == KindTypeParam {
+			if recvT.Bound == nil {
+				c.diags.Add(callee.Span, "type parameter %s has no trait bound for method %q", recvT.Name, callee.Text)
+				return Invalid
+			}
+			mSig := recvT.Bound.MethodByName(callee.Text)
+			if mSig == nil {
+				c.diags.Add(callee.Span, "trait %s has no method %q", recvT.Bound.Name, callee.Text)
+				return Invalid
+			}
+			c.checked.TraitMethodCalls[eid] = TraitMethodRef{
+				TypeParam: recvT,
+				Trait:     recvT.Bound,
+				Method:    mSig,
+			}
+			if mSig.Params[0].Mode == ast.ModeInout {
+				c.checkAssignable(callee.LHS)
+			}
+			// Build a substituted signature with Self -> recvT for argument checking.
+			subSig := substituteSelf(mSig, recvT)
+			c.checkCallArgs(e, subSig, 1)
+			return subSig.Return
+		}
+		// Inherent method call on user struct/enum.
+		if recvT != nil && recvT.Methods != nil {
+			if mSig, ok := recvT.Methods[callee.Text]; ok {
+				c.checked.MethodCalls[eid] = mSig
+				if len(mSig.Params) == 0 || !mSig.Params[0].IsSelf {
+					c.diags.Add(callee.Span, "method %q does not take self", callee.Text)
+					return Invalid
+				}
+				if mSig.Params[0].Mode == ast.ModeInout {
+					c.checkAssignable(callee.LHS)
+				}
+				c.checkCallArgs(e, mSig, 1)
+				return mSig.Return
+			}
+		}
+		// Concrete trait method call (e.g. score.cmp(other), score.eq(other), score.clone()).
+		if recvT != nil && recvT != Invalid {
+			for _, impl := range c.checked.TraitImplOrder {
+				if impl.Target == recvT {
+					if mSig, ok := impl.Methods[callee.Text]; ok {
+						c.checked.MethodCalls[eid] = mSig
+						if mSig.Params[0].Mode == ast.ModeInout {
+							c.checkAssignable(callee.LHS)
+						}
+						c.checkCallArgs(e, mSig, 1)
+						return mSig.Return
+					}
+				}
+			}
+		}
+		c.diags.Add(callee.Span, "type %s has no method %q", recvT, callee.Text)
+		return Invalid
+	}
+
+	if callee.Kind != ast.ExprIdent {
+		c.diags.Add(callee.Span, "callee must be a function name")
+		return Invalid
+	}
+	sig, ok := c.checked.Fns[callee.Text]
+	if !ok {
+		c.diags.Add(callee.Span, "undefined function %q", callee.Text)
+		for _, a := range e.Args {
+			c.checkExpr(a, nil)
+		}
+		return Invalid
+	}
+	if len(sig.TypeParams) > 0 {
+		return c.checkGenericCall(eid, e, sig)
+	}
+	c.checkCallArgs(e, sig, 0)
+	return sig.Return
+}
+
+func substituteSelf(sig *FnSig, target *Type) *FnSig {
+	params := make([]ParamInfo, len(sig.Params))
+	for i, p := range sig.Params {
+		pt := p.Type
+		if pt == SelfType {
+			pt = target
+		}
+		params[i] = ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt, Span: p.Span}
+	}
+	ret := sig.Return
+	if ret == SelfType {
+		ret = target
+	}
+	return &FnSig{
+		Name:      sig.Name,
+		TraitName: sig.TraitName,
+		Params:    params,
+		Return:    ret,
+		Span:      sig.Span,
+	}
+}
+
+func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type {
+	if len(e.Args) != len(sig.Params) {
+		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params), len(e.Args))
+		return Invalid
+	}
+	bindings := make([]*Type, len(sig.TypeParams))
+	for i, a := range e.Args {
+		p := sig.Params[i]
+		var want *Type
+		if p.Type.Kind == KindTypeParam {
+			want = bindings[p.Type.TypeParamIndex]
+		} else {
+			want = p.Type
+		}
+		got := c.checkExpr(a, want)
+		argSpan := c.file.Exprs[a].Span
+		if p.Type.Kind == KindTypeParam {
+			idx := p.Type.TypeParamIndex
+			if bindings[idx] == nil {
+				bindings[idx] = got
+			} else if got != Invalid && bindings[idx] != Invalid && bindings[idx] != got {
+				c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s (inferred for %s)", i+1, sig.Name, got, bindings[idx], p.Type.Name)
+			}
+		} else if p.Type.Kind == KindFn && got != nil && got.Kind == KindFn {
+			if len(p.Type.FnParams) != len(got.FnParams) {
+				c.diags.Add(argSpan, "function argument %d to %q has %d param(s), expected %d", i+1, sig.Name, len(got.FnParams), len(p.Type.FnParams))
+			} else {
+				for j, fp := range p.Type.FnParams {
+					gp := got.FnParams[j]
+					if fp.Type.Kind == KindTypeParam {
+						idx := fp.Type.TypeParamIndex
+						if bindings[idx] == nil {
+							bindings[idx] = gp.Type
+						} else if gp.Type != Invalid && bindings[idx] != Invalid && bindings[idx] != gp.Type {
+							c.diags.Add(argSpan, "function argument %d param %d has type %s, expected %s", i+1, j+1, gp.Type, bindings[idx])
+						}
+					} else if fp.Type != gp.Type {
+						c.diags.Add(argSpan, "function argument %d param %d has type %s, expected %s", i+1, j+1, gp.Type, fp.Type)
+					}
+				}
+				if p.Type.FnReturn != got.FnReturn {
+					c.diags.Add(argSpan, "function argument %d returns %s, expected %s", i+1, got.FnReturn, p.Type.FnReturn)
+				}
+			}
+		} else if want != Invalid && got != Invalid && got != want {
+			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
+		}
+
+		// Mode check.
+		var callMode ast.ParamMode
+		if i < len(e.ArgModes) {
+			callMode = e.ArgModes[i]
+		}
+		switch p.Mode {
+		case ast.ModeInout:
+			if callMode != ast.ModeInout {
+				c.diags.Add(argSpan, "argument %d to %q requires 'inout' at call site", i+1, sig.Name)
+			}
+			c.checkAssignable(a)
+		case ast.ModeSink:
+			if callMode == ast.ModeInout {
+				c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
+			} else if got != nil && got != Invalid && !got.IsCopy && callMode != ast.ModeSink {
+				if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
+					c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)
+				}
+			}
+		case ast.ModeLet:
+			if callMode != ast.ModeLet {
+				c.diags.Add(argSpan, "argument %d to %q is a read-only 'let' parameter, cannot pass %s", i+1, sig.Name, callMode)
+			}
+		}
+	}
+
+	// Verify all type params were inferred and satisfy their trait bounds.
+	for i, tp := range sig.TypeParams {
+		concrete := bindings[i]
+		if concrete == nil || concrete == Invalid {
+			c.diags.Add(e.Span, "cannot infer type parameter %s in call to %q", tp.Name, sig.Name)
+			return Invalid
+		}
+		if tp.Bound != nil {
+			if c.checked.LookupTraitImpl(tp.Bound.Name, concrete) == nil {
+				c.diags.Add(e.Span, "type %s does not implement trait %q required by %q", concrete, tp.Bound.Name, sig.Name)
+			}
+		}
+	}
+
+	c.checked.GenericCalls[eid] = bindings
+	if sig.Return.Kind == KindTypeParam {
+		return bindings[sig.Return.TypeParamIndex]
+	}
+	return sig.Return
+}
+
+func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
+	expectedCount := len(sig.Params) - paramOffset
+	if len(e.Args) != expectedCount {
+		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, expectedCount, len(e.Args))
+	}
+	for i, a := range e.Args {
+		var want *Type
+		var wantMode ast.ParamMode
+		if i+paramOffset < len(sig.Params) {
+			want = sig.Params[i+paramOffset].Type
+			wantMode = sig.Params[i+paramOffset].Mode
+		}
+		got := c.checkExpr(a, want)
+		argSpan := c.file.Exprs[a].Span
+		if want != nil && want != Invalid && got != Invalid && got != want {
+			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
+		}
+		var callMode ast.ParamMode
+		if i < len(e.ArgModes) {
+			callMode = e.ArgModes[i]
+		}
+		if i+paramOffset < len(sig.Params) {
+			switch wantMode {
+			case ast.ModeInout:
+				if callMode != ast.ModeInout {
+					c.diags.Add(argSpan, "argument %d to %q requires 'inout' at call site", i+1, sig.Name)
+				}
+				c.checkAssignable(a)
+			case ast.ModeSink:
+				if callMode == ast.ModeInout {
+					c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
+				} else if got != nil && got != Invalid && !got.IsCopy && callMode != ast.ModeSink {
+					// For move-only variables, require explicit `sink` at call site (temporaries like StructLit are already rvalues).
+					if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
+						c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)
+					}
+				}
+			case ast.ModeLet:
+				if callMode != ast.ModeLet {
+					c.diags.Add(argSpan, "argument %d to %q is a read-only 'let' parameter, cannot pass %s", i+1, sig.Name, callMode)
+				}
+			}
+		}
+	}
+}

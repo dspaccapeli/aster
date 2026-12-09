@@ -1,0 +1,458 @@
+package types
+
+import (
+	"strings"
+
+	"aster-lang/internal/ast"
+)
+
+func (c *Checker) registerTrait(d ast.Decl) {
+	if _, exists := c.checked.Traits[d.Name]; exists {
+		c.diags.Add(d.Span, "duplicate trait %q", d.Name)
+		return
+	}
+	var methods []*FnSig
+	seen := make(map[string]bool)
+	for _, mid := range d.Methods {
+		md := c.file.Decls[mid]
+		if seen[md.Name] {
+			c.diags.Add(md.Span, "duplicate method %q in trait %q", md.Name, d.Name)
+			continue
+		}
+		seen[md.Name] = true
+		params := make([]ParamInfo, 0, len(md.Params))
+		for _, p := range md.Params {
+			var pt *Type
+			if p.IsSelf {
+				pt = SelfType
+			} else {
+				pt = c.resolveType(p.Type)
+			}
+			params = append(params, ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt, Span: p.Span})
+		}
+		if len(params) == 0 || !params[0].IsSelf {
+			c.diags.Add(md.Span, "trait method %s.%s must take self as its first parameter", d.Name, md.Name)
+		}
+		ret := Void
+		if md.ReturnType != ast.NoType {
+			ret = c.resolveType(md.ReturnType)
+		}
+		methods = append(methods, &FnSig{
+			Name:      md.Name,
+			TraitName: d.Name,
+			DeclID:    mid,
+			Params:    params,
+			Return:    ret,
+			Span:      md.Span,
+		})
+	}
+	tr := &TraitInfo{PkgPath: c.pkgPath, Pub: d.Pub, Name: d.Name, Methods: methods, Span: d.Span}
+	c.checked.Traits[d.Name] = tr
+	c.checked.TraitOrder = append(c.checked.TraitOrder, tr)
+}
+
+func (c *Checker) registerTypeName(d ast.Decl) {
+	if _, exists := c.checked.NamedTypes[d.Name]; exists {
+		c.diags.Add(d.Span, "duplicate type %q", d.Name)
+		return
+	}
+	kind := KindStruct
+	if d.Kind == ast.DeclEnum {
+		kind = KindEnum
+	}
+	t := &Type{
+		Kind:     kind,
+		PkgPath:  c.pkgPath,
+		Pub:      d.Pub,
+		Name:     d.Name,
+		BaseName: d.Name,
+		IsCopy:   hasAttr(d.Attrs, "copy"),
+		Methods:  make(map[string]*FnSig),
+	}
+	c.checked.NamedTypes[d.Name] = t
+	c.checked.TypeOrder = append(c.checked.TypeOrder, t)
+}
+
+func hasAttr(attrs []ast.Attr, name string) bool {
+	for _, a := range attrs {
+		if a.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Checker) validateCopyAttr(d ast.Decl) {
+	t := c.checked.NamedTypes[d.Name]
+	if t == nil || !t.IsCopy {
+		return
+	}
+	if t.HasDrop {
+		c.diags.Add(d.Span, "type %q cannot be @copy because it implements Drop", d.Name)
+	}
+	for _, f := range t.Fields {
+		if f.Type != Invalid && !f.Type.IsCopy {
+			c.diags.Add(f.Span, "type %q cannot be @copy because field %q of type %s is not @copy", d.Name, f.Name, f.Type)
+		}
+	}
+	for _, v := range t.Variants {
+		if v.Payload != nil && v.Payload != Invalid && !v.Payload.IsCopy {
+			c.diags.Add(v.Span, "type %q cannot be @copy because variant %q payload of type %s is not @copy", d.Name, v.Name, v.Payload)
+		}
+	}
+}
+
+func (c *Checker) resolveStructFields(d ast.Decl) {
+	t := c.checked.NamedTypes[d.Name]
+	if t == nil {
+		return
+	}
+	seen := make(map[string]bool)
+	for _, f := range d.Fields {
+		if seen[f.Name] {
+			c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, d.Name)
+			continue
+		}
+		seen[f.Name] = true
+		ft := c.resolveType(f.Type)
+		if ft.Kind == KindSlice {
+			c.diags.Add(f.Span, "cannot store %s inside struct %q in v0.1 (slices are borrowed views)", ft, d.Name)
+		}
+		t.Fields = append(t.Fields, FieldInfo{
+			Pub:  f.Pub,
+			Name: f.Name,
+			Type: ft,
+			Span: f.Span,
+		})
+	}
+}
+
+func (c *Checker) resolveEnumVariants(d ast.Decl) {
+	t := c.checked.NamedTypes[d.Name]
+	if t == nil {
+		return
+	}
+	seen := make(map[string]bool)
+	for _, v := range d.Variants {
+		if seen[v.Name] {
+			c.diags.Add(v.Span, "duplicate variant %q in enum %q", v.Name, d.Name)
+			continue
+		}
+		seen[v.Name] = true
+		var payload *Type
+		if v.Payload != ast.NoType {
+			payload = c.resolveType(v.Payload)
+		}
+		t.Variants = append(t.Variants, VariantInfo{
+			Name:    v.Name,
+			Payload: payload,
+			Span:    v.Span,
+		})
+	}
+}
+
+func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
+	if _, exists := c.checked.Fns[d.Name]; exists {
+		c.diags.Add(d.Span, "duplicate function %q", d.Name)
+		return
+	}
+	var tparams []*Type
+	if len(d.TypeParams) > 0 {
+		c.typeParams = make(map[string]*Type, len(d.TypeParams))
+		for i, tp := range d.TypeParams {
+			var bound *TraitInfo
+			if tp.Bound != "" {
+				var ok bool
+				bound, ok = c.checked.Traits[tp.Bound]
+				if !ok {
+					c.diags.Add(tp.Span, "unknown trait bound %q", tp.Bound)
+				}
+			}
+			tpt := &Type{
+				Kind:           KindTypeParam,
+				Name:           tp.Name,
+				TypeParamIndex: i,
+				Bound:          bound,
+			}
+			c.typeParams[tp.Name] = tpt
+			tparams = append(tparams, tpt)
+		}
+	}
+	params := make([]ParamInfo, 0, len(d.Params))
+	for _, p := range d.Params {
+		if p.IsSelf {
+			c.diags.Add(p.Span, "'self' parameter is only allowed in impl methods")
+			continue
+		}
+		pt := c.resolveType(p.Type)
+		params = append(params, ParamInfo{Mode: p.Mode, Name: p.Name, Type: pt, Span: p.Span})
+	}
+	ret := Void
+	if d.ReturnType != ast.NoType {
+		ret = c.resolveType(d.ReturnType)
+	}
+	c.typeParams = nil
+	sig := &FnSig{
+		PkgPath:    c.pkgPath,
+		Pub:        d.Pub,
+		Name:       d.Name,
+		DeclID:     did,
+		IsExtern:   d.Kind == ast.DeclExternFn,
+		ABI:        d.ABI,
+		TypeParams: tparams,
+		Params:     params,
+		Return:     ret,
+		Span:       d.Span,
+	}
+	c.checked.Fns[d.Name] = sig
+	c.checked.DeclSigs[did] = sig
+}
+
+func (c *Checker) registerImpl(d ast.Decl) {
+	// Coherence rule: cannot implement a trait for a foreign type (e.g. `impl Trait for other.Type`).
+	if strings.Contains(d.Name, ".") {
+		c.diags.Add(d.Span, "coherence violation: cannot implement trait %q for foreign type %q (must be in the type's defining package)", d.TraitName, d.Name)
+		return
+	}
+	target, ok := c.checked.NamedTypes[d.Name]
+	if !ok {
+		if pt := LookupPrimitive(d.Name); pt != nil && d.TraitName != "" && d.TraitName != "Drop" {
+			target = pt
+			ok = true
+		}
+	}
+	if !ok {
+		c.diags.Add(d.Span, "impl target type %q not found", d.Name)
+		return
+	}
+	if target.PkgPath != "" && target.PkgPath != c.pkgPath {
+		c.diags.Add(d.Span, "coherence violation: cannot implement trait %q for foreign type %q", d.TraitName, d.Name)
+		return
+	}
+
+	var traitInfo *TraitInfo
+	if d.TraitName != "" && d.TraitName != "Drop" {
+		tr, exists := c.checked.Traits[d.TraitName]
+		if !exists {
+			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
+			return
+		}
+		traitInfo = tr
+	}
+
+	implMethods := make(map[string]*FnSig)
+	for _, mid := range d.Methods {
+		md := c.file.Decls[mid]
+		params := make([]ParamInfo, 0, len(md.Params))
+		for _, p := range md.Params {
+			var pt *Type
+			if p.IsSelf {
+				pt = target
+			} else {
+				pt = c.resolveType(p.Type)
+				if pt == SelfType {
+					pt = target
+				}
+			}
+			params = append(params, ParamInfo{
+				Mode:   p.Mode,
+				IsSelf: p.IsSelf,
+				Name:   p.Name,
+				Type:   pt,
+				Span:   p.Span,
+			})
+		}
+		ret := Void
+		if md.ReturnType != ast.NoType {
+			ret = c.resolveType(md.ReturnType)
+			if ret == SelfType {
+				ret = target
+			}
+		}
+		sig := &FnSig{
+			PkgPath:   c.pkgPath,
+			Pub:       md.Pub,
+			Name:      md.Name,
+			OwnerType: target,
+			TraitName: d.TraitName,
+			DeclID:    mid,
+			Params:    params,
+			Return:    ret,
+			Span:      md.Span,
+		}
+		c.checked.DeclSigs[mid] = sig
+
+		if d.TraitName == "Drop" {
+			if md.Name != "drop" {
+				c.diags.Add(md.Span, "Drop trait only defines method 'drop', got %q", md.Name)
+				continue
+			}
+			if len(params) != 1 || !params[0].IsSelf || params[0].Mode != ast.ModeInout || ret != Void {
+				c.diags.Add(md.Span, "Drop.drop must have signature fn drop(inout self)")
+				continue
+			}
+			if target.HasDrop {
+				c.diags.Add(md.Span, "duplicate Drop implementation for %q", target.Name)
+				continue
+			}
+			target.HasDrop = true
+			target.DropFn = sig
+		} else if traitInfo != nil {
+			expected := traitInfo.MethodByName(md.Name)
+			if expected == nil {
+				c.diags.Add(md.Span, "method %q is not a member of trait %q", md.Name, traitInfo.Name)
+				continue
+			}
+			if len(params) != len(expected.Params) {
+				c.diags.Add(md.Span, "method %q in impl %s for %s has %d param(s), trait expects %d", md.Name, traitInfo.Name, target.Name, len(params), len(expected.Params))
+			} else {
+				for i, ep := range expected.Params {
+					wantT := ep.Type
+					if wantT == SelfType {
+						wantT = target
+					}
+					if params[i].Mode != ep.Mode || params[i].Type != wantT {
+						c.diags.Add(params[i].Span, "parameter %d of %q has (%s %s), trait %s expects (%s %s)", i+1, md.Name, params[i].Mode, params[i].Type, traitInfo.Name, ep.Mode, wantT)
+					}
+				}
+			}
+			wantRet := expected.Return
+			if wantRet == SelfType {
+				wantRet = target
+			}
+			if ret != wantRet {
+				c.diags.Add(md.Span, "method %q returns %s, trait %s expects %s", md.Name, ret, traitInfo.Name, wantRet)
+			}
+			implMethods[md.Name] = sig
+		} else {
+			if _, exists := target.Methods[md.Name]; exists {
+				c.diags.Add(md.Span, "duplicate method %q on type %q", md.Name, target.Name)
+				continue
+			}
+			target.Methods[md.Name] = sig
+		}
+	}
+
+	if traitInfo != nil {
+		for _, req := range traitInfo.Methods {
+			if _, ok := implMethods[req.Name]; !ok {
+				c.diags.Add(d.Span, "missing method %q in impl %s for %s", req.Name, traitInfo.Name, target.Name)
+			}
+		}
+		key := TraitImplKey{Trait: traitInfo.Name, Target: target.Name}
+		if _, exists := c.checked.TraitImpls[key]; exists {
+			c.diags.Add(d.Span, "duplicate impl of trait %q for %q", traitInfo.Name, target.Name)
+			return
+		}
+		impl := &TraitImpl{
+			PkgPath: c.pkgPath,
+			Trait:   traitInfo,
+			Target:  target,
+			Methods: implMethods,
+			Span:    d.Span,
+		}
+		c.checked.TraitImpls[key] = impl
+		c.checked.TraitImplOrder = append(c.checked.TraitImplOrder, impl)
+	}
+}
+
+func (c *Checker) resolveType(tid ast.TypeID) *Type {
+	if tid == ast.NoType {
+		return Void
+	}
+	te := c.file.Types[tid]
+	if te.Kind == ast.TypeFn {
+		params := make([]ParamInfo, 0, len(te.Args))
+		var pNames []string
+		for i, a := range te.Args {
+			pt := c.resolveType(a)
+			mode := ast.ModeLet
+			if i < len(te.ParamModes) {
+				mode = te.ParamModes[i]
+			}
+			params = append(params, ParamInfo{Mode: mode, Type: pt})
+			if mode != ast.ModeLet {
+				pNames = append(pNames, mode.String()+" "+pt.Name)
+			} else {
+				pNames = append(pNames, pt.Name)
+			}
+		}
+		ret := Void
+		if te.ReturnType != ast.NoType {
+			ret = c.resolveType(te.ReturnType)
+		}
+		return &Type{
+			Kind:     KindFn,
+			Name:     "fn(" + strings.Join(pNames, ", ") + ") -> " + ret.Name,
+			IsCopy:   true,
+			FnParams: params,
+			FnReturn: ret,
+		}
+	}
+	switch te.Name {
+	case "Slice":
+		if len(te.Args) != 1 {
+			c.diags.Add(te.Span, "Slice expects 1 type argument, got %d", len(te.Args))
+			return Invalid
+		}
+		elem := c.resolveType(te.Args[0])
+		if elem == Invalid {
+			return Invalid
+		}
+		return c.checked.InternSlice(elem)
+	case "Option":
+		if len(te.Args) != 1 {
+			c.diags.Add(te.Span, "Option expects 1 type argument, got %d", len(te.Args))
+			return Invalid
+		}
+		elem := c.resolveType(te.Args[0])
+		if elem == Invalid {
+			return Invalid
+		}
+		return c.checked.InternOption(elem)
+	case "Result":
+		if len(te.Args) != 2 {
+			c.diags.Add(te.Span, "Result expects 2 type arguments, got %d", len(te.Args))
+			return Invalid
+		}
+		okT := c.resolveType(te.Args[0])
+		errT := c.resolveType(te.Args[1])
+		if okT == Invalid || errT == Invalid {
+			return Invalid
+		}
+		return c.checked.InternResult(okT, errT)
+	}
+
+	if te.Pkg != "" {
+		ip, ok := c.imported[te.Pkg]
+		if !ok {
+			c.diags.Add(te.Span, "unknown imported package %q", te.Pkg)
+			return Invalid
+		}
+		if t, ok := ip.types[te.Name]; ok {
+			return t
+		}
+		c.diags.Add(te.Span, "type %q is not exported by package %q", te.Name, te.Pkg)
+		return Invalid
+	}
+	if len(te.Args) > 0 {
+		c.diags.Add(te.Span, "type %q does not take type arguments", te.Name)
+		return Invalid
+	}
+	if te.Name == "Self" {
+		return SelfType
+	}
+	if c.typeParams != nil {
+		if tp, ok := c.typeParams[te.Name]; ok {
+			return tp
+		}
+	}
+	if t := LookupPrimitive(te.Name); t != nil {
+		return t
+	}
+	if t, ok := c.checked.NamedTypes[te.Name]; ok {
+		return t
+	}
+	c.diags.Add(te.Span, "unknown type %q", te.Name)
+	return Invalid
+}
