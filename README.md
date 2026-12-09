@@ -1,0 +1,116 @@
+# Aster
+
+Aster is an experimental systems language with no garbage collector, deterministic destruction, and
+memory safety **without lifetime annotations**. The compiler is written in Go and compiles each package
+to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
+
+> **Status:** v0.1 prototype. All seven roadmap slices have landed (see [ROADMAP.md](ROADMAP.md)), but the
+> language is small and the standard library is minimal. Expect rough edges.
+
+## The idea
+
+- **Values, not references.** References cannot be stored in structs or returned from functions, so the
+  compiler never needs lifetimes. Borrowing is expressed with parameter modes: `let` (read-only),
+  `inout` (exclusive mutable), and `sink` (ownership transfer).
+- **Aliasing is local.** Because references cannot escape, aliasing can only occur inside one call
+  expression, and the exclusivity check is a purely local rule.
+- **Deterministic `Drop`.** Every variable's ownership state is known statically (no partial or
+  conditional moves), so there are no runtime drop flags.
+- **Separate compilation.** Packages form an acyclic DAG. Each compiles once to a `.iface` summary,
+  a `.h` header and a cached `.o`. Generics are compiled once per package using witness tables.
+
+The full design is in [SPEC.md](SPEC.md); each slice has a short design note under [docs/slices](docs/slices).
+
+## A taste
+
+```rust
+import "std/io"
+
+trait Scoreable {
+    fn score(self) -> i32
+}
+
+@copy
+@derive(Eq, Clone, Debug)
+struct Player {
+    id: i32,
+    points: i32,
+}
+
+impl Scoreable for Player {
+    fn score(self) -> i32 { return self.points }
+}
+
+// Compiled once, works for any T that implements Scoreable.
+fn pick_higher<T: Scoreable>(sink a: T, sink b: T) -> T {
+    if a.score() >= b.score() { return a }
+    return b
+}
+
+fn main() -> i32 {
+    let best = pick_higher(Player { id: 1, points: 30 }, Player { id: 2, points: 42 })
+    best.debug_print()
+    io.println("")
+    return 0
+}
+```
+
+More in [examples/](examples): `hello.aster`, `pipeline` (enums, `match`, `?`, `Drop`),
+`generics_traits`, and `parallel_workers` (multi-package, OS threads).
+
+## Build and run
+
+Requirements: Go (see `go.mod` for the version) and a C11 compiler on `PATH` (`clang` by default;
+override with `--cc=` or `$CC`). Linux and macOS are the targets in use.
+
+```sh
+go build -o aster ./cmd/aster
+
+./aster run   examples/hello.aster            # single file: build to a temp binary and run it
+./aster run   examples/pipeline               # package directory
+./aster build examples/hello.aster -o hello   # produce a binary
+./aster build examples/hello.aster --release  # clang -O2 -flto
+./aster build examples/hello.aster --cc=tcc   # tcc dev backend
+./aster check examples/hello.aster            # lex, parse, type-check and borrow-check only
+```
+
+A program's exit code is the return value of `fn main() -> i32`. For package directories the
+standard library in [std/](std) is discovered automatically by walking up from the entry package.
+Build artifacts are cached under `.aster-cache/`.
+
+Run the test suite with `go test ./...`. The tests compile and execute real programs, and include
+negative cases that assert on compile errors. The thread tests also run under `-fsanitize=thread` and
+`-fsanitize=address` when the C compiler supports them.
+
+## Repository layout
+
+| Path | Contents |
+| :--- | :--- |
+| `cmd/aster` | CLI (`build`, `run`, `check`) |
+| `internal/lexer`, `internal/parser`, `internal/ast` | Source text to flat AST |
+| `internal/types` | Forward-only type inference, flat trait lookup, `@derive` |
+| `internal/borrow` | Call-site exclusivity, move states, drop schedule |
+| `internal/pkg` | Package graph discovery, `.iface` summaries |
+| `internal/codegen` | C11 emission, witness tables, name mangling |
+| `internal/driver` | Build orchestration, caching, C compiler invocation, end-to-end tests |
+| `runtime/runtime.h` | The small C runtime included by generated code |
+| `std/` | `core`, `io`, `mem`, `thread` written in Aster |
+
+## What works today
+
+- Primitives, `struct`, tagged-union `enum`, shallow exhaustive `match`, `?`, `Slice<T>`, `str`, `for`
+  over ranges, function pointers, `panic`.
+- `let`/`var`, `@copy` versus move, `let`/`inout`/`sink` parameters, deterministic `Drop`.
+- Flat traits, generic functions via witness tables, `@derive(Eq, Clone, Debug)`.
+- Packages with `pub`/`import`, incremental rebuilds, `--release`, `tcc` dev backend, `#line` mapping.
+- Standard library: see [std/README.md](std/README.md) for what is and is not provided.
+
+## Known limitations
+
+These are deliberate v0.1 scope cuts or open gaps, not bugs:
+
+- No closures, stored or returned references, partial moves, unwinding panics, or macros.
+- Only `Slice<T>` supports `[i]`; user-defined containers wait for `borrow` accessors (v0.2).
+- The thread library is monomorphic (`MutexI32`, `ChannelI32`, `AtomicI64`) and passes shared handles as
+  `rawptr`. See [std/README.md](std/README.md).
+- `rawptr` and `extern "C"` are unchecked, so memory safety holds only as far as the code using them is correct.
