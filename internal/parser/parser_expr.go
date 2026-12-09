@@ -1,0 +1,293 @@
+package parser
+
+import (
+	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
+	"aster-lang/internal/lexer"
+)
+
+func binaryPrec(k lexer.Kind) int {
+	switch k {
+	case lexer.DotDot:
+		return 1
+	case lexer.OrOr:
+		return 2
+	case lexer.AndAnd:
+		return 3
+	case lexer.Eq, lexer.NotEq:
+		return 4
+	case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
+		return 5
+	case lexer.Plus, lexer.Minus:
+		return 6
+	case lexer.Star, lexer.Slash, lexer.Percent:
+		return 7
+	default:
+		return 0
+	}
+}
+
+func (p *Parser) parseExpr(minPrec int) ast.ExprID {
+	lhs := p.parsePrefix()
+	if lhs == ast.NoExpr {
+		return ast.NoExpr
+	}
+
+	for {
+		// Postfix call: expr([inout|sink] arg1, ...)
+		if p.cur().Kind == lexer.LParen {
+			p.advance()
+			prev := p.allowStructLit
+			p.allowStructLit = true
+			var args []ast.ExprID
+			var argModes []ast.ParamMode
+			for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
+				mode, _ := p.parseParamMode()
+				arg := p.parseExpr(0)
+				if arg == ast.NoExpr {
+					break
+				}
+				args = append(args, arg)
+				argModes = append(argModes, mode)
+				if p.cur().Kind == lexer.Comma {
+					p.advance()
+				} else {
+					break
+				}
+			}
+			p.allowStructLit = prev
+			rp, _ := p.expect(lexer.RParen)
+			lhs = p.file.AddExpr(ast.Expr{
+				Kind:     ast.ExprCall,
+				Span:     diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: rp.Span.End},
+				LHS:      lhs,
+				Args:     args,
+				ArgModes: argModes,
+			})
+			continue
+		}
+
+		// Postfix field access: expr.field (or qualified struct literal: pkg.Type { ... })
+		if p.cur().Kind == lexer.Dot {
+			p.advance()
+			fTok, ok := p.expect(lexer.Ident)
+			if !ok {
+				return ast.NoExpr
+			}
+			if p.allowStructLit && p.cur().Kind == lexer.LBrace && p.file.Exprs[lhs].Kind == ast.ExprIdent {
+				pkgName := p.file.Exprs[lhs].Text
+				startSpan := p.file.Exprs[lhs].Span
+				lhs = p.parseStructLit(pkgName, fTok, startSpan)
+				continue
+			}
+			lhs = p.file.AddExpr(ast.Expr{
+				Kind: ast.ExprField,
+				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: fTok.Span.End},
+				LHS:  lhs,
+				Text: fTok.Text,
+			})
+			continue
+		}
+
+		// Postfix index: expr[idx]
+		if p.cur().Kind == lexer.LBracket {
+			p.advance()
+			idx := p.parseExpr(0)
+			rb, _ := p.expect(lexer.RBracket)
+			lhs = p.file.AddExpr(ast.Expr{
+				Kind: ast.ExprIndex,
+				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: rb.Span.End},
+				LHS:  lhs,
+				RHS:  idx,
+			})
+			continue
+		}
+
+		// Postfix try: expr?
+		if p.cur().Kind == lexer.Question {
+			q := p.advance()
+			lhs = p.file.AddExpr(ast.Expr{
+				Kind: ast.ExprTry,
+				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: q.Span.End},
+				LHS:  lhs,
+			})
+			continue
+		}
+
+		// Postfix cast: expr as Type
+		if p.cur().Kind == lexer.KwAs {
+			p.advance()
+			ct := p.parseType()
+			if ct == ast.NoType {
+				return ast.NoExpr
+			}
+			lhs = p.file.AddExpr(ast.Expr{
+				Kind:     ast.ExprCast,
+				Span:     diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Types[ct].Span.End},
+				LHS:      lhs,
+				CastType: ct,
+			})
+			continue
+		}
+
+		prec := binaryPrec(p.cur().Kind)
+		if prec == 0 || prec <= minPrec {
+			break
+		}
+		op := p.advance()
+		rhs := p.parseExpr(prec)
+		if rhs == ast.NoExpr {
+			return ast.NoExpr
+		}
+		if op.Kind == lexer.DotDot {
+			lhs = p.file.AddExpr(ast.Expr{
+				Kind: ast.ExprRange,
+				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Exprs[rhs].Span.End},
+				LHS:  lhs,
+				RHS:  rhs,
+			})
+		} else {
+			lhs = p.file.AddExpr(ast.Expr{
+				Kind: ast.ExprBinary,
+				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Exprs[rhs].Span.End},
+				Op:   op.Kind,
+				LHS:  lhs,
+				RHS:  rhs,
+			})
+		}
+	}
+	return lhs
+}
+
+func (p *Parser) parsePrefix() ast.ExprID {
+	tok := p.cur()
+	switch tok.Kind {
+	case lexer.IntLit:
+		p.advance()
+		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIntLit, Span: tok.Span, Text: tok.Text})
+	case lexer.KwTrue:
+		p.advance()
+		return p.file.AddExpr(ast.Expr{Kind: ast.ExprBoolLit, Span: tok.Span, BoolVal: true})
+	case lexer.KwFalse:
+		p.advance()
+		return p.file.AddExpr(ast.Expr{Kind: ast.ExprBoolLit, Span: tok.Span, BoolVal: false})
+	case lexer.StrLit:
+		p.advance()
+		return p.file.AddExpr(ast.Expr{Kind: ast.ExprStrLit, Span: tok.Span, Text: tok.Text})
+	case lexer.KwSelf:
+		p.advance()
+		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: "self"})
+	case lexer.Ident:
+		p.advance()
+		// Struct literal: Name { field: expr, ... }
+		if p.allowStructLit && p.cur().Kind == lexer.LBrace {
+			return p.parseStructLit("", tok, tok.Span)
+		}
+		// Generic enum qualifier: Option<i32>.Some(...) or Result<i32, E>.Ok(...)
+		if (tok.Text == "Option" || tok.Text == "Result") && p.cur().Kind == lexer.Lt {
+			p.advance()
+			var targs []ast.TypeID
+			for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
+				ta := p.parseType()
+				if ta == ast.NoType {
+					break
+				}
+				targs = append(targs, ta)
+				if p.cur().Kind == lexer.Comma {
+					p.advance()
+				} else {
+					break
+				}
+			}
+			gt, _ := p.expect(lexer.Gt)
+			return p.file.AddExpr(ast.Expr{
+				Kind:     ast.ExprIdent,
+				Span:     diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: gt.Span.End},
+				Text:     tok.Text,
+				TypeArgs: targs,
+			})
+		}
+		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: tok.Text})
+	case lexer.LBracket:
+		// Slice literal: [e1, e2, ...]
+		p.advance()
+		var elems []ast.ExprID
+		for p.cur().Kind != lexer.RBracket && p.cur().Kind != lexer.EOF {
+			el := p.parseExpr(0)
+			if el == ast.NoExpr {
+				break
+			}
+			elems = append(elems, el)
+			if p.cur().Kind == lexer.Comma {
+				p.advance()
+			} else {
+				break
+			}
+		}
+		rb, _ := p.expect(lexer.RBracket)
+		return p.file.AddExpr(ast.Expr{
+			Kind: ast.ExprSliceLit,
+			Span: diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: rb.Span.End},
+			Args: elems,
+		})
+	case lexer.Minus, lexer.Bang:
+		p.advance()
+		operand := p.parseExpr(8)
+		if operand == ast.NoExpr {
+			return ast.NoExpr
+		}
+		return p.file.AddExpr(ast.Expr{
+			Kind: ast.ExprUnary,
+			Span: diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: p.file.Exprs[operand].Span.End},
+			Op:   tok.Kind,
+			LHS:  operand,
+		})
+	case lexer.LParen:
+		p.advance()
+		prev := p.allowStructLit
+		p.allowStructLit = true
+		inner := p.parseExpr(0)
+		p.allowStructLit = prev
+		p.expect(lexer.RParen)
+		return inner
+	default:
+		p.diags.Add(tok.Span, "expected expression, got %s", tok.Kind)
+		return ast.NoExpr
+	}
+}
+
+func (p *Parser) parseStructLit(pkgName string, nameTok lexer.Token, startSpan diag.Span) ast.ExprID {
+	p.advance() // '{'
+	var fields []ast.FieldInit
+	p.skipSemis()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		fName, ok := p.expect(lexer.Ident)
+		if !ok {
+			break
+		}
+		if _, ok := p.expect(lexer.Colon); !ok {
+			break
+		}
+		val := p.parseExpr(0)
+		if val == ast.NoExpr {
+			break
+		}
+		fields = append(fields, ast.FieldInit{
+			Name: fName.Text,
+			Expr: val,
+			Span: diag.Span{File: fName.Span.File, Start: fName.Span.Start, End: p.file.Exprs[val].Span.End},
+		})
+		if p.cur().Kind == lexer.Comma {
+			p.advance()
+		}
+		p.skipSemis()
+	}
+	rb, _ := p.expect(lexer.RBrace)
+	return p.file.AddExpr(ast.Expr{
+		Kind:   ast.ExprStructLit,
+		Span:   diag.Span{File: startSpan.File, Start: startSpan.Start, End: rb.Span.End},
+		Pkg:    pkgName,
+		Text:   nameTok.Text,
+		Fields: fields,
+	})
+}

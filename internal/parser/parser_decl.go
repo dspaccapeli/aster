@@ -1,0 +1,406 @@
+package parser
+
+import (
+	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
+	"aster-lang/internal/lexer"
+)
+
+func (p *Parser) parseAttrs() []ast.Attr {
+	var attrs []ast.Attr
+	for p.cur().Kind == lexer.At {
+		at := p.advance()
+		nameTok, ok := p.expect(lexer.Ident)
+		if !ok {
+			break
+		}
+		end := nameTok.Span.End
+		var args []string
+		if p.cur().Kind == lexer.LParen {
+			p.advance()
+			for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
+				aTok, ok := p.expect(lexer.Ident)
+				if !ok {
+					break
+				}
+				args = append(args, aTok.Text)
+				if p.cur().Kind == lexer.Comma {
+					p.advance()
+				} else {
+					break
+				}
+			}
+			rp, _ := p.expect(lexer.RParen)
+			end = rp.Span.End
+		}
+		attrs = append(attrs, ast.Attr{
+			Name: nameTok.Text,
+			Args: args,
+			Span: diag.Span{File: at.Span.File, Start: at.Span.Start, End: end},
+		})
+		p.skipSemis()
+	}
+	return attrs
+}
+
+func (p *Parser) parseTraitDecl(pub bool, attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'trait'
+	nameTok, ok := p.expect(lexer.Ident)
+	if !ok {
+		return ast.NoDecl
+	}
+	if _, ok := p.expect(lexer.LBrace); !ok {
+		return ast.NoDecl
+	}
+	var methods []ast.DeclID
+	p.skipSemis()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		if p.cur().Kind == lexer.KwFn {
+			fnStart := p.advance().Span
+			mName, tparams, params, retType, endSpan, ok := p.parseFnSig()
+			if ok {
+				mid := p.file.AddDecl(ast.Decl{
+					Kind:       ast.DeclFn,
+					Span:       diag.Span{File: fnStart.File, Start: fnStart.Start, End: endSpan.End},
+					Name:       mName,
+					TypeParams: tparams,
+					Params:     params,
+					ReturnType: retType,
+					Body:       ast.NoStmt,
+				})
+				methods = append(methods, mid)
+			}
+		} else {
+			p.diags.Add(p.cur().Span, "expected method signature in trait block, got %s", p.cur().Kind)
+			p.advance()
+		}
+		p.skipSemis()
+	}
+	rb, _ := p.expect(lexer.RBrace)
+	return p.file.AddDecl(ast.Decl{
+		Kind:    ast.DeclTrait,
+		Pub:     pub,
+		Attrs:   attrs,
+		Span:    diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Name:    nameTok.Text,
+		Methods: methods,
+	})
+}
+
+func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'impl'
+	first, ok := p.expect(lexer.Ident)
+	if !ok {
+		return ast.NoDecl
+	}
+	traitName := ""
+	targetName := first.Text
+	if p.cur().Kind == lexer.KwFor {
+		p.advance()
+		tTok, ok := p.expect(lexer.Ident)
+		if !ok {
+			return ast.NoDecl
+		}
+		traitName = first.Text
+		targetName = tTok.Text
+		if p.cur().Kind == lexer.Dot {
+			p.advance()
+			subTok, ok := p.expect(lexer.Ident)
+			if !ok {
+				return ast.NoDecl
+			}
+			targetName = tTok.Text + "." + subTok.Text
+		}
+	}
+	if _, ok := p.expect(lexer.LBrace); !ok {
+		return ast.NoDecl
+	}
+	var methods []ast.DeclID
+	p.skipSemis()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		mAttrs := p.parseAttrs()
+		mPub := false
+		if p.cur().Kind == lexer.KwPub {
+			mPub = true
+			p.advance()
+		}
+		if p.cur().Kind == lexer.KwFn {
+			mid := p.parseFnDecl(mPub, mAttrs)
+			if mid != ast.NoDecl {
+				methods = append(methods, mid)
+			}
+		} else {
+			p.diags.Add(p.cur().Span, "expected method declaration in impl block, got %s", p.cur().Kind)
+			p.advance()
+		}
+		p.skipSemis()
+	}
+	rb, _ := p.expect(lexer.RBrace)
+	return p.file.AddDecl(ast.Decl{
+		Kind:      ast.DeclImpl,
+		Attrs:     attrs,
+		Span:      diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Name:      targetName,
+		TraitName: traitName,
+		Methods:   methods,
+	})
+}
+
+func (p *Parser) parseStructDecl(pub bool, attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'struct'
+	nameTok, ok := p.expect(lexer.Ident)
+	if !ok {
+		return ast.NoDecl
+	}
+	if _, ok := p.expect(lexer.LBrace); !ok {
+		return ast.NoDecl
+	}
+	var fields []ast.FieldDecl
+	p.skipSemis()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		fPub := false
+		if p.cur().Kind == lexer.KwPub {
+			fPub = true
+			p.advance()
+		}
+		fName, ok := p.expect(lexer.Ident)
+		if !ok {
+			break
+		}
+		if _, ok := p.expect(lexer.Colon); !ok {
+			break
+		}
+		fType := p.parseType()
+		if fType == ast.NoType {
+			break
+		}
+		fields = append(fields, ast.FieldDecl{
+			Pub:  fPub,
+			Name: fName.Text,
+			Type: fType,
+			Span: diag.Span{File: fName.Span.File, Start: fName.Span.Start, End: p.file.Types[fType].Span.End},
+		})
+		if p.cur().Kind == lexer.Comma {
+			p.advance()
+		}
+		p.skipSemis()
+	}
+	rb, _ := p.expect(lexer.RBrace)
+	return p.file.AddDecl(ast.Decl{
+		Kind:   ast.DeclStruct,
+		Pub:    pub,
+		Attrs:  attrs,
+		Span:   diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Name:   nameTok.Text,
+		Fields: fields,
+	})
+}
+
+func (p *Parser) parseEnumDecl(pub bool, attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'enum'
+	nameTok, ok := p.expect(lexer.Ident)
+	if !ok {
+		return ast.NoDecl
+	}
+	if _, ok := p.expect(lexer.LBrace); !ok {
+		return ast.NoDecl
+	}
+	var variants []ast.VariantDecl
+	p.skipSemis()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		vName, ok := p.expect(lexer.Ident)
+		if !ok {
+			break
+		}
+		payload := ast.NoType
+		end := vName.Span.End
+		if p.cur().Kind == lexer.LParen {
+			p.advance()
+			payload = p.parseType()
+			rp, _ := p.expect(lexer.RParen)
+			end = rp.Span.End
+		}
+		variants = append(variants, ast.VariantDecl{
+			Name:    vName.Text,
+			Payload: payload,
+			Span:    diag.Span{File: vName.Span.File, Start: vName.Span.Start, End: end},
+		})
+		if p.cur().Kind == lexer.Comma {
+			p.advance()
+		}
+		p.skipSemis()
+	}
+	rb, _ := p.expect(lexer.RBrace)
+	return p.file.AddDecl(ast.Decl{
+		Kind:     ast.DeclEnum,
+		Pub:      pub,
+		Attrs:    attrs,
+		Span:     diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Name:     nameTok.Text,
+		Variants: variants,
+	})
+}
+
+func (p *Parser) parseExternFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'extern'
+	abiTok, ok := p.expect(lexer.StrLit)
+	if !ok {
+		return ast.NoDecl
+	}
+	if _, ok := p.expect(lexer.KwFn); !ok {
+		return ast.NoDecl
+	}
+	name, tparams, params, retType, endSpan, ok := p.parseFnSig()
+	if !ok {
+		return ast.NoDecl
+	}
+	return p.file.AddDecl(ast.Decl{
+		Kind:       ast.DeclExternFn,
+		Pub:        pub,
+		Attrs:      attrs,
+		Span:       diag.Span{File: start.File, Start: start.Start, End: endSpan.End},
+		Name:       name,
+		ABI:        abiTok.Text,
+		TypeParams: tparams,
+		Params:     params,
+		ReturnType: retType,
+		Body:       ast.NoStmt,
+	})
+}
+
+func (p *Parser) parseFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'fn'
+	name, tparams, params, retType, _, ok := p.parseFnSig()
+	if !ok {
+		return ast.NoDecl
+	}
+	body := p.parseBlock()
+	end := start.End
+	if body != ast.NoStmt {
+		end = p.file.Stmts[body].Span.End
+	}
+	return p.file.AddDecl(ast.Decl{
+		Kind:       ast.DeclFn,
+		Pub:        pub,
+		Attrs:      attrs,
+		Span:       diag.Span{File: start.File, Start: start.Start, End: end},
+		Name:       name,
+		TypeParams: tparams,
+		Params:     params,
+		ReturnType: retType,
+		Body:       body,
+	})
+}
+
+func (p *Parser) parseParamMode() (ast.ParamMode, bool) {
+	switch p.cur().Kind {
+	case lexer.KwLet:
+		p.advance()
+		return ast.ModeLet, true
+	case lexer.KwInout:
+		p.advance()
+		return ast.ModeInout, true
+	case lexer.KwSink:
+		p.advance()
+		return ast.ModeSink, true
+	default:
+		return ast.ModeLet, false
+	}
+}
+
+func (p *Parser) parseFnSig() (string, []ast.TypeParam, []ast.Param, ast.TypeID, diag.Span, bool) {
+	nameTok, ok := p.expect(lexer.Ident)
+	if !ok {
+		return "", nil, nil, ast.NoType, nameTok.Span, false
+	}
+	var tparams []ast.TypeParam
+	if p.cur().Kind == lexer.Lt {
+		p.advance()
+		for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
+			tpTok, ok := p.expect(lexer.Ident)
+			if !ok {
+				return "", nil, nil, ast.NoType, tpTok.Span, false
+			}
+			bound := ""
+			end := tpTok.Span.End
+			if p.cur().Kind == lexer.Colon {
+				p.advance()
+				bTok, ok := p.expect(lexer.Ident)
+				if !ok {
+					return "", nil, nil, ast.NoType, bTok.Span, false
+				}
+				bound = bTok.Text
+				end = bTok.Span.End
+			}
+			tparams = append(tparams, ast.TypeParam{
+				Name:  tpTok.Text,
+				Bound: bound,
+				Span:  diag.Span{File: tpTok.Span.File, Start: tpTok.Span.Start, End: end},
+			})
+			if p.cur().Kind == lexer.Comma {
+				p.advance()
+			} else {
+				break
+			}
+		}
+		if _, ok := p.expect(lexer.Gt); !ok {
+			return "", nil, nil, ast.NoType, nameTok.Span, false
+		}
+	}
+	if _, ok := p.expect(lexer.LParen); !ok {
+		return "", nil, nil, ast.NoType, nameTok.Span, false
+	}
+	var params []ast.Param
+	for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
+		pStart := p.cur().Span
+		mode, _ := p.parseParamMode()
+		if p.cur().Kind == lexer.KwSelf {
+			sTok := p.advance()
+			params = append(params, ast.Param{
+				Mode:   mode,
+				IsSelf: true,
+				Name:   "self",
+				Type:   ast.NoType,
+				Span:   diag.Span{File: pStart.File, Start: pStart.Start, End: sTok.Span.End},
+			})
+		} else {
+			pName, ok := p.expect(lexer.Ident)
+			if !ok {
+				return "", nil, nil, ast.NoType, pName.Span, false
+			}
+			if _, ok := p.expect(lexer.Colon); !ok {
+				return "", nil, nil, ast.NoType, pName.Span, false
+			}
+			pType := p.parseType()
+			if pType == ast.NoType {
+				return "", nil, nil, ast.NoType, pName.Span, false
+			}
+			params = append(params, ast.Param{
+				Mode: mode,
+				Name: pName.Text,
+				Type: pType,
+				Span: diag.Span{File: pStart.File, Start: pStart.Start, End: p.file.Types[pType].Span.End},
+			})
+		}
+		if p.cur().Kind == lexer.Comma {
+			p.advance()
+		} else {
+			break
+		}
+	}
+	rp, ok := p.expect(lexer.RParen)
+	if !ok {
+		return "", nil, nil, ast.NoType, rp.Span, false
+	}
+	retType := ast.NoType
+	endSpan := rp.Span
+	if p.cur().Kind == lexer.Arrow {
+		p.advance()
+		retType = p.parseType()
+		if retType == ast.NoType {
+			return "", nil, nil, ast.NoType, rp.Span, false
+		}
+		endSpan = p.file.Types[retType].Span
+	}
+	return nameTok.Text, tparams, params, retType, endSpan, true
+}
