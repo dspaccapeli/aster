@@ -1,7 +1,9 @@
 # Slice 06: Minimal Stdlib & OS-Thread Parallelism
 
 ## Goal
-Implement the v0.1 standard library (`std/core`, `std/thread`) and the C11 runtime primitives for data-race-free multi-core parallelism (`thread.spawn`, `Mutex<T>`, `Channel<T>`, `Atomic<i64>`).
+Implement the v0.1 standard library (`std/core`, `std/thread`) and the C11 runtime primitives for data-race-free multi-core parallelism: `thread.spawn`, a mutex, a bounded channel and an atomic counter.
+
+> **As built:** `thread.spawn<T>` is generic, but the mutex, channel and atomic are monomorphic (`MutexI32`, `ChannelI32`, `AtomicI64`) and are shared between threads through `rawptr` handles. `JoinHandle` is not generic and thread functions return `i32`. `Option`, `Result` and `Drop` are compiler built-ins, so `std/core` only holds `Ord`, `max`, `max_i32` and `swap_i32`. `std/io` and `std/mem` were added afterwards. See SPEC.md section 10.
 
 ## Target Program
 ```rust
@@ -22,17 +24,17 @@ fn main() -> i32 {
     return h1.join() + h2.join() // exits with 42
 }
 ```
-*(Plus producer/consumer `Channel<i32>` and shared `Atomic<i64>` / `Mutex<i32>` stress tests.)*
+*(Plus producer/consumer `ChannelI32` and shared `AtomicI64` / `MutexI32` stress tests.)*
 
 ## Files Touched
-- `runtime/runtime.h` (`aster_alloc`/`realloc`/`free`, `aster_thread_spawn`/`join`, `AsterMutex`, `AsterChannel`, `AsterAtomic` via `pthread` + `<stdatomic.h>`)
-- `std/core/core.aster` (`Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap`)
-- `std/thread/thread.aster` (`JoinHandle<T>`, `spawn`, `Mutex<T>`, `Channel<T>`, `AtomicI64`)
+- `runtime/runtime.h` (`aster_alloc`/`realloc`/`free`, `aster_thread_spawn_raw`/`join_raw`, `AsterMutexI32`, `AsterChanI32`, `AsterAtomicI64` via `pthread` + `<stdatomic.h>`)
+- `std/core/core.aster` (`Ord`, `max`, `max_i32`, `swap_i32`)
+- `std/thread/thread.aster` (`JoinHandle`, `spawn<T>`, `MutexI32`, `ChannelI32`, `AtomicI64`)
 - `internal/driver/cc.go` (link with `-lpthread` where required)
 
 ## Scope
 - `std/core` and `std/thread` compile through the **exact same package pipeline** as user packages (no compiler special-casing).
-- `sink` ownership enforces that values sent to `thread.spawn` or `Channel.send` cannot be accessed by the sender afterward.
+- `sink` ownership enforces that values moved into `thread.spawn` cannot be accessed by the spawner afterward. Shared primitives are not covered by that guarantee yet (SPEC.md section 10.1).
 
 ## Exit Criteria
 - Multi-threaded `spawn`/`join`, `Channel` producer-consumer, and `Mutex`/`Atomic` tests pass cleanly under `-fsanitize=thread` (TSan) on `clang` with zero data races.

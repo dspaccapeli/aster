@@ -1,6 +1,6 @@
 # Aster v0.1 Language Specification
 
-> **Status:** Draft v0.1  
+> **Status:** Draft v0.1. Sections marked **Implementation note** record where the current compiler and standard library differ from the design below.  
 > **Host Compiler:** Go  
 > **Backend:** C11 (`clang -O0` / `tcc` for dev; `clang -O2 -flto` for release)  
 > **File Extension:** `.aster`
@@ -44,7 +44,11 @@ let   var     inout   sink    borrow  return  if      else
 while for     in      match   break   continue true   false
 void  self    Self    as
 ```
-*(Note: `borrow` is reserved in v0.1 for v0.2 user-defined container accessors.)*
+*(Note: `borrow` is meant to be reserved for v0.2 user-defined container accessors.)*
+
+> **Implementation note:** the lexer does not reserve `borrow` yet, so it is currently a valid identifier.
+> The operators `%`, `&&`, `||`, `!`, `..` and `?` are implemented as in any C-family language; `..` has the lowest
+> precedence and `as` binds tighter than any binary operator.
 
 ### 2.3 Attributes
 Compiler-recognized attributes use `@name` or `@name(...)`:
@@ -116,6 +120,8 @@ Pattern     = "_"
 - Floating point: `f32`, `f64`
 - `char` (32-bit Unicode scalar value)
 - `void` (zero-sized unit type)
+- `rawptr`: an untyped pointer, also `@copy`. It exists to interface with `extern "C"` code and to build the runtime-backed
+  parts of the standard library. The compiler does not track what it points to or who frees it.
 
 No implicit numeric coercions. Explicit casts use `expr as Type`.
 
@@ -124,6 +130,9 @@ No implicit numeric coercions. Explicit casts use `expr as Type`.
 - **`str`**: UTF-8 byte slice (`Slice<u8>`). String literals have type `str`.
 - **`Option<T>`**: `enum Option<T> { Some(T), None }`
 - **`Result<T, E>`**: `enum Result<T, E> { Ok(T), Err(E) }`
+
+> **Implementation note:** `Option` and `Result` are built into the type checker rather than declared in `std/core`, so they
+> are available without an import.
 
 ### 3.3 User-Defined Types
 - **`struct`**: Named product type. Fields are private to the defining package unless marked `pub`.
@@ -198,6 +207,9 @@ match res {
 }
 ```
 - Payload binding defaults to `let` (borrowing from the matched value); `inout v` or `sink v` may be written if the scrutinee is mutable or owned.
+
+> **Implementation note:** only the default `let` binding is implemented. `Variant(inout v)` and `Variant(sink v)` are a
+> syntax error today, so a payload cannot yet be moved out of an owned scrutinee with `match`.
 - Exhaustiveness is checked against the enum's variant set (or requires `_`).
 
 ### 5.2 `?` Propagation
@@ -225,6 +237,10 @@ trait Drop {
 ```
 - No associated types, no default method bodies, no supertraits, no blanket impls.
 - **Coherence:** `impl Trait for Type` is **only allowed in the package that defines `Type`**.
+
+> **Implementation note:** `Drop` is special-cased by the compiler (it drives the drop schedule). `Eq`, `Clone` and `Debug`
+> exist only as `@derive` targets and are not declared as traits in the standard library, while `Ord` is an ordinary trait in
+> `std/core`. `@derive` rejects any other trait name.
 
 ### 6.2 Witness-Table Polymorphism
 - **Generic functions** are compiled **once** per package using witness tables (never monomorphized in dev builds).
@@ -281,17 +297,22 @@ A polymorphic function `fn min<T: Ord>(a: T, b: T) -> T` lowers using **destinat
 void pkg_min(const Ord_Witness* w, void* out_ret, const void* a, const void* b);
 ```
 
-### 8.3 Minimal Runtime (`runtime.h`, ~200 LOC)
+### 8.3 Minimal Runtime (`runtime.h`, ~330 LOC)
 Included by generated `.c` files:
 - `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
-- `aster_alloc` / `aster_realloc` / `aster_free` (checked `malloc` wrappers)
+- `aster_alloc` / `aster_realloc` / `aster_free` (checked `malloc` wrappers), plus zero-initializing and copy/fill helpers used by `std/mem`
+- `aster_io_*`: length-aware writes to stdout/stderr used by `std/io`
 - **OS-Thread Parallelism (v0.1):**
-  - `aster_thread_spawn` / `aster_thread_join` (`pthread`)
-  - `AsterMutex` (`pthread_mutex_t` wrapping `T`)
-  - `AsterChannel` (bounded MPMC ring buffer via `pthread_mutex_t` + `pthread_cond_t`)
-  - `AsterAtomic` (`<stdatomic.h>`)
-  *(Because structs cannot store references and `sink` transfers full ownership, values moved into `thread.spawn` or `Channel.send` are data-race free with zero compiler extensions.)*
+  - `aster_thread_spawn_raw` / `aster_thread_join_raw` (`pthread`). The spawn call receives the argument type's `AsterTypeInfo` and uses its size to copy the moved-in argument to a heap buffer; the thread function owns the value as a `sink` parameter, and the buffer is freed when it returns.
+  - `AsterMutexI32` (`pthread_mutex_t` around an `int32_t`)
+  - `AsterChanI32` (bounded blocking ring buffer of `int32_t` via `pthread_mutex_t` + `pthread_cond_t`)
+  - `AsterAtomicI64` (`<stdatomic.h>`)
+  *(Because structs cannot store references and `sink` transfers full ownership, a value moved into `thread.spawn` is data-race free with zero compiler extensions.)*
+
+> **Implementation note:** the mutex, channel and atomic are monomorphic (`i32`, `i32`, `i64`). The generic `Mutex<T>` and
+> `Channel<T>` that the design calls for need a way to hand a type's layout to the runtime for each instantiation, which
+> `thread.spawn<T>` already does through `AsterTypeInfo` (currently only its `size` is used). See the "Standard Library" section below.
 
 ### 8.4 C11 Compiler Invocations
 - **Dev build (default):**
@@ -312,7 +333,7 @@ Included by generated `.c` files:
 .aster files
    │
    ▼
-1. Lexer & Pratt Parser       (cmd/aster/lexer, parser -> flat slice-based AST)
+1. Lexer & Pratt Parser       (internal/lexer, internal/parser -> flat slice-based AST)
    │
    ▼
 2. Package Resolver           (DAG check, load dep .iface files)
@@ -329,3 +350,26 @@ Included by generated `.c` files:
    ▼
 6. C Compiler & Linker        (per-package .o cache -> final native binary)
 ```
+
+---
+
+## 10. Standard Library (v0.1)
+
+The standard library is ordinary Aster code in `std/` and goes through the same package pipeline as user code. The compiler
+does not special-case `std/*` import paths. See [std/README.md](std/README.md) for the full API; this section records what the
+design promises versus what ships.
+
+| Package | Design | Shipped |
+| :--- | :--- | :--- |
+| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Ord`, `max`, `max_i32`, `swap_i32`. `Option`, `Result` and `Drop` are compiler built-ins; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
+| `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln`, `flush` and integer/bool variants |
+| `std/mem` | (not in the original design) | Unchecked `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
+| `std/thread` | `JoinHandle<T>`, `spawn`, `Mutex<T>`, `Channel<T>`, `AtomicI64` | `spawn<T>`, non-generic `JoinHandle` (the thread function returns `i32`), `MutexI32`, `ChannelI32`, `AtomicI64` |
+
+### 10.1 Sharing state across threads
+
+Moving a value into `thread.spawn` is checked: the spawner loses access to it. Sharing a *mutex, channel or atomic* between
+threads is currently **not** checked. The shared primitive is created in the parent, its `raw_handle()` (a `rawptr`) is placed
+in the argument struct moved to each thread, and the thread uses the free functions `mutex_i32_add`, `chan_i32_send`, and so on.
+Nothing stops the parent from dropping the primitive while a thread still holds its handle. A sound design needs shared ownership
+(an `Arc`-like type) or scoped threads, and is deferred to v0.2 together with the `borrow` accessors.

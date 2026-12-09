@@ -1,6 +1,6 @@
 # Aster v0.1 Vertical Slice Roadmap
 
-Aster v0.1 is built as **7 end-to-end vertical slices** on top of the current Go compiler scaffold. Every slice produces a working, testable compiler that compiles real `.aster` programs to native binaries via C11.
+**Status: all seven slices have landed.** Remaining gaps against the design are listed as implementation notes in [SPEC.md](SPEC.md). Aster v0.1 was built as **7 end-to-end vertical slices** on top of the current Go compiler scaffold. Every slice produces a working, testable compiler that compiles real `.aster` programs to native binaries via C11.
 
 | Slice | Name | Core Capability | Spec File |
 | :--- | :--- | :--- | :--- |
