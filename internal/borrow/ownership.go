@@ -34,6 +34,9 @@ type checker struct {
 	plan       *DropPlan
 	scopes     []*scope
 	loopScopes []int // len(scopes) when entering each active loop
+	// loopExits holds, for each active loop, the variable states at every `break` and `continue`
+	// that targets it. They are compared with the state on loop entry once the body is checked.
+	loopExits [][]map[*varSlot]varState
 }
 
 // Check runs ownership, exclusivity, and deterministic Drop analysis across all functions and methods.
@@ -129,6 +132,7 @@ func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
 	}
 	c.scopes = nil
 	c.loopScopes = nil
+	c.loopExits = nil
 	c.pushScope() // scope 0: parameters
 	for _, p := range sig.Params {
 		c.define(p.Name, p.Type, p.Mode == ast.ModeSink, p.Mode == ast.ModeInout)
@@ -195,6 +199,8 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		if len(c.loopScopes) > 0 {
 			minScope := c.loopScopes[len(c.loopScopes)-1]
 			c.plan.EarlyExits[sid] = c.collectDropsFrom(minScope)
+			top := len(c.loopExits) - 1
+			c.loopExits[top] = append(c.loopExits[top], c.snapshot())
 		}
 		return true
 
@@ -232,11 +238,8 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 
 	case ast.StmtWhile:
 		c.checkRead(s.Expr)
-		c.loopScopes = append(c.loopScopes, len(c.scopes))
-		before := c.snapshot()
-		c.checkStmt(s.Body)
-		c.restore(before)
-		c.loopScopes = c.loopScopes[:len(c.loopScopes)-1]
+		before := c.enterLoop()
+		c.checkLoopBody(s, before)
 		return false
 
 	case ast.StmtFor:
@@ -245,11 +248,8 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		c.checkRead(rng.RHS)
 		c.pushScope()
 		c.define(s.Name, c.checked.StmtTypes[sid], true, false)
-		c.loopScopes = append(c.loopScopes, len(c.scopes))
-		before := c.snapshot()
-		c.checkStmt(s.Body)
-		c.restore(before)
-		c.loopScopes = c.loopScopes[:len(c.loopScopes)-1]
+		before := c.enterLoop()
+		c.checkLoopBody(s, before)
 		c.popScope()
 		return false
 
@@ -297,6 +297,41 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return false
 	}
 	return false
+}
+
+// enterLoop starts tracking a loop and returns the variable states on entry.
+func (c *checker) enterLoop() map[*varSlot]varState {
+	c.loopScopes = append(c.loopScopes, len(c.scopes))
+	c.loopExits = append(c.loopExits, nil)
+	return c.snapshot()
+}
+
+// checkLoopBody checks a loop body and enforces the spec's merge rule (SPEC.md section 4.5) at the
+// loop head and exit: every variable declared outside the loop must have the same ownership state
+// on loop entry, at the end of the body, and at every `break`/`continue`.
+//
+// The body is only analysed once, so a variable that is moved before the loop and re-initialized
+// inside it would be treated as Moved throughout. The assignment would then record no drop of the
+// previous iteration's value, and the variable would not be dropped after the loop. Requiring all
+// paths to agree rules that case out without runtime drop flags.
+func (c *checker) checkLoopBody(s ast.Stmt, before map[*varSlot]varState) {
+	terminated := c.checkStmt(s.Body)
+	paths := c.loopExits[len(c.loopExits)-1]
+	if !terminated {
+		paths = append(paths, c.snapshot())
+	}
+	reported := make(map[*varSlot]bool)
+	for _, path := range paths {
+		for sl, st := range before {
+			if path[sl] != st && !reported[sl] {
+				reported[sl] = true
+				c.diags.Add(s.Span, "conditional move: variable %q does not have the same ownership state on every path through this loop; re-initialize it before the loop or declare it inside the loop", sl.name)
+			}
+		}
+	}
+	c.restore(before)
+	c.loopExits = c.loopExits[:len(c.loopExits)-1]
+	c.loopScopes = c.loopScopes[:len(c.loopScopes)-1]
 }
 
 // checkValueUse checks an expression in a value/owning position (let/var init, return, sink arg, struct field init).

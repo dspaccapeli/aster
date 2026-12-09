@@ -85,6 +85,12 @@ func (a analysis) fn(t *testing.T, name string) (ast.DeclID, ast.Decl) {
 	return 0, ast.Decl{}
 }
 
+func (a analysis) mustBody(t *testing.T, name string) ast.StmtID {
+	t.Helper()
+	_, d := a.fn(t, name)
+	return d.Body
+}
+
 // stmts returns every statement reachable from the body of fn `name`, in source order.
 func (a analysis) stmts(t *testing.T, name string, kind ast.StmtKind) []ast.StmtID {
 	t.Helper()
