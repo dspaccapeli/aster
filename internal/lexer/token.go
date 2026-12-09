@@ -44,30 +44,30 @@ const (
 	KwVoid
 
 	// Operators
-	Plus      // +
-	Minus     // -
-	Star      // *
-	Slash     // /
-	Percent   // %
-	Assign    // =
-	PlusEq    // +=
-	MinusEq   // -=
-	StarEq    // *=
-	SlashEq   // /=
-	Eq        // ==
-	NotEq     // !=
-	Lt        // <
-	LtEq      // <=
-	Gt        // >
-	GtEq      // >=
-	AndAnd    // &&
-	OrOr      // ||
-	Bang      // !
-	Arrow     // ->
-	FatArrow  // =>
-	Dot       // .
-	DotDot    // ..
-	Question  // ?
+	Plus     // +
+	Minus    // -
+	Star     // *
+	Slash    // /
+	Percent  // %
+	Assign   // =
+	PlusEq   // +=
+	MinusEq  // -=
+	StarEq   // *=
+	SlashEq  // /=
+	Eq       // ==
+	NotEq    // !=
+	Lt       // <
+	LtEq     // <=
+	Gt       // >
+	GtEq     // >=
+	AndAnd   // &&
+	OrOr     // ||
+	Bang     // !
+	Arrow    // ->
+	FatArrow // =>
+	Dot      // .
+	DotDot   // ..
+	Question // ?
 
 	// Delimiters
 	LParen   // (

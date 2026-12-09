@@ -150,20 +150,20 @@ func (t *Type) HasPayloads() bool {
 }
 
 var (
-	Invalid = &Type{Kind: KindInvalid, Name: "<invalid>", IsCopy: true}
-	Void    = &Type{Kind: KindVoid, Name: "void", IsCopy: true}
-	Bool    = &Type{Kind: KindBool, Name: "bool", IsCopy: true}
-	I8      = &Type{Kind: KindI8, Name: "i8", IsCopy: true}
-	I16     = &Type{Kind: KindI16, Name: "i16", IsCopy: true}
-	I32     = &Type{Kind: KindI32, Name: "i32", IsCopy: true}
-	I64     = &Type{Kind: KindI64, Name: "i64", IsCopy: true}
-	Isize   = &Type{Kind: KindIsize, Name: "isize", IsCopy: true}
-	U8      = &Type{Kind: KindU8, Name: "u8", IsCopy: true}
-	U16     = &Type{Kind: KindU16, Name: "u16", IsCopy: true}
-	U32     = &Type{Kind: KindU32, Name: "u32", IsCopy: true}
-	U64     = &Type{Kind: KindU64, Name: "u64", IsCopy: true}
-	Usize   = &Type{Kind: KindUsize, Name: "usize", IsCopy: true}
-	F32     = &Type{Kind: KindF32, Name: "f32", IsCopy: true}
+	Invalid  = &Type{Kind: KindInvalid, Name: "<invalid>", IsCopy: true}
+	Void     = &Type{Kind: KindVoid, Name: "void", IsCopy: true}
+	Bool     = &Type{Kind: KindBool, Name: "bool", IsCopy: true}
+	I8       = &Type{Kind: KindI8, Name: "i8", IsCopy: true}
+	I16      = &Type{Kind: KindI16, Name: "i16", IsCopy: true}
+	I32      = &Type{Kind: KindI32, Name: "i32", IsCopy: true}
+	I64      = &Type{Kind: KindI64, Name: "i64", IsCopy: true}
+	Isize    = &Type{Kind: KindIsize, Name: "isize", IsCopy: true}
+	U8       = &Type{Kind: KindU8, Name: "u8", IsCopy: true}
+	U16      = &Type{Kind: KindU16, Name: "u16", IsCopy: true}
+	U32      = &Type{Kind: KindU32, Name: "u32", IsCopy: true}
+	U64      = &Type{Kind: KindU64, Name: "u64", IsCopy: true}
+	Usize    = &Type{Kind: KindUsize, Name: "usize", IsCopy: true}
+	F32      = &Type{Kind: KindF32, Name: "f32", IsCopy: true}
 	F64      = &Type{Kind: KindF64, Name: "f64", IsCopy: true}
 	Str      = &Type{Kind: KindStr, Name: "str", IsCopy: true}
 	RawPtr   = &Type{Kind: KindRawPtr, Name: "rawptr", IsCopy: true}

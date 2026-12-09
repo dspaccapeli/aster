@@ -225,19 +225,19 @@ type FieldInit struct {
 }
 
 type Expr struct {
-	Kind      ExprKind
-	Span      diag.Span
-	Pkg       string      // optional package qualifier for ExprStructLit (e.g. "math")
-	Text      string      // IntLit digits, StrLit value, Ident name, Field name, StructLit type name
-	BoolVal   bool        // BoolLit
-	Op        lexer.Kind  // Unary / Binary op
-	LHS       ExprID      // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start
-	RHS       ExprID      // Binary rhs, Index expr, Range end
-	Args      []ExprID    // Call arguments, SliceLit elements
-	ArgModes  []ParamMode // Call argument explicit modes (ModeLet if omitted, ModeInout, ModeSink)
-	TypeArgs  []TypeID    // optional explicit generic args e.g. Option<i32>.Some(1)
-	CastType  TypeID      // ExprCast target type
-	Fields    []FieldInit // ExprStructLit field initializers
+	Kind     ExprKind
+	Span     diag.Span
+	Pkg      string      // optional package qualifier for ExprStructLit (e.g. "math")
+	Text     string      // IntLit digits, StrLit value, Ident name, Field name, StructLit type name
+	BoolVal  bool        // BoolLit
+	Op       lexer.Kind  // Unary / Binary op
+	LHS      ExprID      // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start
+	RHS      ExprID      // Binary rhs, Index expr, Range end
+	Args     []ExprID    // Call arguments, SliceLit elements
+	ArgModes []ParamMode // Call argument explicit modes (ModeLet if omitted, ModeInout, ModeSink)
+	TypeArgs []TypeID    // optional explicit generic args e.g. Option<i32>.Some(1)
+	CastType TypeID      // ExprCast target type
+	Fields   []FieldInit // ExprStructLit field initializers
 }
 
 // --- Type Expressions ---
