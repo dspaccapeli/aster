@@ -1,0 +1,19 @@
+// Tight arithmetic loop: a linear congruential generator folded into a running sum.
+import "std/io"
+
+fn run(iters: u64) -> u64 {
+    var x: u64 = 1
+    var sum: u64 = 0
+    var i: u64 = 0
+    while i < iters {
+        x = (x * 1103515245 + 12345) % 2147483648
+        sum += x % 1000
+        i += 1
+    }
+    return sum
+}
+
+fn main() -> i32 {
+    io.println_usize(run(400000000) as usize)
+    return 0
+}
