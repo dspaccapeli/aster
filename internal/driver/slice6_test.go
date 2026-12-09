@@ -98,10 +98,7 @@ fn main() -> i32 {
 	rtDir, _ := filepath.Abs("../../runtime")
 	stdDir, _ := filepath.Abs("../../std")
 
-	sanitizers := []string{""}
-	if os.Getenv("ASTER_TEST_SANITIZERS") == "1" {
-		sanitizers = append(sanitizers, "thread", "address")
-	}
+	sanitizers := append([]string{""}, sanitizerModes()...)
 
 	for _, san := range sanitizers {
 		name := "default"

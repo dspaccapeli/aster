@@ -470,7 +470,7 @@ func (e *Emitter) emitDropHelpers(exportPub bool) {
 			for i := len(t.Fields) - 1; i >= 0; i-- {
 				f := t.Fields[i]
 				if f.Type.NeedsDrop() {
-					e.line("%s(&self->%s);", MangleDrop(e.pkgName, f.Type.Name), MangleField(f.Name))
+					e.line("%s(&self->%s);", MangleDrop(e.pkgOf(f.Type.PkgPath), f.Type.Name), MangleField(f.Name))
 				}
 			}
 		case types.KindEnum:
@@ -479,7 +479,7 @@ func (e *Emitter) emitDropHelpers(exportPub bool) {
 				e.indent++
 				for i, v := range t.Variants {
 					if v.Payload != nil && v.Payload.NeedsDrop() {
-						e.line("case %d: %s(&self->%s); break;", i, MangleDrop(e.pkgName, v.Payload.Name), MangleField(v.Name))
+						e.line("case %d: %s(&self->%s); break;", i, MangleDrop(e.pkgOf(v.Payload.PkgPath), v.Payload.Name), MangleField(v.Name))
 					}
 				}
 				e.line("default: break;")
