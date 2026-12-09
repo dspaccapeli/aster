@@ -79,8 +79,25 @@ standard library in [std/](std) is discovered automatically by walking up from t
 Build artifacts are cached under `.aster-cache/`.
 
 Run the test suite with `go test ./...`. The tests compile and execute real programs, and include
-negative cases that assert on compile errors. The thread tests also run under `-fsanitize=thread` and
-`-fsanitize=address` when the C compiler supports them.
+negative cases that assert on compile errors.
+
+### Sanitizer runs
+
+The compiler promises memory safety, so its generated C and the hand-written `runtime/runtime.h` are also
+checked with AddressSanitizer (leaks, double frees, use after free) and ThreadSanitizer (data races). These
+runs are opt-in because they need a C toolchain with the sanitizer runtimes and are slower:
+
+```sh
+ASTER_TEST_SANITIZERS=1 go test ./...          # uses $CC, default clang
+CC=gcc ASTER_TEST_SANITIZERS=1 go test ./...   # if your clang lacks the sanitizer runtimes
+```
+
+With the variable set, an unsupported toolchain is a failure, not a skip. A control test confirms the
+harness can detect a leak; on toolchains whose AddressSanitizer has no leak detector (Apple's clang) it
+reports a skip, which means the "no leaks" assertions are weaker on that machine. A ready-made GitHub Actions workflow
+that runs this job is in [ci/github-actions.yml](ci/github-actions.yml); copy it to `.github/workflows/ci.yml` to enable it.
+
+Benchmarks are described in [bench/README.md](bench/README.md).
 
 ## Repository layout
 
