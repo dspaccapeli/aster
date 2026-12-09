@@ -94,8 +94,7 @@ CC=gcc ASTER_TEST_SANITIZERS=1 go test ./...   # if your clang lacks the sanitiz
 
 With the variable set, an unsupported toolchain is a failure, not a skip. A control test confirms the
 harness can detect a leak; on toolchains whose AddressSanitizer has no leak detector (Apple's clang) it
-reports a skip, which means the "no leaks" assertions are weaker on that machine. A ready-made GitHub Actions workflow
-that runs this job is in [ci/github-actions.yml](ci/github-actions.yml); copy it to `.github/workflows/ci.yml` to enable it.
+reports a skip, which means the "no leaks" assertions are weaker on that machine.
 
 Benchmarks are described in [bench/README.md](bench/README.md).
 
