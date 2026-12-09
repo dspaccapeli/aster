@@ -1,0 +1,508 @@
+package parser_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
+	"aster-lang/internal/lexer"
+	"aster-lang/internal/parser"
+)
+
+func parse(src string) (*ast.File, string) {
+	fs := diag.NewFileSet()
+	diags := &diag.Bag{}
+	f := fs.AddFile("t.aster", []byte(src))
+	toks := lexer.Scan(f, diags)
+	file := parser.Parse(f.ID, toks, diags)
+	return file, diags.Format(fs)
+}
+
+func mustParse(t *testing.T, src string) *ast.File {
+	t.Helper()
+	file, errs := parse(src)
+	if errs != "" {
+		t.Fatalf("unexpected parse errors:\n%s\nsource:\n%s", errs, src)
+	}
+	return file
+}
+
+func mustFail(t *testing.T, src, want string) {
+	t.Helper()
+	_, errs := parse(src)
+	if errs == "" {
+		t.Fatalf("expected an error containing %q, but parsing succeeded:\n%s", want, src)
+	}
+	if !strings.Contains(errs, want) {
+		t.Fatalf("expected an error containing %q, got:\n%s", want, errs)
+	}
+}
+
+// exprOf parses `fn f() { let x = <expr> }` and returns the initializer expression.
+func exprOf(t *testing.T, expr string) (*ast.File, ast.ExprID) {
+	t.Helper()
+	file := mustParse(t, "fn f() {\n    let x = "+expr+"\n}\n")
+	body := file.Stmts[file.Decls[file.Top[0]].Body]
+	let := file.Stmts[body.Stmts[0]]
+	return file, let.Expr
+}
+
+// shape renders an expression as a fully parenthesized string, which makes precedence and
+// associativity visible: `1 + 2 * 3` becomes `(1 + (2 * 3))`.
+func shape(f *ast.File, id ast.ExprID) string {
+	e := f.Exprs[id]
+	switch e.Kind {
+	case ast.ExprIntLit, ast.ExprIdent:
+		return e.Text
+	case ast.ExprBoolLit:
+		if e.BoolVal {
+			return "true"
+		}
+		return "false"
+	case ast.ExprStrLit:
+		return `"` + e.Text + `"`
+	case ast.ExprBinary:
+		return "(" + shape(f, e.LHS) + " " + e.Op.String() + " " + shape(f, e.RHS) + ")"
+	case ast.ExprRange:
+		return "(" + shape(f, e.LHS) + " .. " + shape(f, e.RHS) + ")"
+	case ast.ExprUnary:
+		return "(" + e.Op.String() + shape(f, e.LHS) + ")"
+	case ast.ExprField:
+		return shape(f, e.LHS) + "." + e.Text
+	case ast.ExprIndex:
+		return shape(f, e.LHS) + "[" + shape(f, e.RHS) + "]"
+	case ast.ExprTry:
+		return shape(f, e.LHS) + "?"
+	case ast.ExprCast:
+		return "(" + shape(f, e.LHS) + " as " + f.Types[e.CastType].Name + ")"
+	case ast.ExprCall:
+		var args []string
+		for i, a := range e.Args {
+			s := shape(f, a)
+			if i < len(e.ArgModes) && e.ArgModes[i] != ast.ModeLet {
+				s = e.ArgModes[i].String() + " " + s
+			}
+			args = append(args, s)
+		}
+		return shape(f, e.LHS) + "(" + strings.Join(args, ", ") + ")"
+	}
+	return "?kind"
+}
+
+func TestExpressionPrecedenceAndAssociativity(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{"1 + 2 * 3", "(1 + (2 * 3))"},
+		{"1 * 2 + 3", "((1 * 2) + 3)"},
+		{"8 - 3 - 2", "((8 - 3) - 2)"},
+		{"8 / 4 / 2", "((8 / 4) / 2)"},
+		{"a % b * c", "((a % b) * c)"},
+		{"a || b && c", "(a || (b && c))"},
+		{"a && b || c", "((a && b) || c)"},
+		{"a == b + c", "(a == (b + c))"},
+		{"a < b == c < d", "((a < b) == (c < d))"},
+		{"a + b < c", "((a + b) < c)"},
+		{"0..n + 1", "(0 .. (n + 1))"},
+		// `..` has the lowest precedence, so ranges can take whole expressions as endpoints.
+		{"a || b..c", "((a || b) .. c)"},
+		{"(1 + 2) * 3", "((1 + 2) * 3)"},
+		{"-a + b", "((-a) + b)"},
+		{"!a && b", "((!a) && b)"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.src, func(t *testing.T) {
+			f, id := exprOf(t, tc.src)
+			if got := shape(f, id); got != tc.want {
+				t.Fatalf("parsed as %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPostfixOperatorsChain(t *testing.T) {
+	cases := []struct{ src, want string }{
+		{"a.b.c", "a.b.c"},
+		{"a.b(1, 2)", "a.b(1, 2)"},
+		{"f(1)(2)", "f(1)(2)"},
+		{"xs[i + 1]", "xs[(i + 1)]"},
+		{"xs[0].len()", "xs[0].len()"},
+		{"read(p)?", "read(p)?"},
+		{"a.b(c)?.d", "a.b(c)?.d"},
+		{"f()?[0]", "f()?[0]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.src, func(t *testing.T) {
+			f, id := exprOf(t, tc.src)
+			if got := shape(f, id); got != tc.want {
+				t.Fatalf("parsed as %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCastBindsTighterThanBinaryOperators(t *testing.T) {
+	f, id := exprOf(t, "a + b as i64 * 2")
+	if got, want := shape(f, id), "(a + ((b as i64) * 2))"; got != want {
+		t.Fatalf("parsed as %s, want %s", got, want)
+	}
+	f, id = exprOf(t, "x?.y as u8")
+	if got, want := shape(f, id), "(x?.y as u8)"; got != want {
+		t.Fatalf("parsed as %s, want %s", got, want)
+	}
+}
+
+func TestCallArgumentModes(t *testing.T) {
+	f, id := exprOf(t, "g(inout a, sink b, c, inout d.e)")
+	if got, want := shape(f, id), "g(inout a, sink b, c, inout d.e)"; got != want {
+		t.Fatalf("parsed as %s, want %s", got, want)
+	}
+}
+
+func TestCallWithTrailingComma(t *testing.T) {
+	f, id := exprOf(t, "g(1, 2,)")
+	if got, want := shape(f, id), "g(1, 2)"; got != want {
+		t.Fatalf("parsed as %s, want %s", got, want)
+	}
+}
+
+func TestStructLiteralsAndBlockAmbiguity(t *testing.T) {
+	// In statement position after `if`/`while`, `x {` starts the block, not a struct literal.
+	mustParse(t, `
+fn f(n: i32, flag: bool) {
+    while n < 10 { }
+    if flag { }
+    if n == 0 { } else { }
+    for i in 0..n { }
+}
+`)
+	// Inside parentheses or call arguments struct literals are allowed again.
+	mustParse(t, `
+fn f() {
+    let p = Point { x: 1, y: 2 }
+    let q = make(Point { x: 1, y: 2 })
+    let r = geometry.Vec2 { x: 3, y: 4 }
+}
+`)
+	f, id := exprOf(t, "geometry.Vec2 { x: 1, y: 2 }")
+	e := f.Exprs[id]
+	if e.Kind != ast.ExprStructLit || e.Pkg != "geometry" || e.Text != "Vec2" || len(e.Fields) != 2 {
+		t.Fatalf("qualified struct literal parsed wrong: kind=%v pkg=%q name=%q fields=%d", e.Kind, e.Pkg, e.Text, len(e.Fields))
+	}
+}
+
+func TestDeclarations(t *testing.T) {
+	f := mustParse(t, `
+import "std/io"
+import "geometry"
+
+@copy
+@derive(Eq, Clone, Debug)
+pub struct P {
+    pub x: i32,
+    y: i32,
+}
+
+enum E {
+    A,
+    B(i32),
+    C(P),
+}
+
+trait Shape {
+    fn area(self) -> i32
+    fn grow(inout self, by: i32)
+}
+
+impl Shape for P {
+    fn area(self) -> i32 { return self.x * self.y }
+    fn grow(inout self, by: i32) { self.x += by }
+}
+
+impl P {
+    pub fn new(x: i32, y: i32) -> P { return P { x: x, y: y } }
+}
+
+extern "C" fn puts(s: str) -> i32
+
+pub fn max<T: Ord>(sink a: T, sink b: T) -> T { return a }
+
+fn main() -> i32 { return 0 }
+`)
+	if len(f.Imports) != 2 || f.Imports[0].Path != "std/io" || f.Imports[0].Alias != "io" || f.Imports[1].Alias != "geometry" {
+		t.Fatalf("imports parsed wrong: %+v", f.Imports)
+	}
+
+	byName := map[string]ast.Decl{}
+	var impls []ast.Decl
+	for _, id := range f.Top {
+		d := f.Decls[id]
+		if d.Kind == ast.DeclImpl {
+			impls = append(impls, d)
+		} else {
+			byName[d.Name] = d
+		}
+	}
+
+	p := byName["P"]
+	if p.Kind != ast.DeclStruct || !p.Pub || len(p.Fields) != 2 || !p.Fields[0].Pub || p.Fields[1].Pub {
+		t.Errorf("struct P parsed wrong: %+v", p)
+	}
+	if len(p.Attrs) != 2 || p.Attrs[0].Name != "copy" || p.Attrs[1].Name != "derive" ||
+		strings.Join(p.Attrs[1].Args, ",") != "Eq,Clone,Debug" {
+		t.Errorf("attributes parsed wrong: %+v", p.Attrs)
+	}
+
+	e := byName["E"]
+	if e.Kind != ast.DeclEnum || len(e.Variants) != 3 ||
+		e.Variants[0].Payload != ast.NoType || e.Variants[1].Payload == ast.NoType {
+		t.Errorf("enum E parsed wrong: %+v", e)
+	}
+
+	if tr := byName["Shape"]; tr.Kind != ast.DeclTrait || len(tr.Methods) != 2 {
+		t.Errorf("trait Shape parsed wrong: %+v", tr)
+	}
+
+	if len(impls) != 2 || impls[0].TraitName != "Shape" || impls[0].Name != "P" || impls[1].TraitName != "" {
+		t.Errorf("impl blocks parsed wrong: %+v", impls)
+	}
+	grow := f.Decls[impls[0].Methods[1]]
+	if len(grow.Params) != 2 || !grow.Params[0].IsSelf || grow.Params[0].Mode != ast.ModeInout || grow.ReturnType != ast.NoType {
+		t.Errorf("inout self method parsed wrong: %+v", grow)
+	}
+
+	if ext := byName["puts"]; ext.Kind != ast.DeclExternFn || ext.ABI != "C" || ext.Body != ast.NoStmt {
+		t.Errorf("extern fn parsed wrong: %+v", ext)
+	}
+
+	mx := byName["max"]
+	if !mx.Pub || len(mx.TypeParams) != 1 || mx.TypeParams[0].Name != "T" || mx.TypeParams[0].Bound != "Ord" ||
+		mx.Params[0].Mode != ast.ModeSink {
+		t.Errorf("generic fn parsed wrong: %+v", mx)
+	}
+}
+
+func TestStatements(t *testing.T) {
+	f := mustParse(t, `
+fn f(xs: Slice<i32>, e: E) -> i32 {
+    let a: i32 = 1
+    var b = 2
+    b += a
+    b -= 1
+    b *= 2
+    b /= 2
+    for i in 0..xs.len() {
+        if xs[i] == 0 { continue } else if xs[i] < 0 { break }
+    }
+    match e {
+        E.A => { return 1 }
+        E.B(v) => return v,
+        _ => { }
+    }
+    let x = 1; let y = 2
+    return a + b
+}
+`)
+	body := f.Stmts[f.Decls[f.Top[0]].Body]
+	var kinds []ast.StmtKind
+	for _, id := range body.Stmts {
+		kinds = append(kinds, f.Stmts[id].Kind)
+	}
+	want := []ast.StmtKind{
+		ast.StmtLet, ast.StmtVar, ast.StmtAssign, ast.StmtAssign, ast.StmtAssign, ast.StmtAssign,
+		ast.StmtFor, ast.StmtMatch, ast.StmtLet, ast.StmtLet, ast.StmtReturn,
+	}
+	if len(kinds) != len(want) {
+		t.Fatalf("statement kinds = %v, want %v", kinds, want)
+	}
+	for i := range want {
+		if kinds[i] != want[i] {
+			t.Fatalf("statement %d kind = %v, want %v (all: %v)", i, kinds[i], want[i], kinds)
+		}
+	}
+	ops := []lexer.Kind{lexer.PlusEq, lexer.MinusEq, lexer.StarEq, lexer.SlashEq}
+	for i, op := range ops {
+		if got := f.Stmts[body.Stmts[2+i]].Op; got != op {
+			t.Errorf("compound assignment %d op = %v, want %v", i, got, op)
+		}
+	}
+	if let := f.Stmts[body.Stmts[0]]; let.Type == ast.NoType {
+		t.Error("`let a: i32` lost its type annotation")
+	}
+}
+
+func TestMatchPatterns(t *testing.T) {
+	f := mustParse(t, `
+fn f(e: E, n: i32, b: bool) {
+    match e {
+        E.A => { }
+        E.B(v) => { }
+        Plain => { }
+        _ => { }
+    }
+    match n {
+        0 => { }
+        _ => { }
+    }
+    match b {
+        true => { }
+        false => { }
+    }
+}
+`)
+	body := f.Stmts[f.Decls[f.Top[0]].Body]
+	m0 := f.Stmts[body.Stmts[0]]
+	got := []struct {
+		kind    ast.PatternKind
+		enum    string
+		name    string
+		binding string
+	}{}
+	for _, arm := range m0.Arms {
+		got = append(got, struct {
+			kind    ast.PatternKind
+			enum    string
+			name    string
+			binding string
+		}{arm.Pattern.Kind, arm.Pattern.EnumName, arm.Pattern.Name, arm.Pattern.Binding})
+	}
+	if len(got) != 4 ||
+		got[0].kind != ast.PatVariant || got[0].enum != "E" || got[0].name != "A" ||
+		got[1].binding != "v" ||
+		got[2].enum != "" || got[2].name != "Plain" ||
+		got[3].kind != ast.PatWildcard {
+		t.Fatalf("enum match patterns parsed wrong: %+v", got)
+	}
+	if arms := f.Stmts[body.Stmts[1]].Arms; arms[0].Pattern.Kind != ast.PatInt || arms[0].Pattern.Name != "0" {
+		t.Errorf("integer pattern parsed wrong: %+v", arms[0].Pattern)
+	}
+	if arms := f.Stmts[body.Stmts[2]].Arms; arms[0].Pattern.Kind != ast.PatBool || !arms[0].Pattern.BoolVal || arms[1].Pattern.BoolVal {
+		t.Errorf("bool patterns parsed wrong: %+v", arms)
+	}
+}
+
+// SPEC.md section 5.1 allows `Result.Ok(inout v)` / `Result.Ok(sink v)`, but the parser only accepts a
+// bare identifier in a payload binding. This pins down the current behaviour so that implementing the
+// spec shows up as a deliberate change.
+func TestMatchBindingModesAreNotYetParsed(t *testing.T) {
+	mustFail(t, `
+fn f(e: E) {
+    match e {
+        E.B(sink v) => { }
+        _ => { }
+    }
+}
+`, "expected identifier, got sink")
+}
+
+func TestFunctionTypes(t *testing.T) {
+	f := mustParse(t, `
+fn apply(f: fn(i32, i32) -> i32, g: fn(), x: Option<Slice<i32>>) -> fn(sink Job) -> i32 { return f }
+`)
+	d := f.Decls[f.Top[0]]
+	fnTy := f.Types[f.Decls[f.Top[0]].Params[0].Type]
+	if fnTy.Kind != ast.TypeFn || len(fnTy.Args) != 2 || fnTy.ReturnType == ast.NoType {
+		t.Errorf("fn(i32, i32) -> i32 parsed wrong: %+v", fnTy)
+	}
+	if g := f.Types[d.Params[1].Type]; g.Kind != ast.TypeFn || len(g.Args) != 0 || g.ReturnType != ast.NoType {
+		t.Errorf("fn() parsed wrong: %+v", g)
+	}
+	// Nested generics close with `>>` without needing a space.
+	if x := f.Types[d.Params[2].Type]; x.Name != "Option" || len(x.Args) != 1 || f.Types[x.Args[0]].Name != "Slice" {
+		t.Errorf("Option<Slice<i32>> parsed wrong: %+v", x)
+	}
+	ret := f.Types[d.ReturnType]
+	if ret.Kind != ast.TypeFn || len(ret.ParamModes) != 1 || ret.ParamModes[0] != ast.ModeSink {
+		t.Errorf("return type fn(sink Job) -> i32 parsed wrong: %+v", ret)
+	}
+}
+
+func TestSpansCoverTheirSource(t *testing.T) {
+	src := "fn f() {\n    let total = alpha.beta(1, 2) + 3\n}\n"
+	f := mustParse(t, src)
+	body := f.Stmts[f.Decls[f.Top[0]].Body]
+	let := f.Stmts[body.Stmts[0]]
+	text := func(sp diag.Span) string { return src[sp.Start:sp.End] }
+	if got := text(f.Exprs[let.Expr].Span); got != "alpha.beta(1, 2) + 3" {
+		t.Errorf("binary expression span covers %q", got)
+	}
+	call := f.Exprs[f.Exprs[let.Expr].LHS]
+	if got := text(call.Span); got != "alpha.beta(1, 2)" {
+		t.Errorf("call span covers %q", got)
+	}
+}
+
+func TestSyntaxErrors(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"top level statement", "let x = 1\n", "expected top-level declaration"},
+		{"missing function name", "fn () { }\n", "expected identifier"},
+		{"missing closing paren", "fn f( { }\n", "expected"},
+		{"unclosed block", "fn f() {\n    let x = 1\n", "expected"},
+		{"missing expression", "fn f() { let x = }\n", "expected expression"},
+		{"dangling operator", "fn f() { let x = 1 + }\n", "expected expression"},
+		{"bad type", "fn f(x: 5) { }\n", "expected type"},
+		{"bad pattern", "fn f(e: E) { match e { 5 + 1 => { } } }\n", "expected"},
+		{"struct field without type", "struct S { x }\n", "expected"},
+		{"enum payload unclosed", "enum E { A(i32 }\n", "expected"},
+		{"trait method with body", "trait T { fn f() { } }\n", "expected"},
+		{"impl with non-method", "impl S { let x = 1 }\n", "expected method declaration"},
+		{"import after declaration", "fn f() { }\nimport \"std/io\"\n", "expected top-level declaration"},
+		{"import without path", "import\n", "expected string"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) { mustFail(t, tc.src, tc.want) })
+	}
+}
+
+func TestErrorMessagesCarryLineAndColumn(t *testing.T) {
+	_, errs := parse("fn f() {\n    let x = \n}\n")
+	if !strings.Contains(errs, "t.aster:") || !strings.Contains(errs, "error:") {
+		t.Fatalf("diagnostic has no location prefix:\n%s", errs)
+	}
+}
+
+// The parser must always terminate and never panic, whatever prefix of a program it is given. This
+// feeds it every truncation of a feature-rich source file, which is a cheap stand-in for fuzzing.
+func TestTruncatedInputNeverPanicsOrHangs(t *testing.T) {
+	src := `import "std/io"
+
+@derive(Eq)
+pub struct P { pub x: i32, y: i32 }
+enum E { A, B(i32) }
+trait T { fn f(self) -> i32 }
+impl T for P {
+    fn f(self) -> i32 { return self.x }
+}
+extern "C" fn puts(s: str) -> i32
+fn g<T: Ord>(sink a: T, inout b: i32, c: fn(i32) -> i32) -> Option<i32> {
+    let v: i32 = a.f()? + 1 as i32
+    var i = 0
+    while i < 10 { i += 1; if i == 3 { continue } else { break } }
+    for k in 0..v { io.println("x") }
+    match v {
+        E.B(n) => { return Option.Some(n) }
+        _ => { }
+    }
+    let p = P { x: 1, y: 2 }
+    return Option.None
+}
+`
+	done := make(chan struct{})
+	var panicked interface{}
+	var at int
+	go func() {
+		defer close(done)
+		defer func() { panicked = recover() }()
+		for at = 0; at <= len(src); at++ {
+			parse(src[:at])
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("parser did not terminate on the %d-byte prefix:\n%s", at, src[:at])
+	}
+	if panicked != nil {
+		t.Fatalf("parser panicked on the %d-byte prefix: %v\n%s", at, panicked, src[:at])
+	}
+}

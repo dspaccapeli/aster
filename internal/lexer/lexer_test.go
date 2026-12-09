@@ -1,0 +1,245 @@
+package lexer_test
+
+import (
+	"strings"
+	"testing"
+
+	"aster-lang/internal/diag"
+	"aster-lang/internal/lexer"
+)
+
+func scan(src string) ([]lexer.Token, *diag.Bag) {
+	fs := diag.NewFileSet()
+	diags := &diag.Bag{}
+	f := fs.AddFile("t.aster", []byte(src))
+	return lexer.Scan(f, diags), diags
+}
+
+func kinds(toks []lexer.Token) []lexer.Kind {
+	out := make([]lexer.Kind, len(toks))
+	for i, t := range toks {
+		out[i] = t.Kind
+	}
+	return out
+}
+
+func sameKinds(a, b []lexer.Kind) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func expectKinds(t *testing.T, src string, want ...lexer.Kind) {
+	t.Helper()
+	toks, diags := scan(src)
+	if diags.HasErrors() {
+		t.Fatalf("scan(%q) reported errors: %v", src, diags.Diags)
+	}
+	if got := kinds(toks); !sameKinds(got, want) {
+		t.Fatalf("scan(%q)\n got  %v\n want %v", src, got, want)
+	}
+}
+
+func expectError(t *testing.T, src, want string) {
+	t.Helper()
+	_, diags := scan(src)
+	for _, d := range diags.Diags {
+		if strings.Contains(d.Msg, want) {
+			return
+		}
+	}
+	t.Fatalf("scan(%q): expected an error containing %q, got %v", src, want, diags.Diags)
+}
+
+func TestOperatorsUseLongestMatch(t *testing.T) {
+	cases := []struct {
+		src  string
+		want lexer.Kind
+	}{
+		{"+", lexer.Plus}, {"+=", lexer.PlusEq},
+		{"-", lexer.Minus}, {"-=", lexer.MinusEq}, {"->", lexer.Arrow},
+		{"*", lexer.Star}, {"*=", lexer.StarEq},
+		{"/", lexer.Slash}, {"/=", lexer.SlashEq},
+		{"%", lexer.Percent},
+		{"=", lexer.Assign}, {"==", lexer.Eq}, {"=>", lexer.FatArrow},
+		{"!", lexer.Bang}, {"!=", lexer.NotEq},
+		{"<", lexer.Lt}, {"<=", lexer.LtEq},
+		{">", lexer.Gt}, {">=", lexer.GtEq},
+		{"&&", lexer.AndAnd}, {"||", lexer.OrOr},
+		{".", lexer.Dot}, {"..", lexer.DotDot},
+		{"?", lexer.Question}, {"@", lexer.At},
+		{"(", lexer.LParen}, {")", lexer.RParen},
+		{"{", lexer.LBrace}, {"}", lexer.RBrace},
+		{"[", lexer.LBracket}, {"]", lexer.RBracket},
+		{",", lexer.Comma}, {":", lexer.Colon},
+	}
+	for _, tc := range cases {
+		toks, diags := scan(tc.src)
+		if diags.HasErrors() {
+			t.Errorf("scan(%q): unexpected errors %v", tc.src, diags.Diags)
+			continue
+		}
+		if toks[0].Kind != tc.want || toks[0].Text != tc.src {
+			t.Errorf("scan(%q): first token = %v %q, want %v", tc.src, toks[0].Kind, toks[0].Text, tc.want)
+		}
+	}
+}
+
+func TestAdjacentOperatorsDoNotMerge(t *testing.T) {
+	// `a-=-b` is a -= then unary minus, `x..y` is a range, `x<-1` is `<` then `-`.
+	expectKinds(t, "a-=-b", lexer.Ident, lexer.MinusEq, lexer.Minus, lexer.Ident, lexer.Semi, lexer.EOF)
+	expectKinds(t, "x..y", lexer.Ident, lexer.DotDot, lexer.Ident, lexer.Semi, lexer.EOF)
+	expectKinds(t, "x<-1", lexer.Ident, lexer.Lt, lexer.Minus, lexer.IntLit, lexer.Semi, lexer.EOF)
+}
+
+func TestKeywordsAndIdentifiers(t *testing.T) {
+	for word, kind := range map[string]lexer.Kind{
+		"fn": lexer.KwFn, "let": lexer.KwLet, "var": lexer.KwVar, "inout": lexer.KwInout,
+		"sink": lexer.KwSink, "self": lexer.KwSelf, "Self": lexer.KwSelfType, "match": lexer.KwMatch,
+		"true": lexer.KwTrue, "false": lexer.KwFalse, "as": lexer.KwAs, "void": lexer.KwVoid,
+	} {
+		if toks, _ := scan(word); toks[0].Kind != kind {
+			t.Errorf("%q lexed as %v, want %v", word, toks[0].Kind, kind)
+		}
+	}
+	// Keywords are only whole-word matches.
+	for _, word := range []string{"letter", "fnord", "iffy", "self_", "Selfish", "_", "_x1", "X9"} {
+		if toks, _ := scan(word); toks[0].Kind != lexer.Ident || toks[0].Text != word {
+			t.Errorf("%q should be a plain identifier, got %v %q", word, toks[0].Kind, toks[0].Text)
+		}
+	}
+	// SPEC.md lists `borrow` as reserved for v0.2, but the lexer does not reserve it yet, so it is
+	// currently a valid identifier. If it becomes a keyword, flip this expectation.
+	if toks, _ := scan("borrow"); toks[0].Kind != lexer.Ident {
+		t.Errorf("borrow lexes as %v; it was an identifier when this test was written", toks[0].Kind)
+	}
+}
+
+func TestIntegerLiterals(t *testing.T) {
+	toks, _ := scan("1_000_000 42 0")
+	for i, want := range []string{"1000000", "42", "0"} {
+		if toks[i].Kind != lexer.IntLit || toks[i].Text != want {
+			t.Errorf("token %d = %v %q, want IntLit %q", i, toks[i].Kind, toks[i].Text, want)
+		}
+	}
+}
+
+func TestStringEscapes(t *testing.T) {
+	toks, diags := scan(`"a\n\t\r\"\\\0b"`)
+	if diags.HasErrors() {
+		t.Fatalf("unexpected errors: %v", diags.Diags)
+	}
+	if want := "a\n\t\r\"\\\x00b"; toks[0].Kind != lexer.StrLit || toks[0].Text != want {
+		t.Fatalf("string = %q, want %q", toks[0].Text, want)
+	}
+}
+
+func TestStringKeepsUTF8Bytes(t *testing.T) {
+	toks, diags := scan("\"héllo ✓\"")
+	if diags.HasErrors() {
+		t.Fatalf("unexpected errors: %v", diags.Diags)
+	}
+	if toks[0].Text != "héllo ✓" {
+		t.Fatalf("string = %q", toks[0].Text)
+	}
+}
+
+func TestStringErrors(t *testing.T) {
+	expectError(t, "\"abc\nrest", "unterminated string")
+	expectError(t, `"abc`, "unterminated string")
+	expectError(t, `"a\qb"`, "unknown escape")
+	expectError(t, `"ends with backslash\`, "unterminated string")
+}
+
+func TestComments(t *testing.T) {
+	expectKinds(t, "a // line comment\nb", lexer.Ident, lexer.Semi, lexer.Ident, lexer.Semi, lexer.EOF)
+	expectKinds(t, "a /* block */ b", lexer.Ident, lexer.Ident, lexer.Semi, lexer.EOF)
+	expectKinds(t, "a /* outer /* inner */ still outer */ b", lexer.Ident, lexer.Ident, lexer.Semi, lexer.EOF)
+	expectKinds(t, "// only a comment", lexer.EOF)
+}
+
+func TestUnterminatedBlockComment(t *testing.T) {
+	expectError(t, "a /* never closed", "unterminated block comment")
+	expectError(t, "/* outer /* inner */ never closed", "unterminated block comment")
+}
+
+func TestNewlineInsertsSemicolonOnlyAfterStatementEnders(t *testing.T) {
+	// After an identifier, literal, `)`, `]`, `}`, `?` and return/break/continue: yes.
+	for _, ender := range []string{"x", "1", `"s"`, "true", ")", "]", "}", "?", "return", "break", "continue", "self"} {
+		toks, _ := scan(ender + "\nx")
+		if toks[1].Kind != lexer.Semi {
+			t.Errorf("newline after %q did not insert a semicolon (got %v)", ender, toks[1].Kind)
+		}
+	}
+	// After an operator or opening delimiter: no, so expressions can wrap across lines.
+	for _, cont := range []string{"+", "&&", ",", "(", "{", "[", "=", "->", "=>", ".", ":"} {
+		toks, _ := scan(cont + "\nx")
+		if toks[1].Kind == lexer.Semi {
+			t.Errorf("newline after %q inserted a semicolon", cont)
+		}
+	}
+}
+
+func TestExplicitAndFinalSemicolons(t *testing.T) {
+	expectKinds(t, "a; b", lexer.Ident, lexer.Semi, lexer.Ident, lexer.Semi, lexer.EOF)
+	// A file that does not end in a newline still gets a terminating Semi.
+	expectKinds(t, "a", lexer.Ident, lexer.Semi, lexer.EOF)
+	// Blank lines do not stack synthetic semicolons.
+	expectKinds(t, "a\n\n\nb\n", lexer.Ident, lexer.Semi, lexer.Ident, lexer.Semi, lexer.EOF)
+}
+
+func TestCRLFLineEndings(t *testing.T) {
+	expectKinds(t, "a\r\nb\r\n", lexer.Ident, lexer.Semi, lexer.Ident, lexer.Semi, lexer.EOF)
+}
+
+func TestEmptyInput(t *testing.T) {
+	expectKinds(t, "", lexer.EOF)
+	expectKinds(t, "  \t\n\n", lexer.EOF)
+}
+
+func TestIllegalCharacters(t *testing.T) {
+	expectError(t, "a & b", "unexpected character '&'")
+	expectError(t, "a | b", "unexpected character '|'")
+	expectError(t, "a # b", "unexpected character")
+	expectError(t, "a $ b", "unexpected character")
+	// Non-ASCII outside strings is rejected rather than silently skipped.
+	expectError(t, "let é = 1", "unexpected character")
+}
+
+func TestScanningContinuesAfterAnError(t *testing.T) {
+	toks, diags := scan("a # b")
+	if !diags.HasErrors() {
+		t.Fatal("expected an error")
+	}
+	if len(toks) < 4 || toks[len(toks)-1].Kind != lexer.EOF {
+		t.Fatalf("lexer did not recover and reach EOF: %v", kinds(toks))
+	}
+}
+
+func TestTokenSpans(t *testing.T) {
+	src := "let xs = 12 + foo"
+	toks, _ := scan(src)
+	for _, tok := range toks {
+		if tok.Kind == lexer.Semi || tok.Kind == lexer.EOF {
+			continue
+		}
+		if got := src[tok.Span.Start:tok.Span.End]; got != tok.Text {
+			t.Errorf("span of %v covers %q, token text is %q", tok.Kind, got, tok.Text)
+		}
+	}
+}
+
+func TestStringSpanIncludesQuotes(t *testing.T) {
+	src := `x = "hi"`
+	toks, _ := scan(src)
+	s := toks[2]
+	if s.Kind != lexer.StrLit || src[s.Span.Start:s.Span.End] != `"hi"` {
+		t.Fatalf("string token span covers %q", src[s.Span.Start:s.Span.End])
+	}
+}
