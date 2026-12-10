@@ -30,7 +30,8 @@ The design choice is that a closure **borrows its captures for exactly one call 
 - Captures are whole variables, so `f(inout s.a, |x| s.b + x)` is rejected even though the fields are disjoint.
 - No way to pass a named function where a `Fn` is expected, and a closure cannot be bound to a local.
 - Not run against the `tcc` dev backend in CI; the generated C uses C99 compound literals and ordinary function-pointer casts.
-- Escaping closures (stored callbacks, returned closures, unscoped `thread.spawn`) need an owned environment, drop glue and call modes, and are left for a later slice.
+- Escaping closures (stored callbacks, returned closures, unscoped `thread.spawn`) need an owned environment and drop glue. A design is in [09-owned-closures.md](09-owned-closures.md).
+- Closures over generic element types (`for_each<T>`, `sort_by<T>`) are the most useful follow-up; see the next-steps list in [ROADMAP.md](../../ROADMAP.md).
 
 ## Files touched
 - `internal/lexer`: `Pipe` token (`|`).
