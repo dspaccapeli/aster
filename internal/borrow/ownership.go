@@ -541,7 +541,7 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 					if cp.Written {
 						cm = ast.ModeInout
 					}
-					paths = append(paths, accessPath{root: cp.Name, mode: cm, span: lam.Span})
+					paths = append(paths, accessPath{root: cp.Name, mode: cm, span: lam.Span, captured: true})
 				}
 			}
 		}

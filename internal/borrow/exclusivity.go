@@ -11,6 +11,9 @@ type accessPath struct {
 	fields []string
 	mode   ast.ParamMode
 	span   diag.Span
+	// captured is set when the access comes from a closure argument capturing the variable rather
+	// than from an argument that names it, so diagnostics can say so.
+	captured bool
 }
 
 func extractPath(file *ast.File, eid ast.ExprID, mode ast.ParamMode) accessPath {
@@ -59,7 +62,16 @@ func checkCallExclusivity(diags *diag.Bag, paths []accessPath) {
 				continue
 			}
 			if pathsOverlap(a, b) {
-				diags.Add(b.span, "aliasing violation: cannot pass %q as %s while it is already passed as %s in the same call", b.root, b.mode, a.mode)
+				switch {
+				case b.captured && a.captured:
+					diags.Add(b.span, "aliasing violation: two closure arguments capture %q as %s and %s in the same call", b.root, b.mode, a.mode)
+				case b.captured:
+					diags.Add(b.span, "aliasing violation: this closure captures %q as %s while it is already passed as %s in the same call", b.root, b.mode, a.mode)
+				case a.captured:
+					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while a closure argument already captures it as %s in the same call", b.root, b.mode, a.mode)
+				default:
+					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while it is already passed as %s in the same call", b.root, b.mode, a.mode)
+				}
 			}
 		}
 	}

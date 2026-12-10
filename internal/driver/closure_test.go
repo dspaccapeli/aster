@@ -217,19 +217,31 @@ fn main() -> i32 { return 0 }`, "cannot mention type parameters"},
     var v: i32 = 1
     apply(inout v, |x| x + v)
     return v
-}`, "aliasing violation"},
+}`, `this closure captures "v" as let while it is already passed as inout`},
 		{"closure writes what the call also reads", closureHeader + `fn two(a: i32, f: Fn()) {}
 fn main() -> i32 {
     var v: i32 = 1
     two(v, || { v += 1 })
     return v
-}`, "aliasing violation"},
+}`, `this closure captures "v" as inout while it is already passed as let`},
 		{"closure writes what the call passes inout", closureHeader + `fn main() -> i32 {
     var v: i32 = 1
     apply(inout v, |x| { v = 2
         return x })
     return v
 }`, "aliasing violation"},
+		{"closure argument conflicts with a later argument", closureHeader + `fn two(f: Fn(), inout a: i32) {}
+fn main() -> i32 {
+    var v: i32 = 1
+    two(|| { let z = v }, inout v)
+    return v
+}`, `cannot pass "v" as inout while a closure argument already captures it as let`},
+		{"two closures capturing the same variable", closureHeader + `fn pair(f: Fn(), g: Fn()) {}
+fn main() -> i32 {
+    var v: i32 = 1
+    pair(|| { v += 1 }, || { v += 2 })
+    return v
+}`, "two closure arguments capture"},
 		{"cannot move a captured value out", closureHeader + `fn main() -> i32 {
     let r = mk(1)
     run(|| { take(sink r) })
