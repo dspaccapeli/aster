@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"strings"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
@@ -33,6 +34,7 @@ const (
 	KindFn
 	KindTypeParam
 	KindSelf
+	KindClosure // Fn(...) -> R: non-escaping closure; only a function parameter type
 )
 
 type FieldInfo struct {
@@ -66,8 +68,8 @@ type Type struct {
 	Methods        map[string]*FnSig
 	TypeParamIndex int         // for KindTypeParam
 	Bound          *TraitInfo  // for KindTypeParam (nil if unbounded)
-	FnParams       []ParamInfo // for KindFn
-	FnReturn       *Type       // for KindFn
+	FnParams       []ParamInfo // for KindFn and KindClosure
+	FnReturn       *Type       // for KindFn and KindClosure
 }
 
 // NeedsDrop reports whether values of this type require running Drop (directly or recursively).
@@ -283,6 +285,10 @@ type CheckedFile struct {
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
 	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)
 	ArmVariantIdx    map[ast.StmtID][]int   // per StmtMatch, resolved variant index per arm (-1 for non-variant)
+	ClosureTypes     map[string]*Type       // interned Fn(...) -> R types by canonical name
+	Lambdas          map[ast.ExprID]*LambdaInfo
+	ClosureCalls     map[ast.ExprID]*Type // calls whose callee is a closure-typed local, to that closure type
+	CaptureIdents    map[ast.ExprID]bool  // identifiers that name a variable captured by the innermost enclosing lambda
 }
 
 func (cf *CheckedFile) LookupTraitImpl(traitName string, target *Type) *TraitImpl {
@@ -351,5 +357,44 @@ func (cf *CheckedFile) InternResult(okType, errType *Type) *Type {
 	}
 	cf.NamedTypes[name] = t
 	cf.TypeOrder = append(cf.TypeOrder, t)
+	return t
+}
+
+// Capture is a variable from an enclosing scope that a lambda body refers to. Closures are
+// non-escaping and capture by reference: the environment holds a pointer to the variable.
+type Capture struct {
+	Name             string
+	Type             *Type
+	Written          bool // the body assigns to it, or passes it as inout
+	FromOuterCapture bool // the variable is itself a capture of the enclosing lambda
+}
+
+// LambdaInfo is the checker's summary of one closure expression.
+type LambdaInfo struct {
+	Type     *Type // the Fn(...) -> R type the lambda was checked against
+	Params   []ParamInfo
+	Captures []*Capture // in order of first use
+}
+
+// InternClosure returns the canonical Fn(...) -> R type for the given signature.
+func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
+	parts := make([]string, len(params))
+	for i, p := range params {
+		if p.Mode != ast.ModeLet {
+			parts[i] = p.Mode.String() + " " + p.Type.Name
+		} else {
+			parts[i] = p.Type.Name
+		}
+	}
+	name := "Fn(" + strings.Join(parts, ", ") + ") -> " + ret.Name
+	if existing, ok := cf.ClosureTypes[name]; ok {
+		return existing
+	}
+	ps := make([]ParamInfo, len(params))
+	for i, p := range params {
+		ps[i] = ParamInfo{Mode: p.Mode, Type: p.Type}
+	}
+	t := &Type{Kind: KindClosure, Name: name, IsCopy: true, FnParams: ps, FnReturn: ret}
+	cf.ClosureTypes[name] = t
 	return t
 }

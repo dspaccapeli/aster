@@ -186,9 +186,12 @@ func (c *Checker) checkAssignable(target ast.ExprID) {
 	e := c.file.Exprs[target]
 	switch e.Kind {
 	case ast.ExprIdent:
-		v, ok := c.lookupVar(e.Text)
+		v, idx, ok := c.resolveLocal(e.Text)
 		if ok && !v.mutable {
 			c.diags.Add(e.Span, "cannot assign to immutable variable %q (declared with let)", e.Text)
+		}
+		if ok {
+			c.noteCapture(e.Text, v, idx, true)
 		}
 	case ast.ExprField:
 		c.checkAssignable(e.LHS)

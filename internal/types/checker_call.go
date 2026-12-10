@@ -133,6 +133,14 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		c.diags.Add(callee.Span, "callee must be a function name")
 		return Invalid
 	}
+	// Call of a closure-typed parameter (or capture): f(args).
+	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && v.typ != nil && v.typ.Kind == KindClosure {
+		c.argOK[e.LHS] = true
+		ct := c.checkExpr(e.LHS, nil)
+		c.checked.ClosureCalls[eid] = ct
+		c.checkCallArgs(e, &FnSig{Name: callee.Text, Params: ct.FnParams, Return: ct.FnReturn}, 0)
+		return ct.FnReturn
+	}
 	sig, ok := c.checked.Fns[callee.Text]
 	if !ok {
 		c.diags.Add(callee.Span, "undefined function %q", callee.Text)
@@ -184,8 +192,14 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 		} else {
 			want = p.Type
 		}
+		c.argOK[a] = true
 		got := c.checkExpr(a, want)
 		argSpan := c.file.Exprs[a].Span
+		if got != nil && got.Kind == KindClosure && p.Type.Kind == KindTypeParam {
+			// Binding T to a closure type would let a non-escaping closure be stored by generic code.
+			c.diags.Add(argSpan, "a closure cannot be passed for the type parameter %s", p.Type.Name)
+			got = Invalid
+		}
 		if p.Type.Kind == KindTypeParam {
 			idx := p.Type.TypeParamIndex
 			if bindings[idx] == nil {
@@ -277,6 +291,7 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 			want = sig.Params[i+paramOffset].Type
 			wantMode = sig.Params[i+paramOffset].Mode
 		}
+		c.argOK[a] = true
 		got := c.checkExpr(a, want)
 		argSpan := c.file.Exprs[a].Span
 		if want != nil && want != Invalid && got != Invalid && got != want {

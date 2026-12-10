@@ -198,6 +198,7 @@ func TestExamplesRunCleanUnderSanitizers(t *testing.T) {
 	}{
 		{"../../examples/pipeline", 0},
 		{"../../examples/generics_traits", 0},
+		{"../../examples/closures", 0},
 		{"../../examples/parallel_workers/app", 0},
 	}
 	for _, san := range modes {

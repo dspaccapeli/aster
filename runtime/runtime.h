@@ -15,6 +15,13 @@ typedef struct {
     size_t len;
 } AsterStr;
 
+/* A non-escaping closure: `fn` is the lifted body (cast back to its real type at each call) and
+   `env` points at the creator's stack frame. See docs/slices/08-closures.md. */
+typedef struct {
+    void (*fn)(void);
+    void* env;
+} AsterClosure;
+
 static inline AsterStr aster_str_lit(const char* ptr, size_t len) {
     AsterStr s;
     s.ptr = ptr;

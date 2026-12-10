@@ -184,7 +184,10 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.diags.Add(p.Span, "'self' parameter is only allowed in impl methods")
 			continue
 		}
+		c.allowClosureType = d.Kind != ast.DeclExternFn
 		pt := c.resolveType(p.Type)
+		c.allowClosureType = false
+		c.checkClosureParamMode(p, pt)
 		params = append(params, ParamInfo{Mode: p.Mode, Name: p.Name, Type: pt, Span: p.Span})
 	}
 	ret := Void
@@ -249,7 +252,10 @@ func (c *Checker) registerImpl(d ast.Decl) {
 			if p.IsSelf {
 				pt = target
 			} else {
+				c.allowClosureType = d.TraitName == ""
 				pt = c.resolveType(p.Type)
+				c.allowClosureType = false
+				c.checkClosureParamMode(p, pt)
 				if pt == SelfType {
 					pt = target
 				}
@@ -361,6 +367,44 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		return Void
 	}
 	te := c.file.Types[tid]
+	if te.Kind == ast.TypeClosure {
+		if !c.allowClosureType {
+			c.diags.Add(te.Span, "Fn(...) closure types are only allowed as parameter types of functions and inherent methods")
+			return Invalid
+		}
+		c.allowClosureType = false // closures cannot take closures
+		defer func() { c.allowClosureType = false }()
+		params := make([]ParamInfo, 0, len(te.Args))
+		for i, a := range te.Args {
+			pt := c.resolveType(a)
+			if pt.Kind == KindTypeParam || pt.Kind == KindClosure {
+				c.diags.Add(te.Span, "closure parameter types cannot mention type parameters or other closures yet")
+				return Invalid
+			}
+			mode := ast.ModeLet
+			if i < len(te.ParamModes) {
+				mode = te.ParamModes[i]
+			}
+			params = append(params, ParamInfo{Mode: mode, Type: pt})
+		}
+		ret := Void
+		if te.ReturnType != ast.NoType {
+			ret = c.resolveType(te.ReturnType)
+			if ret.Kind == KindTypeParam || ret.Kind == KindClosure {
+				c.diags.Add(te.Span, "closure return types cannot mention type parameters or other closures yet")
+				return Invalid
+			}
+		}
+		for _, p := range params {
+			if p.Type == Invalid {
+				return Invalid
+			}
+		}
+		if ret == Invalid {
+			return Invalid
+		}
+		return c.checked.InternClosure(params, ret)
+	}
 	if te.Kind == ast.TypeFn {
 		params := make([]ParamInfo, 0, len(te.Args))
 		var pNames []string

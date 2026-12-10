@@ -178,8 +178,7 @@ func (l *Lexer) scanAll() []Token {
 			if l.match('|') {
 				emit(OrOr, "||", start, l.pos)
 			} else {
-				l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unexpected character '|'")
-				emit(Illegal, "|", start, l.pos)
+				emit(Pipe, "|", start, l.pos)
 			}
 		case '(':
 			emit(LParen, "(", start, l.pos)

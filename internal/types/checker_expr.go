@@ -66,8 +66,14 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		t = Str
 
 	case ast.ExprIdent:
-		if v, ok := c.lookupVar(e.Text); ok {
+		if v, idx, ok := c.resolveLocal(e.Text); ok {
 			t = v.typ
+			if c.noteCapture(e.Text, v, idx, false) {
+				c.checked.CaptureIdents[eid] = true
+			}
+			if t != nil && t.Kind == KindClosure && !c.argOK[eid] {
+				c.diags.Add(e.Span, "closure value %q can only be called or passed directly as a function argument; closures cannot be stored, copied or returned", e.Text)
+			}
 		} else if sig, ok := c.checked.Fns[e.Text]; ok && len(sig.TypeParams) == 0 {
 			c.checked.FnValExprs[eid] = sig
 			var pNames []string
@@ -346,6 +352,9 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 
 	case ast.ExprCall:
 		t = c.checkCall(eid, e, expected)
+
+	case ast.ExprLambda:
+		t = c.checkLambda(eid, e, expected)
 	}
 
 	c.checked.ExprTypes[eid] = t

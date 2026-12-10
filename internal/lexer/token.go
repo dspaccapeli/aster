@@ -62,6 +62,7 @@ const (
 	GtEq     // >=
 	AndAnd   // &&
 	OrOr     // ||
+	Pipe     // | (closure parameter delimiter)
 	Bang     // !
 	Arrow    // ->
 	FatArrow // =>
@@ -234,6 +235,8 @@ func (k Kind) String() string {
 		return "&&"
 	case OrOr:
 		return "||"
+	case Pipe:
+		return "|"
 	case Bang:
 		return "!"
 	case Arrow:

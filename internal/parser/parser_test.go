@@ -484,8 +484,10 @@ fn g<T: Ord>(sink a: T, inout b: i32, c: fn(i32) -> i32) -> Option<i32> {
         _ => { }
     }
     let p = P { x: 1, y: 2 }
+    apply(inout b, |x| { return x + v }, || { }, |q: i32, r| q || r)
     return Option.None
 }
+fn h(f: Fn(i32, inout i32) -> bool, g: Fn()) { }
 `
 	done := make(chan struct{})
 	var panicked interface{}
@@ -504,5 +506,95 @@ fn g<T: Ord>(sink a: T, inout b: i32, c: fn(i32) -> i32) -> Option<i32> {
 	}
 	if panicked != nil {
 		t.Fatalf("parser panicked on the %d-byte prefix: %v\n%s", at, panicked, src[:at])
+	}
+}
+
+func TestClosureExpressions(t *testing.T) {
+	// The lambda is the only call argument; return its expression.
+	lambdaOf := func(t *testing.T, expr string) (*ast.File, ast.Expr) {
+		t.Helper()
+		file, id := exprOf(t, "call("+expr+")")
+		call := file.Exprs[id]
+		if call.Kind != ast.ExprCall || len(call.Args) != 1 {
+			t.Fatalf("not a one-argument call: %+v", call)
+		}
+		lam := file.Exprs[call.Args[0]]
+		if lam.Kind != ast.ExprLambda {
+			t.Fatalf("argument is %v, want a lambda", lam.Kind)
+		}
+		return file, lam
+	}
+
+	t.Run("expression body", func(t *testing.T) {
+		file, lam := lambdaOf(t, "|a, b| a + b")
+		if len(lam.LParams) != 2 || lam.LParams[0].Name != "a" || lam.LParams[1].Name != "b" {
+			t.Fatalf("params = %+v", lam.LParams)
+		}
+		if lam.IsBlock || shape(file, lam.RHS) != "(a + b)" {
+			t.Fatalf("body = %q (block=%v)", shape(file, lam.RHS), lam.IsBlock)
+		}
+	})
+	t.Run("the body extends as far as possible", func(t *testing.T) {
+		file, lam := lambdaOf(t, "|x| x + 1 * 2")
+		if got := shape(file, lam.RHS); got != "(x + (1 * 2))" {
+			t.Fatalf("body = %q", got)
+		}
+	})
+	t.Run("block body", func(t *testing.T) {
+		file, lam := lambdaOf(t, "|x| { total += x }")
+		if !lam.IsBlock || len(file.Stmts[lam.Body].Stmts) != 1 {
+			t.Fatalf("expected a one-statement block, got %+v", lam)
+		}
+	})
+	t.Run("no parameters", func(t *testing.T) {
+		_, lam := lambdaOf(t, "|| { }")
+		if len(lam.LParams) != 0 || !lam.IsBlock {
+			t.Fatalf("got %+v", lam)
+		}
+	})
+	t.Run("annotated parameter", func(t *testing.T) {
+		_, lam := lambdaOf(t, "|x: i32| x")
+		if lam.LParams[0].Type == ast.NoType {
+			t.Fatalf("type annotation lost: %+v", lam.LParams)
+		}
+	})
+	t.Run("logical or is still an operator", func(t *testing.T) {
+		file, id := exprOf(t, "a || b")
+		if got := shape(file, id); got != "(a || b)" {
+			t.Fatalf("shape = %q", got)
+		}
+	})
+	t.Run("closure argument next to other arguments", func(t *testing.T) {
+		file, id := exprOf(t, "call(xs, |x| x > 2, 5)")
+		call := file.Exprs[id]
+		if len(call.Args) != 3 || file.Exprs[call.Args[1]].Kind != ast.ExprLambda {
+			t.Fatalf("args = %+v", call.Args)
+		}
+		if got := shape(file, file.Exprs[call.Args[1]].RHS); got != "(x > 2)" {
+			t.Fatalf("body = %q", got)
+		}
+	})
+	mustFail(t, "fn f() { call(|x x) }", "expected |")
+	mustFail(t, "fn f() { call(|1| x) }", "expected identifier")
+}
+
+func TestClosureTypes(t *testing.T) {
+	file := mustParse(t, "fn f(a: Fn(i32, inout Buf) -> bool, b: Fn(), c: fn(i32) -> i32) {}\n")
+	params := file.Decls[file.Top[0]].Params
+	kindOf := func(i int) ast.TypeKind { return file.Types[params[i].Type].Kind }
+	if kindOf(0) != ast.TypeClosure || kindOf(1) != ast.TypeClosure || kindOf(2) != ast.TypeFn {
+		t.Fatalf("kinds = %v %v %v", kindOf(0), kindOf(1), kindOf(2))
+	}
+	a := file.Types[params[0].Type]
+	if len(a.Args) != 2 || a.ParamModes[1] != ast.ModeInout || a.ReturnType == ast.NoType {
+		t.Fatalf("Fn(i32, inout Buf) -> bool parsed as %+v", a)
+	}
+	if file.Types[params[1].Type].ReturnType != ast.NoType {
+		t.Fatalf("Fn() should have no return type")
+	}
+	// A type that is merely called Fn but has no parameter list is an ordinary named type.
+	other := mustParse(t, "fn g(x: Fn) {}\n")
+	if got := other.Types[other.Decls[other.Top[0]].Params[0].Type]; got.Kind != ast.TypeNamed || got.Name != "Fn" {
+		t.Fatalf("bare Fn parsed as %+v", got)
 	}
 }

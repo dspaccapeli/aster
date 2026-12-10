@@ -8,7 +8,12 @@ import (
 
 func (p *Parser) parseType() ast.TypeID {
 	tok := p.cur()
-	if tok.Kind == lexer.KwFn {
+	isClosure := tok.Kind == lexer.Ident && tok.Text == "Fn" && p.peek(1).Kind == lexer.LParen
+	if tok.Kind == lexer.KwFn || isClosure {
+		kind := ast.TypeFn
+		if isClosure {
+			kind = ast.TypeClosure
+		}
 		p.advance()
 		if _, ok := p.expect(lexer.LParen); !ok {
 			return ast.NoType
@@ -40,7 +45,7 @@ func (p *Parser) parseType() ast.TypeID {
 			}
 		}
 		return p.file.AddType(ast.TypeExpr{
-			Kind:       ast.TypeFn,
+			Kind:       kind,
 			Span:       diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: end},
 			Args:       args,
 			ParamModes: modes,

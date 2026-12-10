@@ -1,0 +1,80 @@
+// Non-escaping closures (slice 08): a closure borrows the variables it uses for the duration of one
+// call. It can be passed straight to a function that takes a Fn(...) parameter, but not stored,
+// returned or bound to a variable, so no lifetimes are needed.
+
+extern "C" fn puts(s: str) -> i32
+
+struct Report {
+    lines: i32,
+}
+
+fn for_each(xs: Slice<i32>, f: Fn(i32)) {
+    var i: usize = 0
+    while i < xs.len() {
+        f(xs[i])
+        i += 1
+    }
+}
+
+fn count_where(xs: Slice<i32>, pred: Fn(i32) -> bool) -> i32 {
+    var n: i32 = 0
+    for_each(xs, |x| {
+        if pred(x) {
+            n += 1
+        }
+    })
+    return n
+}
+
+fn sort_by(inout xs: Slice<i32>, before: Fn(i32, i32) -> bool) {
+    // insertion sort; the comparison is whatever the caller's closure says
+    var i: usize = 1
+    while i < xs.len() {
+        var j: usize = i
+        while j > 0 && before(xs[j], xs[j - 1]) {
+            let t = xs[j]
+            xs[j] = xs[j - 1]
+            xs[j - 1] = t
+            j -= 1
+        }
+        i += 1
+    }
+}
+
+impl Report {
+    fn each_line(self, f: Fn(i32)) {
+        var n: i32 = 0
+        while n < self.lines {
+            f(n)
+            n += 1
+        }
+    }
+}
+
+fn main() -> i32 {
+    var xs: Slice<i32> = [5, 3, 9, 1, 7]
+
+    var total: i32 = 0
+    for_each(xs, |x| { total += x })               // 25
+
+    let limit: i32 = 4
+    let big = count_where(xs, |x| x > limit)       // 3 (5, 9, 7)
+
+    var descending: bool = true
+    sort_by(inout xs, |a, b| {
+        if descending {
+            return a > b
+        }
+        return a < b
+    })                                              // 9 7 5 3 1
+
+    var acc: i32 = 0
+    let r = Report { lines: 4 }
+    r.each_line(|i| { acc += i * 10 })             // 0 + 10 + 20 + 30
+
+    puts("closures ok")
+    if total == 25 && big == 3 && xs[0] == 9 && xs[4] == 1 && acc == 60 {
+        return 0
+    }
+    return 1
+}

@@ -216,6 +216,7 @@ const (
 	ExprRange
 	ExprStructLit
 	ExprSliceLit
+	ExprLambda // |params| expr  or  |params| { block }; only valid as a call argument
 )
 
 type FieldInit struct {
@@ -224,20 +225,31 @@ type FieldInit struct {
 	Span diag.Span
 }
 
+// LambdaParam is one parameter of a closure expression. Type is NoType when omitted; the type
+// (and the parameter mode) then comes from the Fn(...) type the closure is passed as.
+type LambdaParam struct {
+	Name string
+	Type TypeID
+	Span diag.Span
+}
+
 type Expr struct {
 	Kind     ExprKind
 	Span     diag.Span
-	Pkg      string      // optional package qualifier for ExprStructLit (e.g. "math")
-	Text     string      // IntLit digits, StrLit value, Ident name, Field name, StructLit type name
-	BoolVal  bool        // BoolLit
-	Op       lexer.Kind  // Unary / Binary op
-	LHS      ExprID      // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start
-	RHS      ExprID      // Binary rhs, Index expr, Range end
-	Args     []ExprID    // Call arguments, SliceLit elements
-	ArgModes []ParamMode // Call argument explicit modes (ModeLet if omitted, ModeInout, ModeSink)
-	TypeArgs []TypeID    // optional explicit generic args e.g. Option<i32>.Some(1)
-	CastType TypeID      // ExprCast target type
-	Fields   []FieldInit // ExprStructLit field initializers
+	Pkg      string        // optional package qualifier for ExprStructLit (e.g. "math")
+	Text     string        // IntLit digits, StrLit value, Ident name, Field name, StructLit type name
+	BoolVal  bool          // BoolLit
+	Op       lexer.Kind    // Unary / Binary op
+	LHS      ExprID        // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start
+	RHS      ExprID        // Binary rhs, Index expr, Range end
+	Args     []ExprID      // Call arguments, SliceLit elements
+	ArgModes []ParamMode   // Call argument explicit modes (ModeLet if omitted, ModeInout, ModeSink)
+	TypeArgs []TypeID      // optional explicit generic args e.g. Option<i32>.Some(1)
+	CastType TypeID        // ExprCast target type
+	Fields   []FieldInit   // ExprStructLit field initializers
+	LParams  []LambdaParam // ExprLambda parameters
+	Body     StmtID        // ExprLambda block body; valid only when IsBlock
+	IsBlock  bool          // ExprLambda: body is a block (Body) rather than an expression (RHS)
 }
 
 // --- Type Expressions ---
@@ -247,6 +259,7 @@ type TypeKind int
 const (
 	TypeNamed TypeKind = iota
 	TypeFn
+	TypeClosure // Fn(...) -> R: a non-escaping closure type, valid only as a parameter type
 )
 
 type TypeExpr struct {

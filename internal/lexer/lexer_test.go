@@ -71,7 +71,7 @@ func TestOperatorsUseLongestMatch(t *testing.T) {
 		{"!", lexer.Bang}, {"!=", lexer.NotEq},
 		{"<", lexer.Lt}, {"<=", lexer.LtEq},
 		{">", lexer.Gt}, {">=", lexer.GtEq},
-		{"&&", lexer.AndAnd}, {"||", lexer.OrOr},
+		{"&&", lexer.AndAnd}, {"||", lexer.OrOr}, {"|", lexer.Pipe},
 		{".", lexer.Dot}, {"..", lexer.DotDot},
 		{"?", lexer.Question}, {"@", lexer.At},
 		{"(", lexer.LParen}, {")", lexer.RParen},
@@ -96,6 +96,9 @@ func TestAdjacentOperatorsDoNotMerge(t *testing.T) {
 	expectKinds(t, "a-=-b", lexer.Ident, lexer.MinusEq, lexer.Minus, lexer.Ident, lexer.Semi, lexer.EOF)
 	expectKinds(t, "x..y", lexer.Ident, lexer.DotDot, lexer.Ident, lexer.Semi, lexer.EOF)
 	expectKinds(t, "x<-1", lexer.Ident, lexer.Lt, lexer.Minus, lexer.IntLit, lexer.Semi, lexer.EOF)
+	// Closure parameter delimiters: `|a|` is two pipes, `||` stays the logical-or / empty-parameter token.
+	expectKinds(t, "|a|b", lexer.Pipe, lexer.Ident, lexer.Pipe, lexer.Ident, lexer.Semi, lexer.EOF)
+	expectKinds(t, "a||b", lexer.Ident, lexer.OrOr, lexer.Ident, lexer.Semi, lexer.EOF)
 }
 
 func TestKeywordsAndIdentifiers(t *testing.T) {
@@ -205,7 +208,7 @@ func TestEmptyInput(t *testing.T) {
 
 func TestIllegalCharacters(t *testing.T) {
 	expectError(t, "a & b", "unexpected character '&'")
-	expectError(t, "a | b", "unexpected character '|'")
+	expectError(t, "a ^ b", "unexpected character '^'")
 	expectError(t, "a # b", "unexpected character")
 	expectError(t, "a $ b", "unexpected character")
 	// Non-ASCII outside strings is rejected rather than silently skipped.

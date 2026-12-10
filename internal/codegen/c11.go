@@ -17,7 +17,7 @@ type Emitter struct {
 	checked   *types.CheckedFile
 	drops     *borrow.DropPlan
 	file      *ast.File
-	sb        strings.Builder
+	sb        *strings.Builder
 	indent    int
 	tmpID     int
 	lastLine  int
@@ -25,6 +25,8 @@ type Emitter struct {
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
 	fnThunks  strings.Builder // static void* thunks for concrete fn ptrs passed to generic fn(sink T) params
+	lifted    strings.Builder // closure bodies lifted to static C functions (and their environment structs)
+	lamID     int
 }
 
 // EmitC11 generates a self-contained C11 translation unit for a checked single file.
@@ -38,6 +40,7 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 		checked: checked,
 		drops:   drops,
 		file:    checked.File,
+		sb:      &strings.Builder{},
 	}
 	e.emitFile()
 	return e.sb.String()
@@ -49,7 +52,7 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 		drops = borrow.NewDropPlan()
 	}
 	// 1. Header (pkg.h)
-	h := &Emitter{pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File}
+	h := &Emitter{pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File, sb: &strings.Builder{}}
 	guard := "ASTER_PKG_" + strings.ToUpper(sanitizeIdent(pkgName)) + "_H"
 	h.line("#ifndef %s", guard)
 	h.line("#define %s", guard)
@@ -107,7 +110,7 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 	h.line("#endif // %s", guard)
 
 	// 2. Implementation (pkg.c)
-	c := &Emitter{pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File}
+	c := &Emitter{pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File, sb: &strings.Builder{}}
 	c.line("#include %q", sanitizeIdent(pkgName)+".h")
 	c.sb.WriteByte('\n')
 	for _, did := range c.file.Top {
@@ -157,7 +160,7 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 	c.emitWitnessInstances(true)
 
 	// Emit function bodies into a temporary buffer first so any fn-ptr thunks appear before them.
-	var bodyBuf strings.Builder
+	bodyBuf := &strings.Builder{}
 	savedSB := c.sb
 	c.sb = bodyBuf
 	for _, did := range c.file.Top {
@@ -175,6 +178,10 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 	c.sb = savedSB
 	if c.fnThunks.Len() > 0 {
 		c.sb.WriteString(c.fnThunks.String())
+		c.sb.WriteByte('\n')
+	}
+	if c.lifted.Len() > 0 {
+		c.sb.WriteString(c.lifted.String())
 		c.sb.WriteByte('\n')
 	}
 	c.sb.WriteString(bodyStr)
@@ -217,7 +224,7 @@ func (e *Emitter) writeIndent() {
 
 func (e *Emitter) line(format string, args ...any) {
 	e.writeIndent()
-	fmt.Fprintf(&e.sb, format, args...)
+	fmt.Fprintf(e.sb, format, args...)
 	e.sb.WriteByte('\n')
 }
 
@@ -339,6 +346,8 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 		return "void*"
 	case types.KindFn:
 		return e.cFnPtrDecl(t, "")
+	case types.KindClosure:
+		return "AsterClosure"
 	case types.KindStruct, types.KindEnum, types.KindSlice:
 		return MangleType(e.pkgOf(t.PkgPath), t.Name)
 	default:
@@ -422,7 +431,11 @@ func (e *Emitter) emitFile() {
 	e.emitSynthesizedImpls()
 	e.emitWitnessInstances(false)
 
-	// 4. Emit function and method definitions.
+	// 4. Emit function and method definitions. Lifted closure bodies must precede the functions that
+	// create them, so the definitions go to a buffer first.
+	savedSB := e.sb
+	bodyBuf := &strings.Builder{}
+	e.sb = bodyBuf
 	for _, did := range e.file.Top {
 		d := e.file.Decls[did]
 		switch d.Kind {
@@ -434,6 +447,9 @@ func (e *Emitter) emitFile() {
 			}
 		}
 	}
+	e.sb = savedSB
+	e.sb.WriteString(e.lifted.String())
+	e.sb.WriteString(bodyBuf.String())
 
 	// 5. Emit C entry point if `main` exists.
 	if mainSig, ok := e.checked.Fns["main"]; ok && !mainSig.IsExtern {
@@ -652,7 +668,7 @@ func (e *Emitter) emitLineDirective(sp diag.Span) {
 		return
 	}
 	e.lastLine = pos.Line
-	fmt.Fprintf(&e.sb, "#line %d %s\n", pos.Line, quoteCString(pos.File))
+	fmt.Fprintf(e.sb, "#line %d %s\n", pos.Line, quoteCString(pos.File))
 }
 
 func (e *Emitter) emitStmt(sid ast.StmtID) {
@@ -734,7 +750,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		cond := e.renderExpr(s.Expr)
 		e.flushPreStmts()
 		e.writeIndent()
-		fmt.Fprintf(&e.sb, "while (%s) ", cond)
+		fmt.Fprintf(e.sb, "while (%s) ", cond)
 		e.emitBlock(s.Body)
 		e.sb.WriteByte('\n')
 
@@ -748,7 +764,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		ct := e.cType(t, false)
 		vName := MangleLocal(s.Name)
 		e.writeIndent()
-		fmt.Fprintf(&e.sb, "for (%s %s = %s, %s = %s; %s < %s; %s++) ", ct, vName, startStr, endTmp, endStr, vName, endTmp, vName)
+		fmt.Fprintf(e.sb, "for (%s %s = %s, %s = %s; %s < %s; %s++) ", ct, vName, startStr, endTmp, endStr, vName, endTmp, vName)
 		e.emitBlock(s.Body)
 		e.sb.WriteByte('\n')
 
@@ -775,7 +791,7 @@ func (e *Emitter) emitIfStmt(sid ast.StmtID) {
 	cond := e.renderExpr(s.Expr)
 	e.flushPreStmts()
 	e.writeIndent()
-	fmt.Fprintf(&e.sb, "if (%s) ", cond)
+	fmt.Fprintf(e.sb, "if (%s) ", cond)
 	e.emitBlock(s.Body)
 	if s.ElseBody != ast.NoStmt {
 		es := e.file.Stmts[s.ElseBody]
@@ -889,6 +905,9 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		return fmt.Sprintf("aster_str_lit(%s, %d)", quoteCString(ex.Text), len(ex.Text))
 
 	case ast.ExprIdent:
+		if e.checked.CaptureIdents[eid] {
+			return fmt.Sprintf("(*_env->%s)", MangleLocal(ex.Text))
+		}
 		if fnSig, ok := e.checked.FnValExprs[eid]; ok {
 			return e.fnCSymbol(fnSig)
 		}
@@ -961,8 +980,14 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 	case ast.ExprBinary:
 		return fmt.Sprintf("(%s %s %s)", e.renderExpr(ex.LHS), ex.Op.String(), e.renderExpr(ex.RHS))
 
+	case ast.ExprLambda:
+		return e.renderLambda(eid, ex)
+
 	case ast.ExprCall:
 		callee := e.file.Exprs[ex.LHS]
+		if ct, ok := e.checked.ClosureCalls[eid]; ok {
+			return e.renderClosureCall(ex, ct)
+		}
 		if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 			argStr := e.renderExpr(ex.Args[0])
 			return fmt.Sprintf("aster_panic((%s).ptr, __FILE__, __LINE__)", argStr)

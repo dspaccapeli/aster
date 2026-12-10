@@ -22,6 +22,10 @@ type Checker struct {
 	typeParams map[string]*Type // active generic type params inside current fn
 	curFn      *FnSig
 	loopDepth  int
+
+	lambdas          []*lambdaCtx        // enclosing closure bodies, innermost last
+	argOK            map[ast.ExprID]bool // expressions in a position where a closure value may appear
+	allowClosureType bool                // resolving a function parameter type, where Fn(...) is allowed
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
@@ -47,12 +51,17 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		GenericCalls:     make(map[ast.ExprID][]*Type),
 		DeclSigs:         make(map[ast.DeclID]*FnSig),
 		ArmVariantIdx:    make(map[ast.StmtID][]int),
+		ClosureTypes:     make(map[string]*Type),
+		Lambdas:          make(map[ast.ExprID]*LambdaInfo),
+		ClosureCalls:     make(map[ast.ExprID]*Type),
+		CaptureIdents:    make(map[ast.ExprID]bool),
 	}
 	c := &Checker{
 		pkgPath: pkgPath,
 		file:    file,
 		diags:   diags,
 		checked: cf,
+		argOK:   make(map[ast.ExprID]bool),
 	}
 
 	c.registerBuiltinTraits()

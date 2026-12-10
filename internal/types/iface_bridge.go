@@ -83,6 +83,28 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 
 		var resolveIfaceType func(name string, tparams map[string]*Type) *Type
 		resolveIfaceType = func(name string, tparams map[string]*Type) *Type {
+			if strings.HasPrefix(name, "Fn(") {
+				arrowIdx := strings.LastIndex(name, ") -> ")
+				if arrowIdx > 0 {
+					inner := name[3:arrowIdx]
+					var params []ParamInfo
+					if strings.TrimSpace(inner) != "" {
+						for _, part := range strings.Split(inner, ",") {
+							part = strings.TrimSpace(part)
+							mode := ast.ModeLet
+							if strings.HasPrefix(part, "sink ") {
+								mode = ast.ModeSink
+								part = strings.TrimPrefix(part, "sink ")
+							} else if strings.HasPrefix(part, "inout ") {
+								mode = ast.ModeInout
+								part = strings.TrimPrefix(part, "inout ")
+							}
+							params = append(params, ParamInfo{Mode: mode, Type: resolveIfaceType(part, tparams)})
+						}
+					}
+					return c.checked.InternClosure(params, resolveIfaceType(name[arrowIdx+5:], tparams))
+				}
+			}
 			if strings.HasPrefix(name, "fn(") {
 				// Parse canonical "fn(mode Type, ...) -> Ret"
 				arrowIdx := strings.LastIndex(name, ") -> ")

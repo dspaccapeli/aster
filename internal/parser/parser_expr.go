@@ -230,6 +230,8 @@ func (p *Parser) parsePrefix() ast.ExprID {
 			Span: diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: rb.Span.End},
 			Args: elems,
 		})
+	case lexer.Pipe, lexer.OrOr:
+		return p.parseLambda()
 	case lexer.Minus, lexer.Bang:
 		p.advance()
 		operand := p.parseExpr(8)
@@ -290,4 +292,58 @@ func (p *Parser) parseStructLit(pkgName string, nameTok lexer.Token, startSpan d
 		Text:   nameTok.Text,
 		Fields: fields,
 	})
+}
+
+// parseLambda parses a closure expression: `|a, b| expr`, `|a: T| { stmts }` or `|| expr`.
+// Parameter types and modes are optional here; the checker takes them from the Fn(...) type the
+// closure is passed as.
+func (p *Parser) parseLambda() ast.ExprID {
+	tok := p.cur()
+	var params []ast.LambdaParam
+	if tok.Kind == lexer.OrOr {
+		p.advance() // `||`: no parameters
+	} else {
+		p.advance() // opening `|`
+		for p.cur().Kind != lexer.Pipe && p.cur().Kind != lexer.EOF {
+			nameTok, ok := p.expect(lexer.Ident)
+			if !ok {
+				break
+			}
+			lp := ast.LambdaParam{Name: nameTok.Text, Type: ast.NoType, Span: nameTok.Span}
+			if p.cur().Kind == lexer.Colon {
+				p.advance()
+				lp.Type = p.parseType()
+			}
+			params = append(params, lp)
+			if p.cur().Kind == lexer.Comma {
+				p.advance()
+			} else {
+				break
+			}
+		}
+		if _, ok := p.expect(lexer.Pipe); !ok {
+			return ast.NoExpr
+		}
+	}
+	lam := ast.Expr{Kind: ast.ExprLambda, Span: tok.Span, LParams: params, LHS: ast.NoExpr, RHS: ast.NoExpr, Body: ast.NoStmt}
+	if p.cur().Kind == lexer.LBrace {
+		body := p.parseBlock()
+		if body == ast.NoStmt {
+			return ast.NoExpr
+		}
+		lam.IsBlock = true
+		lam.Body = body
+		lam.Span.End = p.file.Stmts[body].Span.End
+	} else {
+		prev := p.allowStructLit
+		p.allowStructLit = true
+		body := p.parseExpr(0)
+		p.allowStructLit = prev
+		if body == ast.NoExpr {
+			return ast.NoExpr
+		}
+		lam.RHS = body
+		lam.Span.End = p.file.Exprs[body].Span.End
+	}
+	return p.file.AddExpr(lam)
 }

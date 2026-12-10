@@ -37,6 +37,9 @@ type checker struct {
 	// loopExits holds, for each active loop, the variable states at every `break` and `continue`
 	// that targets it. They are compared with the state on loop entry once the body is checked.
 	loopExits [][]map[*varSlot]varState
+	// fnBase is the index of the first scope of the function or closure body being checked. Returns
+	// and `?` drop only the variables at or above it, so a closure never drops what it captured.
+	fnBase int
 }
 
 // Check runs ownership, exclusivity, and deterministic Drop analysis across all functions and methods.
@@ -133,6 +136,7 @@ func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
 	c.scopes = nil
 	c.loopScopes = nil
 	c.loopExits = nil
+	c.fnBase = 0
 	c.pushScope() // scope 0: parameters
 	for _, p := range sig.Params {
 		c.define(p.Name, p.Type, p.Mode == ast.ModeSink, p.Mode == ast.ModeInout)
@@ -192,7 +196,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		if s.Expr != ast.NoExpr {
 			c.checkValueUse(s.Expr)
 		}
-		c.plan.EarlyExits[sid] = c.collectDropsFrom(0)
+		c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase)
 		return true
 
 	case ast.StmtBreak, ast.StmtContinue:
@@ -364,6 +368,10 @@ func (c *checker) moveIdent(e ast.Expr) {
 	if sl == nil {
 		return
 	}
+	if sIdx < c.fnBase {
+		c.diags.Add(e.Span, "cannot move captured variable %q out of a closure; closures only borrow what they capture", e.Text)
+		return
+	}
 	if !sl.owned {
 		c.diags.Add(e.Span, "cannot move out of borrowed parameter %q", e.Text)
 		return
@@ -413,7 +421,7 @@ func (c *checker) checkRead(eid ast.ExprID) {
 
 	case ast.ExprTry:
 		c.checkRead(e.LHS)
-		c.plan.TryDrops[eid] = c.collectDropsFrom(0)
+		c.plan.TryDrops[eid] = c.collectDropsFrom(c.fnBase)
 
 	case ast.ExprCast, ast.ExprUnary:
 		c.checkRead(e.LHS)
@@ -424,7 +432,48 @@ func (c *checker) checkRead(eid ast.ExprID) {
 
 	case ast.ExprCall:
 		c.checkCall(eid, e)
+
+	case ast.ExprLambda:
+		c.checkLambda(eid, e)
 	}
+}
+
+// checkLambda analyses a closure expression: every capture must still be alive where the closure is
+// created, and the body is checked like a function body whose captured variables are borrowed (it may
+// read and assign them but never move them out). The closure's own sink parameters and locals are
+// dropped by the closure itself.
+func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
+	info := c.checked.Lambdas[eid]
+	if info == nil {
+		return
+	}
+	for _, cp := range info.Captures {
+		if sl, _ := c.lookup(cp.Name); sl != nil && sl.state == stateMoved {
+			c.diags.Add(e.Span, "closure captures %q, which has been moved", cp.Name)
+		}
+	}
+
+	savedBase, savedLoops, savedExits := c.fnBase, c.loopScopes, c.loopExits
+	c.fnBase = len(c.scopes)
+	c.loopScopes, c.loopExits = nil, nil
+	c.pushScope()
+	for _, p := range info.Params {
+		c.define(p.Name, p.Type, p.Mode == ast.ModeSink, p.Mode == ast.ModeInout)
+	}
+	if e.IsBlock {
+		if !c.checkStmt(e.Body) {
+			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
+		}
+	} else {
+		if info.Type.FnReturn == types.Void {
+			c.checkRead(e.RHS)
+		} else {
+			c.checkValueUse(e.RHS)
+		}
+		c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
+	}
+	c.popScope()
+	c.fnBase, c.loopScopes, c.loopExits = savedBase, savedLoops, savedExits
 }
 
 func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
@@ -464,6 +513,8 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		paramOffset = 1
 		recvMode := sig.Params[0].Mode
 		paths = append(paths, extractPath(c.file, callee.LHS, recvMode))
+	} else if ct, ok := c.checked.ClosureCalls[eid]; ok {
+		sig = &types.FnSig{Name: callee.Text, Params: ct.FnParams, Return: ct.FnReturn}
 	} else if callee.Kind == ast.ExprIdent {
 		sig = c.checked.Fns[callee.Text]
 	}
@@ -481,6 +532,19 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 			mode = sig.Params[i+paramOffset].Mode
 		}
 		paths = append(paths, extractPath(c.file, a, mode))
+		// A closure argument borrows each variable it captures for the whole call: writing one counts
+		// as an inout access, reading one as a let access.
+		if lam := c.file.Exprs[a]; lam.Kind == ast.ExprLambda {
+			if info := c.checked.Lambdas[a]; info != nil {
+				for _, cp := range info.Captures {
+					cm := ast.ModeLet
+					if cp.Written {
+						cm = ast.ModeInout
+					}
+					paths = append(paths, accessPath{root: cp.Name, mode: cm, span: lam.Span})
+				}
+			}
+		}
 	}
 
 	// 1. Check call-site exclusivity before applying moves.

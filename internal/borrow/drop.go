@@ -18,6 +18,7 @@ type DropPlan struct {
 	TryDrops     map[ast.ExprID][]DropOp // before early return inside `?` operator
 	AssignDrops  map[ast.StmtID]*DropOp  // drop old value of LHS before whole-var reassignment
 	FnParamDrops map[ast.DeclID][]DropOp // sink params dropped on normal fallthrough of void fn
+	LambdaDrops  map[ast.ExprID][]DropOp // a closure's own sink params and locals dropped on fallthrough
 }
 
 func NewDropPlan() *DropPlan {
@@ -27,5 +28,6 @@ func NewDropPlan() *DropPlan {
 		TryDrops:     make(map[ast.ExprID][]DropOp),
 		AssignDrops:  make(map[ast.StmtID]*DropOp),
 		FnParamDrops: make(map[ast.DeclID][]DropOp),
+		LambdaDrops:  make(map[ast.ExprID][]DropOp),
 	}
 }
