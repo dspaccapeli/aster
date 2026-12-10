@@ -22,7 +22,7 @@ Aster is a memory-safe, garbage-collector-free systems language engineered for *
 - Stored or returned references (`&T`, `&mut T`, lifetimes `'a`).
 - Partial moves or conditional moves (no runtime drop flags).
 - Unwinding panics (`panic = abort` only).
-- Closures (plain function pointers only in v0.1).
+- Escaping closures (stored, returned, or handed to another thread). Non-escaping closures that borrow their captures for one call are specified in §3.5.
 - `async` / `await` (stackless coroutines).
 - Macros / `comptime` (replaced by compiler built-in `@derive`).
 - Associated types, default trait methods, blanket impls, or `Deref` coercions.
@@ -88,7 +88,12 @@ ParamMode   = "let" | "inout" | "sink" ;          (* default is "let" *)
 
 Type        = Ident [ "<" Type { "," Type } ">" ]
             | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
+            | "Fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
             | "void" ;
+
+ClosureExpr = "|" [ ClosureParam { "," ClosureParam } ] "|" ( Expr | Block )
+            | "||" ( Expr | Block ) ;
+ClosureParam= Ident [ ":" Type ] ;
 
 Block       = "{" { Stmt } [ Expr ] "}" ;
 
@@ -137,7 +142,7 @@ No implicit numeric coercions. Explicit casts use `expr as Type`.
 ### 3.3 User-Defined Types
 - **`struct`**: Named product type. Fields are private to the defining package unless marked `pub`.
 - **`enum`**: Tagged union. Each variant has either no payload or a single payload type (use a struct for multiple fields).
-- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture (no closures).
+- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture. Closures that capture variables have their own type, `Fn(A, B) -> R` (§3.5).
 
 ### 3.4 Type Inference
 Strictly **forward-only** (single pass, no unification or backtracking):
@@ -167,6 +172,61 @@ Every parameter (including `self`) has one of three modes:
    ```
 3. **`sink`:** Ownership transfer. Caller must write `sink` at the call site for move-only values (`consume(sink buf)`). Caller’s variable becomes `Moved`; callee is responsible for dropping it.
 
+### 3.5 Non-escaping closures (slice 08)
+
+A closure is an anonymous function that may use variables of the scope it is written in. Aster has one
+kind in this version: a closure **borrows** what it uses, for the duration of one call, and can never
+outlive that call. That needs no lifetimes, because there is no way to name or store the borrow.
+
+```rust
+fn count_where(xs: Slice<i32>, pred: Fn(i32) -> bool) -> i32 { ... }
+
+var total = 0
+for_each(xs, |x| { total += x })                  // borrows `total` mutably, for this call
+let n = count_where(xs, |x| x > limit)            // borrows `limit`, read-only
+```
+
+**Syntax.** `|a, b| expr`, `|a| { statements }`, `|| expr`. Parameter types are optional and come from the
+expected `Fn(...)` type; parameter modes (`let`/`inout`/`sink`) come from that type too and are not
+written on the closure. A block body returns with `return`; an expression body is the result (for a
+`void` closure its value is discarded). `Fn(A, inout B) -> R` is the closure type; each parameter may
+carry a mode, and the return type may be omitted for `void`.
+
+**Where closures may appear.**
+- A closure expression may only be written as a direct argument of a call whose parameter has a `Fn`
+  type. It cannot be bound to a variable, stored in a field or payload, returned, or placed in a literal.
+- A `Fn` type may only be the type of a parameter of a function or inherent method, and that parameter
+  must be a plain `let` parameter. It is not allowed in struct fields, enum payloads, return types,
+  `let` annotations, `extern "C"` functions, trait methods, or as a type argument.
+- A closure-typed parameter may be **called** (`f(x)`) or passed straight on as an argument to another
+  call. It may not be copied into a variable, returned, or bound to a generic type parameter.
+
+**Captures.** A closure captures every variable of an enclosing scope that its body names, by reference
+and as a whole variable (not per field). If the body assigns to a captured variable, or passes it as
+`inout` or as an `inout` receiver, the capture is a mutable borrow; otherwise it is a read-only borrow.
+
+**Exclusivity.** At the call that receives the closure, each capture counts as one more argument for the
+rule in §4.4: a mutable capture behaves like `inout x`, a read-only capture like `x`.
+- `apply(inout v, |x| x + v)` is an error: `v` is passed `inout` and captured.
+- `apply(inout v, |x| x + w)` is fine: `w` is a different variable.
+This is the whole safety argument: while the call runs, nothing else can reach the captured variables.
+
+**Ownership inside a closure.** The body is checked like a function body whose captured variables are
+borrowed: it may read and assign them, but it may not move a captured value out (`sink`, return, or
+pass by `sink`). Captures must be alive where the closure is created. The closure drops only its own
+parameters and locals; captured variables are dropped by their owner as usual. `return` leaves the
+closure, `break`/`continue` cannot cross its boundary, and `?` returns from the closure.
+
+**Not supported yet.** Closures inside the body of a generic function; closure types that mention type
+parameters; closures that capture per field; passing a named function where a `Fn` is expected.
+Escaping closures are future work (they need owned environments and call modes).
+
+**Lowering.** The body becomes a `static` C function whose first parameter is an environment pointer. The
+environment is a stack struct in the creating function holding one pointer per captured variable. A closure
+value is `AsterClosure { fn, env }` (`runtime.h`), and a call casts `fn` back to its real type.
+
+---
+
 ### 4.4 Exclusivity Rule (The Borrow Checker)
 Because references cannot be stored in variables/structs or returned from functions, aliasing can only occur **within a single call expression**.
 
@@ -177,6 +237,7 @@ Because references cannot be stored in variables/structs or returned from functi
   - `f(s.x, inout s.x)` — **Compile error** (aliasing `let` + `inout`).
   - `f(inout s, inout s.x)` — **Compile error** (prefix overlap).
   - `f(s, s)` — **OK** (both `let`).
+- A closure argument contributes one access per variable it captures (§3.5): `f(inout s, |x| s.n + x)` is an error.
 
 ### 4.5 Whole-Value Moves & Deterministic `Drop`
 - **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. Use `swap(inout s.field, inout replacement)` instead.

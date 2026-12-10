@@ -115,7 +115,7 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 ## What works today
 
 - Primitives, `struct`, tagged-union `enum`, shallow exhaustive `match`, `?`, `Slice<T>`, `str`, `for`
-  over ranges, function pointers, `panic`.
+  over ranges, function pointers, non-escaping closures (`Fn(...)` parameters), `panic`.
 - `let`/`var`, `@copy` versus move, `let`/`inout`/`sink` parameters, deterministic `Drop`.
 - Flat traits, generic functions via witness tables, `@derive(Eq, Clone, Debug)`.
 - Packages with `pub`/`import`, incremental rebuilds, `--release`, `tcc` dev backend, `#line` mapping.
@@ -125,7 +125,11 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 
 These are deliberate v0.1 scope cuts or open gaps, not bugs:
 
-- No closures, stored or returned references, partial moves, unwinding panics, or macros.
+- Closures are non-escaping only: they can be passed to a call but not stored, returned or sent to another
+  thread, and they are not yet available inside generic functions. See [docs/slices/08-closures.md](docs/slices/08-closures.md).
+- No stored or returned references, partial moves, unwinding panics, or macros.
+- A `Slice<T>` cannot be passed across a package boundary yet: every package emits its own C struct for it, so the
+  generated C does not compile.
 - Only `Slice<T>` supports `[i]`; user-defined containers wait for `borrow` accessors (v0.2).
 - The thread library is monomorphic (`MutexI32`, `ChannelI32`, `AtomicI64`) and passes shared handles as
   `rawptr`. See [std/README.md](std/README.md).

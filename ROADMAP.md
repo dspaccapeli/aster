@@ -1,6 +1,6 @@
 # Aster v0.1 Vertical Slice Roadmap
 
-**Status: all seven slices have landed.** Remaining gaps against the design are listed as implementation notes in [SPEC.md](SPEC.md). Aster v0.1 was built as **7 end-to-end vertical slices** on top of the current Go compiler scaffold. Every slice produces a working, testable compiler that compiles real `.aster` programs to native binaries via C11.
+**Status: all seven v0.1 slices have landed, and slice 08 (non-escaping closures) has been added on top.** Remaining gaps against the design are listed as implementation notes in [SPEC.md](SPEC.md). Aster v0.1 was built as **7 end-to-end vertical slices** on top of the current Go compiler scaffold. Every slice produces a working, testable compiler that compiles real `.aster` programs to native binaries via C11.
 
 | Slice | Name | Core Capability | Spec File |
 | :--- | :--- | :--- | :--- |
@@ -11,6 +11,7 @@
 | **05** | Packages & Incremental Builds | Acyclic package DAG, `pub`/`import`, `.iface` + `.h` + `.o` caching, coherence | [05-packages-and-incremental.md](docs/slices/05-packages-and-incremental.md) |
 | **06** | Stdlib & OS-Thread Parallelism | `std/core`, `std/thread`, `thread.spawn`, `Mutex`, `Channel`, `Atomic` | [06-std-and-parallelism.md](docs/slices/06-std-and-parallelism.md) |
 | **07** | Release Mode & Polish | `--release` (`-O2 -flto`), `tcc` dev mode, `aster check`, diagnostics, benchmarks | [07-release-and-polish.md](docs/slices/07-release-and-polish.md) |
+| **08** | Non-escaping Closures *(post-v0.1)* | `Fn(...)` parameters, `\|x\| ...` closures borrowing their captures for one call, capture-aware exclusivity | [08-closures.md](docs/slices/08-closures.md) |
 
 ## Working Rules
 - **Always green:** Every slice ends with automated Go tests (`go test ./...`) covering both positive (compile + run + assert output/exit code) and negative (expected compile error) cases.
