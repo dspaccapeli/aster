@@ -28,22 +28,43 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 	}
 	sort.Strings(aliases)
 
-	// Pass 1: register exported types and traits.
+	// An imported signature may mention types of packages this one does not import itself, so the
+	// interfaces of all dependencies are loaded; only direct imports can be named in source.
+	byPath := make(map[string]*importedPkg)
+	var ifaces []*pkg.Interface
+	var collect func(iface *pkg.Interface)
+	collect = func(iface *pkg.Interface) {
+		if iface == nil || byPath[iface.PkgPath] != nil {
+			return
+		}
+		byPath[iface.PkgPath] = &importedPkg{}
+		ifaces = append(ifaces, iface)
+		for _, dep := range iface.Deps {
+			collect(dep)
+		}
+	}
+	direct := make(map[string]bool)
 	for _, alias := range aliases {
-		iface := imports[alias]
+		direct[imports[alias].PkgPath] = true
+		collect(imports[alias])
+	}
+
+	// Pass 1: register exported types and traits.
+	for _, iface := range ifaces {
 		ip := &importedPkg{
 			path:   iface.PkgPath,
 			types:  make(map[string]*Type),
 			traits: make(map[string]*TraitInfo),
 			fns:    make(map[string]*FnSig),
 		}
-		c.imported[alias] = ip
+		byPath[iface.PkgPath] = ip
 
 		for _, s := range iface.Structs {
 			ip.types[s.Name] = &Type{
 				Kind:     KindStruct,
 				PkgPath:  iface.PkgPath,
 				Pub:      true,
+				Imported: true,
 				Name:     s.Name,
 				BaseName: s.Name,
 				IsCopy:   s.IsCopy,
@@ -56,6 +77,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 				Kind:     KindEnum,
 				PkgPath:  iface.PkgPath,
 				Pub:      true,
+				Imported: true,
 				Name:     en.Name,
 				BaseName: en.Name,
 				IsCopy:   en.IsCopy,
@@ -70,70 +92,58 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 				Name:    tr.Name,
 			}
 			ip.traits[tr.Name] = ti
-			if _, exists := c.checked.Traits[tr.Name]; !exists {
+			if _, exists := c.checked.Traits[tr.Name]; !exists && direct[iface.PkgPath] {
 				c.checked.Traits[tr.Name] = ti
 			}
 		}
 	}
 
-	// Pass 2: resolve fields, variants, trait methods, fns, and trait impls.
 	for _, alias := range aliases {
-		iface := imports[alias]
-		ip := c.imported[alias]
+		c.imported[alias] = byPath[imports[alias].PkgPath]
+	}
+
+	// Pass 2: resolve fields, variants, trait methods, fns, and trait impls.
+	for _, iface := range ifaces {
+		ip := byPath[iface.PkgPath]
+
+		// A qualified name belongs to another package, a bare one to iface's own or to no package.
+		resolveTrait := func(name string) *TraitInfo {
+			if path, base := splitQualified(name); path != "" {
+				if dep := byPath[path]; dep != nil {
+					return dep.traits[base]
+				}
+				return nil
+			}
+			if tr := ip.traits[name]; tr != nil {
+				return tr
+			}
+			if tr := c.checked.Traits[name]; tr != nil && tr.PkgPath == "" {
+				return tr
+			}
+			return nil
+		}
 
 		var resolveIfaceType func(name string, tparams map[string]*Type) *Type
 		resolveIfaceType = func(name string, tparams map[string]*Type) *Type {
-			if strings.HasPrefix(name, "Fn(") {
-				arrowIdx := strings.LastIndex(name, ") -> ")
-				if arrowIdx > 0 {
-					inner := name[3:arrowIdx]
-					var params []ParamInfo
-					if strings.TrimSpace(inner) != "" {
-						for _, part := range strings.Split(inner, ",") {
-							part = strings.TrimSpace(part)
-							mode := ast.ModeLet
-							if strings.HasPrefix(part, "sink ") {
-								mode = ast.ModeSink
-								part = strings.TrimPrefix(part, "sink ")
-							} else if strings.HasPrefix(part, "inout ") {
-								mode = ast.ModeInout
-								part = strings.TrimPrefix(part, "inout ")
-							}
-							params = append(params, ParamInfo{Mode: mode, Type: resolveIfaceType(part, tparams)})
+			scopedName, scoped := strings.CutPrefix(name, "scoped ")
+			if inner, retName, ok := splitFnName(scopedName); ok {
+				var params []ParamInfo
+				if strings.TrimSpace(inner) != "" {
+					for _, part := range splitTypeArgs(inner) {
+						mode := ast.ModeLet
+						if rest, ok := strings.CutPrefix(part, "sink "); ok {
+							mode, part = ast.ModeSink, rest
+						} else if rest, ok := strings.CutPrefix(part, "inout "); ok {
+							mode, part = ast.ModeInout, rest
 						}
-					}
-					return c.checked.InternClosure(params, resolveIfaceType(name[arrowIdx+5:], tparams))
-				}
-			}
-			if strings.HasPrefix(name, "fn(") {
-				// Parse canonical "fn(mode Type, ...) -> Ret"
-				arrowIdx := strings.LastIndex(name, ") -> ")
-				if arrowIdx > 0 {
-					inner := name[3:arrowIdx]
-					retName := name[arrowIdx+5:]
-					var params []ParamInfo
-					if strings.TrimSpace(inner) != "" {
-						for _, part := range strings.Split(inner, ",") {
-							part = strings.TrimSpace(part)
-							mode := ast.ModeLet
-							if strings.HasPrefix(part, "sink ") {
-								mode = ast.ModeSink
-								part = strings.TrimPrefix(part, "sink ")
-							} else if strings.HasPrefix(part, "inout ") {
-								mode = ast.ModeInout
-								part = strings.TrimPrefix(part, "inout ")
-							}
-							params = append(params, ParamInfo{Mode: mode, Type: resolveIfaceType(part, tparams)})
-						}
-					}
-					return &Type{
-						Kind:     KindFn,
-						Name:     name,
-						IsCopy:   true,
-						FnParams: params,
-						FnReturn: resolveIfaceType(retName, tparams),
+						params = append(params, ParamInfo{Mode: mode, Type: resolveIfaceType(part, tparams)})
 					}
 				}
+				ret := resolveIfaceType(retName, tparams)
+				if scoped {
+					return c.checked.InternClosure(params, ret)
+				}
+				return c.checked.InternFn(params, ret)
 			}
 			if name == "Self" {
 				return SelfType
@@ -162,6 +172,14 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 			if pt := LookupPrimitive(name); pt != nil {
 				return pt
 			}
+			if path, base := splitQualified(name); path != "" {
+				if dep := byPath[path]; dep != nil {
+					if t, ok := dep.types[base]; ok {
+						return t
+					}
+				}
+				return Invalid
+			}
 			if t, ok := ip.types[name]; ok {
 				return t
 			}
@@ -174,11 +192,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 			for i, tp := range fi.TypeParams {
 				var bound *TraitInfo
 				if tp.Bound != "" {
-					if tr, ok := ip.traits[tp.Bound]; ok {
-						bound = tr
-					} else if tr, ok := c.checked.Traits[tp.Bound]; ok {
-						bound = tr
-					}
+					bound = resolveTrait(tp.Bound)
 				}
 				tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bound: bound}
 				tps = append(tps, tpt)
@@ -239,10 +253,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 			ip.fns[f.Name] = decodeFn(f, nil, "")
 		}
 		for _, imp := range iface.Impls {
-			tr := ip.traits[imp.Trait]
-			if tr == nil {
-				tr = c.checked.Traits[imp.Trait]
-			}
+			tr := resolveTrait(imp.Trait)
 			tgt := resolveIfaceType(imp.Target, nil)
 			if tr == nil || tgt == Invalid {
 				continue
@@ -251,7 +262,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 			for _, m := range imp.Methods {
 				methods[m.Name] = decodeFn(m, tgt, tr.Name)
 			}
-			key := TraitImplKey{Trait: tr.Name, Target: tgt.Name}
+			key := TraitImplKey{Trait: tr.Key(), Target: tgt.String()}
 			if _, exists := c.checked.TraitImpls[key]; !exists {
 				ti := &TraitImpl{
 					PkgPath:     iface.PkgPath,
@@ -272,12 +283,18 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 	iface := &pkg.Interface{PkgPath: pkgPath}
 
+	traitRef := func(tr *TraitInfo) string {
+		if tr.PkgPath == pkgPath {
+			return tr.Name
+		}
+		return tr.Key()
+	}
 	encodeFn := func(sig *FnSig) pkg.FnIface {
 		var tps []pkg.TypeParamIface
 		for _, tp := range sig.TypeParams {
 			b := ""
 			if tp.Bound != nil {
-				b = tp.Bound.Name
+				b = traitRef(tp.Bound)
 			}
 			tps = append(tps, pkg.TypeParamIface{Name: tp.Name, Bound: b})
 		}
@@ -287,14 +304,14 @@ func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 				Mode:   p.Mode,
 				IsSelf: p.IsSelf,
 				Name:   p.Name,
-				Type:   p.Type.Name,
+				Type:   p.Type.String(),
 			})
 		}
 		return pkg.FnIface{
 			Name:       sig.Name,
 			TypeParams: tps,
 			Params:     params,
-			Return:     sig.Return.Name,
+			Return:     sig.Return.String(),
 			Unsafe:     sig.Unsafe,
 		}
 	}
@@ -311,7 +328,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 				HasDrop: t.HasDrop,
 			}
 			for _, f := range t.Fields {
-				si.Fields = append(si.Fields, pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: f.Type.Name})
+				si.Fields = append(si.Fields, pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: f.Type.String()})
 			}
 			mNames := make([]string, 0, len(t.Methods))
 			for name := range t.Methods {
@@ -333,7 +350,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 			for _, v := range t.Variants {
 				pName := ""
 				if v.Payload != nil {
-					pName = v.Payload.Name
+					pName = v.Payload.String()
 				}
 				ei.Variants = append(ei.Variants, pkg.VariantIface{Name: v.Name, Payload: pName})
 			}
@@ -380,8 +397,8 @@ func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 			continue
 		}
 		ii := pkg.ImplIface{
-			Trait:       imp.Trait.Name,
-			Target:      imp.Target.Name,
+			Trait:       traitRef(imp.Trait),
+			Target:      imp.Target.String(),
 			Synthesized: imp.Synthesized,
 		}
 		for _, tm := range imp.Trait.Methods {
@@ -404,6 +421,9 @@ func splitTypeArgs(s string) []string {
 		case '<', '(':
 			depth++
 		case '>', ')':
+			if s[i] == '>' && i > 0 && s[i-1] == '-' {
+				continue // the arrow of a fn type
+			}
 			depth--
 		case ',':
 			if depth == 0 {
@@ -413,4 +433,39 @@ func splitTypeArgs(s string) []string {
 		}
 	}
 	return append(out, strings.TrimSpace(s[start:]))
+}
+
+// splitFnName splits the canonical name "fn(params) -> ret" at the parenthesis that closes the
+// parameter list; either side may itself contain fn types.
+func splitFnName(name string) (params, ret string, ok bool) {
+	if !strings.HasPrefix(name, "fn(") {
+		return "", "", false
+	}
+	depth := 0
+	for i := 2; i < len(name); i++ {
+		switch name[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				ret, ok = strings.CutPrefix(name[i+1:], " -> ")
+				return name[3:i], ret, ok
+			}
+		}
+	}
+	return "", "", false
+}
+
+// splitQualified splits "pkg/path.Name" into its package path and name. The path is empty for a bare
+// name. Type arguments may contain further qualified names, so only the part before them counts.
+func splitQualified(name string) (path, base string) {
+	head := name
+	if lt := strings.IndexByte(name, '<'); lt >= 0 {
+		head = name[:lt]
+	}
+	if dot := strings.LastIndexByte(head, '.'); dot >= 0 {
+		return name[:dot], name[dot+1:]
+	}
+	return "", name
 }

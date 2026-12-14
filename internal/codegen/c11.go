@@ -285,9 +285,6 @@ func (e *Emitter) cParamType(p types.ParamInfo, isExtern bool) string {
 		}
 		return "void*"
 	}
-	if p.Type != nil && p.Type.Kind == types.KindFn {
-		return e.cFnPtrDecl(p.Type, "")
-	}
 	base := e.cType(p.Type, isExtern)
 	if isExtern {
 		return base
@@ -346,7 +343,7 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	case types.KindRawPtr:
 		return "void*"
 	case types.KindFn:
-		return e.cFnPtrDecl(t, "")
+		return e.cFnType(t)
 	case types.KindClosure:
 		return "AsterClosure"
 	case types.KindSlice:
@@ -376,16 +373,14 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	}
 }
 
-func (e *Emitter) cFnPtrDecl(fnT *types.Type, name string) string {
-	retC := e.cType(fnT.FnReturn, false)
-	var params []string
-	for _, p := range fnT.FnParams {
-		params = append(params, e.cParamType(p, false))
+// cFnType names the typedef for a fn type (emitted by emitTypes), so that it can be used wherever a
+// C type name can. The name is built from the C signature, so every package agrees on it.
+func (e *Emitter) cFnType(t *types.Type) string {
+	parts := []string{e.cType(t.FnReturn, false)}
+	for _, p := range t.FnParams {
+		parts = append(parts, e.cParamType(p, false))
 	}
-	if len(params) == 0 {
-		params = append(params, "void")
-	}
-	return fmt.Sprintf("%s (*%s)(%s)", retC, name, strings.Join(params, ", "))
+	return "aster_fn_" + strings.NewReplacer("*", "p", " ", "_").Replace(strings.Join(parts, "__"))
 }
 
 func (e *Emitter) fnCSymbol(sig *types.FnSig) string {
@@ -469,6 +464,7 @@ func (e *Emitter) emitFile() {
 		}
 	}
 	e.sb = savedSB
+	e.sb.WriteString(e.fnThunks.String())
 	e.sb.WriteString(e.lifted.String())
 	e.sb.WriteString(bodyBuf.String())
 
@@ -566,6 +562,31 @@ func (e *Emitter) emitTypes() {
 	emitOne = func(t *types.Type) {
 		if t != nil && t.Kind == types.KindPtr {
 			emitOne(t.Elem) // a pointer's element type must be declared before its first use
+			return
+		}
+		if t != nil && t.Kind == types.KindFn && !visited[t] {
+			visited[t] = true
+			// Slices and nested fn types need their typedefs first; structs and enums are already
+			// forward-declared, which is all a function pointer type needs.
+			var params []string
+			for _, p := range t.FnParams {
+				if p.Type.Kind == types.KindSlice || p.Type.Kind == types.KindFn || p.Type.Kind == types.KindPtr {
+					emitOne(p.Type)
+				}
+				params = append(params, e.cParamType(p, false))
+			}
+			if t.FnReturn.Kind == types.KindSlice || t.FnReturn.Kind == types.KindFn || t.FnReturn.Kind == types.KindPtr {
+				emitOne(t.FnReturn)
+			}
+			if len(params) == 0 {
+				params = []string{"void"}
+			}
+			name := e.cFnType(t)
+			e.line("#ifndef %s_DEFINED", name)
+			e.line("#define %s_DEFINED", name)
+			e.line("typedef %s (*%s)(%s);", e.cType(t.FnReturn, false), name, strings.Join(params, ", "))
+			e.line("#endif")
+			e.sb.WriteByte('\n')
 			return
 		}
 		if t == nil || visited[t] || types.ContainsTypeParam(t) {
@@ -681,13 +702,7 @@ func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {
 		cParams = append(cParams, "void* out_ret")
 	}
 	for _, p := range sig.Params {
-		if p.Type != nil && p.Type.Kind == types.KindFn {
-			if isExtern {
-				cParams = append(cParams, e.cFnPtrDecl(p.Type, ""))
-			} else {
-				cParams = append(cParams, e.cFnPtrDecl(p.Type, MangleLocal(p.Name)))
-			}
-		} else if isExtern {
+		if isExtern {
 			cParams = append(cParams, e.cParamType(p, true))
 		} else {
 			cParams = append(cParams, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
@@ -1038,6 +1053,9 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		return fmt.Sprintf("((%s){ .ptr = (%s[]){ %s }, .len = %d })", ct, elemCT, strings.Join(elems, ", "), len(elems))
 
 	case ast.ExprField:
+		if fnSig, ok := e.checked.FnValExprs[eid]; ok {
+			return e.fnCSymbol(fnSig) // pkg.name used as a value
+		}
 		return fmt.Sprintf("(%s).%s", e.renderExpr(ex.LHS), MangleField(ex.Text))
 
 	case ast.ExprIndex:
@@ -1095,6 +1113,13 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		if ct, ok := e.checked.ClosureCalls[eid]; ok {
 			return e.renderClosureCall(ex, ct)
 		}
+		if ft, ok := e.checked.FnPtrCalls[eid]; ok {
+			var args []string
+			for i, arg := range ex.Args {
+				args = append(args, e.renderCallArg(arg, ft.FnParams[i], false))
+			}
+			return fmt.Sprintf("(%s)(%s)", e.renderExpr(ex.LHS), strings.Join(args, ", "))
+		}
 		if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 			argStr := e.renderExpr(ex.Args[0])
 			return fmt.Sprintf("aster_panic((%s).ptr, __FILE__, __LINE__)", argStr)
@@ -1146,7 +1171,7 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 			for i, tp := range sig.TypeParams {
 				ct := targs[i]
 				if tp.Bound != nil {
-					impl := e.checked.LookupTraitImpl(tp.Bound.Name, ct)
+					impl := e.checked.LookupTraitImpl(tp.Bound.Key(), ct)
 					wPkg := e.pkgName
 					if impl != nil {
 						wPkg = e.pkgOf(impl.PkgPath)

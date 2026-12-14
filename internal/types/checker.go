@@ -32,7 +32,7 @@ type Checker struct {
 	pendingImpls     []func()                        // impl registrations waiting until traits are known
 	implsReady       bool
 	argOK            map[ast.ExprID]bool // expressions in a position where a closure value may appear
-	allowClosureType bool                // resolving a function parameter type, where Fn(...) is allowed
+	allowClosureType bool                // resolving a function parameter type, where scoped fn(...) is allowed
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
@@ -63,6 +63,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		ClosureTypes:     make(map[string]*Type),
 		Lambdas:          make(map[ast.ExprID]*LambdaInfo),
 		ClosureCalls:     make(map[ast.ExprID]*Type),
+		FnPtrCalls:       make(map[ast.ExprID]*Type),
 		CaptureIdents:    make(map[ast.ExprID]bool),
 	}
 	c := &Checker{

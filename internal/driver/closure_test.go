@@ -23,7 +23,7 @@ fn make(n: usize) -> Owner {
     return Owner { buf: mem.new_buffer(n) }
 }
 
-fn each(xs: Slice<i32>, f: Fn(i32)) {
+fn each(xs: Slice<i32>, f: scoped fn(i32)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
@@ -32,17 +32,17 @@ fn each(xs: Slice<i32>, f: Fn(i32)) {
 }
 
 // closure with a sink parameter of a Drop type
-fn with_owner(f: Fn(sink Owner) -> usize) -> usize {
+fn with_owner(f: scoped fn(sink Owner) -> usize) -> usize {
     return f(make(16))
 }
 
 // closure with inout parameter
-fn bump(inout n: i32, f: Fn(inout i32)) {
+fn bump(inout n: i32, f: scoped fn(inout i32)) {
     f(inout n)
     f(inout n)
 }
 
-fn find_first(xs: Slice<i32>, pred: Fn(i32) -> bool) -> i32 {
+fn find_first(xs: Slice<i32>, pred: scoped fn(i32) -> bool) -> i32 {
     var i: usize = 0
     while i < xs.len() {
         if pred(xs[i]) {
@@ -54,20 +54,20 @@ fn find_first(xs: Slice<i32>, pred: Fn(i32) -> bool) -> i32 {
 }
 
 // forwarding a closure parameter to another call
-fn twice(xs: Slice<i32>, f: Fn(i32)) {
+fn twice(xs: Slice<i32>, f: scoped fn(i32)) {
     each(xs, f)
     each(xs, f)
 }
 
 // calling a closure from inside another closure (nested capture)
-fn outer(xs: Slice<i32>, f: Fn(i32)) {
+fn outer(xs: Slice<i32>, f: scoped fn(i32)) {
     each(xs, |x| { f(x * 10) })
 }
 
 struct Acc { total: i32 }
 
 impl Acc {
-    fn visit(inout self, xs: Slice<i32>, f: Fn(i32) -> i32) {
+    fn visit(inout self, xs: Slice<i32>, f: scoped fn(i32) -> i32) {
         var i: usize = 0
         while i < xs.len() {
             self.total += f(xs[i])
@@ -141,16 +141,16 @@ impl Drop for R {
 }
 fn mk(id: i32) -> R { return R { id: id } }
 fn take(sink r: R) {}
-fn each(xs: Slice<i32>, f: Fn(i32)) {
+fn each(xs: Slice<i32>, f: scoped fn(i32)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
         i += 1
     }
 }
-fn apply(inout a: i32, f: Fn(i32) -> i32) { a = f(a) }
-fn run(f: Fn()) { f() }
-fn run_r(f: Fn(sink R)) { f(mk(1)) }
+fn apply(inout a: i32, f: scoped fn(i32) -> i32) { a = f(a) }
+fn run(f: scoped fn()) { f() }
+fn run_r(f: scoped fn(sink R)) { f(mk(1)) }
 `
 
 func TestClosureRejections(t *testing.T) {
@@ -159,25 +159,25 @@ func TestClosureRejections(t *testing.T) {
 		src     string
 		wantErr string
 	}{
-		{"cannot be returned", `fn make() -> Fn(i32) -> i32 { return 1 }
+		{"cannot be returned", `fn make() -> scoped fn(i32) -> i32 { return 1 }
 fn main() -> i32 { return 0 }`, "only allowed as parameter types"},
-		{"cannot be a struct field", `struct B { f: Fn(i32) }
+		{"cannot be a struct field", `struct B { f: scoped fn(i32) }
 fn main() -> i32 { return 0 }`, "only allowed as parameter types"},
 		{"cannot be a let annotation", closureHeader + `fn main() -> i32 {
-    let f: Fn(i32) = 1
+    let f: scoped fn(i32) = 1
     return 0
 }`, "only allowed as parameter types"},
 		{"cannot be bound to a variable", closureHeader + `fn main() -> i32 {
     let f = |x: i32| x + 1
     return 0
 }`, "passed directly as a function argument"},
-		{"closure parameter cannot be copied into a variable", closureHeader + `fn keep(f: Fn(i32)) { var g = f }
+		{"closure parameter cannot be copied into a variable", closureHeader + `fn keep(f: scoped fn(i32)) { var g = f }
 fn main() -> i32 { return 0 }`, "can only be called or passed directly"},
-		{"closure parameter cannot be returned", closureHeader + `fn keep(f: Fn(i32)) -> i32 { return f }
+		{"closure parameter cannot be returned", closureHeader + `fn keep(f: scoped fn(i32)) -> i32 { return f }
 fn main() -> i32 { return 0 }`, "can only be called or passed directly"},
-		{"closure parameter must be let", `fn keep(sink f: Fn(i32)) {}
+		{"closure parameter must be let", `fn keep(sink f: scoped fn(i32)) {}
 fn main() -> i32 { return 0 }`, "must be a plain 'let' parameter"},
-		{"closure cannot be an extern parameter", `extern "C" fn cb(f: Fn(i32))
+		{"closure cannot be an extern parameter", `extern "C" fn cb(f: scoped fn(i32))
 fn main() -> i32 { return 0 }`, "only allowed as parameter types"},
 		{"closure in a struct literal", closureHeader + `struct H { n: i32 }
 fn main() -> i32 {
@@ -200,36 +200,36 @@ fn main() -> i32 {
 		{"lambda for a non-closure parameter", closureHeader + `fn main() -> i32 {
     take(|x| x)
     return 0
-}`, "parameter has a Fn(...) type"},
+}`, "parameter has a scoped fn(...) type"},
 		{"assigning a captured let", closureHeader + `fn main() -> i32 {
     let total: i32 = 0
     each([1, 2], |x| { total += x })
     return total
 }`, "cannot assign to immutable variable"},
-		{"closure return type cannot mention a type parameter", `fn g<T>(x: T, f: Fn(T) -> T) {}
+		{"closure return type cannot mention a type parameter", `fn g<T>(x: T, f: scoped fn(T) -> T) {}
 fn main() -> i32 { return 0 }`, "closure return types cannot mention type parameters"},
-		{"closure parameter types must be inferable before the closure", closureHeader + `fn g<T>(f: Fn(T), xs: Slice<T>) {}
+		{"closure parameter types must be inferable before the closure", closureHeader + `fn g<T>(f: scoped fn(T), xs: Slice<T>) {}
 fn main() -> i32 {
     g(|x| { }, [1, 2])
     return 0
 }`, "cannot infer the closure's parameter types"},
-		{"concrete closure cannot be forwarded to a generic closure parameter", closureHeader + `fn g<T>(xs: Slice<T>, f: Fn(T)) {}
-fn h(xs: Slice<i32>, f: Fn(i32)) { g(xs, f) }
+		{"concrete closure cannot be forwarded to a generic closure parameter", closureHeader + `fn g<T>(xs: Slice<T>, f: scoped fn(T)) {}
+fn h(xs: Slice<i32>, f: scoped fn(i32)) { g(xs, f) }
 fn main() -> i32 { return 0 }`, "cannot be forwarded to the generic parameter"},
-		{"generic slice element type must agree", closureHeader + `fn g<T>(xs: Slice<T>, f: Fn(T)) {}
+		{"generic slice element type must agree", closureHeader + `fn g<T>(xs: Slice<T>, f: scoped fn(T)) {}
 fn main() -> i32 {
     g([1, 2], |x: bool| { })
     return 0
 }`, "closure parameter \"x\" has type bool"},
 		{"closure cannot bind a type parameter", closureHeader + `fn id<T>(sink x: T) -> T { return x }
-fn keep(f: Fn(i32)) { let g = id(f) }
+fn keep(f: scoped fn(i32)) { let g = id(f) }
 fn main() -> i32 { return 0 }`, "cannot be passed for the type parameter"},
 		{"closure reads what the call passes inout", closureHeader + `fn main() -> i32 {
     var v: i32 = 1
     apply(inout v, |x| x + v)
     return v
 }`, `this closure captures "v" as let while it is already passed as inout`},
-		{"closure writes what the call also reads", closureHeader + `fn two(a: i32, f: Fn()) {}
+		{"closure writes what the call also reads", closureHeader + `fn two(a: i32, f: scoped fn()) {}
 fn main() -> i32 {
     var v: i32 = 1
     two(v, || { v += 1 })
@@ -241,13 +241,13 @@ fn main() -> i32 {
         return x })
     return v
 }`, "aliasing violation"},
-		{"closure argument conflicts with a later argument", closureHeader + `fn two(f: Fn(), inout a: i32) {}
+		{"closure argument conflicts with a later argument", closureHeader + `fn two(f: scoped fn(), inout a: i32) {}
 fn main() -> i32 {
     var v: i32 = 1
     two(|| { let z = v }, inout v)
     return v
 }`, `cannot pass "v" as inout while a closure argument already captures it as let`},
-		{"two closures capturing the same variable", closureHeader + `fn pair(f: Fn(), g: Fn()) {}
+		{"two closures capturing the same variable", closureHeader + `fn pair(f: scoped fn(), g: scoped fn()) {}
 fn main() -> i32 {
     var v: i32 = 1
     pair(|| { v += 1 }, || { v += 2 })
@@ -305,7 +305,7 @@ func TestClosureCapturesDisjointFromCallArguments(t *testing.T) {
 	}
 }
 
-// A pub function with a Fn(...) parameter is described in the package's .iface and can be called with
+// A pub function with a scoped fn(...) parameter is described in the package's .iface and can be called with
 // a closure from another package, including closure types that mention the library's own types.
 func TestClosuresAcrossPackages(t *testing.T) {
 	root := t.TempDir()
@@ -327,7 +327,7 @@ pub struct Grid {
     pub w: i32,
 }
 
-pub fn each(n: i32, f: Fn(i32)) {
+pub fn each(n: i32, f: scoped fn(i32)) {
     var i: i32 = 0
     while i < n {
         f(i + 1)
@@ -335,16 +335,16 @@ pub fn each(n: i32, f: Fn(i32)) {
     }
 }
 
-pub fn fold_pts(a: Pt, b: Pt, f: Fn(Pt) -> i32) -> i32 {
+pub fn fold_pts(a: Pt, b: Pt, f: scoped fn(Pt) -> i32) -> i32 {
     return f(a) + f(b)
 }
 
-pub fn edit(inout g: Grid, f: Fn(inout Grid)) {
+pub fn edit(inout g: Grid, f: scoped fn(inout Grid)) {
     f(inout g)
 }
 
 impl Grid {
-    pub fn each_col(self, f: Fn(i32)) {
+    pub fn each_col(self, f: scoped fn(i32)) {
         var c: i32 = 0
         while c < self.w {
             f(c)
@@ -397,7 +397,7 @@ func TestClosureParameterInGenericFunction(t *testing.T) {
 trait Ord {
     fn cmp(self, other: Self) -> i32
 }
-fn pick<T: Ord>(sink a: T, sink b: T, note: Fn(i32)) -> T {
+fn pick<T: Ord>(sink a: T, sink b: T, note: scoped fn(i32)) -> T {
     note(a.cmp(b))
     if a.cmp(b) >= 0 {
         return a

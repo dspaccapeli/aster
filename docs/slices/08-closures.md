@@ -7,11 +7,11 @@ The design choice is that a closure **borrows its captures for exactly one call 
 
 ## Syntax and typing
 - Closure expression: `|a, b| expr`, `|a| { statements }`, `|| expr`. Parameter annotations are optional (`|x: i32| ...`).
-- Closure type: `Fn(A, inout B, sink C) -> R`. Parameter modes live in the type, not on the closure; the closure's parameter types and modes are taken from the expected `Fn` type. `-> R` may be omitted for `void`.
-- A closure can only be written as a direct call argument whose parameter has a `Fn` type. Its type is that expected type; no inference beyond that.
-- A `Fn` type is only allowed as a `let` parameter of a function or inherent method. It is rejected in fields, payloads, return types, `let` annotations, `extern` functions, trait methods, and for type parameters (`id(f)` with `fn id<T>(sink x: T)` is an error).
+- Closure type: `scoped fn(A, inout B, sink C) -> R`. Parameter modes live in the type, not on the closure; the closure's parameter types and modes are taken from the expected `scoped fn` type. `-> R` may be omitted for `void`.
+- A closure can only be written as a direct call argument whose parameter has a `scoped fn` type. Its type is that expected type; no inference beyond that.
+- A `scoped fn` type is only allowed as a `let` parameter of a function or inherent method. It is rejected in fields, payloads, return types, `let` annotations, `extern` functions, trait methods, and for type parameters (`id(f)` with `fn id<T>(sink x: T)` is an error).
 - A closure-typed parameter can be called, `f(x)`, or forwarded as an argument. Anything else (`var g = f`, `return f`) is an error.
-- Closure types are interned per package by their canonical name (`Fn(i32, inout Buf) -> bool`) and written that way in `.iface` files, so pub functions with `Fn` parameters work across packages.
+- Closure types are interned per package by their canonical name (`scoped fn(i32, inout Buf) -> bool`) and written that way in `.iface` files, so pub functions with `scoped fn` parameters work across packages.
 
 ## Captures, exclusivity and ownership
 - The checker records, per closure, each outer variable the body names (whole variable, in order of first use) and whether the body writes to it (assignment target, `inout` argument, `inout` receiver). Nested closures capture through their parent.
@@ -23,13 +23,13 @@ The design choice is that a closure **borrows its captures for exactly one call 
 - Each closure becomes a `static` C function `aster_lam_<pkg>_<n>(void* _envp, params...)` plus, if it captures anything, `struct aster_lam_<pkg>_<n>_env { T* x; ... }` holding one pointer per capture.
 - The creator declares the environment on its own stack just before the statement that contains the call, and passes `(AsterClosure){ fn, &env }`. `AsterClosure` is `{ void (*fn)(void); void* env; }` in `runtime.h`; a call casts `fn` back to `R (*)(void*, params...)`.
 - The environment is valid because the closure value cannot outlive the call it was passed to. Lifted functions are written ahead of the function bodies in the package's `.c` file.
-- `Fn` parameters are plain by-value `AsterClosure` parameters, so ordinary prototypes and the generics machinery are unchanged.
+- `scoped fn` parameters are plain by-value `AsterClosure` parameters, so ordinary prototypes and the generics machinery are unchanged.
 
 ## Follow-ups landed after the slice
-- **Generic code.** `Fn` parameter types may mention type parameters (`fn for_each<T>(xs: Slice<T>, f: Fn(T))`) and closures may be written inside generic functions. `Slice<T>` parameters work in generic functions too (they were not possible before). A closure passed to a generic function uses the callee's *declared* `Fn` type as its C calling convention (`T` values travel as `void*`) and converts on entry; a closure written inside a generic function also carries the function's type-information pointers in its environment. `Fn` return types may not mention a type parameter, and neither may a generic function's return type except as bare `T`.
+- **Generic code.** `scoped fn` parameter types may mention type parameters (`fn for_each<T>(xs: Slice<T>, f: scoped fn(T))`) and closures may be written inside generic functions. `Slice<T>` parameters work in generic functions too (they were not possible before). A closure passed to a generic function uses the callee's *declared* `scoped fn` type as its C calling convention (`T` values travel as `void*`) and converts on entry; a closure written inside a generic function also carries the function's type-information pointers in its environment. `scoped fn` return types may not mention a type parameter, and neither may a generic function's return type except as bare `T`.
 - **Per-field captures.** Each capture records the field paths the body uses, and the call's exclusivity check compares those paths, so `f(inout s.a, |x| s.b + x)` is accepted. The environment still holds a pointer to the whole variable.
-- **Named functions** can be passed where a `Fn` is expected, through a lifted forwarding thunk.
-- A `Fn` generic parameter cannot be given a named function, and a concrete `Fn` parameter cannot be forwarded to a generic one (the calling conventions differ); write a closure expression.
+- **Named functions** can be passed where a `scoped fn` is expected, through a lifted forwarding thunk.
+- A `scoped fn` generic parameter cannot be given a named function, and a concrete `scoped fn` parameter cannot be forwarded to a generic one (the calling conventions differ); write a closure expression.
 
 ## Known limits (deliberate for this slice)
 - A closure cannot be bound to a local.

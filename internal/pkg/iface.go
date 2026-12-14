@@ -19,6 +19,9 @@ type Interface struct {
 	// Templates are generic structs. Each is exported as the syntax of the struct and its impl blocks
 	// (an ast.File), because every importer instantiates its own copies.
 	Templates []TemplateIface `json:"templates,omitempty"`
+	// Deps are the interfaces of the packages this one imports, set by the driver. Types from them are
+	// written qualified ("pkg/path.Name") in this interface.
+	Deps []*Interface `json:"-"`
 }
 
 type TemplateIface struct {

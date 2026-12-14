@@ -5,7 +5,7 @@ import (
 )
 
 // Closures (SPEC slice 08): `|a, b| expr` or `|a| { stmts }`. A closure may only appear as a direct
-// call argument whose parameter has a Fn(...) -> R type. It borrows the variables it uses from the
+// call argument whose parameter has a scoped fn(...) -> R type. It borrows the variables it uses from the
 // enclosing scopes ("captures") for the duration of that one call, so it cannot be stored, returned
 // or copied, and no lifetimes are needed.
 
@@ -66,7 +66,7 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		return Invalid
 	}
 	if expected == nil || expected.Kind != KindClosure {
-		c.diags.Add(e.Span, "a closure can only be passed where a parameter has a Fn(...) type")
+		c.diags.Add(e.Span, "a closure can only be passed where a parameter has a scoped fn(...) type")
 		return Invalid
 	}
 	if len(e.LParams) != len(expected.FnParams) {
@@ -116,8 +116,8 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 	return expected
 }
 
-// checkNamedFnAsClosure accepts the name of a plain function where a Fn(...) -> R parameter is
-// expected. The function must have exactly the parameter modes, types and return type of the Fn type.
+// checkNamedFnAsClosure accepts the name of a plain function where a scoped fn(...) -> R parameter is
+// expected. The function must have exactly the parameter modes, types and return type of the scoped fn type.
 // A named function captures nothing, so it needs no environment.
 func (c *Checker) checkNamedFnAsClosure(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type) *Type {
 	if ContainsTypeParam(expected) {

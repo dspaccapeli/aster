@@ -307,7 +307,7 @@ func (p *Parser) parseStructLit(pkgName string, nameTok lexer.Token, startSpan d
 }
 
 // parseLambda parses a closure expression: `|a, b| expr`, `|a: T| { stmts }` or `|| expr`.
-// Parameter types and modes are optional here; the checker takes them from the Fn(...) type the
+// Parameter types and modes are optional here; the checker takes them from the scoped fn(...) type the
 // closure is passed as.
 func (p *Parser) parseLambda() ast.ExprID {
 	tok := p.cur()
@@ -375,7 +375,7 @@ func (p *Parser) genericTypeExprAhead() bool {
 				next := p.peek(i + 1).Kind
 				return next == lexer.Dot || (next == lexer.LBrace && p.allowStructLit)
 			}
-		case lexer.Ident, lexer.Comma:
+		case lexer.Ident, lexer.Comma, lexer.Dot: // a dot qualifies a type: `<geometry.Vec2>`
 		default:
 			return false
 		}

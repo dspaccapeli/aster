@@ -95,7 +95,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		e.indent--
 		e.line("};")
 	}
-	// The C signature follows the callee's declared Fn type, which for a generic callee mentions
+	// The C signature follows the callee's declared scoped fn type, which for a generic callee mentions
 	// type parameters (values of those types travel as void*). A concrete parameter type is
 	// converted from that form on entry.
 	abi := info.Type

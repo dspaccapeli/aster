@@ -487,7 +487,7 @@ fn g<T: Ord>(sink a: T, inout b: i32, c: fn(i32) -> i32) -> Option<i32> {
     apply(inout b, |x| { return x + v }, || { }, |q: i32, r| q || r)
     return Option.None
 }
-fn h(f: Fn(i32, inout i32) -> bool, g: Fn()) { }
+fn h(f: scoped fn(i32, inout i32) -> bool, g: scoped fn()) { }
 `
 	done := make(chan struct{})
 	var panicked interface{}
@@ -579,7 +579,7 @@ func TestClosureExpressions(t *testing.T) {
 }
 
 func TestClosureTypes(t *testing.T) {
-	file := mustParse(t, "fn f(a: Fn(i32, inout Buf) -> bool, b: Fn(), c: fn(i32) -> i32) {}\n")
+	file := mustParse(t, "fn f(a: scoped fn(i32, inout Buf) -> bool, b: scoped fn(), c: fn(i32) -> i32) {}\n")
 	params := file.Decls[file.Top[0]].Params
 	kindOf := func(i int) ast.TypeKind { return file.Types[params[i].Type].Kind }
 	if kindOf(0) != ast.TypeClosure || kindOf(1) != ast.TypeClosure || kindOf(2) != ast.TypeFn {
@@ -587,14 +587,30 @@ func TestClosureTypes(t *testing.T) {
 	}
 	a := file.Types[params[0].Type]
 	if len(a.Args) != 2 || a.ParamModes[1] != ast.ModeInout || a.ReturnType == ast.NoType {
-		t.Fatalf("Fn(i32, inout Buf) -> bool parsed as %+v", a)
+		t.Fatalf("scoped fn(i32, inout Buf) -> bool parsed as %+v", a)
 	}
 	if file.Types[params[1].Type].ReturnType != ast.NoType {
-		t.Fatalf("Fn() should have no return type")
+		t.Fatalf("scoped fn() should have no return type")
 	}
 	// A type that is merely called Fn but has no parameter list is an ordinary named type.
 	other := mustParse(t, "fn g(x: Fn) {}\n")
 	if got := other.Types[other.Decls[other.Top[0]].Params[0].Type]; got.Kind != ast.TypeNamed || got.Name != "Fn" {
 		t.Fatalf("bare Fn parsed as %+v", got)
+	}
+}
+
+// `scoped` is reserved and only introduces `scoped fn(...)`; the earlier spelling `Fn(...)` is gone.
+func TestScopedMustBeFollowedByFn(t *testing.T) {
+	for _, src := range []string{
+		"fn f(g: scoped(i32)) {}\n",
+		"fn f(g: Fn(i32)) {}\n",
+		"fn f() { let scoped: i32 = 1 }\n",
+	} {
+		diags := &diag.Bag{}
+		file := diag.NewFileSet().AddFile("neg.aster", []byte(src))
+		parser.Parse(file.ID, lexer.Scan(file, diags), diags)
+		if !diags.HasErrors() {
+			t.Fatalf("%q parsed without an error", src)
+		}
 	}
 }

@@ -1,6 +1,6 @@
 # Slice 10 (proposed): Generic Structs, `borrow` Accessors, `Vec<T>` and `Map<K, V>`
 
-**Status: design only. Nothing in this document is implemented.** What it builds on is: `unsafe` and `Ptr<T>` (SPEC section 3.6 and 4.7), generic functions over `Slice<T>` and `Fn(T)` (slice 08 follow-ups), and package-independent `Slice`/`Option`/`Result` C types.
+**Status: design only. Nothing in this document is implemented.** What it builds on is: `unsafe` and `Ptr<T>` (SPEC section 3.6 and 4.7), generic functions over `Slice<T>` and `scoped fn(T)` (slice 08 follow-ups), and package-independent `Slice`/`Option`/`Result` C types.
 
 ## Why this is its own slice
 
@@ -34,7 +34,7 @@ impl<T> Drop for Vec<T> {
 
 Work items:
 - AST/parser: `TypeParams` on struct and enum declarations and on `impl`; `Vec<i32>` in type position already parses (it is how `Option<i32>` parses).
-- Checker: a generic struct is a template; `Vec<i32>` is an interned instance whose field types and method signatures are the template's with `T := i32` substituted (`Substitute` in `internal/types` already walks `Slice`, `Ptr` and `Fn` types and needs a case for instances). Inference at construction (`Vec { ptr: p, len: 0, cap: 0 }` with an expected type) and at method calls.
+- Checker: a generic struct is a template; `Vec<i32>` is an interned instance whose field types and method signatures are the template's with `T := i32` substituted (`Substitute` in `internal/types` already walks `Slice`, `Ptr` and `scoped fn` types and needs a case for instances). Inference at construction (`Vec { ptr: p, len: 0, cap: 0 }` with an expected type) and at method calls.
 - Codegen: one C struct per layout (shared by all instances), methods take the witness parameter(s) like generic functions, the call site supplies `&TypeInfo` of the instance's argument. `Vec<T>`'s drop glue calls the user's `Drop` impl with the witness; `AsterTypeInfo` for `Vec<X>` is emitted where needed.
 - Interface files: export the template and its methods; importers instantiate.
 - Borrow checker: instances are ordinary non-`@copy` values.

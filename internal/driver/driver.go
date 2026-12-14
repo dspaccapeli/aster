@@ -214,6 +214,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
+	allDepHashes := make(map[string]map[string]string) // package -> interface hashes of all it depends on
 	var objFiles []string
 	report := &BuildReport{}
 
@@ -254,10 +255,18 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 		}
 		srcHash := pkg.HashBytes([]byte(hashInput.String()))
 
+		// Types reach a package through its imports' signatures too, so it depends on the interfaces of
+		// everything it imports directly or indirectly.
 		depHashes := make(map[string]string, len(p.Imports))
+		var deps []*pkg.Interface
 		for _, dep := range p.Imports {
+			deps = append(deps, ifaces[dep])
 			depHashes[dep] = ifaceHashes[dep]
+			for indirect, h := range allDepHashes[dep] {
+				depHashes[indirect] = h
+			}
 		}
+		allDepHashes[p.ImportPath] = depHashes
 
 		// Check incremental cache.
 		if meta, ok := readPkgMeta(metaPath); ok &&
@@ -268,6 +277,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 			ifaceBytes, err := os.ReadFile(ifacePath)
 			if err == nil {
 				if decoded, err := pkg.DecodeInterface(ifaceBytes); err == nil {
+					decoded.Deps = deps
 					ifaces[p.ImportPath] = decoded
 					ifaceHashes[p.ImportPath] = meta.IfaceHash
 					objFiles = append(objFiles, objPath)
@@ -340,6 +350,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 			_ = os.WriteFile(metaPath, metaBytes, 0644)
 		}
 
+		iface.Deps = deps
 		ifaces[p.ImportPath] = iface
 		ifaceHashes[p.ImportPath] = ifaceHash
 		objFiles = append(objFiles, objPath)

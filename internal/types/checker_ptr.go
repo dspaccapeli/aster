@@ -74,7 +74,7 @@ func (c *Checker) checkPtrMethod(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt
 		return Invalid
 	}
 	if !safe {
-		c.requireUnsafeOp("Ptr<"+elem.Name+">."+callee.Text+"()", callee.Span)
+		c.requireUnsafeOp(pt.String()+"."+callee.Text+"()", callee.Span)
 	}
 	c.checked.BuiltinMethods[eid] = "ptr." + callee.Text
 	c.checkCallArgs(e, &FnSig{Name: callee.Text, Params: params, Return: ret}, 0)

@@ -1,8 +1,6 @@
 package types
 
 import (
-	"strings"
-
 	"aster-lang/internal/ast"
 )
 
@@ -218,7 +216,8 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 
 func (c *Checker) registerImpl(d ast.Decl) {
 	// Coherence rule: cannot implement a trait for a foreign type (e.g. `impl Trait for other.Type`).
-	if strings.Contains(d.Name, ".") {
+	// An instance such as `Box<other.Type>` is this package's own type, whatever its arguments are.
+	if path, _ := splitQualified(d.Name); path != "" {
 		c.diags.Add(d.Span, "coherence violation: cannot implement trait %q for foreign type %q (must be in the type's defining package)", d.TraitName, d.Name)
 		return
 	}
@@ -368,7 +367,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 				c.diags.Add(d.Span, "missing method %q in impl %s for %s", req.Name, traitInfo.Name, target.Name)
 			}
 		}
-		key := TraitImplKey{Trait: traitInfo.Name, Target: target.Name}
+		key := TraitImplKey{Trait: traitInfo.Key(), Target: target.String()}
 		if _, exists := c.checked.TraitImpls[key]; exists {
 			c.diags.Add(d.Span, "duplicate impl of trait %q for %q", traitInfo.Name, target.Name)
 			return
@@ -392,7 +391,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	te := c.file.Types[tid]
 	if te.Kind == ast.TypeClosure {
 		if !c.allowClosureType {
-			c.diags.Add(te.Span, "Fn(...) closure types are only allowed as parameter types of functions and inherent methods")
+			c.diags.Add(te.Span, "scoped fn(...) closure types are only allowed as parameter types of functions and inherent methods")
 			return Invalid
 		}
 		c.allowClosureType = false // closures cannot take closures
@@ -430,7 +429,6 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	}
 	if te.Kind == ast.TypeFn {
 		params := make([]ParamInfo, 0, len(te.Args))
-		var pNames []string
 		for i, a := range te.Args {
 			pt := c.resolveType(a)
 			mode := ast.ModeLet
@@ -438,23 +436,12 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 				mode = te.ParamModes[i]
 			}
 			params = append(params, ParamInfo{Mode: mode, Type: pt})
-			if mode != ast.ModeLet {
-				pNames = append(pNames, mode.String()+" "+pt.Name)
-			} else {
-				pNames = append(pNames, pt.Name)
-			}
 		}
 		ret := Void
 		if te.ReturnType != ast.NoType {
 			ret = c.resolveType(te.ReturnType)
 		}
-		return &Type{
-			Kind:     KindFn,
-			Name:     "fn(" + strings.Join(pNames, ", ") + ") -> " + ret.Name,
-			IsCopy:   true,
-			FnParams: params,
-			FnReturn: ret,
-		}
+		return c.checked.InternFn(params, ret)
 	}
 	switch te.Name {
 	case "Slice":

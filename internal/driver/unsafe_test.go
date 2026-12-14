@@ -31,7 +31,7 @@ fn main() -> i32 {
     wrapper()
     return 0
 }`, `call to unsafe function "wrapper"`},
-		{"extern as a function value", ext + `fn run(f: Fn(i32) -> i32) {}
+		{"extern as a function value", ext + `fn run(f: scoped fn(i32) -> i32) {}
 fn main() -> i32 {
     run(putchar)
     return 0
@@ -81,7 +81,7 @@ fn safe_abs(x: i32) -> i32 {
     unsafe { return raw_abs(x) }
 }
 
-fn each(f: Fn(i32)) { f(-3) }
+fn each(f: scoped fn(i32)) { f(-3) }
 
 fn main() -> i32 {
     var total: i32 = safe_abs(-4)          // 4

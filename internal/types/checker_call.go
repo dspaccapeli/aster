@@ -166,11 +166,24 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				}
 			}
 		}
+		if recvT != nil && recvT.Kind == KindStruct {
+			for _, fld := range recvT.Fields {
+				if fld.Name == callee.Text && fld.Type.Kind == KindFn {
+					return c.checkFnPtrCall(eid, e, callee.Text)
+				}
+			}
+		}
 		c.diags.Add(callee.Span, "type %s has no method %q", recvT, callee.Text)
 		return Invalid
 	}
 
 	if callee.Kind != ast.ExprIdent {
+		// Any other expression of fn type can be called too, as in fs[i](x) or choose()(x).
+		if ft := c.checkExpr(e.LHS, nil); ft != nil && ft.Kind == KindFn {
+			return c.checkFnPtrCall(eid, e, "the value")
+		} else if ft == Invalid {
+			return Invalid
+		}
 		c.diags.Add(callee.Span, "callee must be a function name")
 		return Invalid
 	}
@@ -181,6 +194,10 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		c.checked.ClosureCalls[eid] = ct
 		c.checkCallArgs(e, &FnSig{Name: callee.Text, Params: ct.FnParams, Return: ct.FnReturn}, 0)
 		return ct.FnReturn
+	}
+	// Call of a fn value held in a local or parameter.
+	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && v.typ != nil && v.typ.Kind == KindFn {
+		return c.checkFnPtrCall(eid, e, callee.Text)
 	}
 	sig, ok := c.checked.Fns[callee.Text]
 	if !ok {
@@ -196,6 +213,21 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	}
 	c.checkCallArgs(e, sig, 0)
 	return sig.Return
+}
+
+// checkFnPtrCall checks a call whose callee is an expression of fn type.
+func (c *Checker) checkFnPtrCall(eid ast.ExprID, e ast.Expr, name string) *Type {
+	ft := c.checkExpr(e.LHS, nil)
+	if ft == nil || ft.Kind != KindFn {
+		return Invalid
+	}
+	if ContainsTypeParam(ft) {
+		c.diags.Add(e.Span, "calling %q is not supported yet because its fn type mentions a type parameter; use scoped fn", name)
+		return Invalid
+	}
+	c.checked.FnPtrCalls[eid] = ft
+	c.checkCallArgs(e, &FnSig{Name: name, Params: ft.FnParams, Return: ft.FnReturn}, 0)
+	return ft.FnReturn
 }
 
 // requireUnsafe reports a call to an extern or `unsafe fn` function made outside an unsafe context.
@@ -273,6 +305,14 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 			c.diags.Add(argSpan, "a closure parameter with a concrete type cannot be forwarded to the generic parameter of %q; write a closure expression instead", sig.Name)
 			got = Invalid
 		}
+		if _, named := c.checked.FnValExprs[a]; !named && p.Type.Kind == KindFn && ContainsTypeParam(p.Type) &&
+			got != nil && got.Kind == KindFn && !ContainsTypeParam(got) {
+			c.diags.Add(argSpan, "the generic fn parameter of %q needs a function name here, not a stored fn value", sig.Name)
+		}
+		if got != nil && got.Kind == KindFn && p.Type.Kind == KindTypeParam {
+			c.diags.Add(argSpan, "a function value cannot be passed for the type parameter %s yet", p.Type.Name)
+			got = Invalid
+		}
 		if p.Type.Kind == KindFn && got != nil && got.Kind == KindFn {
 			if len(p.Type.FnParams) != len(got.FnParams) {
 				c.diags.Add(argSpan, "function argument %d to %q has %d param(s), expected %d", i+1, sig.Name, len(got.FnParams), len(p.Type.FnParams))
@@ -335,7 +375,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 			return Invalid
 		}
 		if tp.Bound != nil {
-			if c.checked.LookupTraitImpl(tp.Bound.Name, concrete) == nil {
+			if c.checked.LookupTraitImpl(tp.Bound.Key(), concrete) == nil {
 				c.diags.Add(e.Span, "type %s does not implement trait %q required by %q", concrete, tp.Bound.Name, sig.Name)
 			}
 		}

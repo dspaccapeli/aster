@@ -34,7 +34,7 @@ const (
 	KindFn
 	KindTypeParam
 	KindSelf
-	KindClosure // Fn(...) -> R: non-escaping closure; only a function parameter type
+	KindClosure // scoped fn(...) -> R: non-escaping closure; only a function parameter type
 	KindPtr     // Ptr<T>: unchecked typed pointer; its operations are unsafe
 )
 
@@ -55,7 +55,8 @@ type Type struct {
 	Kind           Kind
 	PkgPath        string // defining package ("" for primitives)
 	Pub            bool
-	Name           string // canonical display/registry name (e.g. "Point", "Option<i32>")
+	Imported       bool   // declared by another package and loaded from its .iface
+	Name           string // name in the defining package (e.g. "Point"); composites use their parts' String()
 	BaseName       string // unparameterized name for enums/structs (e.g. "Option", "Result")
 	Fields         []FieldInfo
 	Variants       []VariantInfo
@@ -103,9 +104,15 @@ func (t *Type) NeedsDrop() bool {
 	return false
 }
 
+// String is the type's name as seen from the package being checked. Imported types are qualified by
+// their package path, so two types have the same String only if they are the same type (apart from
+// type parameters, see typeParamKey). Interning, trait impl lookup and .iface files rely on that.
 func (t *Type) String() string {
 	if t == nil {
 		return "<nil>"
+	}
+	if t.Imported {
+		return t.PkgPath + "." + t.Name
 	}
 	return t.Name
 }
@@ -214,6 +221,15 @@ type TraitInfo struct {
 	Span    diag.Span
 }
 
+// Key identifies the trait across packages: its name qualified by the declaring package. Built-in
+// traits (Eq, Clone, Debug) belong to no package and keep their bare name.
+func (tr *TraitInfo) Key() string {
+	if tr.PkgPath == "" {
+		return tr.Name
+	}
+	return tr.PkgPath + "." + tr.Name
+}
+
 func (tr *TraitInfo) MethodByName(name string) *FnSig {
 	for _, m := range tr.Methods {
 		if m.Name == name {
@@ -224,8 +240,8 @@ func (tr *TraitInfo) MethodByName(name string) *FnSig {
 }
 
 type TraitImplKey struct {
-	Trait  string
-	Target string
+	Trait  string // TraitInfo.Key
+	Target string // Type.String
 }
 
 type TraitImpl struct {
@@ -284,31 +300,34 @@ type CheckedFile struct {
 	StmtTypes        []*Type // indexed by ast.StmtID (Let/Var/For)
 	VariantExprs     map[ast.ExprID]VariantRef
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
-	Templates        map[string]*Template // generic structs declared here, for the .iface
+	Templates        map[string]*Template  // generic structs declared here, for the .iface
 	BorrowIndex      map[ast.ExprID]*FnSig // v[i] on a user type: the borrow accessor it calls
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
-	FnClosureExprs   map[ast.ExprID]*FnSig // ExprIdent naming a plain function passed where a Fn(...) -> R is expected
+	FnClosureExprs   map[ast.ExprID]*FnSig // ExprIdent naming a plain function passed where a scoped fn(...) -> R is expected
 	FnValExprs       map[ast.ExprID]*FnSig // ExprIdent referencing a function as a first-class fn pointer
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
 	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)
 	ArmVariantIdx    map[ast.StmtID][]int   // per StmtMatch, resolved variant index per arm (-1 for non-variant)
-	ClosureTypes     map[string]*Type       // interned Fn(...) -> R types by canonical name
+	ClosureTypes     map[string]*Type       // interned scoped fn(...) -> R types by canonical name
+	FnTypes          map[string]*Type       // interned fn(...) -> R types
+	FnPtrCalls       map[ast.ExprID]*Type   // calls through a fn value (local, parameter or field), to that fn type
 	Lambdas          map[ast.ExprID]*LambdaInfo
 	ClosureCalls     map[ast.ExprID]*Type // calls whose callee is a closure-typed local, to that closure type
 	CaptureIdents    map[ast.ExprID]bool  // identifiers that name a variable captured by the innermost enclosing lambda
 }
 
-func (cf *CheckedFile) LookupTraitImpl(traitName string, target *Type) *TraitImpl {
+// LookupTraitImpl finds target's impl of the trait with the given Key.
+func (cf *CheckedFile) LookupTraitImpl(traitKey string, target *Type) *TraitImpl {
 	if target == nil {
 		return nil
 	}
-	return cf.TraitImpls[TraitImplKey{Trait: traitName, Target: target.Name}]
+	return cf.TraitImpls[TraitImplKey{Trait: traitKey, Target: target.String()}]
 }
 
 func (cf *CheckedFile) InternSlice(elem *Type) *Type {
-	name := fmt.Sprintf("Slice<%s>", elem.Name)
+	name := fmt.Sprintf("Slice<%s>", elem)
 	key := name + typeParamKey(elem)
 	if existing, ok := cf.NamedTypes[key]; ok {
 		return existing
@@ -329,7 +348,7 @@ func (cf *CheckedFile) InternSlice(elem *Type) *Type {
 
 // InternPtr returns the canonical Ptr<elem> type. Pointers are plain copyable values.
 func (cf *CheckedFile) InternPtr(elem *Type) *Type {
-	name := fmt.Sprintf("Ptr<%s>", elem.Name)
+	name := fmt.Sprintf("Ptr<%s>", elem)
 	key := name + typeParamKey(elem)
 	if existing, ok := cf.NamedTypes[key]; ok {
 		return existing
@@ -339,7 +358,7 @@ func (cf *CheckedFile) InternPtr(elem *Type) *Type {
 	return t
 }
 
-// ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, Fn(T) -> R).
+// ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, scoped fn(T) -> R).
 func ContainsTypeParam(t *Type) bool {
 	if t == nil {
 		return false
@@ -403,10 +422,13 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 		return cf.InternSlice(cf.Substitute(t.Elem, bindings))
 	case KindPtr:
 		return cf.InternPtr(cf.Substitute(t.Elem, bindings))
-	case KindClosure:
+	case KindClosure, KindFn:
 		ps := make([]ParamInfo, len(t.FnParams))
 		for i, p := range t.FnParams {
 			ps[i] = ParamInfo{Mode: p.Mode, Type: cf.Substitute(p.Type, bindings)}
+		}
+		if t.Kind == KindFn {
+			return cf.InternFn(ps, cf.Substitute(t.FnReturn, bindings))
 		}
 		return cf.InternClosure(ps, cf.Substitute(t.FnReturn, bindings))
 	}
@@ -414,7 +436,7 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 }
 
 func (cf *CheckedFile) InternOption(elem *Type) *Type {
-	name := fmt.Sprintf("Option<%s>", elem.Name)
+	name := fmt.Sprintf("Option<%s>", elem)
 	if existing, ok := cf.NamedTypes[name]; ok {
 		return existing
 	}
@@ -436,7 +458,7 @@ func (cf *CheckedFile) InternOption(elem *Type) *Type {
 }
 
 func (cf *CheckedFile) InternResult(okType, errType *Type) *Type {
-	name := fmt.Sprintf("Result<%s, %s>", okType.Name, errType.Name)
+	name := fmt.Sprintf("Result<%s, %s>", okType, errType)
 	if existing, ok := cf.NamedTypes[name]; ok {
 		return existing
 	}
@@ -478,23 +500,51 @@ type CaptureUse struct {
 
 // LambdaInfo is the checker's summary of one closure expression.
 type LambdaInfo struct {
-	Type     *Type // the Fn(...) -> R type the lambda was checked against
-	ABI      *Type // for a lambda passed to a generic function: the callee's declared Fn type, which mentions type parameters and fixes the C calling convention; nil otherwise
+	Type     *Type // the scoped fn(...) -> R type the lambda was checked against
+	ABI      *Type // for a lambda passed to a generic function: the callee's declared scoped fn type, which mentions type parameters and fixes the C calling convention; nil otherwise
 	Params   []ParamInfo
 	Captures []*Capture // in order of first use
 }
 
-// InternClosure returns the canonical Fn(...) -> R type for the given signature.
+// InternFn returns the canonical fn(...) -> R type, so that two mentions of one signature are the
+// same type. The key uses the component types' identities: names alone would confuse equally named
+// types from different packages.
+func (cf *CheckedFile) InternFn(params []ParamInfo, ret *Type) *Type {
+	var key strings.Builder
+	parts := make([]string, len(params))
+	ps := make([]ParamInfo, len(params))
+	for i, p := range params {
+		parts[i] = p.Type.String()
+		if p.Mode != ast.ModeLet {
+			parts[i] = p.Mode.String() + " " + p.Type.String()
+		}
+		ps[i] = ParamInfo{Mode: p.Mode, Type: p.Type}
+		fmt.Fprintf(&key, "%d:%p,", p.Mode, p.Type)
+	}
+	fmt.Fprintf(&key, "->%p", ret)
+	if existing, ok := cf.FnTypes[key.String()]; ok {
+		return existing
+	}
+	if cf.FnTypes == nil {
+		cf.FnTypes = make(map[string]*Type)
+	}
+	t := &Type{Kind: KindFn, Name: "fn(" + strings.Join(parts, ", ") + ") -> " + ret.String(), IsCopy: true, FnParams: ps, FnReturn: ret}
+	cf.FnTypes[key.String()] = t
+	cf.TypeOrder = append(cf.TypeOrder, t)
+	return t
+}
+
+// InternClosure returns the canonical scoped fn(...) -> R type for the given signature.
 func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
 	parts := make([]string, len(params))
 	for i, p := range params {
 		if p.Mode != ast.ModeLet {
-			parts[i] = p.Mode.String() + " " + p.Type.Name
+			parts[i] = p.Mode.String() + " " + p.Type.String()
 		} else {
-			parts[i] = p.Type.Name
+			parts[i] = p.Type.String()
 		}
 	}
-	name := "Fn(" + strings.Join(parts, ", ") + ") -> " + ret.Name
+	name := "scoped fn(" + strings.Join(parts, ", ") + ") -> " + ret.String()
 	key := name
 	{
 		var tys []*Type

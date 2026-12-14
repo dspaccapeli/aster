@@ -116,8 +116,8 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 
 - Primitives, `struct`, tagged-union `enum`, shallow exhaustive `match`, `?`, `Slice<T>`, `str`, `for`
   over ranges, function pointers, `panic`.
-- Non-escaping closures (`Fn(...)` parameters), including over generic element types
-  (`for_each<T>(xs: Slice<T>, f: Fn(T))`), named functions passed as closures, and per-field captures.
+- Non-escaping closures (`scoped fn(...)` parameters), including over generic element types
+  (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
 - `unsafe` blocks and `unsafe fn`, required for `extern "C"` calls and for `Ptr<T>`, the typed-pointer
   primitive that user-level containers are built from.
 - `let`/`var`, `@copy` versus move, `let`/`inout`/`sink` parameters, deterministic `Drop`.

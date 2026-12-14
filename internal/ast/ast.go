@@ -230,7 +230,7 @@ type FieldInit struct {
 }
 
 // LambdaParam is one parameter of a closure expression. Type is NoType when omitted; the type
-// (and the parameter mode) then comes from the Fn(...) type the closure is passed as.
+// (and the parameter mode) then comes from the scoped fn(...) type the closure is passed as.
 type LambdaParam struct {
 	Name string
 	Type TypeID
@@ -263,7 +263,7 @@ type TypeKind int
 const (
 	TypeNamed TypeKind = iota
 	TypeFn
-	TypeClosure // Fn(...) -> R: a non-escaping closure type, valid only as a parameter type
+	TypeClosure // scoped fn(...) -> R: a non-escaping closure type, valid only as a parameter type
 )
 
 type TypeExpr struct {

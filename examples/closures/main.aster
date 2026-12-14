@@ -1,5 +1,5 @@
 // Non-escaping closures (slice 08): a closure borrows the variables it uses for the duration of one
-// call. It can be passed straight to a function that takes a Fn(...) parameter, but not stored,
+// call. It can be passed straight to a function that takes a scoped fn(...) parameter, but not stored,
 // returned or bound to a variable, so no lifetimes are needed.
 
 extern "C" fn puts(s: str) -> i32
@@ -8,7 +8,7 @@ struct Report {
     lines: i32,
 }
 
-fn for_each(xs: Slice<i32>, f: Fn(i32)) {
+fn for_each(xs: Slice<i32>, f: scoped fn(i32)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
@@ -16,7 +16,7 @@ fn for_each(xs: Slice<i32>, f: Fn(i32)) {
     }
 }
 
-fn count_where(xs: Slice<i32>, pred: Fn(i32) -> bool) -> i32 {
+fn count_where(xs: Slice<i32>, pred: scoped fn(i32) -> bool) -> i32 {
     var n: i32 = 0
     for_each(xs, |x| {
         if pred(x) {
@@ -26,7 +26,7 @@ fn count_where(xs: Slice<i32>, pred: Fn(i32) -> bool) -> i32 {
     return n
 }
 
-fn sort_by(inout xs: Slice<i32>, before: Fn(i32, i32) -> bool) {
+fn sort_by(inout xs: Slice<i32>, before: scoped fn(i32, i32) -> bool) {
     // insertion sort; the comparison is whatever the caller's closure says
     var i: usize = 1
     while i < xs.len() {
@@ -42,7 +42,7 @@ fn sort_by(inout xs: Slice<i32>, before: Fn(i32, i32) -> bool) {
 }
 
 impl Report {
-    fn each_line(self, f: Fn(i32)) {
+    fn each_line(self, f: scoped fn(i32)) {
         var n: i32 = 0
         while n < self.lines {
             f(n)

@@ -70,7 +70,7 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 			c.diags.Add(span, "a closure type cannot be a type argument")
 			return Invalid
 		}
-		names[i] = a.Name
+		names[i] = a.String()
 	}
 	key := tm.Name + "<" + strings.Join(names, ", ") + ">"
 	if t, ok := c.checked.NamedTypes[key]; ok {
@@ -82,10 +82,10 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		OriginPkg: tm.pkgPath,
 		Pub:       tm.Pub,
 		Name:      key,
-		BaseName: tm.Name,
-		InstArgs: args,
-		IsCopy:   tm.Copy,
-		Methods:  make(map[string]*FnSig),
+		BaseName:  tm.Name,
+		InstArgs:  args,
+		IsCopy:    tm.Copy,
+		Methods:   make(map[string]*FnSig),
 	}
 	c.checked.NamedTypes[key] = inst
 	c.checked.TypeOrder = append(c.checked.TypeOrder, inst)

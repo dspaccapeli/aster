@@ -525,6 +525,9 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		paths = append(paths, extractPath(c.file, callee.LHS, recvMode))
 	} else if ct, ok := c.checked.ClosureCalls[eid]; ok {
 		sig = &types.FnSig{Name: callee.Text, Params: ct.FnParams, Return: ct.FnReturn}
+	} else if ft, ok := c.checked.FnPtrCalls[eid]; ok {
+		c.checkRead(e.LHS) // the fn value itself must still be alive
+		sig = &types.FnSig{Name: callee.Text, Params: ft.FnParams, Return: ft.FnReturn}
 	} else if callee.Kind == ast.ExprIdent {
 		sig = c.checked.Fns[callee.Text]
 	}

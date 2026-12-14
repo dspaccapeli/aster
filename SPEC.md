@@ -40,14 +40,13 @@ Aster is a memory-safe, garbage-collector-free systems language engineered for *
 ### 2.2 Keywords
 ```
 pub   import  struct  enum    trait   impl    fn      extern  unsafe
-let   var     inout   sink    borrow  return  if      else
+let   var     inout   sink    borrow  scoped  return  if      else
 while for     in      match   break   continue true   false
 void  self    Self    as
 ```
-*(Note: `borrow` is meant to be reserved for v0.2 user-defined container accessors.)*
+*(Note: `borrow` is reserved for user-defined container accessors, and `scoped` only appears as `scoped fn` (§3.5).)*
 
-> **Implementation note:** the lexer does not reserve `borrow` yet, so it is currently a valid identifier.
-> The operators `%`, `&&`, `||`, `!`, `..` and `?` are implemented as in any C-family language; `..` has the lowest
+> **Implementation note:** the operators `%`, `&&`, `||`, `!`, `..` and `?` are implemented as in any C-family language; `..` has the lowest
 > precedence and `as` binds tighter than any binary operator.
 
 ### 2.3 Attributes
@@ -88,7 +87,7 @@ ParamMode   = "let" | "inout" | "sink" ;          (* default is "let" *)
 
 Type        = Ident [ "<" Type { "," Type } ">" ]
             | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
-            | "Fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
+            | "scoped" "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
             | "void" ;
 
 ClosureExpr = "|" [ ClosureParam { "," ClosureParam } ] "|" ( Expr | Block )
@@ -145,7 +144,14 @@ No implicit numeric coercions. Explicit casts use `expr as Type`.
 ### 3.3 User-Defined Types
 - **`struct`**: Named product type. Fields are private to the defining package unless marked `pub`.
 - **`enum`**: Tagged union. Each variant has either no payload or a single payload type (use a struct for multiple fields).
-- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture. Closures that capture variables have their own type, `Fn(A, B) -> R` (§3.5).
+- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture. Closures that capture variables have their own type, `scoped fn(A, B) -> R` (§3.5).
+
+A `fn` value can be stored in a local, field or slice, passed, returned and called, including across packages
+(`pkg.name` is a value too). `extern` and `unsafe` functions cannot be used as values, nor can functions that take a
+`scoped fn`.
+
+> **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded (as `thread.spawn` does,
+> given a function by name), not called, and a `fn` value cannot be passed for a type parameter `T` itself.
 
 ### 3.4 Type Inference
 Strictly **forward-only** (single pass, no unification or backtracking):
@@ -203,7 +209,7 @@ kind in this version: a closure **borrows** what it uses, for the duration of on
 outlive that call. That needs no lifetimes, because there is no way to name or store the borrow.
 
 ```rust
-fn count_where(xs: Slice<i32>, pred: Fn(i32) -> bool) -> i32 { ... }
+fn count_where(xs: Slice<i32>, pred: scoped fn(i32) -> bool) -> i32 { ... }
 
 var total = 0
 for_each(xs, |x| { total += x })                  // borrows `total` mutably, for this call
@@ -211,15 +217,15 @@ let n = count_where(xs, |x| x > limit)            // borrows `limit`, read-only
 ```
 
 **Syntax.** `|a, b| expr`, `|a| { statements }`, `|| expr`. Parameter types are optional and come from the
-expected `Fn(...)` type; parameter modes (`let`/`inout`/`sink`) come from that type too and are not
+expected `scoped fn(...)` type; parameter modes (`let`/`inout`/`sink`) come from that type too and are not
 written on the closure. A block body returns with `return`; an expression body is the result (for a
-`void` closure its value is discarded). `Fn(A, inout B) -> R` is the closure type; each parameter may
+`void` closure its value is discarded). `scoped fn(A, inout B) -> R` is the closure type; each parameter may
 carry a mode, and the return type may be omitted for `void`.
 
 **Where closures may appear.**
-- A closure expression may only be written as a direct argument of a call whose parameter has a `Fn`
+- A closure expression may only be written as a direct argument of a call whose parameter has a `scoped fn`
   type. It cannot be bound to a variable, stored in a field or payload, returned, or placed in a literal.
-- A `Fn` type may only be the type of a parameter of a function or inherent method, and that parameter
+- A `scoped fn` type may only be the type of a parameter of a function or inherent method, and that parameter
   must be a plain `let` parameter. It is not allowed in struct fields, enum payloads, return types,
   `let` annotations, `extern "C"` functions, trait methods, or as a type argument.
 - A closure-typed parameter may be **called** (`f(x)`) or passed straight on as an argument to another
@@ -244,14 +250,14 @@ parameters and locals; captured variables are dropped by their owner as usual. `
 closure, `break`/`continue` cannot cross its boundary, and `?` returns from the closure.
 
 **Named functions.** A plain function whose parameter modes, types and return type are exactly those of the
-`Fn` type may be passed by name: `apply(v, double)`. `extern`, `unsafe` and generic functions cannot.
+`scoped fn` type may be passed by name: `apply(v, double)`. `extern`, `unsafe` and generic functions cannot.
 
-**Generic code.** A `Fn` type may mention the enclosing function's type parameters in its parameters
-(`fn for_each<T>(xs: Slice<T>, f: Fn(T))`), and closures may be written inside generic functions. At a call
+**Generic code.** A `scoped fn` type may mention the enclosing function's type parameters in its parameters
+(`fn for_each<T>(xs: Slice<T>, f: scoped fn(T))`), and closures may be written inside generic functions. At a call
 the closure's parameter types are taken from the type parameters already bound by the arguments before it,
-so the slice goes first: `for_each(xs, |x| ...)`. A `Fn` return type may not mention a type parameter, a
-generic function may return `T` but not a type built from it (`Slice<T>`), a concrete `Fn` parameter cannot
-be forwarded to a generic `Fn(T)` parameter, and named functions cannot be passed to one.
+so the slice goes first: `for_each(xs, |x| ...)`. A `scoped fn` return type may not mention a type parameter, a
+generic function may return `T` but not a type built from it (`Slice<T>`), a concrete `scoped fn` parameter cannot
+be forwarded to a generic `scoped fn(T)` parameter, and named functions cannot be passed to one.
 
 **Not supported yet.** Escaping closures (they need owned environments and call modes).
 
@@ -378,6 +384,11 @@ trait Drop {
   2. **`pkg.h`** — generated C11 header declaring the package's exported types, witness tables, and function prototypes.
   3. **`pkg.c` → `pkg.o`** — compiled object file.
 - Modifying a function body only recompiles that package's `.c` → `.o` and re-links; dependent packages are not re-parsed or re-typechecked.
+
+**Type identity.** A type is identified by its declaring package and name: `a.Pt` and `b.Pt` are unrelated, and so are
+`Slice<a.Pt>` and `Slice<b.Pt>`. The same holds for traits. A `.iface` file writes its own package's types bare and every
+other type qualified (`pkg/path.Name`). A package may expose types of its dependencies in its signatures; importers do not
+need to import those packages unless they name the types, but are rebuilt when any direct or indirect interface changes.
 
 ---
 

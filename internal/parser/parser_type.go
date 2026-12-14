@@ -8,13 +8,18 @@ import (
 
 func (p *Parser) parseType() ast.TypeID {
 	tok := p.cur()
-	isClosure := tok.Kind == lexer.Ident && tok.Text == "Fn" && p.peek(1).Kind == lexer.LParen
+	isClosure := tok.Kind == lexer.KwScoped
 	if tok.Kind == lexer.KwFn || isClosure {
 		kind := ast.TypeFn
 		if isClosure {
 			kind = ast.TypeClosure
 		}
 		p.advance()
+		if isClosure {
+			if _, ok := p.expect(lexer.KwFn); !ok {
+				return ast.NoType
+			}
+		}
 		if _, ok := p.expect(lexer.LParen); !ok {
 			return ast.NoType
 		}

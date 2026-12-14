@@ -1,9 +1,8 @@
 package types
 
 import (
-	"strings"
-
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 )
 
@@ -77,23 +76,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		} else if sig, ok := c.checked.Fns[e.Text]; ok && len(sig.TypeParams) == 0 && expected != nil && expected.Kind == KindClosure && c.argOK[eid] {
 			t = c.checkNamedFnAsClosure(eid, e, sig, expected)
 		} else if sig, ok := c.checked.Fns[e.Text]; ok && len(sig.TypeParams) == 0 {
-			c.requireUnsafe(sig, e.Span)
-			c.checked.FnValExprs[eid] = sig
-			var pNames []string
-			for _, p := range sig.Params {
-				if p.Mode != ast.ModeLet {
-					pNames = append(pNames, p.Mode.String()+" "+p.Type.Name)
-				} else {
-					pNames = append(pNames, p.Type.Name)
-				}
-			}
-			t = &Type{
-				Kind:     KindFn,
-				Name:     "fn(" + strings.Join(pNames, ", ") + ") -> " + sig.Return.Name,
-				IsCopy:   true,
-				FnParams: sig.Params,
-				FnReturn: sig.Return,
-			}
+			t = c.fnValue(eid, e.Span, sig)
 		} else {
 			c.diags.Add(e.Span, "undefined identifier %q", e.Text)
 			t = Invalid
@@ -208,6 +191,21 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			c.checked.VariantExprs[eid] = VariantRef{Enum: enumT, VariantIdx: vIdx}
 			t = enumT
 			break
+		}
+
+		// A function exported by another package, used as a value: pkg.name.
+		if lhs := c.file.Exprs[e.LHS]; lhs.Kind == ast.ExprIdent {
+			if _, _, isLocal := c.resolveLocal(lhs.Text); !isLocal {
+				if ip, isPkg := c.imported[lhs.Text]; isPkg {
+					if sig, ok := ip.fns[e.Text]; ok && len(sig.TypeParams) == 0 {
+						t = c.fnValue(eid, e.Span, sig)
+						break
+					}
+					c.diags.Add(e.Span, "package %q exports no plain function %q", lhs.Text, e.Text)
+					t = Invalid
+					break
+				}
+			}
 		}
 
 		recvT := c.checkExpr(e.LHS, nil)
@@ -380,4 +378,21 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 
 	c.checked.ExprTypes[eid] = t
 	return t
+}
+
+// fnValue is the type of a plain function used as a value.
+func (c *Checker) fnValue(eid ast.ExprID, span diag.Span, sig *FnSig) *Type {
+	c.requireUnsafe(sig, span)
+	if (sig.IsExtern || sig.Unsafe) && c.unsafeDepth > 0 {
+		// The value could be called later from safe code, which would lose the marker.
+		c.diags.Add(span, "unsafe function %q cannot be used as a function value", sig.Name)
+	}
+	for _, p := range sig.Params {
+		if p.Type != nil && p.Type.Kind == KindClosure {
+			c.diags.Add(span, "function %q takes a scoped fn parameter and cannot be used as a function value", sig.Name)
+			break
+		}
+	}
+	c.checked.FnValExprs[eid] = sig
+	return c.checked.InternFn(sig.Params, sig.Return)
 }

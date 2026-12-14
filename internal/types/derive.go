@@ -61,7 +61,7 @@ func (c *Checker) registerBuiltinTraits() {
 }
 
 func (c *Checker) registerSynthesizedImpl(tr *TraitInfo, target *Type, isBuiltin bool, d ast.Decl) {
-	key := TraitImplKey{Trait: tr.Name, Target: target.Name}
+	key := TraitImplKey{Trait: tr.Key(), Target: target.String()}
 	if _, exists := c.checked.TraitImpls[key]; exists {
 		if !isBuiltin {
 			c.diags.Add(d.Span, "duplicate impl of trait %q for %q", tr.Name, target.Name)

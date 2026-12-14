@@ -11,7 +11,7 @@
 | **05** | Packages & Incremental Builds | Acyclic package DAG, `pub`/`import`, `.iface` + `.h` + `.o` caching, coherence | [05-packages-and-incremental.md](docs/slices/05-packages-and-incremental.md) |
 | **06** | Stdlib & OS-Thread Parallelism | `std/core`, `std/thread`, `thread.spawn`, `Mutex`, `Channel`, `Atomic` | [06-std-and-parallelism.md](docs/slices/06-std-and-parallelism.md) |
 | **07** | Release Mode & Polish | `--release` (`-O2 -flto`), `tcc` dev mode, `aster check`, diagnostics, benchmarks | [07-release-and-polish.md](docs/slices/07-release-and-polish.md) |
-| **08** | Non-escaping Closures *(post-v0.1)* | `Fn(...)` parameters, `\|x\| ...` closures borrowing their captures for one call, capture-aware exclusivity | [08-closures.md](docs/slices/08-closures.md) |
+| **08** | Non-escaping Closures *(post-v0.1)* | `scoped fn(...)` parameters, `\|x\| ...` closures borrowing their captures for one call, capture-aware exclusivity | [08-closures.md](docs/slices/08-closures.md) |
 | **09** | Owned Closures *(proposed, not started)* | Closures that own their environment: stored callbacks, returned closures, `thread.spawn` taking a closure | [09-owned-closures.md](docs/slices/09-owned-closures.md) |
 | **10** | Generic Structs & Containers *(proposed, not started)* | `struct Vec<T>`, `impl<T>`, `borrow` accessors, `Vec<T>`, `Map<K, V>` | [10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md) |
 | **11** | `aster check` on Packages *(investigation, not started)* | Why `check` cannot handle imports, and how it should | [11-check-packages.md](docs/slices/11-check-packages.md) |
@@ -23,7 +23,7 @@
 
 ## Next steps
 
-Items 1-4 of the previous list are done: `Slice<T>`, `Option<T>` and `Result<T, E>` now have one C type shared by every package; `Fn(T)` types, `Slice<T>` parameters and closures work in generic functions; named functions can be passed as closures and captures are tracked per field; `extern "C"` calls and the new typed pointer `Ptr<T>` require `unsafe`. The typed-pointer part of the old item 5 is done too. What is left:
+Items 1-4 of the previous list are done: `Slice<T>`, `Option<T>` and `Result<T, E>` now have one C type shared by every package; `scoped fn(T)` types, `Slice<T>` parameters and closures work in generic functions; named functions can be passed as closures and captures are tracked per field; `extern "C"` calls and the new typed pointer `Ptr<T>` require `unsafe`. The typed-pointer part of the old item 5 is done too. What is left:
 
 1. **Generic structs, `borrow` accessors, `Vec<T>`, `Map<K, V>`.** Designed in [10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md). Generic structs come first: nothing else can be written as a library type without them.
 2. **Slice literals that outlive their block.** A slice literal is a block-scoped C compound literal, so `fn f() -> Slice<i32> { let s: Slice<i32> = [1, 2]; return s }` returns a dangling pointer and the checker accepts it. Reject returning or storing a slice that does not come from a parameter, or move literals to static storage.
