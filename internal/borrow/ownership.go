@@ -19,6 +19,7 @@ type varSlot struct {
 	typ     *types.Type
 	owned   bool // true for locals & sink params; false for let/inout params
 	isInout bool // true for inout params (must drop old value on reassignment)
+	elems   bool // true for a slice variable initialized with a literal, which owns the elements
 	state   varState
 	movedAt diag.Span
 }
@@ -40,6 +41,11 @@ type checker struct {
 	// fnBase is the index of the first scope of the function or closure body being checked. Returns
 	// and `?` drop only the variables at or above it, so a closure never drops what it captured.
 	fnBase int
+
+	holds     []hold     // variables in use through a match binding or a `?` (see holds.go)
+	writes    []write    // writes so far in the current statement
+	fnWrites  int        // index of the first write made by the current function or closure body
+	moveOwner ast.ExprID // the `?` whose operand is being moved, or NoExpr
 }
 
 // Check runs ownership, exclusivity, and deterministic Drop analysis across all functions and methods.
@@ -49,6 +55,8 @@ func Check(checked *types.CheckedFile, diags *diag.Bag) *DropPlan {
 		file:    checked.File,
 		diags:   diags,
 		plan:    NewDropPlan(),
+
+		moveOwner: ast.NoExpr,
 	}
 
 	for _, did := range checked.File.Top {
@@ -120,7 +128,7 @@ func (c *checker) collectDropsFrom(minScope int) []DropOp {
 		sc := c.scopes[sIdx]
 		for i := len(sc.slots) - 1; i >= 0; i-- {
 			sl := sc.slots[i]
-			if sl.owned && sl.state == stateAlive && sl.typ.NeedsDrop() {
+			if sl.owned && sl.state == stateAlive && (sl.typ.NeedsDrop() || sl.elems) {
 				ops = append(ops, DropOp{Name: sl.name, Type: sl.typ})
 			}
 		}
@@ -137,6 +145,7 @@ func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
 	c.loopScopes = nil
 	c.loopExits = nil
 	c.fnBase = 0
+	c.holds, c.writes, c.fnWrites = nil, nil, 0
 	c.pushScope() // scope 0: parameters
 	for _, p := range sig.Params {
 		c.define(p.Name, p.Type, p.Mode == ast.ModeSink, p.Mode == ast.ModeInout)
@@ -171,13 +180,30 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return terminated
 
 	case ast.StmtLet, ast.StmtVar:
-		c.checkValueUse(s.Expr)
+		c.fullExpr(func() { c.checkValueUse(s.Expr) })
+		if s.Name == "_" {
+			return false // dropped on the spot, see codegen
+		}
 		t := c.checked.StmtTypes[sid]
 		c.define(s.Name, t, true, false)
+		if t.Kind == types.KindSlice && t.Elem.NeedsDrop() {
+			slots := c.scopes[len(c.scopes)-1].slots
+			slots[len(slots)-1].elems = true
+		}
 		return false
 
 	case ast.StmtAssign:
+		holds, writes := len(c.holds), len(c.writes)
+		defer c.endFullExpr(holds, writes)
 		c.checkValueUse(s.Expr)
+		// The old value is replaced after the whole right-hand side has been evaluated, so only match
+		// bindings can still refer to it, not a `?` in this statement.
+		stmtHolds := c.holds
+		c.holds = c.holds[:holds]
+		if sl, path := c.holdPath(s.Target); sl != nil {
+			c.checkHolds(sl, path, ast.NoExpr, "assign to", c.file.Exprs[s.Target].Span)
+		}
+		c.holds = stmtHolds
 		tgt := c.file.Exprs[s.Target]
 		if tgt.Kind == ast.ExprIdent && s.Op == lexer.Assign {
 			if sl, _ := c.lookup(tgt.Text); sl != nil {
@@ -194,7 +220,17 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 
 	case ast.StmtReturn:
 		if s.Expr != ast.NoExpr {
-			c.checkValueUse(s.Expr)
+			c.fullExpr(func() {
+				// `return o` ends every match arm it is in, so no binding is used after the move.
+				if c.file.Exprs[s.Expr].Kind == ast.ExprIdent {
+					saved := c.holds
+					c.holds = nil
+					c.checkValueUse(s.Expr)
+					c.holds = saved
+					return
+				}
+				c.checkValueUse(s.Expr)
+			})
 		}
 		c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase)
 		return true
@@ -209,7 +245,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return true
 
 	case ast.StmtIf:
-		c.checkRead(s.Expr)
+		c.fullExpr(func() { c.checkRead(s.Expr) })
 		before := c.snapshot()
 		thenTerm := c.checkStmt(s.Body)
 		thenSnap := c.snapshot()
@@ -241,15 +277,18 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		}
 
 	case ast.StmtWhile:
-		c.checkRead(s.Expr)
+		// The condition runs once per iteration, so it may not move outer variables either.
 		before := c.enterLoop()
+		c.fullExpr(func() { c.checkRead(s.Expr) })
 		c.checkLoopBody(s, before)
 		return false
 
 	case ast.StmtFor:
 		rng := c.file.Exprs[s.Expr]
-		c.checkRead(rng.LHS)
-		c.checkRead(rng.RHS)
+		c.fullExpr(func() {
+			c.checkRead(rng.LHS)
+			c.checkRead(rng.RHS)
+		})
 		c.pushScope()
 		c.define(s.Name, c.checked.StmtTypes[sid], true, false)
 		before := c.enterLoop()
@@ -258,7 +297,8 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return false
 
 	case ast.StmtMatch:
-		c.checkRead(s.Expr)
+		c.fullExpr(func() { c.checkRead(s.Expr) })
+		scrutSlot, scrutPath := c.holdPath(s.Expr)
 		scrutT := c.checked.ExprTypes[s.Expr]
 		armIndices := c.checked.ArmVariantIdx[sid]
 		before := c.snapshot()
@@ -268,14 +308,19 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		for i, arm := range s.Arms {
 			c.restore(before)
 			c.pushScope()
+			holds := len(c.holds)
 			if arm.Pattern.Kind == ast.PatVariant && arm.Pattern.Binding != "" && arm.Pattern.Binding != "_" {
 				if i < len(armIndices) && armIndices[i] >= 0 && scrutT.Kind == types.KindEnum {
 					v := scrutT.Variants[armIndices[i]]
 					// Match payload binding borrows from scrutinee by default in v0.1 (not owned).
 					c.define(arm.Pattern.Binding, v.Payload, false, false)
+					if scrutSlot != nil && !v.Payload.IsCopy {
+						c.holds = append(c.holds, hold{slot: scrutSlot, path: scrutPath, owner: ast.NoExpr, binding: arm.Pattern.Binding})
+					}
 				}
 			}
 			armTerm := c.checkStmt(arm.Body)
+			c.holds = c.holds[:holds]
 			c.popScope()
 			if !armTerm {
 				allTerm = false
@@ -297,7 +342,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return allTerm
 
 	case ast.StmtExpr:
-		c.checkRead(s.Expr)
+		c.fullExpr(func() { c.checkRead(s.Expr) })
 		return false
 	}
 	return false
@@ -358,6 +403,9 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 		case ast.ExprIndex:
 			c.diags.Add(e.Span, "cannot move non-@copy value out of slice index")
 			return
+		case ast.ExprTry:
+			c.checkTry(eid, e, true)
+			return
 		}
 	}
 	c.checkRead(eid)
@@ -384,6 +432,7 @@ func (c *checker) moveIdent(e ast.Expr) {
 		c.diags.Add(e.Span, "cannot move variable %q defined outside loop", e.Text)
 		return
 	}
+	c.noteWrite(sl, accessPath{root: e.Text}, c.moveOwner, "move", e.Span)
 	sl.state = stateMoved
 	sl.movedAt = e.Span
 }
@@ -407,7 +456,7 @@ func (c *checker) checkRead(eid ast.ExprID) {
 
 	case ast.ExprSliceLit:
 		for _, a := range e.Args {
-			c.checkRead(a)
+			c.checkValueUse(a)
 		}
 
 	case ast.ExprField:
@@ -418,10 +467,13 @@ func (c *checker) checkRead(eid ast.ExprID) {
 	case ast.ExprIndex:
 		c.checkRead(e.LHS)
 		c.checkRead(e.RHS)
+		if sig := c.checked.BorrowIndex[eid]; sig != nil && sig.Params[0].Mode == ast.ModeInout {
+			sl, path := c.holdPath(e.LHS)
+			c.checkHolds(sl, path, ast.NoExpr, "index", e.Span)
+		}
 
 	case ast.ExprTry:
-		c.checkRead(e.LHS)
-		c.plan.TryDrops[eid] = c.collectDropsFrom(c.fnBase)
+		c.checkTry(eid, e, false)
 
 	case ast.ExprCast, ast.ExprUnary:
 		c.checkRead(e.LHS)
@@ -453,8 +505,9 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 		}
 	}
 
-	savedBase, savedLoops, savedExits := c.fnBase, c.loopScopes, c.loopExits
+	savedBase, savedLoops, savedExits, savedWrites := c.fnBase, c.loopScopes, c.loopExits, c.fnWrites
 	c.fnBase = len(c.scopes)
+	c.fnWrites = len(c.writes)
 	c.loopScopes, c.loopExits = nil, nil
 	c.pushScope()
 	for _, p := range info.Params {
@@ -465,15 +518,26 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
 		}
 	} else {
-		if info.Type.FnReturn == types.Void {
-			c.checkRead(e.RHS)
-		} else {
-			c.checkValueUse(e.RHS)
-		}
+		c.fullExpr(func() {
+			if info.Type.FnReturn == types.Void {
+				c.checkRead(e.RHS)
+			} else {
+				c.checkValueUse(e.RHS)
+			}
+		})
 		c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
 	}
 	c.popScope()
-	c.fnBase, c.loopScopes, c.loopExits = savedBase, savedLoops, savedExits
+	c.fnBase, c.loopScopes, c.loopExits, c.fnWrites = savedBase, savedLoops, savedExits, savedWrites
+
+	// The body was checked against the holds above; the rest of the statement sees its writes.
+	for _, cp := range info.Captures {
+		for _, u := range cp.Uses {
+			if sl, _ := c.lookup(cp.Name); sl != nil && u.Written {
+				c.writes = append(c.writes, write{slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}, owner: ast.NoExpr})
+			}
+		}
+	}
 }
 
 func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
@@ -566,6 +630,13 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 
 	// 1. Check call-site exclusivity before applying moves.
 	checkCallExclusivity(c.diags, paths)
+
+	for _, p := range paths {
+		if p.mode == ast.ModeInout && !p.captured && p.root != "" {
+			sl, _ := c.lookup(p.root)
+			c.noteWrite(sl, p, ast.NoExpr, "change", p.span)
+		}
+	}
 
 	// 2. Check receiver & arguments for liveness / moves.
 	if paramOffset == 1 {

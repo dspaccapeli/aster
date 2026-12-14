@@ -76,7 +76,8 @@ go build -o aster ./cmd/aster
 
 A program's exit code is the return value of `fn main() -> i32`. For package directories the
 standard library in [std/](std) is discovered automatically by walking up from the entry package.
-Build artifacts are cached under `.aster-cache/`.
+Build artifacts are cached under `.aster-cache/`. They are rebuilt when the sources, the Aster compiler, the C compiler, the
+flags or `runtime.h` change.
 
 Run the test suite with `go test ./...`. The tests compile and execute real programs, and include
 negative cases that assert on compile errors.
@@ -132,8 +133,8 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
 - Closures are non-escaping only: they can be passed to a call but not stored, returned or sent to another
   thread. See [docs/slices/08-closures.md](docs/slices/08-closures.md).
 - No stored or returned references, partial moves, unwinding panics, or macros.
-- A slice literal is a C compound literal scoped to its block, so returning one (or storing it somewhere that outlives
-  the block) leaves a dangling pointer. The checker does not catch this yet.
+- `Slice<T>` is a borrowed view: it can be used or passed to a call, but not returned, copied, stored or sent to a thread.
+  Taking part of a slice (`s[a..b]`) is not supported.
 - Only `Slice<T>` supports `[i]`. There is no generic `Vec<T>` or `Map<K, V>`: they need generic structs and `borrow`
   accessors, designed in [docs/slices/10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md).
 - The thread library is monomorphic (`MutexI32`, `ChannelI32`, `AtomicI64`) and passes shared handles as

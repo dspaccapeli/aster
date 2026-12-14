@@ -33,6 +33,11 @@ func extractPath(file *ast.File, eid ast.ExprID, mode ast.ParamMode) accessPath 
 		p := extractPath(file, e.LHS, mode)
 		p.span = e.Span
 		return p
+	case ast.ExprTry:
+		// The payload of `o?` is part of o.
+		p := extractPath(file, e.LHS, mode)
+		p.span = e.Span
+		return p
 	default:
 		return accessPath{mode: mode, span: e.Span}
 	}

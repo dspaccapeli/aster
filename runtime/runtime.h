@@ -45,13 +45,42 @@ static inline void aster_panic(const char* msg, const char* file, int line) {
     abort();
 }
 
-static inline void aster_bounds_check(size_t idx, size_t len, const char* file, int line) {
+/* Returns idx once checked, so generated code evaluates an index expression exactly once. */
+static inline size_t aster_bounds_check(size_t idx, size_t len, const char* file, int line) {
     if (idx >= len) {
         fflush(stdout);
         fprintf(stderr, "panic at %s:%d: index %zu out of bounds (len %zu)\n", file, line, idx, len);
         abort();
     }
+    return idx;
 }
+
+/* Integer division. C leaves x / 0 and MIN / -1 undefined: the first panics, the second wraps like the
+   rest of Aster's integer arithmetic. */
+#define ASTER_DIV_COMMON(T, name, MINUS_ONE_DIV, MINUS_ONE_REM) \
+    static inline T aster_div_##name(T a, T b, const char* file, int line) { \
+        if (b == 0) aster_panic("division by zero", file, line); \
+        MINUS_ONE_DIV \
+        return (T)(a / b); \
+    } \
+    static inline T aster_rem_##name(T a, T b, const char* file, int line) { \
+        if (b == 0) aster_panic("remainder by zero", file, line); \
+        MINUS_ONE_REM \
+        return (T)(a % b); \
+    }
+#define ASTER_DIV_SIGNED(T, U, name) \
+    ASTER_DIV_COMMON(T, name, if (b == -1) return (T)((U)0 - (U)a);, if (b == -1) return 0;)
+#define ASTER_DIV_UNSIGNED(T, name) ASTER_DIV_COMMON(T, name, , )
+ASTER_DIV_SIGNED(int8_t, uint8_t, i8)
+ASTER_DIV_SIGNED(int16_t, uint16_t, i16)
+ASTER_DIV_SIGNED(int32_t, uint32_t, i32)
+ASTER_DIV_SIGNED(int64_t, uint64_t, i64)
+ASTER_DIV_SIGNED(ptrdiff_t, size_t, isize)
+ASTER_DIV_UNSIGNED(uint8_t, u8)
+ASTER_DIV_UNSIGNED(uint16_t, u16)
+ASTER_DIV_UNSIGNED(uint32_t, u32)
+ASTER_DIV_UNSIGNED(uint64_t, u64)
+ASTER_DIV_UNSIGNED(size_t, usize)
 
 static inline void* aster_alloc(size_t size) {
     void* p = malloc(size == 0 ? 1 : size);

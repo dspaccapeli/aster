@@ -70,6 +70,9 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 			c.diags.Add(span, "a closure type cannot be a type argument")
 			return Invalid
 		}
+		if c.noSlice(a, span, "be a type argument") == Invalid {
+			return Invalid
+		}
 		names[i] = a.String()
 	}
 	key := tm.Name + "<" + strings.Join(names, ", ") + ">"

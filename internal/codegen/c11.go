@@ -24,6 +24,7 @@ type Emitter struct {
 	curFn     *types.FnSig
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
+	loops     []*loopCtx      // enclosing loops, innermost last
 	fnThunks  strings.Builder // static void* thunks for concrete fn ptrs passed to generic fn(sink T) params
 	lifted    strings.Builder // closure bodies lifted to static C functions (and their environment structs)
 	lamID     int
@@ -239,14 +240,24 @@ func (e *Emitter) flushPreStmts() {
 }
 
 func (e *Emitter) dropCallStmt(op borrow.DropOp) string {
-	if op.Type != nil && op.Type.Kind == types.KindTypeParam {
-		return fmt.Sprintf("aster_drop_any(%s, %s);", e.typeInfoExpr(op.Type), MangleLocal(op.Name))
+	if e.ptrParams[op.Name] || op.Type.Kind == types.KindTypeParam {
+		return e.dropPlaceStmt(op.Type, MangleLocal(op.Name))
 	}
-	dropFn := MangleDrop(e.pkgOf(op.Type.PkgPath), op.Type.Name)
-	if e.ptrParams[op.Name] {
-		return fmt.Sprintf("%s(%s);", dropFn, MangleLocal(op.Name))
+	return e.dropPlaceStmt(op.Type, "&"+MangleLocal(op.Name))
+}
+
+// dropPlaceStmt drops the value of type t that ptr points at. For a slice variable that is every element
+// of the literal it was initialized with.
+func (e *Emitter) dropPlaceStmt(t *types.Type, ptr string) string {
+	switch t.Kind {
+	case types.KindTypeParam:
+		return fmt.Sprintf("aster_drop_any(%s, %s);", e.typeInfoExpr(t), ptr)
+	case types.KindSlice:
+		i := e.freshTmp("i")
+		return fmt.Sprintf("for (size_t %s = 0; %s < (%s)->len; %s++) { %s }", i, i, ptr, i,
+			e.dropPlaceStmt(t.Elem, fmt.Sprintf("&(%s)->ptr[%s]", ptr, i)))
 	}
-	return fmt.Sprintf("%s(&%s);", dropFn, MangleLocal(op.Name))
+	return fmt.Sprintf("%s(%s);", MangleDrop(e.pkgOf(t.PkgPath), t.Name), ptr)
 }
 
 func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
@@ -756,7 +767,11 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		t := e.checked.StmtTypes[sid]
 		rhs := e.renderExpr(s.Expr)
 		e.flushPreStmts()
-		if s.Name == "_" {
+		if s.Name == "_" && t != nil && t.Kind != types.KindTypeParam && (t.NeedsDrop() || t.Kind == types.KindSlice && t.Elem.NeedsDrop()) {
+			tmp := e.freshTmp("unused")
+			e.line("%s %s = %s;", e.cType(t, false), tmp, rhs)
+			e.line("%s", e.dropPlaceStmt(t, "&"+tmp))
+		} else if s.Name == "_" {
 			e.line("(void)(%s);", rhs)
 		} else if t != nil && t.Kind == types.KindTypeParam {
 			e.line("uint8_t %s[%s->size];", MangleLocal(s.Name), e.typeInfoExpr(t))
@@ -769,12 +784,23 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		lhs := e.renderExpr(s.Target)
 		rhs := e.renderExpr(s.Expr)
 		e.flushPreStmts()
-		if sig := e.checked.BorrowIndex[s.Target]; sig != nil && s.Op == lexer.Assign && sig.PlaceType.NeedsDrop() {
-			// An element of a user container is initialized, so assigning replaces (and drops) it.
-			tmp := e.freshTmp("rhs")
-			e.line("%s %s = %s;", e.cType(sig.PlaceType, false), tmp, rhs)
-			e.line("%s(&%s);", MangleDrop(e.pkgOf(sig.PlaceType.PkgPath), sig.PlaceType.Name), lhs)
-			e.line("%s = %s;", lhs, tmp)
+		tgtT := e.checked.ExprTypes[s.Target]
+		if kind := e.file.Exprs[s.Target].Kind; kind != ast.ExprIdent && s.Op == lexer.Assign && tgtT.NeedsDrop() {
+			// A field or element is always initialized (there are no partial moves), so assigning to it
+			// replaces and drops the old value.
+			if tgtT.Kind == types.KindTypeParam {
+				place := e.freshTmp("place")
+				e.line("void* %s = %s;", place, lhs)
+				e.line("%s", e.dropPlaceStmt(tgtT, place))
+				e.line("memcpy(%s, %s, %s->size);", place, rhs, e.typeInfoExpr(tgtT))
+				break
+			}
+			tmp, place := e.freshTmp("rhs"), e.freshTmp("place")
+			ct := e.cType(tgtT, false)
+			e.line("%s %s = %s;", ct, tmp, rhs)
+			e.line("%s* %s = &%s;", ct, place, lhs)
+			e.line("%s", e.dropPlaceStmt(tgtT, place))
+			e.line("*%s = %s;", place, tmp)
 		} else if dropOp := e.drops.AssignDrops[sid]; dropOp != nil {
 			if dropOp.Type.Kind == types.KindTypeParam {
 				tmp := e.freshTmp("rhs")
@@ -789,10 +815,23 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 				e.line("%s", e.dropCallStmt(*dropOp))
 				e.line("%s = %s;", lhs, tmp)
 			}
-		} else if tgtT := e.checked.ExprTypes[s.Target]; tgtT != nil && tgtT.Kind == types.KindTypeParam {
+		} else if tgtT != nil && tgtT.Kind == types.KindTypeParam {
 			e.line("memcpy(%s, %s, %s->size);", lhs, rhs, e.typeInfoExpr(tgtT))
-		} else {
+		} else if e.file.Exprs[s.Target].Kind == ast.ExprIdent && s.Op != lexer.SlashEq {
 			e.line("%s %s %s;", lhs, s.Op.String(), rhs)
+		} else {
+			// C does not order the two sides. Evaluate the value first, so a call in it cannot move what
+			// the target's place points into.
+			tmp := e.freshTmp("rhs")
+			ct := e.cType(tgtT, false)
+			e.line("%s %s = %s;", ct, tmp, rhs)
+			if s.Op == lexer.SlashEq {
+				place := e.freshTmp("place")
+				e.line("%s* %s = &%s;", ct, place, lhs)
+				e.line("*%s = %s;", place, e.renderDivision(lexer.Slash, tgtT, "*"+place, tmp, s.Expr))
+			} else {
+				e.line("%s %s %s;", lhs, s.Op.String(), tmp)
+			}
 		}
 
 	case ast.StmtReturn:
@@ -823,14 +862,28 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		e.emitIfStmt(sid)
 
 	case ast.StmtWhile:
+		defer e.pushLoop()()
 		cond := e.renderExpr(s.Expr)
-		e.flushPreStmts()
+		if len(e.preStmts) > 0 {
+			// The condition needs statements of its own (a `?`, for one), which must run every iteration.
+			e.line("while (1) {")
+			e.indent++
+			e.flushPreStmts()
+			e.line("if (!(%s)) break;", cond)
+			e.writeIndent()
+			e.emitBlock(s.Body)
+			e.sb.WriteByte('\n')
+			e.indent--
+			e.line("}")
+			break
+		}
 		e.writeIndent()
 		fmt.Fprintf(e.sb, "while (%s) ", cond)
 		e.emitBlock(s.Body)
 		e.sb.WriteByte('\n')
 
 	case ast.StmtFor:
+		defer e.pushLoop()()
 		rng := e.file.Exprs[s.Expr]
 		t := e.checked.StmtTypes[sid]
 		startStr := e.renderExpr(rng.LHS)
@@ -846,19 +899,85 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 
 	case ast.StmtBreak:
 		e.emitDropOps(e.drops.EarlyExits[sid])
-		e.line("break;")
+		if l := e.loops[len(e.loops)-1]; l.matchDepth > 0 {
+			// A C `break` here would only leave the switch that the match became.
+			if l.label == "" {
+				l.label = e.freshTmp("break")
+			}
+			e.line("goto %s;", l.label)
+		} else {
+			e.line("break;")
+		}
 
 	case ast.StmtContinue:
 		e.emitDropOps(e.drops.EarlyExits[sid])
 		e.line("continue;")
 
 	case ast.StmtMatch:
+		if len(e.loops) > 0 {
+			l := e.loops[len(e.loops)-1]
+			l.matchDepth++
+			defer func() { l.matchDepth-- }()
+		}
 		e.emitMatch(sid, s)
 
 	case ast.StmtExpr:
 		exprStr := e.renderExpr(s.Expr)
 		e.flushPreStmts()
 		e.line("%s;", exprStr)
+	}
+}
+
+// narrow casts an arithmetic result back to a type smaller than int. C computes those in int, so without
+// the cast `a + b` would not wrap until it was stored.
+func (e *Emitter) narrow(t *types.Type, expr string) string {
+	switch t {
+	case types.I8, types.I16, types.U8, types.U16:
+		return fmt.Sprintf("((%s)%s)", e.cType(t, false), expr)
+	}
+	return expr
+}
+
+// panicLoc renders the file and line arguments of a runtime check for expression eid. The line is given
+// outright because a statement can become several C lines, which would make __LINE__ drift.
+func (e *Emitter) panicLoc(eid ast.ExprID) string {
+	if e.fs != nil {
+		if pos := e.fs.Position(e.file.Exprs[eid].Span); pos.Line > 0 {
+			return fmt.Sprintf("__FILE__, %d", pos.Line)
+		}
+	}
+	return "__FILE__, __LINE__"
+}
+
+// renderDivision renders a / b or a % b through a checked helper, unless the divisor is a literal (the
+// type checker has rejected a literal zero).
+func (e *Emitter) renderDivision(op lexer.Kind, t *types.Type, a, b string, divisor ast.ExprID) string {
+	if e.file.Exprs[divisor].Kind == ast.ExprIntLit {
+		return fmt.Sprintf("(%s %s %s)", a, op.String(), b)
+	}
+	name := "div"
+	if op == lexer.Percent {
+		name = "rem"
+	}
+	return fmt.Sprintf("aster_%s_%s(%s, %s, %s)", name, t.Name, a, b, e.panicLoc(divisor))
+}
+
+// loopCtx is an enclosing loop: how many matches are open inside it, and the label after it that a
+// `break` within one of them jumps to (empty until one needs it).
+type loopCtx struct {
+	matchDepth int
+	label      string
+}
+
+// pushLoop enters a loop; the returned function leaves it and emits its break label if one was used.
+func (e *Emitter) pushLoop() func() {
+	l := &loopCtx{}
+	e.loops = append(e.loops, l)
+	return func() {
+		e.loops = e.loops[:len(e.loops)-1]
+		if l.label != "" {
+			e.line("%s: ;", l.label)
+		}
 	}
 }
 
@@ -955,9 +1074,12 @@ func (e *Emitter) renderGenericValueArg(arg ast.ExprID, p types.ParamInfo) strin
 
 // renderGenericSliceArg passes a Slice<X> to a Slice<T> parameter. Every slice is a {pointer, length}
 // pair, so the generic callee sees the same layout with an untyped element pointer.
-func (e *Emitter) renderGenericSliceArg(arg ast.ExprID) string {
+func (e *Emitter) renderGenericSliceArg(arg ast.ExprID, mode ast.ParamMode) string {
 	aStr := e.renderExpr(arg)
 	at := e.checked.ExprTypes[arg]
+	if mode == ast.ModeInout {
+		return fmt.Sprintf("((aster_Slice_void*)&(%s))", aStr)
+	}
 	if at.Elem.Kind == types.KindTypeParam {
 		return aStr
 	}
@@ -1066,16 +1188,22 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		}
 		recvT := e.checked.ExprTypes[ex.LHS]
 		recvStr := e.renderExpr(ex.LHS)
-		idxStr := e.renderExpr(ex.RHS)
+		if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent {
+			// recvStr is used twice below, so evaluate anything but a variable once, here.
+			tmp := e.freshTmp("recv")
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(recvT, false), tmp, recvStr))
+			recvStr = tmp
+		}
+		checked := fmt.Sprintf("aster_bounds_check((size_t)(%s), (%s).len, %s)", e.renderExpr(ex.RHS), recvStr, e.panicLoc(eid))
 		if recvT == types.Str {
-			return fmt.Sprintf("((uint8_t)*(aster_bounds_check((size_t)(%s), (%s).len, __FILE__, __LINE__), &(%s).ptr[(size_t)(%s)]))", idxStr, recvStr, recvStr, idxStr)
+			return fmt.Sprintf("((uint8_t)(%s).ptr[%s])", recvStr, checked)
 		}
 		if recvT.Kind == types.KindSlice && recvT.Elem.Kind == types.KindTypeParam {
 			// Element of a generic slice: a pointer to the element, like every other T value.
-			return fmt.Sprintf("((void*)((char*)(%s).ptr + (aster_bounds_check((size_t)(%s), (%s).len, __FILE__, __LINE__), (size_t)(%s)) * %s->size))",
-				recvStr, idxStr, recvStr, idxStr, e.typeInfoExpr(recvT.Elem))
+			return fmt.Sprintf("((void*)((char*)(%s).ptr + %s * %s->size))",
+				recvStr, checked, e.typeInfoExpr(recvT.Elem))
 		}
-		return fmt.Sprintf("(*(aster_bounds_check((size_t)(%s), (%s).len, __FILE__, __LINE__), &(%s).ptr[(size_t)(%s)]))", idxStr, recvStr, recvStr, idxStr)
+		return fmt.Sprintf("((%s).ptr[%s])", recvStr, checked)
 
 	case ast.ExprTry:
 		opT := e.checked.ExprTypes[ex.LHS]
@@ -1100,10 +1228,29 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		return fmt.Sprintf("((%s)(%s))", e.cType(dstT, false), e.renderExpr(ex.LHS))
 
 	case ast.ExprUnary:
-		return fmt.Sprintf("(%s%s)", ex.Op.String(), e.renderExpr(ex.LHS))
+		return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s%s)", ex.Op.String(), e.renderExpr(ex.LHS)))
 
 	case ast.ExprBinary:
-		return fmt.Sprintf("(%s %s %s)", e.renderExpr(ex.LHS), ex.Op.String(), e.renderExpr(ex.RHS))
+		lhs := e.renderExpr(ex.LHS)
+		mark := len(e.preStmts)
+		rhs := e.renderExpr(ex.RHS)
+		if op := ex.Op.String(); (op == "&&" || op == "||") && len(e.preStmts) > mark {
+			// The right side needs statements of its own; run them only if the left side does not decide.
+			rhsStmts := append([]string(nil), e.preStmts[mark:]...)
+			tmp := e.freshTmp("cond")
+			test := tmp
+			if op == "||" {
+				test = "!" + tmp
+			}
+			e.preStmts = append(e.preStmts[:mark], fmt.Sprintf("bool %s = %s;", tmp, lhs), fmt.Sprintf("if (%s) {", test))
+			e.preStmts = append(e.preStmts, rhsStmts...)
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", tmp, rhs), "}")
+			return tmp
+		}
+		if ex.Op == lexer.Slash || ex.Op == lexer.Percent {
+			return e.renderDivision(ex.Op, e.checked.ExprTypes[eid], lhs, rhs, ex.RHS)
+		}
+		return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s %s %s)", lhs, ex.Op.String(), rhs))
 
 	case ast.ExprLambda:
 		return e.renderLambda(eid, ex)
@@ -1122,7 +1269,7 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		}
 		if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 			argStr := e.renderExpr(ex.Args[0])
-			return fmt.Sprintf("aster_panic((%s).ptr, __FILE__, __LINE__)", argStr)
+			return fmt.Sprintf("aster_panic((%s).ptr, %s)", argStr, e.panicLoc(eid))
 		}
 		if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
 			return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
@@ -1195,7 +1342,7 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 				if p.Type.Kind == types.KindTypeParam {
 					args = append(args, e.renderGenericValueArg(arg, p))
 				} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
-					args = append(args, e.renderGenericSliceArg(arg))
+					args = append(args, e.renderGenericSliceArg(arg, p.Mode))
 				} else if p.Type.Kind == types.KindFn && len(p.Type.FnParams) == 1 && p.Type.FnParams[0].Type.Kind == types.KindTypeParam {
 					// Forwarding a concrete fn(sink Concrete) -> Ret to a generic fn(sink T) -> Ret:
 					// if Concrete is itself a TypeParam (pass-through), forward directly; else emit a void* thunk!

@@ -22,7 +22,7 @@ func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 		if p.Type.Kind == types.KindTypeParam {
 			args = append(args, e.renderGenericValueArg(ex.Args[i], p))
 		} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
-			args = append(args, e.renderGenericSliceArg(ex.Args[i]))
+			args = append(args, e.renderGenericSliceArg(ex.Args[i], p.Mode))
 		} else {
 			args = append(args, e.renderCallArg(ex.Args[i], p, false))
 		}

@@ -94,7 +94,11 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		if s.Type != ast.NoType {
 			expected = c.resolveType(s.Type)
 		}
+		if c.file.Exprs[s.Expr].Kind == ast.ExprSliceLit {
+			c.sliceInit[s.Expr] = true
+		}
 		rhsType := c.checkExpr(s.Expr, expected)
+		c.checkSliceInit(s, rhsType)
 		if expected != nil && expected != Invalid && rhsType != Invalid && expected != rhsType {
 			c.diags.Add(s.Span, "cannot initialize %q of type %s with value of type %s", s.Name, expected, rhsType)
 		}
@@ -112,10 +116,17 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 	case ast.StmtAssign:
 		lhsType := c.checkExpr(s.Target, nil)
 		c.checkAssignable(s.Target)
+		if lhsType.Kind == KindSlice {
+			c.diags.Add(s.Span, "a slice variable cannot be reassigned; assign its elements or declare a new variable")
+			return
+		}
 		rhsType := c.checkExpr(s.Expr, lhsType)
 		if lhsType != Invalid && rhsType != Invalid {
 			if s.Op != lexer.Assign && !lhsType.IsInt() {
 				c.diags.Add(s.Span, "compound assignment %s requires integer type, got %s", s.Op, lhsType)
+			}
+			if s.Op == lexer.SlashEq {
+				c.checkDivisor(s.Expr)
 			}
 			if lhsType != rhsType {
 				c.diags.Add(s.Span, "cannot assign value of type %s to target of type %s", rhsType, lhsType)

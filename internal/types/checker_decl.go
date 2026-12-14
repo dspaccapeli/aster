@@ -33,7 +33,7 @@ func (c *Checker) registerTrait(d ast.Decl) {
 		}
 		ret := Void
 		if md.ReturnType != ast.NoType {
-			ret = c.resolveType(md.ReturnType)
+			ret = c.noSlice(c.resolveType(md.ReturnType), c.file.Types[md.ReturnType].Span, "be returned")
 		}
 		methods = append(methods, &FnSig{
 			Name:      md.Name,
@@ -139,7 +139,7 @@ func (c *Checker) resolveEnumVariants(d ast.Decl) {
 		seen[v.Name] = true
 		var payload *Type
 		if v.Payload != ast.NoType {
-			payload = c.resolveType(v.Payload)
+			payload = c.noSlice(c.resolveType(v.Payload), v.Span, "be stored in an enum")
 		}
 		t.Variants = append(t.Variants, VariantInfo{
 			Name:    v.Name,
@@ -190,7 +190,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	}
 	ret := Void
 	if d.ReturnType != ast.NoType {
-		ret = c.resolveType(d.ReturnType)
+		ret = c.noSlice(c.resolveType(d.ReturnType), c.file.Types[d.ReturnType].Span, "be returned")
 		if ret.Kind != KindTypeParam && ContainsTypeParam(ret) {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "a generic function can return T itself, but not a type built from it such as %s, yet", ret)
 			ret = Invalid
@@ -274,7 +274,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		}
 		ret := Void
 		if md.ReturnType != ast.NoType {
-			ret = c.resolveType(md.ReturnType)
+			ret = c.noSlice(c.resolveType(md.ReturnType), c.file.Types[md.ReturnType].Span, "be returned")
 			if ret == SelfType {
 				ret = target
 			}
@@ -411,7 +411,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		}
 		ret := Void
 		if te.ReturnType != ast.NoType {
-			ret = c.resolveType(te.ReturnType)
+			ret = c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
 			if ContainsTypeParam(ret) || ret.Kind == KindClosure {
 				c.diags.Add(te.Span, "closure return types cannot mention type parameters or other closures yet")
 				return Invalid
@@ -439,7 +439,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		}
 		ret := Void
 		if te.ReturnType != ast.NoType {
-			ret = c.resolveType(te.ReturnType)
+			ret = c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
 		}
 		return c.checked.InternFn(params, ret)
 	}
@@ -449,7 +449,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 			c.diags.Add(te.Span, "Slice expects 1 type argument, got %d", len(te.Args))
 			return Invalid
 		}
-		elem := c.resolveType(te.Args[0])
+		elem := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be a slice element")
 		if elem == Invalid {
 			return Invalid
 		}
@@ -459,7 +459,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 			c.diags.Add(te.Span, "Ptr expects 1 type argument, got %d", len(te.Args))
 			return Invalid
 		}
-		elem := c.resolveType(te.Args[0])
+		elem := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be stored behind a Ptr")
 		if elem == Invalid {
 			return Invalid
 		}
@@ -469,7 +469,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 			c.diags.Add(te.Span, "Option expects 1 type argument, got %d", len(te.Args))
 			return Invalid
 		}
-		elem := c.resolveType(te.Args[0])
+		elem := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be stored in an Option")
 		if elem == Invalid {
 			return Invalid
 		}
@@ -479,8 +479,8 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 			c.diags.Add(te.Span, "Result expects 2 type arguments, got %d", len(te.Args))
 			return Invalid
 		}
-		okT := c.resolveType(te.Args[0])
-		errT := c.resolveType(te.Args[1])
+		okT := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be stored in a Result")
+		errT := c.noSlice(c.resolveType(te.Args[1]), te.Span, "be stored in a Result")
 		if okT == Invalid || errT == Invalid {
 			return Invalid
 		}

@@ -32,6 +32,7 @@ type Checker struct {
 	pendingImpls     []func()                        // impl registrations waiting until traits are known
 	implsReady       bool
 	argOK            map[ast.ExprID]bool // expressions in a position where a closure value may appear
+	sliceInit        map[ast.ExprID]bool // slice literals that initialize a variable, which then owns their elements
 	allowClosureType bool                // resolving a function parameter type, where scoped fn(...) is allowed
 }
 
@@ -67,11 +68,12 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		CaptureIdents:    make(map[ast.ExprID]bool),
 	}
 	c := &Checker{
-		pkgPath: pkgPath,
-		file:    file,
-		diags:   diags,
-		checked: cf,
-		argOK:   make(map[ast.ExprID]bool),
+		pkgPath:   pkgPath,
+		file:      file,
+		diags:     diags,
+		checked:   cf,
+		argOK:     make(map[ast.ExprID]bool),
+		sliceInit: make(map[ast.ExprID]bool),
 
 		templates: make(map[string]*Template),
 		declBind:  make(map[ast.DeclID]map[string]*Type),

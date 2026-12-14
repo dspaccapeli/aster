@@ -38,7 +38,7 @@ type pkgMeta struct {
 	SourceHash     string            `json:"source_hash"`
 	DepIfaceHashes map[string]string `json:"dep_iface_hashes"`
 	IfaceHash      string            `json:"iface_hash"`
-	Release        bool              `json:"release"`
+	Toolchain      string            `json:"toolchain"` // see toolchainKey
 }
 
 // CheckSource runs lexer -> parser -> type checker on in-memory source and returns emitted C11 on success.
@@ -212,6 +212,11 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 	ccCfg.Release = opts.Release
 	ccCfg.Sanitizer = opts.Sanitizer
 
+	toolchain, err := toolchainKey(ccCfg, runtimeDir)
+	if err != nil {
+		return nil, err
+	}
+
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
 	allDepHashes := make(map[string]map[string]string) // package -> interface hashes of all it depends on
@@ -271,7 +276,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 		// Check incremental cache.
 		if meta, ok := readPkgMeta(metaPath); ok &&
 			meta.SourceHash == srcHash &&
-			meta.Release == opts.Release &&
+			meta.Toolchain == toolchain &&
 			mapsEqual(meta.DepIfaceHashes, depHashes) &&
 			fileExists(objPath) && fileExists(ifacePath) && fileExists(headerPath) {
 			ifaceBytes, err := os.ReadFile(ifacePath)
@@ -326,6 +331,11 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 		ifaceHash := pkg.HashBytes(ifaceBytes)
 
 		headerC, sourceC := codegen.EmitPackage(p.ImportPath, fs, checked, drops, depHeaders, p.ImportPath == entryPkg)
+		// The record vouches for the files replaced below. Remove it first, so that a build that fails
+		// halfway does not leave an old record next to new files.
+		if err := os.Remove(metaPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, err
+		}
 		if err := os.WriteFile(ifacePath, ifaceBytes, 0644); err != nil {
 			return nil, err
 		}
@@ -344,7 +354,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 			SourceHash:     srcHash,
 			DepIfaceHashes: depHashes,
 			IfaceHash:      ifaceHash,
-			Release:        opts.Release,
+			Toolchain:      toolchain,
 		}
 		if metaBytes, err := json.MarshalIndent(meta, "", "  "); err == nil {
 			_ = os.WriteFile(metaPath, metaBytes, 0644)

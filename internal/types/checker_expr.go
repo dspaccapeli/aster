@@ -1,6 +1,8 @@
 package types
 
 import (
+	"strings"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
@@ -12,7 +14,7 @@ func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) *Type {
 	}
 	if e.Text == "Option" {
 		if len(e.TypeArgs) == 1 {
-			elem := c.resolveType(e.TypeArgs[0])
+			elem := c.noSlice(c.resolveType(e.TypeArgs[0]), e.Span, "be stored in an Option")
 			if elem == Invalid {
 				return Invalid
 			}
@@ -25,8 +27,8 @@ func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) *Type {
 	}
 	if e.Text == "Result" {
 		if len(e.TypeArgs) == 2 {
-			okT := c.resolveType(e.TypeArgs[0])
-			errT := c.resolveType(e.TypeArgs[1])
+			okT := c.noSlice(c.resolveType(e.TypeArgs[0]), e.Span, "be stored in a Result")
+			errT := c.noSlice(c.resolveType(e.TypeArgs[1]), e.Span, "be stored in a Result")
 			if okT == Invalid || errT == Invalid {
 				return Invalid
 			}
@@ -152,7 +154,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 				t = Invalid
 				break
 			}
-			t = c.checked.InternSlice(elemT)
+			t = c.checkSliceLit(eid, e, elemT)
 			break
 		}
 		for _, a := range e.Args {
@@ -166,7 +168,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		if elemT == nil {
 			t = Invalid
 		} else {
-			t = c.checked.InternSlice(elemT)
+			t = c.checkSliceLit(eid, e, elemT)
 		}
 
 	case ast.ExprField:
@@ -231,6 +233,11 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 
 	case ast.ExprIndex:
 		recvT := c.checkExpr(e.LHS, nil)
+		if c.file.Exprs[e.RHS].Kind == ast.ExprRange {
+			c.diags.Add(e.Span, "taking part of a slice with a range is not supported; pass the bounds along with the slice")
+			t = Invalid
+			break
+		}
 		if recvT.Kind == KindStruct && recvT.Methods["borrow[]"] != nil {
 			sig := recvT.Methods["borrow[]"]
 			idxT := c.checkExpr(e.RHS, sig.Params[1].Type)
@@ -343,6 +350,9 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 				t = Invalid
 			} else {
 				t = lt
+				if e.Op == lexer.Slash || e.Op == lexer.Percent {
+					c.checkDivisor(e.RHS)
+				}
 			}
 		case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
 			if !lt.IsInt() || lt != rt {
@@ -395,4 +405,11 @@ func (c *Checker) fnValue(eid ast.ExprID, span diag.Span, sig *FnSig) *Type {
 	}
 	c.checked.FnValExprs[eid] = sig
 	return c.checked.InternFn(sig.Params, sig.Return)
+}
+
+// checkDivisor rejects a literal zero divisor; any other zero panics at run time.
+func (c *Checker) checkDivisor(eid ast.ExprID) {
+	if d := c.file.Exprs[eid]; d.Kind == ast.ExprIntLit && strings.Trim(d.Text, "0_") == "" {
+		c.diags.Add(d.Span, "division by zero")
+	}
 }

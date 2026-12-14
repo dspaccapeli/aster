@@ -132,8 +132,15 @@ Pattern     = "_"
 
 No implicit numeric coercions. Explicit casts use `expr as Type`.
 
+Integer arithmetic wraps on overflow, including `MIN / -1` (which is `MIN`, with remainder 0). Dividing by zero, or taking a
+remainder by zero, panics; a literal zero divisor is a compile error.
+
 ### 3.2 Built-in Compound Types
-- **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` (panics on out-of-bounds). Cannot be stored in structs in v0.1 (treated as a borrowed view—prevents dangling slices without lifetimes).
+- **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` (panics on out-of-bounds). It is a borrowed view, so like a closure value it can only be used (`s[i]`, `s.len()`) or passed to a call:
+  - It cannot be returned, copied into another variable, reassigned, or stored in a struct, enum, `Option`, `Result`, `Ptr` or another slice, and it cannot be bound to a type parameter (so it cannot be sent to a thread).
+  - A slice variable is therefore always a parameter or a literal, no slice outlives its elements, and only read-only parameters can share elements.
+  - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. A literal whose elements need dropping must initialize a variable.
+  - Assigning to an element, or to a struct field, drops the old value.
 - **`str`**: UTF-8 byte slice (`Slice<u8>`). String literals have type `str`.
 - **`Option<T>`**: `enum Option<T> { Some(T), None }`
 - **`Result<T, E>`**: `enum Result<T, E> { Ok(T), Err(E) }`
@@ -335,6 +342,9 @@ match res {
 
 > **Implementation note:** only the default `let` binding is implemented. `Variant(inout v)` and `Variant(sink v)` are a
 > syntax error today, so a payload cannot yet be moved out of an owned scrutinee with `match`.
+- A non-`@copy` binding refers to the contents of the matched variable for the whole arm. Within that arm the variable, or
+  the field that was matched, cannot be assigned, moved or passed as `inout`. Other fields can, and so can `_` arms and
+  arms that bind a `@copy` payload. `return o` is allowed, because it ends the arm.
 - Exhaustiveness is checked against the enum's variant set (or requires `_`).
 
 ### 5.2 `?` Propagation
@@ -342,8 +352,14 @@ match res {
 - On `Result<T, E>`: unwraps `Ok(v)` or executes `return Result.Err(e)`.
 - On `Option<T>`: unwraps `Some(v)` or executes `return Option.None`.
 
+`o?` treats `o` the way naming `o` would. Where a value is needed (`let b = o?`, a `sink` argument) and the payload is not
+`@copy`, it moves the whole of `o`. Elsewhere (`o?.len()`) it borrows `o`, which stays usable. A `Result` whose error is not
+`@copy` gives the error away on the early return, so even a borrowing `?` needs an operand that the function owns.
+While a non-`@copy` payload is in use, the same statement may not also move `o` or pass it as `inout`:
+`o?.len() + clear(inout o)` is an error.
+
 ### 5.3 Panics
-`panic(msg: str)` prints the message and source location to `stderr` and calls `abort()`. No stack unwinding.
+An out-of-bounds index and a division by zero panic. So does `panic(msg: str)`, which prints the message and source location to `stderr` and calls `abort()`. No stack unwinding.
 
 ---
 

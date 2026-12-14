@@ -1,6 +1,8 @@
 package types
 
 import (
+	"fmt"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 )
@@ -372,6 +374,9 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 		concrete := bindings[i]
 		if concrete == nil || concrete == Invalid {
 			c.diags.Add(e.Span, "cannot infer type parameter %s in call to %q", tp.Name, sig.Name)
+			return Invalid
+		}
+		if c.noSlice(concrete, e.Span, fmt.Sprintf("be passed for the type parameter %s of %q", tp.Name, sig.Name)) == Invalid {
 			return Invalid
 		}
 		if tp.Bound != nil {
