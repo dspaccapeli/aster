@@ -193,6 +193,10 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	ret := Void
 	if d.ReturnType != ast.NoType {
 		ret = c.resolveType(d.ReturnType)
+		if ret.Kind != KindTypeParam && ContainsTypeParam(ret) {
+			c.diags.Add(c.file.Types[d.ReturnType].Span, "a generic function can return T itself, but not a type built from it such as %s, yet", ret)
+			ret = Invalid
+		}
 	}
 	c.typeParams = nil
 	sig := &FnSig{
@@ -201,6 +205,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		Name:       d.Name,
 		DeclID:     did,
 		IsExtern:   d.Kind == ast.DeclExternFn,
+		Unsafe:     d.Unsafe,
 		ABI:        d.ABI,
 		TypeParams: tparams,
 		Params:     params,
@@ -278,6 +283,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		sig := &FnSig{
 			PkgPath:   c.pkgPath,
 			Pub:       md.Pub,
+			Unsafe:    md.Unsafe,
 			Name:      md.Name,
 			OwnerType: target,
 			TraitName: d.TraitName,
@@ -287,6 +293,23 @@ func (c *Checker) registerImpl(d ast.Decl) {
 			Span:      md.Span,
 		}
 		c.checked.DeclSigs[mid] = sig
+
+		if md.Borrow {
+			// borrow [i: I](self) -> T: the body yields a Ptr<T> to the element; `value[i]` is the place it points at.
+			if d.TraitName != "" {
+				c.diags.Add(md.Span, "a borrow accessor belongs in an inherent impl, not a trait impl")
+				continue
+			}
+			sig.Borrow = true
+			sig.PlaceType = ret
+			sig.Return = c.checked.InternPtr(ret)
+			if _, exists := target.Methods[md.Name]; exists {
+				c.diags.Add(md.Span, "duplicate borrow accessor on type %q", target.Name)
+				continue
+			}
+			target.Methods[md.Name] = sig
+			continue
+		}
 
 		if d.TraitName == "Drop" {
 			if md.Name != "drop" {
@@ -377,8 +400,8 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		params := make([]ParamInfo, 0, len(te.Args))
 		for i, a := range te.Args {
 			pt := c.resolveType(a)
-			if pt.Kind == KindTypeParam || pt.Kind == KindClosure {
-				c.diags.Add(te.Span, "closure parameter types cannot mention type parameters or other closures yet")
+			if pt.Kind == KindClosure {
+				c.diags.Add(te.Span, "closure parameter types cannot be closures yet")
 				return Invalid
 			}
 			mode := ast.ModeLet
@@ -390,7 +413,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		ret := Void
 		if te.ReturnType != ast.NoType {
 			ret = c.resolveType(te.ReturnType)
-			if ret.Kind == KindTypeParam || ret.Kind == KindClosure {
+			if ContainsTypeParam(ret) || ret.Kind == KindClosure {
 				c.diags.Add(te.Span, "closure return types cannot mention type parameters or other closures yet")
 				return Invalid
 			}
@@ -444,6 +467,16 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 			return Invalid
 		}
 		return c.checked.InternSlice(elem)
+	case "Ptr":
+		if len(te.Args) != 1 {
+			c.diags.Add(te.Span, "Ptr expects 1 type argument, got %d", len(te.Args))
+			return Invalid
+		}
+		elem := c.resolveType(te.Args[0])
+		if elem == Invalid {
+			return Invalid
+		}
+		return c.checked.InternPtr(elem)
 	case "Option":
 		if len(te.Args) != 1 {
 			c.diags.Add(te.Span, "Option expects 1 type argument, got %d", len(te.Args))
@@ -478,6 +511,15 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		}
 		c.diags.Add(te.Span, "type %q is not exported by package %q", te.Name, te.Pkg)
 		return Invalid
+	}
+	if tm, ok := c.templates[te.Name]; ok && te.Pkg == "" {
+		args := make([]*Type, len(te.Args))
+		for i, a := range te.Args {
+			if args[i] = c.resolveType(a); args[i] == Invalid {
+				return Invalid
+			}
+		}
+		return c.instantiate(tm, args, te.Span)
 	}
 	if len(te.Args) > 0 {
 		c.diags.Add(te.Span, "type %q does not take type arguments", te.Name)

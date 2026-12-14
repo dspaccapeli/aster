@@ -25,13 +25,17 @@ The design choice is that a closure **borrows its captures for exactly one call 
 - The environment is valid because the closure value cannot outlive the call it was passed to. Lifted functions are written ahead of the function bodies in the package's `.c` file.
 - `Fn` parameters are plain by-value `AsterClosure` parameters, so ordinary prototypes and the generics machinery are unchanged.
 
+## Follow-ups landed after the slice
+- **Generic code.** `Fn` parameter types may mention type parameters (`fn for_each<T>(xs: Slice<T>, f: Fn(T))`) and closures may be written inside generic functions. `Slice<T>` parameters work in generic functions too (they were not possible before). A closure passed to a generic function uses the callee's *declared* `Fn` type as its C calling convention (`T` values travel as `void*`) and converts on entry; a closure written inside a generic function also carries the function's type-information pointers in its environment. `Fn` return types may not mention a type parameter, and neither may a generic function's return type except as bare `T`.
+- **Per-field captures.** Each capture records the field paths the body uses, and the call's exclusivity check compares those paths, so `f(inout s.a, |x| s.b + x)` is accepted. The environment still holds a pointer to the whole variable.
+- **Named functions** can be passed where a `Fn` is expected, through a lifted forwarding thunk.
+- A `Fn` generic parameter cannot be given a named function, and a concrete `Fn` parameter cannot be forwarded to a generic one (the calling conventions differ); write a closure expression.
+
 ## Known limits (deliberate for this slice)
-- No closures inside the bodies of generic functions, and `Fn` types cannot mention type parameters. (A generic function *may* take a concrete `Fn` parameter.)
-- Captures are whole variables, so `f(inout s.a, |x| s.b + x)` is rejected even though the fields are disjoint.
-- No way to pass a named function where a `Fn` is expected, and a closure cannot be bound to a local.
-- Not run against the `tcc` dev backend in CI; the generated C uses C99 compound literals and ordinary function-pointer casts.
+- A closure cannot be bound to a local.
+- The `tcc` dev backend is exercised by `TestClosureProgramsBuildWithTCC`, which skips when `tcc` is not on `PATH`; it has not been run in the environment these slices were written in.
 - Escaping closures (stored callbacks, returned closures, unscoped `thread.spawn`) need an owned environment and drop glue. A design is in [09-owned-closures.md](09-owned-closures.md).
-- Closures over generic element types (`for_each<T>`, `sort_by<T>`) are the most useful follow-up; see the next-steps list in [ROADMAP.md](../../ROADMAP.md).
+- `sort_by<T>` is still blocked on a way to swap two elements of a `Slice<T>` in generic code (no moves out of an index).
 
 ## Files touched
 - `internal/lexer`: `Pipe` token (`|`).

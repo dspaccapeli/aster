@@ -1,6 +1,6 @@
 # Aster v0.1 Vertical Slice Roadmap
 
-**Status: all seven v0.1 slices have landed, and slice 08 (non-escaping closures) has been added on top.** Remaining gaps against the design are listed as implementation notes in [SPEC.md](SPEC.md). Aster v0.1 was built as **7 end-to-end vertical slices** on top of the current Go compiler scaffold. Every slice produces a working, testable compiler that compiles real `.aster` programs to native binaries via C11.
+**Status: all seven v0.1 slices have landed, slice 08 (non-escaping closures) has been added on top, and its follow-ups (generic closures, named functions, per-field captures), `unsafe`, `Ptr<T>` and the cross-package `Slice<T>` fix have landed after it.** Remaining gaps against the design are listed as implementation notes in [SPEC.md](SPEC.md). Aster v0.1 was built as **7 end-to-end vertical slices** on top of the current Go compiler scaffold. Every slice produces a working, testable compiler that compiles real `.aster` programs to native binaries via C11.
 
 | Slice | Name | Core Capability | Spec File |
 | :--- | :--- | :--- | :--- |
@@ -13,6 +13,7 @@
 | **07** | Release Mode & Polish | `--release` (`-O2 -flto`), `tcc` dev mode, `aster check`, diagnostics, benchmarks | [07-release-and-polish.md](docs/slices/07-release-and-polish.md) |
 | **08** | Non-escaping Closures *(post-v0.1)* | `Fn(...)` parameters, `\|x\| ...` closures borrowing their captures for one call, capture-aware exclusivity | [08-closures.md](docs/slices/08-closures.md) |
 | **09** | Owned Closures *(proposed, not started)* | Closures that own their environment: stored callbacks, returned closures, `thread.spawn` taking a closure | [09-owned-closures.md](docs/slices/09-owned-closures.md) |
+| **10** | Generic Structs & Containers *(proposed, not started)* | `struct Vec<T>`, `impl<T>`, `borrow` accessors, `Vec<T>`, `Map<K, V>` | [10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md) |
 
 ## Working Rules
 - **Always green:** Every slice ends with automated Go tests (`go test ./...`) covering both positive (compile + run + assert output/exit code) and negative (expected compile error) cases.
@@ -21,14 +22,13 @@
 
 ## Next steps
 
-Ordered by what unblocks the most. Items 1-3 are small and remove sharp edges in what already exists; 4-7 are the v0.2 direction.
+Items 1-4 of the previous list are done: `Slice<T>`, `Option<T>` and `Result<T, E>` now have one C type shared by every package; `Fn(T)` types, `Slice<T>` parameters and closures work in generic functions; named functions can be passed as closures and captures are tracked per field; `extern "C"` calls and the new typed pointer `Ptr<T>` require `unsafe`. The typed-pointer part of the old item 5 is done too. What is left:
 
-1. **Fix `Slice<T>` across packages (bug).** Each package emits its own C struct for `Slice<i32>`, so passing a slice to a function in another package does not compile. This blocks any library helper that takes a slice, including the stdlib helpers below. Likely fix: emit one canonical slice type per element type in a shared header, or a single runtime `AsterSlice` plus per-package casts.
-2. **Closures in generic functions, and `Fn(T)` types.** Slice 08 rejects both, which is why `for_each`, `sort_by` and `map` over `Slice<T>` cannot be written yet. The lifted closure body needs the enclosing function's type-info and witness parameters (capture them into the environment), and closure parameter types need to substitute type arguments at generic call sites.
-3. **Small slice 08 follow-ups.** Pass a named function where a `Fn` is expected; per-field captures so `f(inout s.a, |x| s.b + x)` is accepted; check the generated C against the `tcc` dev backend.
-4. **`unsafe` marker on `extern "C"` calls.** Today every `extern "C"` function is callable from safe code, and `std/thread` exposes `rawptr`-taking wrappers. This is the largest hole in the "memory safe" claim.
-5. **Statement-scoped projections, then `Vec<T>` / `Map<K, V>`.** The reserved `borrow` accessor (SPEC section 4.6). `Mutex::lock` can be written as a projection. Needs a typed-pointer primitive inside `unsafe`, because `rawptr` has no operations.
-6. **Owned closures (slice 09).** Design written, see [09-owned-closures.md](docs/slices/09-owned-closures.md). Do it after 2, so closures work with the generic stdlib.
-7. **Scoped threads and a generic `Mutex<T>`**, then remove the `rawptr` handle-sharing APIs from `std/thread`.
+1. **Generic structs, `borrow` accessors, `Vec<T>`, `Map<K, V>`.** Designed in [10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md). Generic structs come first: nothing else can be written as a library type without them.
+2. **Slice literals that outlive their block.** A slice literal is a block-scoped C compound literal, so `fn f() -> Slice<i32> { let s: Slice<i32> = [1, 2]; return s }` returns a dangling pointer and the checker accepts it. Reject returning or storing a slice that does not come from a parameter, or move literals to static storage.
+3. **Swapping elements in generic code.** Moving an element out of a `Slice<T>` index is rejected, so `sort_by<T>` cannot be written. A `swap(inout a, inout b)` intrinsic or `Ptr<T>`-based helper in `std/core` would unblock it (and a generic `swap<T>`).
+4. **Owned closures (slice 09).** Design written, see [09-owned-closures.md](docs/slices/09-owned-closures.md). Now unblocked by the generic-closure work.
+5. **Scoped threads and a generic `Mutex<T>`**, then remove the `rawptr` handle-sharing APIs from `std/thread` (they are `unsafe fn` now, which makes the hole visible but does not close it).
+6. **Run the `tcc` dev backend over the closure and pointer programs.** `TestClosureProgramsBuildWithTCC` exists and skips when `tcc` is not on `PATH`.
 
-Smaller known gaps: match-arm binding modes (`Variant(sink v)`) are specified but not parsed; `borrow` is not reserved by the lexer; a `JoinHandle` that is never joined leaks its thread record; one syntax error can produce many follow-on diagnostics; parallel compilation of independent packages (the benchmarks show process spawning dominates build time).
+Smaller known gaps: static methods (`Type.new()`) do not exist, so constructors are free functions; `for x in slice` is not supported (only `for i in a..b`); match-arm binding modes (`Variant(sink v)`) are specified but not parsed; `borrow` is not reserved by the lexer; a `JoinHandle` that is never joined leaks its thread record; one syntax error can produce many follow-on diagnostics; parallel compilation of independent packages (the benchmarks show process spawning dominates build time).

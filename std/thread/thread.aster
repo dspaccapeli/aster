@@ -22,13 +22,15 @@ pub struct JoinHandle {
 
 impl JoinHandle {
     pub fn join(sink self) -> i32 {
-        return aster_thread_join_raw(self.raw)
+        unsafe { return aster_thread_join_raw(self.raw) }
     }
 }
 
 pub fn spawn<T>(f: fn(sink T) -> i32, sink arg: T) -> JoinHandle {
-    let raw = aster_thread_spawn_raw(f, sink arg)
-    return JoinHandle { raw: raw }
+    unsafe {
+        let raw = aster_thread_spawn_raw(f, sink arg)
+        return JoinHandle { raw: raw }
+    }
 }
 
 // --- MutexI32 ---
@@ -39,17 +41,17 @@ pub struct MutexI32 {
 
 impl Drop for MutexI32 {
     fn drop(inout self) {
-        aster_mutex_i32_free(self.raw)
+        unsafe { aster_mutex_i32_free(self.raw) }
     }
 }
 
 impl MutexI32 {
     pub fn add(self, delta: i32) -> i32 {
-        return aster_mutex_i32_add(self.raw, delta)
+        unsafe { return aster_mutex_i32_add(self.raw, delta) }
     }
 
     pub fn get(self) -> i32 {
-        return aster_mutex_i32_get(self.raw)
+        unsafe { return aster_mutex_i32_get(self.raw) }
     }
 
     pub fn raw_handle(self) -> rawptr {
@@ -58,10 +60,10 @@ impl MutexI32 {
 }
 
 pub fn new_mutex_i32(init: i32) -> MutexI32 {
-    return MutexI32 { raw: aster_mutex_i32_new(init) }
+    unsafe { return MutexI32 { raw: aster_mutex_i32_new(init) } }
 }
 
-pub fn mutex_i32_add(h: rawptr, delta: i32) -> i32 {
+pub unsafe fn mutex_i32_add(h: rawptr, delta: i32) -> i32 {
     return aster_mutex_i32_add(h, delta)
 }
 
@@ -73,17 +75,17 @@ pub struct ChannelI32 {
 
 impl Drop for ChannelI32 {
     fn drop(inout self) {
-        aster_chan_i32_free(self.raw)
+        unsafe { aster_chan_i32_free(self.raw) }
     }
 }
 
 impl ChannelI32 {
     pub fn send(self, val: i32) {
-        aster_chan_i32_send(self.raw, val)
+        unsafe { aster_chan_i32_send(self.raw, val) }
     }
 
     pub fn recv(self) -> i32 {
-        return aster_chan_i32_recv(self.raw)
+        unsafe { return aster_chan_i32_recv(self.raw) }
     }
 
     pub fn raw_handle(self) -> rawptr {
@@ -92,14 +94,14 @@ impl ChannelI32 {
 }
 
 pub fn new_channel_i32(cap: usize) -> ChannelI32 {
-    return ChannelI32 { raw: aster_chan_i32_new(cap) }
+    unsafe { return ChannelI32 { raw: aster_chan_i32_new(cap) } }
 }
 
-pub fn chan_i32_send(h: rawptr, val: i32) {
+pub unsafe fn chan_i32_send(h: rawptr, val: i32) {
     aster_chan_i32_send(h, val)
 }
 
-pub fn chan_i32_recv(h: rawptr) -> i32 {
+pub unsafe fn chan_i32_recv(h: rawptr) -> i32 {
     return aster_chan_i32_recv(h)
 }
 
@@ -111,17 +113,17 @@ pub struct AtomicI64 {
 
 impl Drop for AtomicI64 {
     fn drop(inout self) {
-        aster_atomic_i64_free(self.raw)
+        unsafe { aster_atomic_i64_free(self.raw) }
     }
 }
 
 impl AtomicI64 {
     pub fn fetch_add(self, delta: i64) -> i64 {
-        return aster_atomic_i64_add(self.raw, delta)
+        unsafe { return aster_atomic_i64_add(self.raw, delta) }
     }
 
     pub fn load(self) -> i64 {
-        return aster_atomic_i64_load(self.raw)
+        unsafe { return aster_atomic_i64_load(self.raw) }
     }
 
     pub fn raw_handle(self) -> rawptr {
@@ -130,9 +132,9 @@ impl AtomicI64 {
 }
 
 pub fn new_atomic_i64(init: i64) -> AtomicI64 {
-    return AtomicI64 { raw: aster_atomic_i64_new(init) }
+    unsafe { return AtomicI64 { raw: aster_atomic_i64_new(init) } }
 }
 
-pub fn atomic_i64_add(h: rawptr, delta: i64) -> i64 {
+pub unsafe fn atomic_i64_add(h: rawptr, delta: i64) -> i64 {
     return aster_atomic_i64_add(h, delta)
 }

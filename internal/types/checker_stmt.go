@@ -40,6 +40,13 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	c.curFn = sig
+	if b := c.declBind[did]; b != nil {
+		c.typeParams = b // an instance method of a generic struct: its type parameters are concrete
+	}
+	c.unsafeDepth = 0
+	if d.Unsafe {
+		c.unsafeDepth = 1
+	}
 	if len(sig.TypeParams) > 0 {
 		c.typeParams = make(map[string]*Type, len(sig.TypeParams))
 		for _, tp := range sig.TypeParams {
@@ -67,11 +74,17 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 	s := c.file.Stmts[sid]
 	switch s.Kind {
 	case ast.StmtBlock:
+		if s.Unsafe {
+			c.unsafeDepth++
+		}
 		c.pushScope()
 		for _, child := range s.Stmts {
 			c.checkStmt(child)
 		}
 		c.popScope()
+		if s.Unsafe {
+			c.unsafeDepth--
+		}
 
 	case ast.StmtLet, ast.StmtVar:
 		var expected *Type
@@ -183,6 +196,12 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 }
 
 func (c *Checker) checkAssignable(target ast.ExprID) {
+	c.checkAssignableAt(target, nil)
+}
+
+// checkAssignableAt checks that target can be assigned to; fields is the chain of field accesses
+// already seen above it (target is the base of `target.f1.f2`).
+func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string) {
 	e := c.file.Exprs[target]
 	switch e.Kind {
 	case ast.ExprIdent:
@@ -191,17 +210,17 @@ func (c *Checker) checkAssignable(target ast.ExprID) {
 			c.diags.Add(e.Span, "cannot assign to immutable variable %q (declared with let)", e.Text)
 		}
 		if ok {
-			c.noteCapture(e.Text, v, idx, true)
+			c.noteCapture(e.Text, v, idx, true, fields)
 		}
 	case ast.ExprField:
-		c.checkAssignable(e.LHS)
+		c.checkAssignableAt(e.LHS, append([]string{e.Text}, fields...))
 	case ast.ExprIndex:
 		recvT := c.checked.ExprTypes[e.LHS]
 		if recvT == Str {
 			c.diags.Add(e.Span, "cannot mutate bytes of immutable str")
 			return
 		}
-		c.checkAssignable(e.LHS)
+		c.checkAssignableAt(e.LHS, fields)
 	default:
 		c.diags.Add(e.Span, "invalid assignment target")
 	}

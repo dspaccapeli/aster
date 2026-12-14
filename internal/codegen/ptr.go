@@ -1,0 +1,80 @@
+package codegen
+
+import (
+	"fmt"
+
+	"aster-lang/internal/ast"
+	"aster-lang/internal/types"
+)
+
+// renderPtrOp lowers the operations on Ptr<T> (see internal/types/checker_ptr.go). For a concrete
+// element type they are ordinary C pointer operations. Inside a generic function the element type is
+// only known through its AsterTypeInfo, so offsets use ->size and a T value is, as everywhere in
+// generic code, a pointer to its storage.
+func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, method string) string {
+	switch method {
+	case "ptr_alloc", "ptr_null":
+		pt := e.checked.ExprTypes[eid]
+		return e.ptrOp(method, pt, "", ex.Args, e.renderArgs(ex.Args))
+	}
+	pt := e.checked.ExprTypes[callee.LHS]
+	return e.ptrOp(method[len("ptr."):], pt, e.renderExpr(callee.LHS), ex.Args, e.renderArgs(ex.Args))
+}
+
+func (e *Emitter) renderArgs(args []ast.ExprID) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		out[i] = e.renderExpr(a)
+	}
+	return out
+}
+
+func (e *Emitter) ptrOp(op string, pt *types.Type, p string, _ []ast.ExprID, args []string) string {
+	elem := pt.Elem
+	generic := elem.Kind == types.KindTypeParam
+	ct := e.cType(elem, false)
+	var size string
+	if generic {
+		size = e.typeInfoExpr(elem) + "->size"
+	} else {
+		size = "sizeof(" + ct + ")"
+	}
+	switch op {
+	case "ptr_null":
+		return fmt.Sprintf("((%s*)NULL)", ct)
+	case "ptr_alloc":
+		return fmt.Sprintf("((%s*)aster_alloc((size_t)(%s) * %s))", ct, args[0], size)
+	case "add":
+		if generic {
+			return fmt.Sprintf("((void*)((char*)(%s) + (size_t)(%s) * %s))", p, args[0], size)
+		}
+		return fmt.Sprintf("((%s) + (size_t)(%s))", p, args[0])
+	case "read", "take":
+		if generic {
+			return fmt.Sprintf("(%s)", p) // a T value is a pointer to its storage
+		}
+		return fmt.Sprintf("(*(%s))", p)
+	case "write":
+		if generic {
+			return fmt.Sprintf("(memcpy((%s), (%s), %s), (void)0)", p, args[0], size)
+		}
+		return fmt.Sprintf("((void)(*(%s) = %s))", p, args[0])
+	case "drop_in_place":
+		switch {
+		case generic:
+			return fmt.Sprintf("aster_drop_any(%s, (%s))", e.typeInfoExpr(elem), p)
+		case elem.NeedsDrop():
+			return fmt.Sprintf("%s(%s)", MangleDrop(e.pkgOf(elem.PkgPath), elem.Name), p)
+		}
+		return fmt.Sprintf("((void)(%s))", p)
+	case "free":
+		return fmt.Sprintf("aster_free((void*)(%s))", p)
+	case "realloc":
+		return fmt.Sprintf("((%s*)aster_realloc((void*)(%s), (size_t)(%s) * %s))", ct, p, args[0], size)
+	case "copy_from":
+		return fmt.Sprintf("((void)memmove((void*)(%s), (const void*)(%s), (size_t)(%s) * %s))", p, args[0], args[1], size)
+	case "is_null":
+		return fmt.Sprintf("((%s) == NULL)", p)
+	}
+	return "0"
+}

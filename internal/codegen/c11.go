@@ -27,6 +27,7 @@ type Emitter struct {
 	fnThunks  strings.Builder // static void* thunks for concrete fn ptrs passed to generic fn(sink T) params
 	lifted    strings.Builder // closure bodies lifted to static C functions (and their environment structs)
 	lamID     int
+	tparams   []*types.Type // type parameters of the enclosing generic function (kept inside closure bodies)
 }
 
 // EmitC11 generates a self-contained C11 translation unit for a checked single file.
@@ -348,7 +349,27 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 		return e.cFnPtrDecl(t, "")
 	case types.KindClosure:
 		return "AsterClosure"
-	case types.KindStruct, types.KindEnum, types.KindSlice:
+	case types.KindSlice:
+		return MangleSliceType(e.cType(t.Elem, false))
+	case types.KindPtr:
+		return e.cType(t.Elem, false) + "*"
+	case types.KindStruct, types.KindEnum:
+		if t.Kind == types.KindEnum && t.PkgPath == "" && (t.IsOption || t.IsResult) {
+			// Builtin generic enums are package-independent, like slices.
+			if t.IsOption {
+				return MangleBuiltinGeneric("Option", e.cType(t.Elem, false))
+			}
+			return MangleBuiltinGeneric("Result", e.cType(t.Elem, false), e.cType(t.ErrType, false))
+		}
+		if t.InstArgs != nil {
+			// An instance of a generic struct is named by its arguments alone, so every package that
+			// instantiates Vec<i32> agrees on one C type.
+			argsC := make([]string, len(t.InstArgs))
+			for i, a := range t.InstArgs {
+				argsC[i] = e.cType(a, false)
+			}
+			return MangleBuiltinGeneric("Inst_"+t.BaseName, argsC...)
+		}
 		return MangleType(e.pkgOf(t.PkgPath), t.Name)
 	default:
 		return "void"
@@ -515,6 +536,7 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	e.curFn = sig
+	e.tparams = sig.TypeParams
 	e.ptrParams = make(map[string]bool)
 	for _, p := range sig.Params {
 		if e.paramIsPtr(p, false) {
@@ -534,6 +556,7 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 	e.line("}")
 	e.sb.WriteByte('\n')
 	e.curFn = nil
+	e.tparams = nil
 	e.ptrParams = nil
 }
 
@@ -541,7 +564,11 @@ func (e *Emitter) emitTypes() {
 	visited := make(map[*types.Type]bool)
 	var emitOne func(t *types.Type)
 	emitOne = func(t *types.Type) {
-		if t == nil || visited[t] {
+		if t != nil && t.Kind == types.KindPtr {
+			emitOne(t.Elem) // a pointer's element type must be declared before its first use
+			return
+		}
+		if t == nil || visited[t] || types.ContainsTypeParam(t) {
 			return
 		}
 		if t.Kind != types.KindStruct && t.Kind != types.KindEnum && t.Kind != types.KindSlice {
@@ -554,12 +581,21 @@ func (e *Emitter) emitTypes() {
 		switch t.Kind {
 		case types.KindSlice:
 			emitOne(t.Elem)
-			e.line("typedef struct { %s* ptr; size_t len; } %s;", e.cType(t.Elem, false), e.cType(t, false))
+			// Slice typedefs are package-independent and guarded, so each package header can emit them.
+			name := e.cType(t, false)
+			e.line("#ifndef %s_DEFINED", name)
+			e.line("#define %s_DEFINED", name)
+			e.line("typedef struct { %s* ptr; size_t len; } %s;", e.cType(t.Elem, false), name)
+			e.line("#endif")
 		case types.KindStruct:
 			for _, f := range t.Fields {
 				emitOne(f.Type)
 			}
-			e.line("typedef struct {")
+			if t.InstArgs != nil {
+				e.line("#ifndef %s_DEFINED", e.cType(t, false))
+				e.line("#define %s_DEFINED", e.cType(t, false))
+			}
+			e.line("struct %s {", e.cType(t, false))
 			e.indent++
 			if len(t.Fields) == 0 {
 				e.line("uint8_t _empty;")
@@ -568,14 +604,22 @@ func (e *Emitter) emitTypes() {
 				e.line("%s %s;", e.cType(f.Type, false), MangleField(f.Name))
 			}
 			e.indent--
-			e.line("} %s;", e.cType(t, false))
+			e.line("};")
+			if t.InstArgs != nil {
+				e.line("#endif")
+			}
 		case types.KindEnum:
 			for _, v := range t.Variants {
 				if v.Payload != nil {
 					emitOne(v.Payload)
 				}
 			}
-			e.line("typedef struct {")
+			guarded := t.PkgPath == "" && (t.IsOption || t.IsResult)
+			if guarded {
+				e.line("#ifndef %s_DEFINED", e.cType(t, false))
+				e.line("#define %s_DEFINED", e.cType(t, false))
+			}
+			e.line("struct %s {", e.cType(t, false))
 			e.indent++
 			e.line("uint32_t tag;")
 			if t.HasPayloads() {
@@ -590,11 +634,22 @@ func (e *Emitter) emitTypes() {
 				e.line("};")
 			}
 			e.indent--
-			e.line("} %s;", e.cType(t, false))
+			e.line("};")
+			if guarded {
+				e.line("#endif")
+			}
 		}
 		e.sb.WriteByte('\n')
 	}
 
+	// Forward-declare every struct and enum first, so a type can hold a Ptr to itself or to a type
+	// declared after it.
+	for _, t := range e.checked.TypeOrder {
+		if (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !types.ContainsTypeParam(t) &&
+			(t.PkgPath == "" || t.PkgPath == e.pkgName) {
+			e.line("typedef struct %s %s;", e.cType(t, false), e.cType(t, false))
+		}
+	}
 	for _, t := range e.checked.TypeOrder {
 		emitOne(t)
 	}
@@ -699,7 +754,13 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		lhs := e.renderExpr(s.Target)
 		rhs := e.renderExpr(s.Expr)
 		e.flushPreStmts()
-		if dropOp := e.drops.AssignDrops[sid]; dropOp != nil {
+		if sig := e.checked.BorrowIndex[s.Target]; sig != nil && s.Op == lexer.Assign && sig.PlaceType.NeedsDrop() {
+			// An element of a user container is initialized, so assigning replaces (and drops) it.
+			tmp := e.freshTmp("rhs")
+			e.line("%s %s = %s;", e.cType(sig.PlaceType, false), tmp, rhs)
+			e.line("%s(&%s);", MangleDrop(e.pkgOf(sig.PlaceType.PkgPath), sig.PlaceType.Name), lhs)
+			e.line("%s = %s;", lhs, tmp)
+		} else if dropOp := e.drops.AssignDrops[sid]; dropOp != nil {
 			if dropOp.Type.Kind == types.KindTypeParam {
 				tmp := e.freshTmp("rhs")
 				sz := e.typeInfoExpr(dropOp.Type) + "->size"
@@ -860,6 +921,36 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 	e.line("}")
 }
 
+// renderGenericValueArg renders an argument for a parameter of type T: a pointer to the value.
+func (e *Emitter) renderGenericValueArg(arg ast.ExprID, p types.ParamInfo) string {
+	aStr := e.renderExpr(arg)
+	at := e.checked.ExprTypes[arg]
+	if at != nil && at.Kind == types.KindTypeParam {
+		return aStr // a T value is already a pointer to its storage
+	}
+	argEx := e.file.Exprs[arg]
+	isLval := argEx.Kind == ast.ExprIdent || argEx.Kind == ast.ExprField || argEx.Kind == ast.ExprIndex
+	if p.Mode == ast.ModeInout || (p.Mode == ast.ModeLet && isLval) {
+		return fmt.Sprintf("&(%s)", aStr)
+	}
+	garg := e.freshTmp("garg")
+	e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(at, false), garg, aStr))
+	return "&" + garg
+}
+
+// renderGenericSliceArg passes a Slice<X> to a Slice<T> parameter. Every slice is a {pointer, length}
+// pair, so the generic callee sees the same layout with an untyped element pointer.
+func (e *Emitter) renderGenericSliceArg(arg ast.ExprID) string {
+	aStr := e.renderExpr(arg)
+	at := e.checked.ExprTypes[arg]
+	if at.Elem.Kind == types.KindTypeParam {
+		return aStr
+	}
+	tmp := e.freshTmp("gsl")
+	e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(at, false), tmp, aStr))
+	return fmt.Sprintf("((aster_Slice_void){ .ptr = %s.ptr, .len = %s.len })", tmp, tmp)
+}
+
 func (e *Emitter) renderCallArg(arg ast.ExprID, param types.ParamInfo, isExtern bool) string {
 	aStr := e.renderExpr(arg)
 	if isExtern && param.Type == types.Str {
@@ -906,7 +997,13 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 
 	case ast.ExprIdent:
 		if e.checked.CaptureIdents[eid] {
+			if t := e.checked.ExprTypes[eid]; t != nil && t.Kind == types.KindTypeParam {
+				return fmt.Sprintf("_env->%s", MangleLocal(ex.Text)) // T values are rendered as pointers to their storage
+			}
 			return fmt.Sprintf("(*_env->%s)", MangleLocal(ex.Text))
+		}
+		if fnSig, ok := e.checked.FnClosureExprs[eid]; ok {
+			return e.renderFnAsClosure(fnSig)
 		}
 		if fnSig, ok := e.checked.FnValExprs[eid]; ok {
 			return e.fnCSymbol(fnSig)
@@ -944,11 +1041,21 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		return fmt.Sprintf("(%s).%s", e.renderExpr(ex.LHS), MangleField(ex.Text))
 
 	case ast.ExprIndex:
+		if sig := e.checked.BorrowIndex[eid]; sig != nil {
+			// A user accessor returns a pointer to the element; the place is what it points at.
+			recv := e.renderCallArg(ex.LHS, sig.Params[0], false)
+			return fmt.Sprintf("(*%s(%s, (%s)%s))", e.fnCSymbol(sig), recv, e.cType(sig.Params[1].Type, false), e.renderExpr(ex.RHS))
+		}
 		recvT := e.checked.ExprTypes[ex.LHS]
 		recvStr := e.renderExpr(ex.LHS)
 		idxStr := e.renderExpr(ex.RHS)
 		if recvT == types.Str {
 			return fmt.Sprintf("((uint8_t)*(aster_bounds_check((size_t)(%s), (%s).len, __FILE__, __LINE__), &(%s).ptr[(size_t)(%s)]))", idxStr, recvStr, recvStr, idxStr)
+		}
+		if recvT.Kind == types.KindSlice && recvT.Elem.Kind == types.KindTypeParam {
+			// Element of a generic slice: a pointer to the element, like every other T value.
+			return fmt.Sprintf("((void*)((char*)(%s).ptr + (aster_bounds_check((size_t)(%s), (%s).len, __FILE__, __LINE__), (size_t)(%s)) * %s->size))",
+				recvStr, idxStr, recvStr, idxStr, e.typeInfoExpr(recvT.Elem))
 		}
 		return fmt.Sprintf("(*(aster_bounds_check((size_t)(%s), (%s).len, __FILE__, __LINE__), &(%s).ptr[(size_t)(%s)]))", idxStr, recvStr, recvStr, idxStr)
 
@@ -994,6 +1101,8 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		}
 		if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
 			return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
+		} else if ok {
+			return e.renderPtrOp(eid, ex, callee, method)
 		}
 		if tmRef, ok := e.checked.TraitMethodCalls[eid]; ok {
 			wName := e.witnessParamName(tmRef.TypeParam)
@@ -1059,19 +1168,9 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 			for i, arg := range ex.Args {
 				p := sig.Params[i]
 				if p.Type.Kind == types.KindTypeParam {
-					concT := targs[p.Type.TypeParamIndex]
-					aStr := e.renderExpr(arg)
-					argEx := e.file.Exprs[arg]
-					isLval := argEx.Kind == ast.ExprIdent || argEx.Kind == ast.ExprField || argEx.Kind == ast.ExprIndex
-					if p.Mode == ast.ModeInout || (p.Mode == ast.ModeLet && isLval) {
-						args = append(args, fmt.Sprintf("&(%s)", aStr))
-					} else if concT.Kind == types.KindTypeParam {
-						args = append(args, aStr)
-					} else {
-						garg := e.freshTmp("garg")
-						e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(concT, false), garg, aStr))
-						args = append(args, "&"+garg)
-					}
+					args = append(args, e.renderGenericValueArg(arg, p))
+				} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
+					args = append(args, e.renderGenericSliceArg(arg))
 				} else if p.Type.Kind == types.KindFn && len(p.Type.FnParams) == 1 && p.Type.FnParams[0].Type.Kind == types.KindTypeParam {
 					// Forwarding a concrete fn(sink Concrete) -> Ret to a generic fn(sink T) -> Ret:
 					// if Concrete is itself a TypeParam (pass-through), forward directly; else emit a void* thunk!

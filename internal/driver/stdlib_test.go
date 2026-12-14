@@ -134,9 +134,11 @@ import "std/mem"
 
 fn main() -> i32 {
     // Raw layer: allocate, fill, read back, free.
-    let p = mem.alloc_zeroed(16)
-    mem.fill(p, 3, 16)
-    mem.free(p)
+    unsafe {
+        let p = mem.alloc_zeroed(16)
+        mem.fill(p, 3, 16)
+        mem.free(p)
+    }
 
     // Owned layer: Buffer is zero-initialized, bounds-checked, and freed by Drop.
     var b = mem.new_buffer(4)

@@ -81,7 +81,7 @@ struct Token {
 
 impl Drop for Token {
     fn drop(inout self) {
-        putchar(self.val)
+        unsafe { putchar(self.val) }
     }
 }
 

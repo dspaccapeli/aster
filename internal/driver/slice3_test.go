@@ -17,7 +17,7 @@ struct Resource {
 
 impl Drop for Resource {
     fn drop(inout self) {
-        putchar(self.tag)
+        unsafe { putchar(self.tag) }
     }
 }
 
@@ -131,7 +131,7 @@ struct Resource {
 
 impl Drop for Resource {
     fn drop(inout self) {
-        putchar(self.tag)
+        unsafe { putchar(self.tag) }
     }
 }
 

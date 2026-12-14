@@ -63,9 +63,9 @@ struct Work {
 
 fn producer(sink w: Work) -> i32 {
     for i in 0..w.count {
-        thread.chan_i32_send(w.ch, 1)
-        thread.mutex_i32_add(w.mu, 1)
-        thread.atomic_i64_add(w.atom, 1)
+        unsafe { thread.chan_i32_send(w.ch, 1) }
+        unsafe { thread.mutex_i32_add(w.mu, 1) }
+        unsafe { thread.atomic_i64_add(w.atom, 1) }
     }
     return 0
 }

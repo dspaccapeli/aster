@@ -89,10 +89,21 @@ func (p *Parser) parseFile() {
 			pub = true
 			p.advance()
 		}
+		unsafe := false
+		if p.cur().Kind == lexer.KwUnsafe {
+			unsafe = true
+			p.advance()
+			if p.cur().Kind != lexer.KwFn {
+				p.diags.Add(p.cur().Span, "expected 'fn' after 'unsafe', got %s", p.cur().Kind)
+			}
+		}
 		var id ast.DeclID
 		switch p.cur().Kind {
 		case lexer.KwFn:
 			id = p.parseFnDecl(pub, attrs)
+			if unsafe && id != ast.NoDecl {
+				p.file.Decls[id].Unsafe = true
+			}
 		case lexer.KwExtern:
 			id = p.parseExternFnDecl(pub, attrs)
 		case lexer.KwStruct:

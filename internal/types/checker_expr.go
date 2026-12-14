@@ -68,13 +68,16 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 	case ast.ExprIdent:
 		if v, idx, ok := c.resolveLocal(e.Text); ok {
 			t = v.typ
-			if c.noteCapture(e.Text, v, idx, false) {
+			if c.noteCapture(e.Text, v, idx, false, c.identFields[eid]) {
 				c.checked.CaptureIdents[eid] = true
 			}
 			if t != nil && t.Kind == KindClosure && !c.argOK[eid] {
 				c.diags.Add(e.Span, "closure value %q can only be called or passed directly as a function argument; closures cannot be stored, copied or returned", e.Text)
 			}
+		} else if sig, ok := c.checked.Fns[e.Text]; ok && len(sig.TypeParams) == 0 && expected != nil && expected.Kind == KindClosure && c.argOK[eid] {
+			t = c.checkNamedFnAsClosure(eid, e, sig, expected)
 		} else if sig, ok := c.checked.Fns[e.Text]; ok && len(sig.TypeParams) == 0 {
+			c.requireUnsafe(sig, e.Span)
 			c.checked.FnValExprs[eid] = sig
 			var pNames []string
 			for _, p := range sig.Params {
@@ -112,6 +115,13 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 				t = Invalid
 				break
 			}
+		} else if tm := c.templates[e.Text]; tm != nil {
+			st = c.genericInstanceFor(tm, e, expected)
+			ok = st != nil && st != Invalid
+			if !ok {
+				t = Invalid
+				break
+			}
 		} else {
 			st, ok = c.checked.NamedTypes[e.Text]
 			if !ok || st.Kind != KindStruct {
@@ -133,7 +143,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 				c.checkExpr(fi.Expr, nil)
 				continue
 			}
-			if st.PkgPath != "" && st.PkgPath != c.pkgPath && !fInfo.Pub {
+			if !c.fieldVisible(st, fInfo) {
 				c.diags.Add(fi.Span, "field %q of struct %s.%s is private", fi.Name, st.PkgPath, st.Name)
 			}
 			vt := c.checkExpr(fi.Expr, fInfo.Type)
@@ -177,6 +187,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		}
 
 	case ast.ExprField:
+		c.noteFieldChain(eid)
 		// Check if LHS is an enum type qualifier (unit variant: Enum.Variant).
 		if enumT := c.resolveEnumQualifier(c.file.Exprs[e.LHS], expected); enumT != nil {
 			if enumT == Invalid {
@@ -215,13 +226,23 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			t = Invalid
 			break
 		}
-		if recvT.PkgPath != "" && recvT.PkgPath != c.pkgPath && !fInfo.Pub {
+		if !c.fieldVisible(recvT, fInfo) {
 			c.diags.Add(e.Span, "field %q of struct %s.%s is private", e.Text, recvT.PkgPath, recvT.Name)
 		}
 		t = fInfo.Type
 
 	case ast.ExprIndex:
 		recvT := c.checkExpr(e.LHS, nil)
+		if recvT.Kind == KindStruct && recvT.Methods["borrow[]"] != nil {
+			sig := recvT.Methods["borrow[]"]
+			idxT := c.checkExpr(e.RHS, sig.Params[1].Type)
+			if idxT != Invalid && idxT != sig.Params[1].Type {
+				c.diags.Add(c.file.Exprs[e.RHS].Span, "index of %s must be %s, got %s", recvT, sig.Params[1].Type, idxT)
+			}
+			c.checked.BorrowIndex[eid] = sig
+			t = sig.PlaceType
+			break
+		}
 		idxT := c.checkExpr(e.RHS, Usize)
 		if idxT != Invalid && !idxT.IsInt() {
 			c.diags.Add(c.file.Exprs[e.RHS].Span, "index must be integer type, got %s", idxT)

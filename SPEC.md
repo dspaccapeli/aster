@@ -39,7 +39,7 @@ Aster is a memory-safe, garbage-collector-free systems language engineered for *
 
 ### 2.2 Keywords
 ```
-pub   import  struct  enum    trait   impl    fn      extern
+pub   import  struct  enum    trait   impl    fn      extern  unsafe
 let   var     inout   sink    borrow  return  if      else
 while for     in      match   break   continue true   false
 void  self    Self    as
@@ -126,7 +126,10 @@ Pattern     = "_"
 - `char` (32-bit Unicode scalar value)
 - `void` (zero-sized unit type)
 - `rawptr`: an untyped pointer, also `@copy`. It exists to interface with `extern "C"` code and to build the runtime-backed
-  parts of the standard library. The compiler does not track what it points to or who frees it.
+  parts of the standard library. The compiler does not track what it points to or who frees it. It has no operations.
+- `Ptr<T>`: an unchecked typed pointer, also `@copy`, the primitive that library types such as vectors are built from.
+  Allocating, initialising, dropping and freeing what it points at is entirely the holder's job, so every
+  operation except `is_null()` needs an unsafe context (§4.7). See §3.6.
 
 No implicit numeric coercions. Explicit casts use `expr as Type`.
 
@@ -149,6 +152,27 @@ Strictly **forward-only** (single pass, no unification or backtracking):
 - All function signatures, struct fields, and enum payloads require explicit types.
 - `let x = expr` and `var x = expr` synthesize the type from `expr`.
 - Generic type arguments are inferred from argument types when unambiguous, or written explicitly (`foo<i32>(x)`).
+
+### 3.6 Typed pointers (`Ptr<T>`)
+`ptr_alloc(n)` (allocate room for `n` elements, uninitialised) and `ptr_null()` take their element type from where the
+result is used (`let p: Ptr<i32> = ptr_alloc(8)`, a field, an argument), so the use needs a known `Ptr<T>` type.
+For a value `p: Ptr<T>`:
+
+| Operation | Meaning |
+| :--- | :--- |
+| `p.add(i)` | the pointer `i` elements further on (no bounds, no overflow check) |
+| `p.read()` | copy the element out; only for `@copy` `T` |
+| `p.take()` | move the element out, leaving the slot logically uninitialised; the caller owns the value |
+| `p.write(sink v)` | move `v` into the slot without dropping what was there |
+| `p.drop_in_place()` | run `T`'s drop glue on the slot |
+| `p.realloc(n)`, `p.free()` | `realloc`/`free` of the whole block |
+| `p.copy_from(src, n)` | `memmove` of `n` elements |
+| `p.is_null()` | safe; compare with null |
+
+Inside a generic function, element offsets and drops go through `T`'s `AsterTypeInfo`, so one compiled function
+serves every element type. `Ptr<T>` may be stored in structs (it is not a borrowed view like `Slice<T>`).
+There is no ownership or lifetime tracking: a library type built on it must implement `Drop` itself (see the
+`IntVec` and `TagVec` examples in `internal/driver/ptr_test.go`).
 
 ---
 
@@ -201,14 +225,16 @@ carry a mode, and the return type may be omitted for `void`.
 - A closure-typed parameter may be **called** (`f(x)`) or passed straight on as an argument to another
   call. It may not be copied into a variable, returned, or bound to a generic type parameter.
 
-**Captures.** A closure captures every variable of an enclosing scope that its body names, by reference
-and as a whole variable (not per field). If the body assigns to a captured variable, or passes it as
+**Captures.** A closure captures every variable of an enclosing scope that its body names, by reference.
+For exclusivity a capture is narrowed to the fields the body actually uses (`s.b`), not the whole variable. If the body assigns to a captured variable, or passes it as
 `inout` or as an `inout` receiver, the capture is a mutable borrow; otherwise it is a read-only borrow.
 
 **Exclusivity.** At the call that receives the closure, each capture counts as one more argument for the
 rule in §4.4: a mutable capture behaves like `inout x`, a read-only capture like `x`.
 - `apply(inout v, |x| x + v)` is an error: `v` is passed `inout` and captured.
 - `apply(inout v, |x| x + w)` is fine: `w` is a different variable.
+- `apply(inout s.a, |x| x + s.b)` is fine: the closure only touches `s.b`. `apply(inout s.a, |x| x + s.a)` and
+  `apply(inout s.a, |x| x + read(s))` (which uses all of `s`) are errors.
 This is the whole safety argument: while the call runs, nothing else can reach the captured variables.
 
 **Ownership inside a closure.** The body is checked like a function body whose captured variables are
@@ -217,9 +243,17 @@ pass by `sink`). Captures must be alive where the closure is created. The closur
 parameters and locals; captured variables are dropped by their owner as usual. `return` leaves the
 closure, `break`/`continue` cannot cross its boundary, and `?` returns from the closure.
 
-**Not supported yet.** Closures inside the body of a generic function; closure types that mention type
-parameters; closures that capture per field; passing a named function where a `Fn` is expected.
-Escaping closures are future work (they need owned environments and call modes).
+**Named functions.** A plain function whose parameter modes, types and return type are exactly those of the
+`Fn` type may be passed by name: `apply(v, double)`. `extern`, `unsafe` and generic functions cannot.
+
+**Generic code.** A `Fn` type may mention the enclosing function's type parameters in its parameters
+(`fn for_each<T>(xs: Slice<T>, f: Fn(T))`), and closures may be written inside generic functions. At a call
+the closure's parameter types are taken from the type parameters already bound by the arguments before it,
+so the slice goes first: `for_each(xs, |x| ...)`. A `Fn` return type may not mention a type parameter, a
+generic function may return `T` but not a type built from it (`Slice<T>`), a concrete `Fn` parameter cannot
+be forwarded to a generic `Fn(T)` parameter, and named functions cannot be passed to one.
+
+**Not supported yet.** Escaping closures (they need owned environments and call modes).
 
 **Lowering.** The body becomes a `static` C function whose first parameter is an environment pointer. The
 environment is a stack struct in the creating function holding one pointer per captured variable. A closure
@@ -237,7 +271,7 @@ Because references cannot be stored in variables/structs or returned from functi
   - `f(s.x, inout s.x)` — **Compile error** (aliasing `let` + `inout`).
   - `f(inout s, inout s.x)` — **Compile error** (prefix overlap).
   - `f(s, s)` — **OK** (both `let`).
-- A closure argument contributes one access per variable it captures (§3.5): `f(inout s, |x| s.n + x)` is an error.
+- A closure argument contributes one access per variable, or field of a variable, it captures (§3.5): `f(inout s, |x| s.n + x)` is an error, `f(inout s.a, |x| s.b + x)` is fine.
 
 ### 4.5 Whole-Value Moves & Deterministic `Drop`
 - **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. Use `swap(inout s.field, inout replacement)` instead.
@@ -254,6 +288,16 @@ In v0.2, user types (`Vec<T>`, `Map<K, V>`) will define scoped accessors using t
 borrow [i: usize](inout self) -> T { ... }
 borrow first(inout self) -> T { ... }
 ```
+
+### 4.7 `unsafe`
+The compiler cannot check what foreign code or a raw pointer operation does, so it makes the caller say that it
+takes responsibility:
+- Calling an `extern "C"` function, calling an `unsafe fn`, using one as a function value, and every `Ptr<T>`
+  operation except `is_null()` are errors outside an *unsafe context*.
+- An unsafe context is an `unsafe { ... }` block or the body of an `unsafe fn` (and closures written inside one).
+  An `unsafe fn` may be `pub`, may be an inherent method, and keeps its marker across packages; callers still need an
+  unsafe context. Wrapping the call in `unsafe` in a *safe* `fn` is how a library offers a checked API over an unchecked one.
+- `unsafe` does not switch off any other check: types, ownership, exclusivity and drops apply inside the block.
 
 ---
 
@@ -330,7 +374,8 @@ trait Drop {
 | Aster Type | C11 Representation |
 | :--- | :--- |
 | `i32`, `u64`, `bool`, `f64` | `int32_t`, `uint64_t`, `bool`, `double` |
-| `Slice<T>` | `typedef struct { T* ptr; size_t len; } Slice_T;` |
+| `Slice<T>` | `typedef struct { T* ptr; size_t len; } aster_Slice_<T>;`, one shared definition per element type, guarded so every package header can emit it (and `Option`/`Result` likewise). Generic code sees `aster_Slice_void`, the same layout with an untyped pointer. |
+| `Ptr<T>` | `T*` (`void*` in generic code) |
 | `struct Point { x: f64, y: f64 }` | `typedef struct { double x; double y; } pkg_Point;` |
 | `enum Res { Ok(i32), Err(u8) }` | `typedef struct { uint32_t tag; union { int32_t Ok; uint8_t Err; }; } pkg_Res;` |
 | `let x: T` param | `const T* x` (or `T x` if `@copy` and `<= 16` bytes) |
@@ -424,7 +469,7 @@ design promises versus what ships.
 | :--- | :--- | :--- |
 | `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Ord`, `max`, `max_i32`, `swap_i32`. `Option`, `Result` and `Drop` are compiler built-ins; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
 | `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln`, `flush` and integer/bool variants |
-| `std/mem` | (not in the original design) | Unchecked `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
+| `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/thread` | `JoinHandle<T>`, `spawn`, `Mutex<T>`, `Channel<T>`, `AtomicI64` | `spawn<T>`, non-generic `JoinHandle` (the thread function returns `i32`), `MutexI32`, `ChannelI32`, `AtomicI64` |
 
 ### 10.1 Sharing state across threads

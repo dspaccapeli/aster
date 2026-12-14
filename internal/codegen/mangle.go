@@ -75,3 +75,19 @@ func MangleLocal(name string) string {
 func MangleField(name string) string {
 	return "f_" + name
 }
+
+// MangleSliceType names the C struct for a slice by its element's C type alone, so every package
+// that mentions Slice<T> agrees on one type.
+func MangleSliceType(elemC string) string {
+	return "aster_Slice_" + sanitizeIdent(elemC)
+}
+
+// MangleBuiltinGeneric names the C struct of a builtin generic enum (Option, Result) by the C types of
+// its arguments, independent of the package that mentions it.
+func MangleBuiltinGeneric(base string, argsC ...string) string {
+	name := "aster_" + base
+	for _, a := range argsC {
+		name += "_" + sanitizeIdent(a)
+	}
+	return name
+}

@@ -19,7 +19,13 @@ func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 	args := []string{fmt.Sprintf("(%s).env", fnVar)}
 	for i, p := range ct.FnParams {
 		ptypes = append(ptypes, e.cParamType(p, false))
-		args = append(args, e.renderCallArg(ex.Args[i], p, false))
+		if p.Type.Kind == types.KindTypeParam {
+			args = append(args, e.renderGenericValueArg(ex.Args[i], p))
+		} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
+			args = append(args, e.renderGenericSliceArg(ex.Args[i]))
+		} else {
+			args = append(args, e.renderCallArg(ex.Args[i], p, false))
+		}
 	}
 	return fmt.Sprintf("((%s (*)(%s))(%s).fn)(%s)", e.cType(ct.FnReturn, false), strings.Join(ptypes, ", "), fnVar, strings.Join(args, ", "))
 }
@@ -34,6 +40,18 @@ func (e *Emitter) captureRef(cp *types.Capture) string {
 	default:
 		return MangleLocal(cp.Name)
 	}
+}
+
+// captureAddr renders a pointer to the storage of a captured variable, for the environment.
+func (e *Emitter) captureAddr(cp *types.Capture) string {
+	if cp.Type.Kind == types.KindTypeParam {
+		// A T value is already represented as a pointer to its storage.
+		if cp.FromOuterCapture {
+			return fmt.Sprintf("_env->%s", MangleLocal(cp.Name))
+		}
+		return fmt.Sprintf("(void*)%s", MangleLocal(cp.Name))
+	}
+	return "&(" + e.captureRef(cp) + ")"
 }
 
 func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
@@ -59,25 +77,71 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		}
 	}
 
-	if len(info.Captures) > 0 {
+	hasEnv := len(info.Captures) > 0 || len(e.tparams) > 0
+	if hasEnv {
 		e.line("%s {", envType)
 		e.indent++
 		for _, cp := range info.Captures {
-			e.line("%s* %s;", e.cType(cp.Type, false), MangleLocal(cp.Name))
+			if cp.Type.Kind == types.KindTypeParam {
+				e.line("void* %s;", MangleLocal(cp.Name))
+			} else {
+				e.line("%s* %s;", e.cType(cp.Type, false), MangleLocal(cp.Name))
+			}
+		}
+		// A closure inside a generic function needs the function's type information.
+		for _, tp := range e.tparams {
+			e.line("%s;", e.witnessParamDecl(tp))
 		}
 		e.indent--
 		e.line("};")
 	}
+	// The C signature follows the callee's declared Fn type, which for a generic callee mentions
+	// type parameters (values of those types travel as void*). A concrete parameter type is
+	// converted from that form on entry.
+	abi := info.Type
+	if info.ABI != nil {
+		abi = info.ABI
+	}
 	params := []string{"void* _envp"}
-	for _, p := range info.Params {
-		params = append(params, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
+	var prologue []string
+	for i, p := range info.Params {
+		ap := abi.FnParams[i]
+		if ap.Type.Kind == types.KindTypeParam && p.Type.Kind != types.KindTypeParam {
+			g := fmt.Sprintf("_g%d", i)
+			params = append(params, fmt.Sprintf("%s %s", e.cParamType(ap, false), g))
+			ct := e.cType(p.Type, false)
+			name := MangleLocal(p.Name)
+			switch {
+			case p.Mode == ast.ModeInout:
+				prologue = append(prologue, fmt.Sprintf("%s* %s = (%s*)%s;", ct, name, ct, g))
+			case p.Mode == ast.ModeSink:
+				prologue = append(prologue, fmt.Sprintf("%s %s = *(%s*)%s;", ct, name, ct, g))
+			case p.Type.IsCopy:
+				prologue = append(prologue, fmt.Sprintf("%s %s = *(const %s*)%s;", ct, name, ct, g))
+			default:
+				prologue = append(prologue, fmt.Sprintf("const %s* %s = (const %s*)%s;", ct, name, ct, g))
+			}
+		} else if ap.Type.Kind == types.KindSlice && types.ContainsTypeParam(ap.Type) && !types.ContainsTypeParam(p.Type) {
+			g := fmt.Sprintf("_g%d", i)
+			params = append(params, fmt.Sprintf("%s %s", e.cParamType(ap, false), g))
+			ct := e.cType(p.Type, false)
+			prologue = append(prologue, fmt.Sprintf("%s %s = { .ptr = %s.ptr, .len = %s.len };", ct, MangleLocal(p.Name), g, g))
+		} else {
+			params = append(params, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
+		}
 	}
 	e.line("static %s %s(%s) {", e.cType(ret, false), fnName, strings.Join(params, ", "))
 	e.indent++
-	if len(info.Captures) > 0 {
+	if hasEnv {
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
+		for _, tp := range e.tparams {
+			e.line("%s = _env->%s;", e.witnessParamDecl(tp), e.witnessParamName(tp))
+		}
 	} else {
 		e.line("(void)_envp;")
+	}
+	for _, l := range prologue {
+		e.line("%s", l)
 	}
 	if ex.IsBlock {
 		for _, child := range e.file.Stmts[ex.Body].Stmts {
@@ -109,14 +173,37 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 
 	// At the creation site: a stack environment pointing at the captured variables.
 	envPtr := "NULL"
-	if len(info.Captures) > 0 {
+	if hasEnv {
 		envVar := e.freshTmp("env")
 		var inits []string
 		for _, cp := range info.Captures {
-			inits = append(inits, "&("+e.captureRef(cp)+")")
+			inits = append(inits, e.captureAddr(cp))
+		}
+		for _, tp := range e.tparams {
+			inits = append(inits, e.witnessParamName(tp))
 		}
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = { %s };", envType, envVar, strings.Join(inits, ", ")))
 		envPtr = "&" + envVar
 	}
 	return fmt.Sprintf("((AsterClosure){ (void (*)(void))%s, %s })", fnName, envPtr)
+}
+
+// renderFnAsClosure wraps a plain function in a closure value: a lifted thunk that ignores its
+// environment and forwards its arguments, which already follow the closure calling convention.
+func (e *Emitter) renderFnAsClosure(sig *types.FnSig) string {
+	id := e.lamID
+	e.lamID++
+	name := fmt.Sprintf("aster_fnclo_%s_%d", sanitizeIdent(e.pkgName), id)
+	params := []string{"void* _envp"}
+	var args []string
+	for i, p := range sig.Params {
+		params = append(params, fmt.Sprintf("%s a%d", e.cParamType(p, false), i))
+		args = append(args, fmt.Sprintf("a%d", i))
+	}
+	call := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
+	if sig.Return != types.Void {
+		call = "return " + call
+	}
+	fmt.Fprintf(&e.lifted, "static %s %s(%s) {\n    (void)_envp;\n    %s;\n}\n\n", e.cType(sig.Return, false), name, strings.Join(params, ", "), call)
+	return fmt.Sprintf("((AsterClosure){ (void (*)(void))%s, NULL })", name)
 }

@@ -52,6 +52,13 @@ func (p *Parser) parseStmt() ast.StmtID {
 		return p.file.AddStmt(ast.Stmt{Kind: ast.StmtContinue, Span: tok.Span})
 	case lexer.LBrace:
 		return p.parseBlock()
+	case lexer.KwUnsafe:
+		p.advance()
+		b := p.parseBlock()
+		if b != ast.NoStmt {
+			p.file.Stmts[b].Unsafe = true
+		}
+		return b
 	default:
 		lhs := p.parseExpr(0)
 		if lhs == ast.NoExpr {

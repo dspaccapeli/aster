@@ -8,7 +8,7 @@ Some names you might expect to find here are built into the compiler instead:
 | Name | Where it lives |
 | :--- | :--- |
 | `Option<T>`, `Result<T, E>` | Built into the type checker; usable without an import |
-| `Slice<T>`, `str`, `rawptr`, primitives | Built-in types |
+| `Slice<T>`, `str`, `rawptr`, `Ptr<T>`, primitives | Built-in types. `Ptr<T>` and its operations (`ptr_alloc`, `.add`, `.take`, ...) need `unsafe`, see SPEC §3.6 |
 | `panic(msg)` | Compiler intrinsic, lowers to `aster_panic` |
 | `Drop` | Special-cased trait; `impl Drop for T` schedules `drop` at scope exit |
 | `Eq`, `Clone`, `Debug` | Provided only through `@derive(...)`, which synthesizes the methods |
@@ -34,7 +34,8 @@ and `bool`. There is no formatting and no input.
 
 ## `std/mem`
 
-- Layer 1, unchecked and C-like: `alloc`, `alloc_zeroed`, `realloc`, `free`, `copy`, `fill` over `rawptr`.
+- Layer 1, unchecked and C-like: `alloc`, `alloc_zeroed`, `realloc`, `free`, `copy`, `fill` over `rawptr`. These are
+  `unsafe fn`s: calling one needs an `unsafe` block.
 - Layer 2, safe: `Buffer`, an owned, zero-initialized, bounds-checked byte buffer that frees itself in
   `Drop`. Create it with `new_buffer(size)`. Methods: `len`, `get`, `set`, `fill`, `resize`, `copy_from`.
 
@@ -59,7 +60,8 @@ library is narrower:
   need a way to pass a type's layout to the runtime, which is the same machinery `spawn<T>` already uses.
 - **`JoinHandle` is not generic.** Thread functions return `i32`.
 - **Shared handles are `rawptr`.** To share a primitive with another thread, you pass `raw_handle()`
-  inside the moved argument and call the `mutex_i32_add`, `chan_i32_send` and similar free functions.
+  inside the moved argument and call the `mutex_i32_add`, `chan_i32_send` and similar free functions, which are
+  `unsafe fn`s.
   The owner must outlive the threads. The compiler does not check this, so it is the one place where
   threads can break the memory-safety story. Fixing it properly needs shared ownership (an `Arc`-like type)
   or scoped threads, both of which are v0.2 design questions.

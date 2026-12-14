@@ -2,6 +2,7 @@ package types
 
 import (
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 )
 
 func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
@@ -20,6 +21,39 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		return Void
 	}
 
+	// Built-in pointer constructors `ptr_alloc(n)` and `ptr_null()`: the element type comes from the
+	// type the result is used as.
+	if callee.Kind == ast.ExprIdent && (callee.Text == "ptr_alloc" || callee.Text == "ptr_null") {
+		if _, user := c.checked.Fns[callee.Text]; !user {
+			return c.checkPtrConstructor(eid, e, callee, expected)
+		}
+	}
+
+	// Static method call: Type.f(...) or Generic<Args>.f(...), a method declared without `self`.
+	if callee.Kind == ast.ExprField {
+		if t := c.staticCallTarget(c.file.Exprs[callee.LHS], expected); t != nil {
+			if t == Invalid {
+				for _, a := range e.Args {
+					c.checkExpr(a, nil)
+				}
+				return Invalid
+			}
+			sig := t.Methods[callee.Text]
+			if sig == nil {
+				c.diags.Add(callee.Span, "type %s has no function %q", t, callee.Text)
+				return Invalid
+			}
+			if len(sig.Params) > 0 && sig.Params[0].IsSelf {
+				c.diags.Add(callee.Span, "method %q takes self; call it on a value, as in value.%s(...)", callee.Text, callee.Text)
+				return Invalid
+			}
+			c.checked.PkgFnCalls[eid] = sig
+			c.requireUnsafe(sig, callee.Span)
+			c.checkCallArgs(e, sig, 0)
+			return sig.Return
+		}
+	}
+
 	// Enum payload constructor OR cross-package function call (e.g. math.dot(a, b)).
 	if callee.Kind == ast.ExprField {
 		if recvIdent := c.file.Exprs[callee.LHS]; recvIdent.Kind == ast.ExprIdent {
@@ -30,6 +64,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 					return Invalid
 				}
 				c.checked.PkgFnCalls[eid] = sig
+				c.requireUnsafe(sig, callee.Span)
 				if len(sig.TypeParams) > 0 {
 					return c.checkGenericCall(eid, e, sig)
 				}
@@ -71,6 +106,10 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			c.checked.BuiltinMethods[eid] = "len"
 			return Usize
 		}
+		// Operations on a typed pointer.
+		if recvT != nil && recvT.Kind == KindPtr {
+			return c.checkPtrMethod(eid, e, callee, recvT)
+		}
 		// Method call on a generic type parameter `T: Trait`.
 		if recvT != nil && recvT.Kind == KindTypeParam {
 			if recvT.Bound == nil {
@@ -99,6 +138,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		if recvT != nil && recvT.Methods != nil {
 			if mSig, ok := recvT.Methods[callee.Text]; ok {
 				c.checked.MethodCalls[eid] = mSig
+				c.requireUnsafe(mSig, callee.Span)
 				if len(mSig.Params) == 0 || !mSig.Params[0].IsSelf {
 					c.diags.Add(callee.Span, "method %q does not take self", callee.Text)
 					return Invalid
@@ -116,6 +156,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				if impl.Target == recvT {
 					if mSig, ok := impl.Methods[callee.Text]; ok {
 						c.checked.MethodCalls[eid] = mSig
+						c.requireUnsafe(mSig, callee.Span)
 						if mSig.Params[0].Mode == ast.ModeInout {
 							c.checkAssignable(callee.LHS)
 						}
@@ -149,11 +190,27 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		}
 		return Invalid
 	}
+	c.requireUnsafe(sig, callee.Span)
 	if len(sig.TypeParams) > 0 {
 		return c.checkGenericCall(eid, e, sig)
 	}
 	c.checkCallArgs(e, sig, 0)
 	return sig.Return
+}
+
+// requireUnsafe reports a call to an extern or `unsafe fn` function made outside an unsafe context.
+// The compiler cannot check what foreign code does with the pointers it is handed, so the caller must
+// say, with an `unsafe` block or by being an `unsafe fn` itself, that it takes responsibility.
+func (c *Checker) requireUnsafe(sig *FnSig, span diag.Span) {
+	if sig == nil || c.unsafeDepth > 0 {
+		return
+	}
+	switch {
+	case sig.IsExtern:
+		c.diags.Add(span, "call to extern function %q is unsafe: wrap it in an `unsafe { }` block or call it from an `unsafe fn`", sig.Name)
+	case sig.Unsafe:
+		c.diags.Add(span, "call to unsafe function %q requires an `unsafe { }` block or an enclosing `unsafe fn`", sig.Name)
+	}
 }
 
 func substituteSelf(sig *FnSig, target *Type) *FnSig {
@@ -186,11 +243,14 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 	bindings := make([]*Type, len(sig.TypeParams))
 	for i, a := range e.Args {
 		p := sig.Params[i]
+		isLambda := c.file.Exprs[a].Kind == ast.ExprLambda
 		var want *Type
-		if p.Type.Kind == KindTypeParam {
-			want = bindings[p.Type.TypeParamIndex]
-		} else {
-			want = p.Type
+		if !hasUnbound(p.Type, bindings) {
+			want = c.checked.Substitute(p.Type, bindings)
+		} else if isLambda {
+			c.diags.Add(c.file.Exprs[a].Span, "cannot infer the closure's parameter types in call to %q: pass the argument that fixes the type parameter before the closure", sig.Name)
+			c.checkExpr(a, nil)
+			return Invalid
 		}
 		c.argOK[a] = true
 		got := c.checkExpr(a, want)
@@ -200,14 +260,20 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 			c.diags.Add(argSpan, "a closure cannot be passed for the type parameter %s", p.Type.Name)
 			got = Invalid
 		}
-		if p.Type.Kind == KindTypeParam {
-			idx := p.Type.TypeParamIndex
-			if bindings[idx] == nil {
-				bindings[idx] = got
-			} else if got != Invalid && bindings[idx] != Invalid && bindings[idx] != got {
-				c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s (inferred for %s)", i+1, sig.Name, got, bindings[idx], p.Type.Name)
+		if _, named := c.checked.FnClosureExprs[a]; named && ContainsTypeParam(p.Type) {
+			c.diags.Add(argSpan, "a named function cannot be passed to the generic closure parameter of %q yet; write a closure expression instead", sig.Name)
+			got = Invalid
+		}
+		if isLambda && p.Type.Kind == KindClosure && ContainsTypeParam(p.Type) {
+			if info := c.checked.Lambdas[a]; info != nil {
+				info.ABI = p.Type
 			}
-		} else if p.Type.Kind == KindFn && got != nil && got.Kind == KindFn {
+		}
+		if got != nil && got.Kind == KindClosure && !isLambda && ContainsTypeParam(p.Type) && !ContainsTypeParam(got) {
+			c.diags.Add(argSpan, "a closure parameter with a concrete type cannot be forwarded to the generic parameter of %q; write a closure expression instead", sig.Name)
+			got = Invalid
+		}
+		if p.Type.Kind == KindFn && got != nil && got.Kind == KindFn {
 			if len(p.Type.FnParams) != len(got.FnParams) {
 				c.diags.Add(argSpan, "function argument %d to %q has %d param(s), expected %d", i+1, sig.Name, len(got.FnParams), len(p.Type.FnParams))
 			} else {
@@ -228,8 +294,11 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 					c.diags.Add(argSpan, "function argument %d returns %s, expected %s", i+1, got.FnReturn, p.Type.FnReturn)
 				}
 			}
-		} else if want != Invalid && got != Invalid && got != want {
-			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
+		} else if got != nil && got != Invalid {
+			if !c.unify(p.Type, got, bindings) {
+				exp := c.checked.Substitute(p.Type, bindings)
+				c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, exp)
+			}
 		}
 
 		// Mode check.
@@ -273,10 +342,60 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 	}
 
 	c.checked.GenericCalls[eid] = bindings
-	if sig.Return.Kind == KindTypeParam {
-		return bindings[sig.Return.TypeParamIndex]
+	return c.checked.Substitute(sig.Return, bindings)
+}
+
+// hasUnbound reports whether declared type t mentions a type parameter that has no binding yet.
+func hasUnbound(t *Type, bindings []*Type) bool {
+	if t == nil {
+		return false
 	}
-	return sig.Return
+	switch t.Kind {
+	case KindTypeParam:
+		return t.TypeParamIndex >= len(bindings) || bindings[t.TypeParamIndex] == nil
+	case KindSlice, KindPtr:
+		return hasUnbound(t.Elem, bindings)
+	case KindClosure, KindFn:
+		for _, p := range t.FnParams {
+			if hasUnbound(p.Type, bindings) {
+				return true
+			}
+		}
+		return hasUnbound(t.FnReturn, bindings)
+	}
+	return false
+}
+
+// unify matches the declared parameter type pt (which may mention the callee's type parameters)
+// against the argument type got, recording new bindings. It reports whether they are compatible.
+func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
+	if pt == nil || got == nil || got == Invalid || pt == Invalid {
+		return true
+	}
+	switch pt.Kind {
+	case KindTypeParam:
+		idx := pt.TypeParamIndex
+		if bindings[idx] == nil {
+			bindings[idx] = got
+			return true
+		}
+		return bindings[idx] == Invalid || bindings[idx] == got
+	case KindSlice:
+		return got.Kind == KindSlice && c.unify(pt.Elem, got.Elem, bindings)
+	case KindPtr:
+		return got.Kind == KindPtr && c.unify(pt.Elem, got.Elem, bindings)
+	case KindClosure:
+		if got.Kind != KindClosure || len(pt.FnParams) != len(got.FnParams) {
+			return false
+		}
+		for i, p := range pt.FnParams {
+			if p.Mode != got.FnParams[i].Mode || !c.unify(p.Type, got.FnParams[i].Type, bindings) {
+				return false
+			}
+		}
+		return c.unify(pt.FnReturn, got.FnReturn, bindings)
+	}
+	return pt == got
 }
 
 func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {

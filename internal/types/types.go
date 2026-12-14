@@ -35,6 +35,7 @@ const (
 	KindTypeParam
 	KindSelf
 	KindClosure // Fn(...) -> R: non-escaping closure; only a function parameter type
+	KindPtr     // Ptr<T>: unchecked typed pointer; its operations are unsafe
 )
 
 type FieldInfo struct {
@@ -58,7 +59,7 @@ type Type struct {
 	BaseName       string // unparameterized name for enums/structs (e.g. "Option", "Result")
 	Fields         []FieldInfo
 	Variants       []VariantInfo
-	Elem           *Type // for KindSlice, Option<T> (Elem=T), Result<T,E> (Elem=T)
+	Elem           *Type // for KindSlice, KindPtr, Option<T> (Elem=T), Result<T,E> (Elem=T)
 	ErrType        *Type // for Result<T,E> (ErrType=E)
 	IsOption       bool
 	IsResult       bool
@@ -66,6 +67,8 @@ type Type struct {
 	HasDrop        bool
 	DropFn         *FnSig
 	Methods        map[string]*FnSig
+	OriginPkg      string      // for an instance of a generic struct: the package that declares the template
+	InstArgs       []*Type     // for an instance of a generic struct: its type arguments (BaseName is the template)
 	TypeParamIndex int         // for KindTypeParam
 	Bound          *TraitInfo  // for KindTypeParam (nil if unbounded)
 	FnParams       []ParamInfo // for KindFn and KindClosure
@@ -250,6 +253,9 @@ type FnSig struct {
 	TraitName  string
 	DeclID     ast.DeclID
 	IsExtern   bool
+	Unsafe     bool  // declared `unsafe fn`
+	Borrow     bool  // a `borrow [i](self) -> T` accessor: returns Ptr<T> to the element
+	PlaceType  *Type // for a borrow accessor: T, the type of the place `value[i]`
 	ABI        string
 	TypeParams []*Type // non-empty for polymorphic generic functions
 	Params     []ParamInfo
@@ -278,8 +284,11 @@ type CheckedFile struct {
 	StmtTypes        []*Type // indexed by ast.StmtID (Let/Var/For)
 	VariantExprs     map[ast.ExprID]VariantRef
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
+	Templates        map[string]*Template // generic structs declared here, for the .iface
+	BorrowIndex      map[ast.ExprID]*FnSig // v[i] on a user type: the borrow accessor it calls
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
+	FnClosureExprs   map[ast.ExprID]*FnSig // ExprIdent naming a plain function passed where a Fn(...) -> R is expected
 	FnValExprs       map[ast.ExprID]*FnSig // ExprIdent referencing a function as a first-class fn pointer
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
@@ -300,7 +309,8 @@ func (cf *CheckedFile) LookupTraitImpl(traitName string, target *Type) *TraitImp
 
 func (cf *CheckedFile) InternSlice(elem *Type) *Type {
 	name := fmt.Sprintf("Slice<%s>", elem.Name)
-	if existing, ok := cf.NamedTypes[name]; ok {
+	key := name + typeParamKey(elem)
+	if existing, ok := cf.NamedTypes[key]; ok {
 		return existing
 	}
 	t := &Type{
@@ -310,8 +320,96 @@ func (cf *CheckedFile) InternSlice(elem *Type) *Type {
 		Elem:     elem,
 		IsCopy:   true,
 	}
-	cf.NamedTypes[name] = t
-	cf.TypeOrder = append(cf.TypeOrder, t)
+	cf.NamedTypes[key] = t
+	if !ContainsTypeParam(t) {
+		cf.TypeOrder = append(cf.TypeOrder, t)
+	}
+	return t
+}
+
+// InternPtr returns the canonical Ptr<elem> type. Pointers are plain copyable values.
+func (cf *CheckedFile) InternPtr(elem *Type) *Type {
+	name := fmt.Sprintf("Ptr<%s>", elem.Name)
+	key := name + typeParamKey(elem)
+	if existing, ok := cf.NamedTypes[key]; ok {
+		return existing
+	}
+	t := &Type{Kind: KindPtr, Name: name, BaseName: "Ptr", Elem: elem, IsCopy: true}
+	cf.NamedTypes[key] = t
+	return t
+}
+
+// ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, Fn(T) -> R).
+func ContainsTypeParam(t *Type) bool {
+	if t == nil {
+		return false
+	}
+	switch t.Kind {
+	case KindTypeParam:
+		return true
+	case KindSlice, KindPtr:
+		return ContainsTypeParam(t.Elem)
+	case KindClosure, KindFn:
+		for _, p := range t.FnParams {
+			if ContainsTypeParam(p.Type) {
+				return true
+			}
+		}
+		return ContainsTypeParam(t.FnReturn)
+	}
+	return false
+}
+
+// typeParamKey distinguishes interned types that mention different functions' type parameters, which
+// all have the same display name ("T"). It is empty for types without type parameters.
+func typeParamKey(ts ...*Type) string {
+	var sb strings.Builder
+	var walk func(t *Type)
+	walk = func(t *Type) {
+		if t == nil {
+			return
+		}
+		switch t.Kind {
+		case KindTypeParam:
+			fmt.Fprintf(&sb, "@%p", t)
+		case KindSlice, KindPtr:
+			walk(t.Elem)
+		case KindClosure, KindFn:
+			for _, p := range t.FnParams {
+				walk(p.Type)
+			}
+			walk(t.FnReturn)
+		}
+	}
+	for _, t := range ts {
+		walk(t)
+	}
+	return sb.String()
+}
+
+// Substitute replaces type parameters by their bindings (indexed by TypeParamIndex). A parameter
+// with no binding is left alone.
+func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
+	if t == nil || !ContainsTypeParam(t) {
+		return t
+	}
+	switch t.Kind {
+	case KindTypeParam:
+		if t.TypeParamIndex < len(bindings) && bindings[t.TypeParamIndex] != nil {
+			return bindings[t.TypeParamIndex]
+		}
+		return t
+	case KindSlice:
+		return cf.InternSlice(cf.Substitute(t.Elem, bindings))
+	case KindPtr:
+		return cf.InternPtr(cf.Substitute(t.Elem, bindings))
+	case KindClosure:
+		ps := make([]ParamInfo, len(t.FnParams))
+		for i, p := range t.FnParams {
+			ps[i] = ParamInfo{Mode: p.Mode, Type: cf.Substitute(p.Type, bindings)}
+		}
+		return cf.InternClosure(ps, cf.Substitute(t.FnReturn, bindings))
+	}
 	return t
 }
 
@@ -367,11 +465,21 @@ type Capture struct {
 	Type             *Type
 	Written          bool // the body assigns to it, or passes it as inout
 	FromOuterCapture bool // the variable is itself a capture of the enclosing lambda
+	Uses             []CaptureUse
+}
+
+// CaptureUse is one way the body touches a captured variable: the whole variable (no fields) or the
+// part of it reached through a chain of field accesses. Exclusivity is checked per use, so
+// `f(inout s.a, |x| s.b + x)` is fine while `f(inout s.a, |x| s.a + x)` is not.
+type CaptureUse struct {
+	Fields  []string
+	Written bool
 }
 
 // LambdaInfo is the checker's summary of one closure expression.
 type LambdaInfo struct {
 	Type     *Type // the Fn(...) -> R type the lambda was checked against
+	ABI      *Type // for a lambda passed to a generic function: the callee's declared Fn type, which mentions type parameters and fixes the C calling convention; nil otherwise
 	Params   []ParamInfo
 	Captures []*Capture // in order of first use
 }
@@ -387,7 +495,15 @@ func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
 		}
 	}
 	name := "Fn(" + strings.Join(parts, ", ") + ") -> " + ret.Name
-	if existing, ok := cf.ClosureTypes[name]; ok {
+	key := name
+	{
+		var tys []*Type
+		for _, p := range params {
+			tys = append(tys, p.Type)
+		}
+		key += typeParamKey(append(tys, ret)...)
+	}
+	if existing, ok := cf.ClosureTypes[key]; ok {
 		return existing
 	}
 	ps := make([]ParamInfo, len(params))
@@ -395,6 +511,6 @@ func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
 		ps[i] = ParamInfo{Mode: p.Mode, Type: p.Type}
 	}
 	t := &Type{Kind: KindClosure, Name: name, IsCopy: true, FnParams: ps, FnReturn: ret}
-	cf.ClosureTypes[name] = t
+	cf.ClosureTypes[key] = t
 	return t
 }

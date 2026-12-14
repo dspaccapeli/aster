@@ -17,27 +17,27 @@ extern "C" fn aster_mem_store_u8(p: rawptr, i: usize, v: u8)
 
 // --- Layer 1: raw allocation ---
 
-pub fn alloc(size: usize) -> rawptr {
+pub unsafe fn alloc(size: usize) -> rawptr {
     return aster_alloc(size)
 }
 
-pub fn alloc_zeroed(size: usize) -> rawptr {
+pub unsafe fn alloc_zeroed(size: usize) -> rawptr {
     return aster_mem_alloc_zeroed(size)
 }
 
-pub fn realloc(p: rawptr, size: usize) -> rawptr {
+pub unsafe fn realloc(p: rawptr, size: usize) -> rawptr {
     return aster_realloc(p, size)
 }
 
-pub fn free(p: rawptr) {
+pub unsafe fn free(p: rawptr) {
     aster_free(p)
 }
 
-pub fn copy(dst: rawptr, src: rawptr, n: usize) {
+pub unsafe fn copy(dst: rawptr, src: rawptr, n: usize) {
     aster_mem_copy(dst, src, n)
 }
 
-pub fn fill(dst: rawptr, v: u8, n: usize) {
+pub unsafe fn fill(dst: rawptr, v: u8, n: usize) {
     aster_mem_set(dst, v, n)
 }
 
@@ -50,7 +50,7 @@ pub struct Buffer {
 
 impl Drop for Buffer {
     fn drop(inout self) {
-        aster_free(self.ptr)
+        unsafe { aster_free(self.ptr) }
     }
 }
 
@@ -63,23 +63,23 @@ impl Buffer {
         if i >= self.size {
             panic("Buffer index out of bounds")
         }
-        return aster_mem_load_u8(self.ptr, i)
+        unsafe { return aster_mem_load_u8(self.ptr, i) }
     }
 
     pub fn set(inout self, i: usize, v: u8) {
         if i >= self.size {
             panic("Buffer index out of bounds")
         }
-        aster_mem_store_u8(self.ptr, i, v)
+        unsafe { aster_mem_store_u8(self.ptr, i, v) }
     }
 
     pub fn fill(inout self, v: u8) {
-        aster_mem_set(self.ptr, v, self.size)
+        unsafe { aster_mem_set(self.ptr, v, self.size) }
     }
 
     // Grows or shrinks the buffer, keeping existing bytes and zero-filling any new ones.
     pub fn resize(inout self, new_size: usize) {
-        self.ptr = aster_mem_realloc_zeroed(self.ptr, self.size, new_size)
+        unsafe { self.ptr = aster_mem_realloc_zeroed(self.ptr, self.size, new_size) }
         self.size = new_size
     }
 
@@ -88,10 +88,10 @@ impl Buffer {
         if src.size > self.size {
             panic("Buffer.copy_from: source is larger than destination")
         }
-        aster_mem_copy(self.ptr, src.ptr, src.size)
+        unsafe { aster_mem_copy(self.ptr, src.ptr, src.size) }
     }
 }
 
 pub fn new_buffer(size: usize) -> Buffer {
-    return Buffer { ptr: aster_mem_alloc_zeroed(size), size: size }
+    unsafe { return Buffer { ptr: aster_mem_alloc_zeroed(size), size: size } }
 }

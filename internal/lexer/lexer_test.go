@@ -117,10 +117,9 @@ func TestKeywordsAndIdentifiers(t *testing.T) {
 			t.Errorf("%q should be a plain identifier, got %v %q", word, toks[0].Kind, toks[0].Text)
 		}
 	}
-	// SPEC.md lists `borrow` as reserved for v0.2, but the lexer does not reserve it yet, so it is
-	// currently a valid identifier. If it becomes a keyword, flip this expectation.
-	if toks, _ := scan("borrow"); toks[0].Kind != lexer.Ident {
-		t.Errorf("borrow lexes as %v; it was an identifier when this test was written", toks[0].Kind)
+	// `borrow` is reserved for scoped accessors such as `borrow [i: usize](inout self) -> T`.
+	if toks, _ := scan("borrow"); toks[0].Kind != lexer.KwBorrow {
+		t.Errorf("borrow lexed as %v, want KwBorrow", toks[0].Kind)
 	}
 }
 

@@ -17,9 +17,9 @@ struct Task {
 
 fn worker(sink t: Task) -> i32 {
     let res = geometry.dot(t.a, t.b)
-    thread.chan_i32_send(t.ch, res)
-    let _ = thread.mutex_i32_add(t.mu, res)
-    let _ = thread.atomic_i64_add(t.done, 1)
+    unsafe { thread.chan_i32_send(t.ch, res) }
+    unsafe { let _ = thread.mutex_i32_add(t.mu, res) }
+    unsafe { let _ = thread.atomic_i64_add(t.done, 1) }
     return res
 }
 

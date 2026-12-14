@@ -16,6 +16,14 @@ type Interface struct {
 	Traits  []TraitIface  `json:"traits,omitempty"`
 	Fns     []FnIface     `json:"fns,omitempty"`
 	Impls   []ImplIface   `json:"impls,omitempty"`
+	// Templates are generic structs. Each is exported as the syntax of the struct and its impl blocks
+	// (an ast.File), because every importer instantiates its own copies.
+	Templates []TemplateIface `json:"templates,omitempty"`
+}
+
+type TemplateIface struct {
+	Name   string          `json:"name"`
+	Source json.RawMessage `json:"source"`
 }
 
 type FieldIface struct {
@@ -62,6 +70,7 @@ type FnIface struct {
 	TypeParams []TypeParamIface `json:"type_params,omitempty"`
 	Params     []ParamIface     `json:"params,omitempty"`
 	Return     string           `json:"return"`
+	Unsafe     bool             `json:"unsafe,omitempty"`
 }
 
 type TraitIface struct {

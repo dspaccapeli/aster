@@ -207,6 +207,18 @@ func (p *Parser) parsePrefix() ast.ExprID {
 				TypeArgs: targs,
 			})
 		}
+		// A user generic type used as an expression: Vec<i32>.new() or Vec<i32> { ... }
+		if p.cur().Kind == lexer.Lt && p.genericTypeExprAhead() {
+			targs, _ := p.parseTypeArgs()
+			if p.allowStructLit && p.cur().Kind == lexer.LBrace {
+				id := p.parseStructLit("", tok, tok.Span)
+				if id != ast.NoExpr {
+					p.file.Exprs[id].TypeArgs = targs
+				}
+				return id
+			}
+			return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: tok.Text, TypeArgs: targs})
+		}
 		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: tok.Text})
 	case lexer.LBracket:
 		// Slice literal: [e1, e2, ...]
@@ -346,4 +358,26 @@ func (p *Parser) parseLambda() ast.ExprID {
 		lam.Span.End = p.file.Exprs[body].Span.End
 	}
 	return p.file.AddExpr(lam)
+}
+
+// genericTypeExprAhead reports whether the tokens at the cursor, which is on a `<`, look like type
+// arguments followed by `.member` or a struct literal body: `<i32>.new`, `<Ptr<u8>, i32> {`.
+// It only scans tokens, so a comparison such as `a < b` is left alone.
+func (p *Parser) genericTypeExprAhead() bool {
+	depth := 0
+	for i := 0; ; i++ {
+		switch p.peek(i).Kind {
+		case lexer.Lt:
+			depth++
+		case lexer.Gt:
+			depth--
+			if depth == 0 {
+				next := p.peek(i + 1).Kind
+				return next == lexer.Dot || (next == lexer.LBrace && p.allowStructLit)
+			}
+		case lexer.Ident, lexer.Comma:
+		default:
+			return false
+		}
+	}
 }

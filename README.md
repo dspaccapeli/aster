@@ -115,7 +115,11 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 ## What works today
 
 - Primitives, `struct`, tagged-union `enum`, shallow exhaustive `match`, `?`, `Slice<T>`, `str`, `for`
-  over ranges, function pointers, non-escaping closures (`Fn(...)` parameters), `panic`.
+  over ranges, function pointers, `panic`.
+- Non-escaping closures (`Fn(...)` parameters), including over generic element types
+  (`for_each<T>(xs: Slice<T>, f: Fn(T))`), named functions passed as closures, and per-field captures.
+- `unsafe` blocks and `unsafe fn`, required for `extern "C"` calls and for `Ptr<T>`, the typed-pointer
+  primitive that user-level containers are built from.
 - `let`/`var`, `@copy` versus move, `let`/`inout`/`sink` parameters, deterministic `Drop`.
 - Flat traits, generic functions via witness tables, `@derive(Eq, Clone, Debug)`.
 - Packages with `pub`/`import`, incremental rebuilds, `--release`, `tcc` dev backend, `#line` mapping.
@@ -126,11 +130,14 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 These are deliberate v0.1 scope cuts or open gaps, not bugs:
 
 - Closures are non-escaping only: they can be passed to a call but not stored, returned or sent to another
-  thread, and they are not yet available inside generic functions. See [docs/slices/08-closures.md](docs/slices/08-closures.md).
+  thread. See [docs/slices/08-closures.md](docs/slices/08-closures.md).
 - No stored or returned references, partial moves, unwinding panics, or macros.
-- A `Slice<T>` cannot be passed across a package boundary yet: every package emits its own C struct for it, so the
-  generated C does not compile.
-- Only `Slice<T>` supports `[i]`; user-defined containers wait for `borrow` accessors (v0.2).
+- A slice literal is a C compound literal scoped to its block, so returning one (or storing it somewhere that outlives
+  the block) leaves a dangling pointer. The checker does not catch this yet.
+- Only `Slice<T>` supports `[i]`. There is no generic `Vec<T>` or `Map<K, V>`: they need generic structs and `borrow`
+  accessors, designed in [docs/slices/10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md).
 - The thread library is monomorphic (`MutexI32`, `ChannelI32`, `AtomicI64`) and passes shared handles as
   `rawptr`. See [std/README.md](std/README.md).
-- `rawptr` and `extern "C"` are unchecked, so memory safety holds only as far as the code using them is correct.
+- `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
+  is correct. The compiler now makes that code visible: every such operation needs an `unsafe` block or `unsafe fn`.
+  The thread library still hands shared handles around as `rawptr`, through `unsafe fn`s.

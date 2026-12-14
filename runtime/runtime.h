@@ -22,6 +22,16 @@ typedef struct {
     void* env;
 } AsterClosure;
 
+/* Slice<T> as seen by generic code: the same {pointer, length} layout as every Slice<X>, with an
+   untyped element pointer. Elements are reached through the element's AsterTypeInfo size. */
+#ifndef aster_Slice_void_DEFINED
+#define aster_Slice_void_DEFINED
+typedef struct {
+    void* ptr;
+    size_t len;
+} aster_Slice_void;
+#endif
+
 static inline AsterStr aster_str_lit(const char* ptr, size_t len) {
     AsterStr s;
     s.ptr = ptr;

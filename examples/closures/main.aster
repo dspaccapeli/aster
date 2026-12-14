@@ -72,7 +72,7 @@ fn main() -> i32 {
     let r = Report { lines: 4 }
     r.each_line(|i| { acc += i * 10 })             // 0 + 10 + 20 + 30
 
-    puts("closures ok")
+    unsafe { puts("closures ok") }
     if total == 25 && big == 3 && xs[0] == 9 && xs[4] == 1 && acc == 60 {
         return 0
     }

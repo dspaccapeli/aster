@@ -12,63 +12,63 @@ extern "C" fn aster_io_flush()
 // --- stdout ---
 
 pub fn print(s: str) {
-    aster_io_write(1, s, false)
+    unsafe { aster_io_write(1, s, false) }
 }
 
 pub fn println(s: str) {
-    aster_io_write(1, s, true)
+    unsafe { aster_io_write(1, s, true) }
 }
 
 pub fn print_i32(v: i32) {
-    aster_io_write_i64(1, v as i64, false)
+    unsafe { aster_io_write_i64(1, v as i64, false) }
 }
 
 pub fn println_i32(v: i32) {
-    aster_io_write_i64(1, v as i64, true)
+    unsafe { aster_io_write_i64(1, v as i64, true) }
 }
 
 pub fn print_i64(v: i64) {
-    aster_io_write_i64(1, v, false)
+    unsafe { aster_io_write_i64(1, v, false) }
 }
 
 pub fn println_i64(v: i64) {
-    aster_io_write_i64(1, v, true)
+    unsafe { aster_io_write_i64(1, v, true) }
 }
 
 pub fn print_usize(v: usize) {
-    aster_io_write_u64(1, v as u64, false)
+    unsafe { aster_io_write_u64(1, v as u64, false) }
 }
 
 pub fn println_usize(v: usize) {
-    aster_io_write_u64(1, v as u64, true)
+    unsafe { aster_io_write_u64(1, v as u64, true) }
 }
 
 pub fn print_bool(v: bool) {
     if v {
-        aster_io_write(1, "true", false)
+        unsafe { aster_io_write(1, "true", false) }
     } else {
-        aster_io_write(1, "false", false)
+        unsafe { aster_io_write(1, "false", false) }
     }
 }
 
 pub fn println_bool(v: bool) {
     if v {
-        aster_io_write(1, "true", true)
+        unsafe { aster_io_write(1, "true", true) }
     } else {
-        aster_io_write(1, "false", true)
+        unsafe { aster_io_write(1, "false", true) }
     }
 }
 
 // --- stderr ---
 
 pub fn eprint(s: str) {
-    aster_io_write(2, s, false)
+    unsafe { aster_io_write(2, s, false) }
 }
 
 pub fn eprintln(s: str) {
-    aster_io_write(2, s, true)
+    unsafe { aster_io_write(2, s, true) }
 }
 
 pub fn flush() {
-    aster_io_flush()
+    unsafe { aster_io_flush() }
 }

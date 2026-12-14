@@ -15,6 +15,14 @@ func (e *Emitter) typeInfoExpr(tp *types.Type) string {
 	return fmt.Sprintf("ti_%s", tp.Name)
 }
 
+// witnessParamDecl declares (as a parameter or local) the witness or type-info pointer of a type parameter.
+func (e *Emitter) witnessParamDecl(tp *types.Type) string {
+	if tp.Bound != nil {
+		return fmt.Sprintf("const %s* %s", MangleWitnessType(e.pkgOf(tp.Bound.PkgPath), tp.Bound.Name), e.witnessParamName(tp))
+	}
+	return fmt.Sprintf("const AsterTypeInfo* %s", e.witnessParamName(tp))
+}
+
 func (e *Emitter) witnessParamName(tp *types.Type) string {
 	if tp.Bound != nil {
 		return "w_" + tp.Name

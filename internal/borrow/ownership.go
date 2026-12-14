@@ -492,8 +492,18 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		}
 		return
 	}
-	if _, isBuiltin := c.checked.BuiltinMethods[eid]; isBuiltin {
-		c.checkRead(callee.LHS)
+	if method, isBuiltin := c.checked.BuiltinMethods[eid]; isBuiltin {
+		if callee.Kind == ast.ExprField {
+			c.checkRead(callee.LHS)
+		}
+		for _, a := range e.Args {
+			// Ptr<T>.write(sink v) moves v into the pointed-to slot; every other argument is a read.
+			if method == "ptr.write" {
+				c.checkValueUse(a)
+			} else {
+				c.checkRead(a)
+			}
+		}
 		return
 	}
 
@@ -537,11 +547,15 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		if lam := c.file.Exprs[a]; lam.Kind == ast.ExprLambda {
 			if info := c.checked.Lambdas[a]; info != nil {
 				for _, cp := range info.Captures {
-					cm := ast.ModeLet
-					if cp.Written {
-						cm = ast.ModeInout
+					// One path per way the body touches the variable, so closures that use only a
+					// different field than the rest of the call are accepted.
+					for _, u := range cp.Uses {
+						cm := ast.ModeLet
+						if u.Written {
+							cm = ast.ModeInout
+						}
+						paths = append(paths, accessPath{root: cp.Name, fields: u.Fields, mode: cm, span: lam.Span, captured: true})
 					}
-					paths = append(paths, accessPath{root: cp.Name, mode: cm, span: lam.Span, captured: true})
 				}
 			}
 		}

@@ -86,7 +86,7 @@ const leakySource = `
 import "std/mem"
 
 fn leak() {
-    let p = mem.alloc(64)
+    unsafe { let p = mem.alloc(64) }
 }
 
 // Clobber the stack so the lost pointer is not still sitting in a live frame, where the leak

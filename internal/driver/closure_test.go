@@ -206,13 +206,24 @@ fn main() -> i32 {
     each([1, 2], |x| { total += x })
     return total
 }`, "cannot assign to immutable variable"},
-		{"closures in generic functions are not supported yet", closureHeader + `fn g<T>(x: T) { each([1], |v| { }) }
-fn main() -> i32 { return 0 }`, "inside generic functions"},
+		{"closure return type cannot mention a type parameter", `fn g<T>(x: T, f: Fn(T) -> T) {}
+fn main() -> i32 { return 0 }`, "closure return types cannot mention type parameters"},
+		{"closure parameter types must be inferable before the closure", closureHeader + `fn g<T>(f: Fn(T), xs: Slice<T>) {}
+fn main() -> i32 {
+    g(|x| { }, [1, 2])
+    return 0
+}`, "cannot infer the closure's parameter types"},
+		{"concrete closure cannot be forwarded to a generic closure parameter", closureHeader + `fn g<T>(xs: Slice<T>, f: Fn(T)) {}
+fn h(xs: Slice<i32>, f: Fn(i32)) { g(xs, f) }
+fn main() -> i32 { return 0 }`, "cannot be forwarded to the generic parameter"},
+		{"generic slice element type must agree", closureHeader + `fn g<T>(xs: Slice<T>, f: Fn(T)) {}
+fn main() -> i32 {
+    g([1, 2], |x: bool| { })
+    return 0
+}`, "closure parameter \"x\" has type bool"},
 		{"closure cannot bind a type parameter", closureHeader + `fn id<T>(sink x: T) -> T { return x }
 fn keep(f: Fn(i32)) { let g = id(f) }
 fn main() -> i32 { return 0 }`, "cannot be passed for the type parameter"},
-		{"closure types cannot mention type parameters", `fn g<T>(x: T, f: Fn(T)) {}
-fn main() -> i32 { return 0 }`, "cannot mention type parameters"},
 		{"closure reads what the call passes inout", closureHeader + `fn main() -> i32 {
     var v: i32 = 1
     apply(inout v, |x| x + v)

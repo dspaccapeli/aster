@@ -126,12 +126,15 @@ type VariantDecl struct {
 type Decl struct {
 	Kind       DeclKind
 	Pub        bool
+	Unsafe     bool // `unsafe fn`: callable only from an unsafe context; its body is one
 	Attrs      []Attr
 	Span       diag.Span
 	Name       string      // Fn name, Struct/Enum/Trait name, or TargetType for DeclImpl
 	TraitName  string      // for DeclImpl: trait name (e.g. "Drop") or "" for inherent impl
 	ABI        string      // for DeclExternFn (e.g. "C")
-	TypeParams []TypeParam // for generic DeclFn
+	TypeParams []TypeParam // generic DeclFn, DeclStruct, DeclEnum, DeclImpl
+	TargetArgs []TypeID    // DeclImpl: type arguments of the target, as in `impl<T> Vec<T>`
+	Borrow     bool        // DeclFn: a `borrow [i: I](self) -> T` accessor; Params are (self, i)
 	Params     []Param
 	ReturnType TypeID // NoType means void
 	Body       StmtID // BlockStmt for DeclFn; NoStmt for DeclExternFn / trait method sigs
@@ -194,6 +197,7 @@ type Stmt struct {
 	Body     StmtID     // If then-branch, While/For body
 	ElseBody StmtID     // If else-branch (Block or IfStmt, or NoStmt)
 	Stmts    []StmtID   // StmtBlock children
+	Unsafe   bool       // StmtBlock written `unsafe { ... }`
 	Arms     []MatchArm // StmtMatch arms
 }
 

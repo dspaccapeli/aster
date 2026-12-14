@@ -138,6 +138,22 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 			if name == "Self" {
 				return SelfType
 			}
+			if strings.HasSuffix(name, ">") {
+				if lt := strings.Index(name, "<"); lt > 0 {
+					base := name[:lt]
+					args := splitTypeArgs(name[lt+1 : len(name)-1])
+					switch {
+					case base == "Ptr" && len(args) == 1:
+						return c.checked.InternPtr(resolveIfaceType(args[0], tparams))
+					case base == "Slice" && len(args) == 1:
+						return c.checked.InternSlice(resolveIfaceType(args[0], tparams))
+					case base == "Option" && len(args) == 1:
+						return c.checked.InternOption(resolveIfaceType(args[0], tparams))
+					case base == "Result" && len(args) == 2:
+						return c.checked.InternResult(resolveIfaceType(args[0], tparams), resolveIfaceType(args[1], tparams))
+					}
+				}
+			}
 			if tparams != nil {
 				if tp, ok := tparams[name]; ok {
 					return tp
@@ -180,6 +196,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 			return &FnSig{
 				PkgPath:    iface.PkgPath,
 				Pub:        true,
+				Unsafe:     fi.Unsafe,
 				Name:       fi.Name,
 				OwnerType:  owner,
 				TraitName:  traitName,
@@ -278,6 +295,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 			TypeParams: tps,
 			Params:     params,
 			Return:     sig.Return.Name,
+			Unsafe:     sig.Unsafe,
 		}
 	}
 
@@ -375,4 +393,24 @@ func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 	}
 
 	return iface
+}
+
+// splitTypeArgs splits "A, Result<B, C>" at the top-level commas.
+func splitTypeArgs(s string) []string {
+	var out []string
+	depth, start := 0, 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<', '(':
+			depth++
+		case '>', ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	return append(out, strings.TrimSpace(s[start:]))
 }
