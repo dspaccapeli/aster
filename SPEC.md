@@ -303,6 +303,20 @@ takes responsibility:
 
 ## 5. Control Flow & Error Handling
 
+### 5.0 Every path returns
+
+A function or block closure with a return type must not be able to reach its end. Its last statement, or one before
+it, has to be one that cannot fall through:
+
+- `return`, or a call to `panic`
+- a block containing such a statement
+- an `if` with an `else` where neither branch can fall through
+- a `match` where no arm can fall through
+- `while true` with no `break` of its own
+
+The rule is structural: conditions are not evaluated (other than the literal `true` above), so `while` and `for`
+can otherwise always fall through. There is no implicit last-expression return, and `main` follows the same rule.
+
 ### 5.1 Shallow `match`
 `match` inspects a single enum or primitive value (no nested patterns or guards in v0.1):
 ```rust

@@ -99,6 +99,9 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 
 	if e.IsBlock {
 		c.checkStmt(e.Body)
+		if ret != Void && ret != Invalid && !c.cannotFallThrough(e.Body) {
+			c.diags.Add(e.Span, "closure returns %s, but it can reach its end without returning: add a `return` or `panic`", ret)
+		}
 	} else {
 		bt := c.checkExpr(e.RHS, ret)
 		if ret != Void && ret != Invalid && bt != Invalid && bt != ret {

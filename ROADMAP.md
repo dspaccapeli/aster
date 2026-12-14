@@ -14,6 +14,7 @@
 | **08** | Non-escaping Closures *(post-v0.1)* | `Fn(...)` parameters, `\|x\| ...` closures borrowing their captures for one call, capture-aware exclusivity | [08-closures.md](docs/slices/08-closures.md) |
 | **09** | Owned Closures *(proposed, not started)* | Closures that own their environment: stored callbacks, returned closures, `thread.spawn` taking a closure | [09-owned-closures.md](docs/slices/09-owned-closures.md) |
 | **10** | Generic Structs & Containers *(proposed, not started)* | `struct Vec<T>`, `impl<T>`, `borrow` accessors, `Vec<T>`, `Map<K, V>` | [10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md) |
+| **11** | `aster check` on Packages *(investigation, not started)* | Why `check` cannot handle imports, and how it should | [11-check-packages.md](docs/slices/11-check-packages.md) |
 
 ## Working Rules
 - **Always green:** Every slice ends with automated Go tests (`go test ./...`) covering both positive (compile + run + assert output/exit code) and negative (expected compile error) cases.
