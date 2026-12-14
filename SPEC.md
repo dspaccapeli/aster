@@ -152,6 +152,8 @@ remainder by zero, panics; a literal zero divisor is a compile error.
 - **`struct`**: Named product type. Fields are private to the defining package unless marked `pub`.
 - **`enum`**: Tagged union. Each variant has either no payload or a single payload type (use a struct for multiple fields).
 - **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture. Closures that capture variables have their own type, `scoped fn(A, B) -> R` (§3.5).
+- A type cannot contain itself by value, directly or through other types (`struct N { next: Option<N> }`), because it would
+  have no finite size. A recursive type holds the next value behind a `Ptr` (§3.6), which its owner allocates and frees.
 
 A `fn` value can be stored in a local, field or slice, passed, returned and called, including across packages
 (`pkg.name` is a value too). `extern` and `unsafe` functions cannot be used as values, nor can functions that take a
@@ -292,6 +294,9 @@ Because references cannot be stored in variables/structs or returned from functi
   - *Result:* Zero runtime drop flags. Every variable's liveness is known statically at every program point.
 - **Drop order:** On block exit, `return`, `break`, or `continue`, the compiler emits `Drop.drop(inout x)` in **reverse declaration order** for every `Alive`, non-`Copy` local variable leaving scope.
 - **Reassignment:** Assigning to a mutable `Alive` variable (`x = new_val`) drops the old value of `x` before writing `new_val`. Assigning to a `Moved` `var` variable re-initializes it to `Alive` without dropping.
+- **Temporaries:** A value that is never stored in a variable (`make().len()`, `match make() { ... }`) is dropped at the end of its statement, after the values created later in it. For `match` that is the end of the whole `match`. On the right of `&&` or `||` it is as soon as that side has run. If a `?` returns early, values still waiting to move into a call or literal (`S { a: make(), b: other()? }`) are dropped too.
+- **Evaluation order:** Operands, arguments, fields and elements are evaluated left to right. In an assignment the value comes before the target.
+- **Elements in a call:** While an element reached through a `borrow` accessor is being passed, later arguments may not change its container: `f(v[0], v.clear())` is an error.
 
 ### 4.6 `borrow` Accessors (Reserved for v0.2)
 In v0.1, only `Slice<T>` supports `[i]` indexing (a bounds-checked temporary place valid for one statement).  

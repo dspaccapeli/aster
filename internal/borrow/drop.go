@@ -18,6 +18,9 @@ type DropPlan struct {
 	TryDrops     map[ast.ExprID][]DropOp // before early return inside `?` operator
 	AssignDrops  map[ast.StmtID]*DropOp  // drop old value of LHS before whole-var reassignment
 	FnParamDrops map[ast.DeclID][]DropOp // sink params dropped on normal fallthrough of void fn
+	Temps        map[ast.ExprID]string   // expressions whose value is kept in a hidden variable of this name
+	TempDrops    map[ast.StmtID][]DropOp // temporaries dropped once the statement's expression (or match) is done
+	LazyDrops    map[ast.ExprID][]DropOp // temporaries of the right side of && or ||
 	LambdaDrops  map[ast.ExprID][]DropOp // a closure's own sink params and locals dropped on fallthrough
 }
 
@@ -28,6 +31,9 @@ func NewDropPlan() *DropPlan {
 		TryDrops:     make(map[ast.ExprID][]DropOp),
 		AssignDrops:  make(map[ast.StmtID]*DropOp),
 		FnParamDrops: make(map[ast.DeclID][]DropOp),
+		Temps:        make(map[ast.ExprID]string),
+		TempDrops:    make(map[ast.StmtID][]DropOp),
+		LazyDrops:    make(map[ast.ExprID][]DropOp),
 		LambdaDrops:  make(map[ast.ExprID][]DropOp),
 	}
 }

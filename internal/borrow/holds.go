@@ -1,19 +1,22 @@
 package borrow
 
 import (
+	"strconv"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 )
 
 // A hold records that some code is using a value through a copy of its bits rather than through its
-// variable. Two constructs do that: a `match` payload binding, for the whole arm, and `expr?`, for the
-// rest of the statement. Moving, assigning or passing the variable as inout meanwhile could free what
+// variable. Three constructs do that: a `match` payload binding, for the whole arm; `expr?`, for the rest of
+// the statement; and an element of a container passed to a call, for the rest of its arguments. Moving, assigning or passing the variable as inout meanwhile could free what
 // the copy still points at.
 type hold struct {
 	slot    *varSlot
 	path    accessPath
 	owner   ast.ExprID // the `?` expression, or NoExpr for a match binding
-	binding string     // the match binding; empty for `?`
+	binding string     // the match binding; empty for the others
+	element bool       // an element of a container, passed earlier in the same call
 }
 
 // write is a move, inout access or reborrow of a variable earlier in the statement being checked.
@@ -40,11 +43,21 @@ func (c *checker) endFullExpr(holds, writes int) {
 	c.writes = c.writes[:writes]
 }
 
-// fullExpr checks one complete expression of a statement.
-func (c *checker) fullExpr(check func()) {
+// holdsScope runs check and forgets the `?` holds and writes it recorded.
+func (c *checker) holdsScope(check func()) {
 	holds, writes := len(c.holds), len(c.writes)
 	check()
 	c.endFullExpr(holds, writes)
+}
+
+// fullExpr checks one complete expression of a statement, whose temporaries are dropped at its end (for a
+// return or a closure's result, by the drops of that exit).
+func (c *checker) fullExpr(sid ast.StmtID, check func()) {
+	mark := c.tempMark()
+	c.holdsScope(check)
+	if ops := c.takeTemps(mark); len(ops) > 0 && sid != ast.NoStmt {
+		c.plan.TempDrops[sid] = ops
+	}
 }
 
 // checkHolds reports a write (a move, assignment or inout access) to a variable that is in use.
@@ -56,7 +69,9 @@ func (c *checker) checkHolds(slot *varSlot, path accessPath, owner ast.ExprID, v
 		if h.slot != slot || (owner != ast.NoExpr && h.owner == owner) || !pathsOverlap(h.path, path) {
 			continue
 		}
-		if h.binding != "" {
+		if h.element {
+			c.diags.Add(span, "cannot %s %q here: an element of it is already in use in the same call", verb, path.root)
+		} else if h.binding != "" {
 			c.diags.Add(span, "cannot %s %q inside this match arm: %q still refers to its contents", verb, path.root, h.binding)
 		} else {
 			c.diags.Add(span, "cannot %s %q in the same statement as a `?` on it; split the statement in two", verb, path.root)
@@ -114,20 +129,24 @@ func (c *checker) checkTry(eid ast.ExprID, e ast.Expr, asValue bool) {
 // Result's error leaves with the return, so a variable operand counts as moved there and only there.
 func (c *checker) tryExitDrops(e ast.Expr, slot *varSlot) []DropOp {
 	opT := c.checked.ExprTypes[e.LHS]
-	if slot == nil || !opT.IsResult || opT.ErrType.IsCopy {
+	if !opT.IsResult || opT.ErrType.IsCopy {
 		return c.collectDropsFrom(c.fnBase)
 	}
-	base := c.file.Exprs[e.LHS]
-	for base.Kind == ast.ExprTry {
-		base = c.file.Exprs[base.LHS]
+	if slot == nil && !opT.ErrType.NeedsDrop() {
+		return c.collectDropsFrom(c.fnBase) // out of a temporary that has nothing to drop
 	}
-	if _, sIdx := c.lookup(slot.name); base.Kind != ast.ExprIdent || !slot.owned || sIdx < c.fnBase {
-		c.diags.Add(e.Span, "`?` would move the error out of %q, which is only borrowed here", slot.name)
+	base, sIdx := c.tryBaseSlot(e.LHS)
+	if base == nil || !base.owned || sIdx < c.fnBase {
+		what := "a value"
+		if slot != nil {
+			what = strconv.Quote(slot.name)
+		}
+		c.diags.Add(e.Span, "`?` would move the error out of %s, which is only borrowed here", what)
 		return nil
 	}
-	saved := slot.state
-	slot.state = stateMoved
+	saved := base.state
+	base.state = stateMoved
 	ops := c.collectDropsFrom(c.fnBase)
-	slot.state = saved
+	base.state = saved
 	return ops
 }

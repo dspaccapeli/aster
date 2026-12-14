@@ -22,6 +22,14 @@ type varSlot struct {
 	elems   bool // true for a slice variable initialized with a literal, which owns the elements
 	state   varState
 	movedAt diag.Span
+	dropAs  string // a pending move of the variable with this name (see temps.go); name is empty
+}
+
+func (sl *varSlot) dropName() string {
+	if sl.dropAs != "" {
+		return sl.dropAs
+	}
+	return sl.name
 }
 
 type scope struct {
@@ -129,7 +137,7 @@ func (c *checker) collectDropsFrom(minScope int) []DropOp {
 		for i := len(sc.slots) - 1; i >= 0; i-- {
 			sl := sc.slots[i]
 			if sl.owned && sl.state == stateAlive && (sl.typ.NeedsDrop() || sl.elems) {
-				ops = append(ops, DropOp{Name: sl.name, Type: sl.typ})
+				ops = append(ops, DropOp{Name: sl.dropName(), Type: sl.typ})
 			}
 		}
 	}
@@ -180,7 +188,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return terminated
 
 	case ast.StmtLet, ast.StmtVar:
-		c.fullExpr(func() { c.checkValueUse(s.Expr) })
+		c.fullExpr(sid, func() { c.checkValueUse(s.Expr) })
 		if s.Name == "_" {
 			return false // dropped on the spot, see codegen
 		}
@@ -193,34 +201,13 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return false
 
 	case ast.StmtAssign:
-		holds, writes := len(c.holds), len(c.writes)
-		defer c.endFullExpr(holds, writes)
-		c.checkValueUse(s.Expr)
-		// The old value is replaced after the whole right-hand side has been evaluated, so only match
-		// bindings can still refer to it, not a `?` in this statement.
-		stmtHolds := c.holds
-		c.holds = c.holds[:holds]
-		if sl, path := c.holdPath(s.Target); sl != nil {
-			c.checkHolds(sl, path, ast.NoExpr, "assign to", c.file.Exprs[s.Target].Span)
-		}
-		c.holds = stmtHolds
-		tgt := c.file.Exprs[s.Target]
-		if tgt.Kind == ast.ExprIdent && s.Op == lexer.Assign {
-			if sl, _ := c.lookup(tgt.Text); sl != nil {
-				if (sl.owned || sl.isInout) && sl.state == stateAlive && sl.typ.NeedsDrop() {
-					c.plan.AssignDrops[sid] = &DropOp{Name: sl.name, Type: sl.typ}
-				}
-				sl.state = stateAlive
-			}
-		} else {
-			// Compound assignment or field/index assignment requires target to be alive.
-			c.checkRead(s.Target)
-		}
+		c.fullExpr(sid, func() { c.checkAssign(sid, s) })
 		return false
 
 	case ast.StmtReturn:
 		if s.Expr != ast.NoExpr {
-			c.fullExpr(func() {
+			c.fullExpr(ast.NoStmt, func() {
+				defer func() { c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase) }()
 				// `return o` ends every match arm it is in, so no binding is used after the move.
 				if c.file.Exprs[s.Expr].Kind == ast.ExprIdent {
 					saved := c.holds
@@ -231,8 +218,9 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 				}
 				c.checkValueUse(s.Expr)
 			})
+		} else {
+			c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase)
 		}
-		c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase)
 		return true
 
 	case ast.StmtBreak, ast.StmtContinue:
@@ -245,7 +233,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return true
 
 	case ast.StmtIf:
-		c.fullExpr(func() { c.checkRead(s.Expr) })
+		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
 		before := c.snapshot()
 		thenTerm := c.checkStmt(s.Body)
 		thenSnap := c.snapshot()
@@ -279,13 +267,13 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 	case ast.StmtWhile:
 		// The condition runs once per iteration, so it may not move outer variables either.
 		before := c.enterLoop()
-		c.fullExpr(func() { c.checkRead(s.Expr) })
+		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
 		c.checkLoopBody(s, before)
 		return false
 
 	case ast.StmtFor:
 		rng := c.file.Exprs[s.Expr]
-		c.fullExpr(func() {
+		c.fullExpr(sid, func() {
 			c.checkRead(rng.LHS)
 			c.checkRead(rng.RHS)
 		})
@@ -297,7 +285,10 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return false
 
 	case ast.StmtMatch:
-		c.fullExpr(func() { c.checkRead(s.Expr) })
+		// Temporaries of the matched expression live until the match is done: bindings refer to them.
+		c.pushScope()
+		defer c.popScope()
+		c.holdsScope(func() { c.checkRead(s.Expr) })
 		scrutSlot, scrutPath := c.holdPath(s.Expr)
 		scrutT := c.checked.ExprTypes[s.Expr]
 		armIndices := c.checked.ArmVariantIdx[sid]
@@ -339,13 +330,46 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		if firstLiveSnap != nil {
 			c.restore(firstLiveSnap)
 		}
+		if !allTerm {
+			c.plan.TempDrops[sid] = c.takeTemps(0)
+		}
 		return allTerm
 
 	case ast.StmtExpr:
-		c.fullExpr(func() { c.checkRead(s.Expr) })
+		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
 		return false
 	}
 	return false
+}
+
+func (c *checker) checkAssign(sid ast.StmtID, s ast.Stmt) {
+	holds := len(c.holds)
+	tgt := c.file.Exprs[s.Target]
+	whole := tgt.Kind == ast.ExprIdent && s.Op == lexer.Assign
+	ops := []operand{{expr: s.Expr, move: true}}
+	if !whole {
+		// A field, element or compound assignment needs its target to be alive. The value comes first.
+		ops = append(ops, operand{expr: s.Target})
+	}
+	c.checkOperands(ops)
+
+	// The old value is replaced after the whole right-hand side has been evaluated, so only match bindings
+	// can still refer to it, not a `?` in this statement.
+	stmtHolds := c.holds
+	c.holds = c.holds[:holds]
+	if sl, path := c.holdPath(s.Target); sl != nil {
+		c.checkHolds(sl, path, ast.NoExpr, "assign to", tgt.Span)
+	}
+	c.holds = stmtHolds
+	if !whole {
+		return
+	}
+	if sl, _ := c.lookup(tgt.Text); sl != nil {
+		if (sl.owned || sl.isInout) && sl.state == stateAlive && sl.typ.NeedsDrop() {
+			c.plan.AssignDrops[sid] = &DropOp{Name: sl.name, Type: sl.typ}
+		}
+		sl.state = stateAlive
+	}
 }
 
 // enterLoop starts tracking a loop and returns the variable states on entry.
@@ -408,7 +432,7 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 			return
 		}
 	}
-	c.checkRead(eid)
+	c.visit(eid)
 }
 
 func (c *checker) moveIdent(e ast.Expr) {
@@ -437,11 +461,19 @@ func (c *checker) moveIdent(e ast.Expr) {
 	sl.movedAt = e.Span
 }
 
-// checkRead checks an expression in a borrowing/non-moving position.
+// checkRead checks an expression in a borrowing/non-moving position. A value it creates is a temporary.
 func (c *checker) checkRead(eid ast.ExprID) {
 	if eid == ast.NoExpr {
 		return
 	}
+	c.visit(eid)
+	if c.isOwnedRvalue(eid) {
+		c.addTemp(eid)
+	}
+}
+
+// visit checks an expression, leaving what happens to its value to the caller.
+func (c *checker) visit(eid ast.ExprID) {
 	e := c.file.Exprs[eid]
 	switch e.Kind {
 	case ast.ExprIdent:
@@ -450,14 +482,18 @@ func (c *checker) checkRead(eid ast.ExprID) {
 		}
 
 	case ast.ExprStructLit:
-		for _, fi := range e.Fields {
-			c.checkValueUse(fi.Expr)
+		ops := make([]operand, len(e.Fields))
+		for i, fi := range e.Fields {
+			ops[i] = operand{expr: fi.Expr, move: true}
 		}
+		c.checkOperands(ops)
 
 	case ast.ExprSliceLit:
-		for _, a := range e.Args {
-			c.checkValueUse(a)
+		ops := make([]operand, len(e.Args))
+		for i, a := range e.Args {
+			ops[i] = operand{expr: a, move: true}
 		}
+		c.checkOperands(ops)
 
 	case ast.ExprField:
 		if _, isVariant := c.checked.VariantExprs[eid]; !isVariant {
@@ -465,8 +501,7 @@ func (c *checker) checkRead(eid ast.ExprID) {
 		}
 
 	case ast.ExprIndex:
-		c.checkRead(e.LHS)
-		c.checkRead(e.RHS)
+		c.checkOperands([]operand{{expr: e.LHS, ref: true}, {expr: e.RHS}})
 		if sig := c.checked.BorrowIndex[eid]; sig != nil && sig.Params[0].Mode == ast.ModeInout {
 			sl, path := c.holdPath(e.LHS)
 			c.checkHolds(sl, path, ast.NoExpr, "index", e.Span)
@@ -480,6 +515,10 @@ func (c *checker) checkRead(eid ast.ExprID) {
 
 	case ast.ExprBinary, ast.ExprRange:
 		c.checkRead(e.LHS)
+		if e.Op == lexer.AndAnd || e.Op == lexer.OrOr {
+			c.checkLazy(eid, e.RHS)
+			break
+		}
 		c.checkRead(e.RHS)
 
 	case ast.ExprCall:
@@ -518,14 +557,14 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
 		}
 	} else {
-		c.fullExpr(func() {
+		c.fullExpr(ast.NoStmt, func() {
 			if info.Type.FnReturn == types.Void {
 				c.checkRead(e.RHS)
 			} else {
 				c.checkValueUse(e.RHS)
 			}
+			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
 		})
-		c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
 	}
 	c.popScope()
 	c.fnBase, c.loopScopes, c.loopExits, c.fnWrites = savedBase, savedLoops, savedExits, savedWrites
@@ -639,22 +678,15 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 	}
 
 	// 2. Check receiver & arguments for liveness / moves.
+	var ops []operand
 	if paramOffset == 1 {
-		if sig.Params[0].Mode == ast.ModeSink {
-			c.checkValueUse(callee.LHS)
-		} else {
-			c.checkRead(callee.LHS)
-		}
+		ops = append(ops, operand{callee.LHS, sig.Params[0].Mode == ast.ModeSink, true})
 	}
 	for i, a := range e.Args {
-		mode := ast.ModeLet
-		if i+paramOffset < len(sig.Params) {
-			mode = sig.Params[i+paramOffset].Mode
-		}
-		if mode == ast.ModeSink {
-			c.checkValueUse(a)
-		} else {
-			c.checkRead(a)
-		}
+		move := i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeSink
+		t := c.checked.ExprTypes[a]
+		inout := i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeInout
+		ops = append(ops, operand{a, move, inout || t != nil && !t.IsCopy})
 	}
+	c.checkOperands(ops)
 }

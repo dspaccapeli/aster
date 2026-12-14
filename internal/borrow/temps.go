@@ -1,0 +1,161 @@
+package borrow
+
+import (
+	"strconv"
+
+	"aster-lang/internal/ast"
+)
+
+// A value that needs dropping but is never stored in a variable still has an owner: the statement it
+// appears in. Two kinds exist.
+//
+//   - A temporary is only read, as in `make().len()` or `match make() { ... }`. It is dropped at the end of
+//     its statement, like an unnamed variable declared there.
+//   - A pending value has been evaluated and is about to move into a call or literal, as `a` is in
+//     `S { a: make(), b: other()? }`. It is dropped only if a later `?` returns before that happens.
+//
+// Both are slots in the innermost scope, so every early exit drops them along with the variables.
+
+// tempName names the hidden variable holding the value of an expression. No identifier starts with a digit.
+func tempName(eid ast.ExprID) string { return strconv.Itoa(int(eid)) + "t" }
+
+// isOwnedRvalue reports whether an expression creates a value that nothing else owns.
+func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
+	t := c.checked.ExprTypes[eid]
+	k := c.file.Exprs[eid].Kind
+	return t != nil && t.NeedsDrop() && (k == ast.ExprCall || k == ast.ExprStructLit)
+}
+
+func (c *checker) addTemp(eid ast.ExprID) *varSlot {
+	name := tempName(eid)
+	c.plan.Temps[eid] = name
+	c.define(name, c.checked.ExprTypes[eid], true, false)
+	slots := c.scopes[len(c.scopes)-1].slots
+	return slots[len(slots)-1]
+}
+
+// takeTemps removes the temporaries added to the innermost scope since mark and returns their drops.
+func (c *checker) takeTemps(mark int) []DropOp {
+	top := c.scopes[len(c.scopes)-1]
+	var ops []DropOp
+	for i := len(top.slots) - 1; i >= mark; i-- {
+		if sl := top.slots[i]; sl.state == stateAlive {
+			ops = append(ops, DropOp{Name: sl.dropName(), Type: sl.typ})
+		}
+	}
+	top.slots = top.slots[:mark]
+	return ops
+}
+
+func (c *checker) tempMark() int { return len(c.scopes[len(c.scopes)-1].slots) }
+
+// operand is one of the expressions a call, literal or assignment evaluates, left to right.
+type operand struct {
+	expr ast.ExprID
+	move bool // the value moves into the result, rather than being read
+	ref  bool // it is passed as a pointer, so the place it names must stay put until the call
+}
+
+func (c *checker) checkOperands(ops []operand) {
+	canReturn := make([]bool, len(ops)) // whether an operand after i contains a `?`
+	for i := len(ops) - 2; i >= 0; i-- {
+		canReturn[i] = canReturn[i+1] || c.file.AnyExpr(ops[i+1].expr, func(_ ast.ExprID, e ast.Expr) bool { return e.Kind == ast.ExprTry })
+	}
+	var pending []*varSlot
+	var elements []hold // containers an element of which is being passed
+	for i, op := range ops {
+		if !op.move {
+			c.checkRead(op.expr)
+			if op.ref && i < len(ops)-1 && c.isElementPlace(op.expr) {
+				if sl, path := c.holdPath(op.expr); sl != nil {
+					c.holds = append(c.holds, hold{slot: sl, path: path, owner: op.expr, element: true})
+					elements = append(elements, c.holds[len(c.holds)-1])
+				}
+			}
+			continue
+		}
+		c.checkValueUse(op.expr)
+		t := c.checked.ExprTypes[op.expr]
+		if !canReturn[i] || t == nil || !t.NeedsDrop() {
+			continue
+		}
+		if e := c.file.Exprs[op.expr]; e.Kind == ast.ExprIdent {
+			// A moved variable: its own slot says so, so a nameless one stands in for it.
+			if sl, _ := c.lookup(e.Text); sl != nil {
+				top := c.scopes[len(c.scopes)-1]
+				p := &varSlot{typ: t, owned: true, dropAs: sl.name}
+				top.slots = append(top.slots, p)
+				pending = append(pending, p)
+			}
+			continue
+		}
+		pending = append(pending, c.addTemp(op.expr))
+	}
+	for _, p := range pending {
+		p.state = stateMoved
+	}
+	if len(elements) > 0 {
+		kept := c.holds[:0:0]
+		for _, h := range c.holds {
+			if !h.element || !containsHold(elements, h.owner) {
+				kept = append(kept, h)
+			}
+		}
+		c.holds = kept
+	}
+}
+
+func containsHold(hs []hold, owner ast.ExprID) bool {
+	for _, h := range hs {
+		if h.owner == owner {
+			return true
+		}
+	}
+	return false
+}
+
+// isElementPlace reports whether an expression names a place inside an element that a user type's `borrow`
+// accessor returned. Unlike a variable, such a place can go away when its container changes.
+func (c *checker) isElementPlace(eid ast.ExprID) bool {
+	for {
+		e := c.file.Exprs[eid]
+		if _, ok := c.checked.BorrowIndex[eid]; ok {
+			return true
+		}
+		if e.Kind != ast.ExprField && e.Kind != ast.ExprIndex {
+			return false
+		}
+		eid = e.LHS
+	}
+}
+
+// checkLazy checks the right side of && or ||, which may not run at all: its temporaries are dropped as soon
+// as it has run, and it may not move anything.
+func (c *checker) checkLazy(eid ast.ExprID, rhs ast.ExprID) {
+	before := c.snapshot()
+	mark := c.tempMark()
+	c.checkRead(rhs)
+	if ops := c.takeTemps(mark); len(ops) > 0 {
+		c.plan.LazyDrops[eid] = ops
+	}
+	for sl, st := range before {
+		if sl.state != st {
+			c.diags.Add(c.file.Exprs[rhs].Span, "conditional move: variable %q is moved only if the right side of %s runs", sl.name, c.file.Exprs[eid].Op)
+		}
+	}
+}
+
+// tryBaseSlot returns the variable or temporary that the operand of a `?` is read from, or nil.
+func (c *checker) tryBaseSlot(eid ast.ExprID) (*varSlot, int) {
+	base := eid
+	for c.file.Exprs[base].Kind == ast.ExprTry {
+		base = c.file.Exprs[base].LHS
+	}
+	if e := c.file.Exprs[base]; e.Kind == ast.ExprIdent {
+		return c.lookup(e.Text)
+	}
+	if name, ok := c.plan.Temps[base]; ok {
+		return c.lookup(name)
+	}
+	return nil, -1
+}

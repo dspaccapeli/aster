@@ -79,6 +79,10 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	if t, ok := c.checked.NamedTypes[key]; ok {
 		return t
 	}
+	if len(key) > maxInstanceName {
+		c.diags.Add(span, "generic struct %s keeps mentioning larger instances of itself", tm.Name)
+		return Invalid
+	}
 	inst := &Type{
 		Kind:      KindStruct,
 		PkgPath:   c.pkgPath,
@@ -117,6 +121,9 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		inst.Fields = append(inst.Fields, FieldInfo{Pub: f.Pub, Name: f.Name, Type: ft, Span: f.Span})
 	}
 	c.typeParams, c.allowClosureType = savedTP, savedAllow
+	if c.fieldsReady {
+		c.checkLayout(inst)
+	}
 
 	// Impl blocks: cloned per instance. They wait for traits to be registered if that has not happened.
 	register := func() { c.instantiateImpls(tm, inst, args) }

@@ -1,6 +1,7 @@
 package pkg
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,6 +23,15 @@ type Package struct {
 // Discover walks the package dependency graph starting at entryPkg, rejects import cycles,
 // and returns all reachable packages in topological order (dependencies before dependents).
 func Discover(rootDir, stdDir, entryPkg string) ([]*Package, error) {
+	return discover(rootDir, stdDir, entryPkg, "")
+}
+
+// DiscoverFile is Discover for an entry package that consists of a single file.
+func DiscoverFile(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
+	return discover(rootDir, stdDir, entryPkg, entryFile)
+}
+
+func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 	pkgs := make(map[string]*Package)
 	state := make(map[string]int) // 0=unvisited, 1=visiting, 2=visited
 	var stack []string
@@ -61,23 +71,28 @@ func Discover(rootDir, stdDir, entryPkg string) ([]*Package, error) {
 			return fmt.Errorf("import cycle detected: %s", strings.Join(cycle, " -> "))
 		}
 
-		dir, err := resolveDir(impPath)
-		if err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(dir)
-		if err != nil {
-			return fmt.Errorf("read package dir %s: %w", dir, err)
-		}
+		var dir string
 		var files []string
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".aster") {
-				files = append(files, filepath.Join(dir, e.Name()))
+		if impPath == entryPkg && entryFile != "" {
+			dir, files = filepath.Dir(entryFile), []string{entryFile}
+		} else {
+			var err error
+			if dir, err = resolveDir(impPath); err != nil {
+				return err
 			}
-		}
-		sort.Strings(files)
-		if len(files) == 0 {
-			return fmt.Errorf("package %q in %s has no .aster files", impPath, dir)
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				return fmt.Errorf("read package dir %s: %w", dir, err)
+			}
+			for _, e := range entries {
+				if !e.IsDir() && strings.HasSuffix(e.Name(), ".aster") {
+					files = append(files, filepath.Join(dir, e.Name()))
+				}
+			}
+			sort.Strings(files)
+			if len(files) == 0 {
+				return fmt.Errorf("package %q in %s has no .aster files", impPath, dir)
+			}
 		}
 
 		impSet := make(map[string]bool)
@@ -87,8 +102,12 @@ func Discover(rootDir, stdDir, entryPkg string) ([]*Package, error) {
 			if err != nil {
 				return err
 			}
-			for _, imp := range scanImports(fpath, src) {
+			for _, ref := range ScanImports(fpath, src) {
+				imp := ref.Path
 				if !impSet[imp] {
+					if _, err := resolveDir(imp); err != nil && state[imp] == 0 && imp != entryPkg {
+						return ref.errorf("%v", err)
+					}
 					impSet[imp] = true
 					imports = append(imports, imp)
 				}
@@ -124,14 +143,27 @@ func Discover(rootDir, stdDir, entryPkg string) ([]*Package, error) {
 	return order, nil
 }
 
-// scanImports extracts leading `import "..."` strings from a source file using the lexer.
-func scanImports(filename string, src []byte) []string {
+// ImportRef is an `import` in a source file.
+type ImportRef struct {
+	Path string
+	span diag.Span
+	fs   *diag.FileSet
+}
+
+func (r ImportRef) errorf(format string, args ...any) error {
+	diags := &diag.Bag{}
+	diags.Add(r.span, format, args...)
+	return errors.New(diags.Format(r.fs))
+}
+
+// ScanImports extracts the leading `import "..."` lines of a source file using the lexer.
+func ScanImports(filename string, src []byte) []ImportRef {
 	fs := diag.NewFileSet()
 	diags := &diag.Bag{}
 	f := fs.AddFile(filename, src)
 	toks := lexer.Scan(f, diags)
 
-	var imps []string
+	var imps []ImportRef
 	i := 0
 	for i < len(toks) {
 		if toks[i].Kind == lexer.Semi {
@@ -142,7 +174,7 @@ func scanImports(filename string, src []byte) []string {
 			break
 		}
 		if i+1 < len(toks) && toks[i+1].Kind == lexer.StrLit {
-			imps = append(imps, toks[i+1].Text)
+			imps = append(imps, ImportRef{Path: toks[i+1].Text, span: toks[i+1].Span, fs: fs})
 			i += 2
 		} else {
 			break

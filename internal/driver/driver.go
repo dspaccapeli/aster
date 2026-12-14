@@ -67,16 +67,35 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 	return cSrc, "", nil
 }
 
-// BuildFile compiles a single .aster file to a native binary.
+// BuildFile compiles a single .aster file, and the packages it imports, to a native binary.
 func BuildFile(srcPath string, opts Options) (string, error) {
 	src, err := os.ReadFile(srcPath)
 	if err != nil {
 		return "", fmt.Errorf("read %s: %w", srcPath, err)
 	}
 
+	outBin := opts.Output
+	if outBin == "" {
+		base := filepath.Base(srcPath)
+		outBin = strings.TrimSuffix(base, filepath.Ext(base))
+	}
+
+	if len(pkg.ScanImports(srcPath, src)) > 0 {
+		pkgs, entryPkg, err := discoverFile(srcPath, opts)
+		if err != nil {
+			return "", err
+		}
+		// The cache sits next to the file, apart from the one its whole package would use.
+		opts.Output = outBin
+		if _, err := buildPackages(pkgs, filepath.Dir(srcPath), entryPkg, opts); err != nil {
+			return "", withSiblingHint(srcPath, err)
+		}
+		return outBin, nil
+	}
+
 	cSrc, diagText, err := CheckSource(srcPath, src)
 	if err != nil {
-		return "", fmt.Errorf("%s", diagText)
+		return "", withSiblingHint(srcPath, errors.New(diagText))
 	}
 
 	runtimeDir := opts.RuntimeDir
@@ -93,13 +112,6 @@ func BuildFile(srcPath string, opts Options) (string, error) {
 	cFile := filepath.Join(tmpDir, "main.c")
 	if err := os.WriteFile(cFile, []byte(cSrc), 0644); err != nil {
 		return "", err
-	}
-
-	outBin := opts.Output
-	if outBin == "" {
-		base := filepath.Base(srcPath)
-		ext := filepath.Ext(base)
-		outBin = base[:len(base)-len(ext)]
 	}
 
 	ccCfg := ResolveCC(opts.CC)
@@ -186,22 +198,23 @@ func findStdDir(srcPath string) string {
 
 // BuildProject compiles a multi-package project in topological order using `.iface` + `.h` + `.o` caching.
 func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) {
-	stdDir := opts.StdDir
-	if stdDir == "" {
-		stdDir = findStdDir(rootDir)
-	}
-	pkgs, err := pkg.Discover(rootDir, stdDir, entryPkg)
+	pkgs, err := pkg.Discover(rootDir, stdDirFor(opts, rootDir), entryPkg)
 	if err != nil {
 		return nil, err
 	}
+	return buildPackages(pkgs, rootDir, entryPkg, opts)
+}
 
+// buildPackages compiles and links packages listed dependencies first. Unless opts say otherwise, the cache
+// and the program go in dir.
+func buildPackages(pkgs []*pkg.Package, dir, entryPkg string, opts Options) (*BuildReport, error) {
 	runtimeDir := opts.RuntimeDir
 	if runtimeDir == "" {
-		runtimeDir = findRuntimeDir(rootDir)
+		runtimeDir = findRuntimeDir(dir)
 	}
 	cacheDir := opts.CacheDir
 	if cacheDir == "" {
-		cacheDir = filepath.Join(rootDir, ".aster-cache")
+		cacheDir = filepath.Join(dir, ".aster-cache")
 	}
 	incDir := filepath.Join(cacheDir, "include")
 	if err := os.MkdirAll(incDir, 0755); err != nil {
@@ -231,34 +244,10 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 		cPath := filepath.Join(cacheDir, stem+".c")
 		objPath := filepath.Join(cacheDir, stem+".o")
 
-		// Read and hash package source files.
-		var combined strings.Builder
-		var hashInput strings.Builder
-		for _, fpath := range p.Files {
-			data, err := os.ReadFile(fpath)
-			if err != nil {
-				return nil, err
-			}
-			hashInput.WriteString(fpath)
-			hashInput.WriteByte(0)
-			hashInput.Write(data)
-			hashInput.WriteByte(0)
-
-			// For multi-file packages, keep imports at top by stripping `import` lines from subsequent files.
-			if combined.Len() == 0 {
-				combined.Write(data)
-			} else {
-				combined.WriteByte('\n')
-				for _, line := range strings.Split(string(data), "\n") {
-					if strings.HasPrefix(strings.TrimSpace(line), "import ") {
-						continue
-					}
-					combined.WriteString(line)
-					combined.WriteByte('\n')
-				}
-			}
+		src, err := readPackage(p)
+		if err != nil {
+			return nil, err
 		}
-		srcHash := pkg.HashBytes([]byte(hashInput.String()))
 
 		// Types reach a package through its imports' signatures too, so it depends on the interfaces of
 		// everything it imports directly or indirectly.
@@ -275,7 +264,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 
 		// Check incremental cache.
 		if meta, ok := readPkgMeta(metaPath); ok &&
-			meta.SourceHash == srcHash &&
+			meta.SourceHash == src.hash &&
 			meta.Toolchain == toolchain &&
 			mapsEqual(meta.DepIfaceHashes, depHashes) &&
 			fileExists(objPath) && fileExists(ifacePath) && fileExists(headerPath) {
@@ -292,45 +281,22 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 			}
 		}
 
-		// Cache miss: parse, type-check against imported .iface files, borrow-check, emit .h/.c, compile .o.
-		fs := diag.NewFileSet()
-		diags := &diag.Bag{}
-		f := fs.AddFile(p.Files[0], []byte(combined.String()))
-		toks := lexer.Scan(f, diags)
-		astFile := parser.Parse(f.ID, toks, diags)
-		if diags.HasErrors() {
-			return nil, fmt.Errorf("%s", diags.Format(fs))
+		// Cache miss: check against the imported interfaces, emit .h/.c, compile .o.
+		cp, err := checkPackage(p, src, ifaces)
+		if err != nil {
+			return nil, err
 		}
-
-		impMap := make(map[string]*pkg.Interface, len(p.Imports))
 		var depHeaders []string
 		for _, dep := range p.Imports {
-			alias := dep
-			if idx := strings.LastIndex(alias, "/"); idx >= 0 {
-				alias = alias[idx+1:]
-			}
-			impMap[alias] = ifaces[dep]
 			depHeaders = append(depHeaders, codegen.SanitizePkgName(dep)+".h")
 		}
-
-		checked := types.CheckWithImports(p.ImportPath, astFile, impMap, diags)
-		if diags.HasErrors() {
-			return nil, fmt.Errorf("%s", diags.Format(fs))
-		}
-
-		drops := borrow.Check(checked, diags)
-		if diags.HasErrors() {
-			return nil, fmt.Errorf("%s", diags.Format(fs))
-		}
-
-		iface := types.BuildInterface(p.ImportPath, checked)
-		ifaceBytes, err := pkg.EncodeInterface(iface)
+		ifaceBytes, err := pkg.EncodeInterface(cp.iface)
 		if err != nil {
 			return nil, err
 		}
 		ifaceHash := pkg.HashBytes(ifaceBytes)
 
-		headerC, sourceC := codegen.EmitPackage(p.ImportPath, fs, checked, drops, depHeaders, p.ImportPath == entryPkg)
+		headerC, sourceC := codegen.EmitPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders, p.ImportPath == entryPkg)
 		// The record vouches for the files replaced below. Remove it first, so that a build that fails
 		// halfway does not leave an old record next to new files.
 		if err := os.Remove(metaPath); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -351,7 +317,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 		}
 
 		meta := pkgMeta{
-			SourceHash:     srcHash,
+			SourceHash:     src.hash,
 			DepIfaceHashes: depHashes,
 			IfaceHash:      ifaceHash,
 			Toolchain:      toolchain,
@@ -360,8 +326,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 			_ = os.WriteFile(metaPath, metaBytes, 0644)
 		}
 
-		iface.Deps = deps
-		ifaces[p.ImportPath] = iface
+		ifaces[p.ImportPath] = cp.iface
 		ifaceHashes[p.ImportPath] = ifaceHash
 		objFiles = append(objFiles, objPath)
 		report.Recompiled = append(report.Recompiled, p.ImportPath)
@@ -369,7 +334,7 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 
 	outBin := opts.Output
 	if outBin == "" {
-		outBin = filepath.Join(rootDir, codegen.SanitizePkgName(entryPkg))
+		outBin = filepath.Join(dir, codegen.SanitizePkgName(entryPkg))
 	}
 	if err := LinkObjects(ccCfg, objFiles, outBin); err != nil {
 		return nil, err

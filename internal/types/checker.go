@@ -33,6 +33,8 @@ type Checker struct {
 	implsReady       bool
 	argOK            map[ast.ExprID]bool // expressions in a position where a closure value may appear
 	sliceInit        map[ast.ExprID]bool // slice literals that initialize a variable, which then owns their elements
+	layoutDone       map[*Type]bool      // types known not to contain themselves
+	fieldsReady      bool                // the fields of all declared types are resolved
 	allowClosureType bool                // resolving a function parameter type, where scoped fn(...) is allowed
 }
 
@@ -68,12 +70,13 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		CaptureIdents:    make(map[ast.ExprID]bool),
 	}
 	c := &Checker{
-		pkgPath:   pkgPath,
-		file:      file,
-		diags:     diags,
-		checked:   cf,
-		argOK:     make(map[ast.ExprID]bool),
-		sliceInit: make(map[ast.ExprID]bool),
+		pkgPath:    pkgPath,
+		file:       file,
+		diags:      diags,
+		checked:    cf,
+		argOK:      make(map[ast.ExprID]bool),
+		sliceInit:  make(map[ast.ExprID]bool),
+		layoutDone: make(map[*Type]bool),
 
 		templates: make(map[string]*Template),
 		declBind:  make(map[ast.DeclID]map[string]*Type),
@@ -126,6 +129,8 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 			c.registerTrait(d)
 		}
 	}
+
+	c.checkLayouts()
 
 	// Pass 1c: register all top-level function signatures and impl blocks.
 	c.flushPendingImpls()

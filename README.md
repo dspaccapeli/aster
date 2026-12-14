@@ -71,12 +71,16 @@ go build -o aster ./cmd/aster
 ./aster build examples/hello.aster -o hello   # produce a binary
 ./aster build examples/hello.aster --release  # clang -O2 -flto
 ./aster build examples/hello.aster --cc=tcc   # tcc dev backend
-./aster check examples/hello.aster            # lex, parse, type-check and borrow-check only
+./aster check examples/pipeline               # report errors in a package and its imports, without building
 ```
 
 A program's exit code is the return value of `fn main() -> i32`. For package directories the
 standard library in [std/](std) is discovered automatically by walking up from the entry package.
-Build artifacts are cached under `.aster-cache/`. They are rebuilt when the sources, the Aster compiler, the C compiler, the
+`build`, `run` and `check` take a package directory or a single file. Imports of a single file are resolved as if
+its directory had been passed, but the other files in that directory are not read.
+
+Build artifacts are cached under `.aster-cache/`: beside a package's directory, or in the directory of a single file
+that has imports. `aster check` writes nothing. Cached packages are rebuilt when the sources, the Aster compiler, the C compiler, the
 flags or `runtime.h` change.
 
 Run the test suite with `go test ./...`. The tests compile and execute real programs, and include

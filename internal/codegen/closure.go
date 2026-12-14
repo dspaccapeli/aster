@@ -16,17 +16,19 @@ import (
 func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 	fnVar := e.renderExpr(ex.LHS)
 	ptypes := []string{"void*"}
-	args := []string{fmt.Sprintf("(%s).env", fnVar)}
-	for i, p := range ct.FnParams {
+	for _, p := range ct.FnParams {
 		ptypes = append(ptypes, e.cParamType(p, false))
-		if p.Type.Kind == types.KindTypeParam {
-			args = append(args, e.renderGenericValueArg(ex.Args[i], p))
-		} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
-			args = append(args, e.renderGenericSliceArg(ex.Args[i], p.Mode))
-		} else {
-			args = append(args, e.renderCallArg(ex.Args[i], p, false))
-		}
 	}
+	args := []string{fmt.Sprintf("(%s).env", fnVar)}
+	args = append(args, e.renderOrdered(ex.Args, func(i int) (string, string) {
+		p, a := ct.FnParams[i], ex.Args[i]
+		if p.Type.Kind == types.KindTypeParam {
+			return e.renderGenericValueArg(a, p), ptypes[i+1]
+		} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
+			return e.renderGenericSliceArg(a, p.Mode), ptypes[i+1]
+		}
+		return e.renderCallArg(a, p, false), ptypes[i+1]
+	})...)
 	return fmt.Sprintf("((%s (*)(%s))(%s).fn)(%s)", e.cType(ct.FnReturn, false), strings.Join(ptypes, ", "), fnVar, strings.Join(args, ", "))
 }
 

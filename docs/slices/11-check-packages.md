@@ -1,43 +1,29 @@
-# Slice 11 (investigation): `aster check` on packages
+# Slice 11: `aster check` on packages
 
-**Status: investigation, not started.** Nothing has been changed. The goal is to decide how `aster check` should
-handle programs that import packages.
+**Status: done.** `aster check` used to read one file and ignore its imports, so a program that imported anything could
+be built but not checked. Single-file `build` and `run` had the same problem.
 
-## Symptom
+## Design
 
-```
-$ aster check examples/pipeline/main.aster
-examples/pipeline/main.aster:17:9: error: undefined identifier "io"
+`aster check` and `aster build` share one function per package, `checkPackage` in `internal/driver/check.go`. It
+parses, type-checks and borrow-checks a package against the interfaces of its imports. `build` goes on to generate and
+compile C; `check` stops there. So the two always agree on what is an error.
 
-$ aster check examples/pipeline
-error: read examples/pipeline: is a directory
+| Question | Answer |
+| :--- | :--- |
+| `aster check <dir>`? | Checks the package and everything it imports. |
+| A single file with imports? | `check`, `build` and `run` resolve them. Other files in its directory are not read. |
+| Does `check` use `.aster-cache`? | No. Interfaces stay in memory. The largest example takes about 6 ms. |
+| Where are imports found for a single file? | `std` by walking up from the file; other packages next to the file's directory, as when building that directory. |
 
-$ aster build examples/pipeline      # works
-```
+- A single file with imports has its cache in its own directory, so building it does not evict its whole package.
+- If a name is missing from a single file but another file beside it declares it, the error suggests passing the directory.
+- `check` accepts a package without `main`. Building one still fails, in the C linker.
+- Errors, panics and debug info in packages with several files name the right file and line. They used to count lines
+  from the start of the first file.
+- A missing import is reported at the `import` that names it.
 
-The same happens with `examples/generics_traits`. So a program that imports anything can be built but not checked.
+## Tests
 
-## What we know
-
-- `check` (`cmd/aster/main.go`) reads one file and calls `driver.CheckSource`. It has no directory branch, unlike
-  `build` and `run`.
-- `CheckSource` lexes, parses, type-checks and borrow-checks that file alone. It never resolves `import`.
-- Single-file `build` and `run` (`driver.BuildFile`) use `CheckSource` too, so they fail on the same files. The
-  README's examples pass `pipeline` as a directory, which goes through `driver.BuildProject`.
-- `BuildProject` is where imports are resolved: `pkg.Discover` orders the packages and each importer is checked
-  against its dependencies' `.iface` summaries. Checking and C compilation happen in the same loop.
-- The error names the undefined identifier, not the real cause (imports are not resolved in this mode).
-
-## Questions to answer
-
-1. Should `aster check <dir>` check a package and its imports, stopping before the C compiler?
-2. Should `check`, `build` and `run` on a single file with imports resolve them, or reject the file with an error
-   that says to pass the directory?
-3. Can the check stage be split out of `BuildProject` so both commands share it?
-4. Does checking a package need to write `.iface` files and `.aster-cache`, or can it stay in memory?
-5. How should `std` and the project root be found for a single file?
-
-## Done when
-
-- The answers above are written here with a recommended design.
-- There is a follow-up implementation slice, with tests that check every program under `examples/`.
+`internal/driver/check_packages_test.go`: every file and package under `examples/` and `std/`; `check` and `build` give the
+same errors for a bad import, a missing import and an import cycle; `check` writes no files.

@@ -21,6 +21,7 @@ type Emitter struct {
 	indent    int
 	tmpID     int
 	lastLine  int
+	lastFile  string
 	curFn     *types.FnSig
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
@@ -572,7 +573,11 @@ func (e *Emitter) emitTypes() {
 	var emitOne func(t *types.Type)
 	emitOne = func(t *types.Type) {
 		if t != nil && t.Kind == types.KindPtr {
-			emitOne(t.Elem) // a pointer's element type must be declared before its first use
+			// Structs and enums are already forward-declared, which is all a pointer to one needs. Defining
+			// the element here could come too early: it may contain the type being defined.
+			if k := t.Elem.Kind; k == types.KindSlice || k == types.KindFn || k == types.KindPtr {
+				emitOne(t.Elem)
+			}
 			return
 		}
 		if t != nil && t.Kind == types.KindFn && !visited[t] {
@@ -745,10 +750,10 @@ func (e *Emitter) emitLineDirective(sp diag.Span) {
 		return
 	}
 	pos := e.fs.Position(sp)
-	if pos.Line <= 0 || pos.Line == e.lastLine {
+	if pos.Line <= 0 || pos.Line == e.lastLine && pos.File == e.lastFile {
 		return
 	}
-	e.lastLine = pos.Line
+	e.lastLine, e.lastFile = pos.Line, pos.File
 	fmt.Fprintf(e.sb, "#line %d %s\n", pos.Line, quoteCString(pos.File))
 }
 
@@ -779,60 +784,11 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		} else {
 			e.line("%s %s = %s;", e.cType(t, false), MangleLocal(s.Name), rhs)
 		}
+		e.emitDropOps(e.drops.TempDrops[sid])
 
 	case ast.StmtAssign:
-		lhs := e.renderExpr(s.Target)
-		rhs := e.renderExpr(s.Expr)
-		e.flushPreStmts()
-		tgtT := e.checked.ExprTypes[s.Target]
-		if kind := e.file.Exprs[s.Target].Kind; kind != ast.ExprIdent && s.Op == lexer.Assign && tgtT.NeedsDrop() {
-			// A field or element is always initialized (there are no partial moves), so assigning to it
-			// replaces and drops the old value.
-			if tgtT.Kind == types.KindTypeParam {
-				place := e.freshTmp("place")
-				e.line("void* %s = %s;", place, lhs)
-				e.line("%s", e.dropPlaceStmt(tgtT, place))
-				e.line("memcpy(%s, %s, %s->size);", place, rhs, e.typeInfoExpr(tgtT))
-				break
-			}
-			tmp, place := e.freshTmp("rhs"), e.freshTmp("place")
-			ct := e.cType(tgtT, false)
-			e.line("%s %s = %s;", ct, tmp, rhs)
-			e.line("%s* %s = &%s;", ct, place, lhs)
-			e.line("%s", e.dropPlaceStmt(tgtT, place))
-			e.line("*%s = %s;", place, tmp)
-		} else if dropOp := e.drops.AssignDrops[sid]; dropOp != nil {
-			if dropOp.Type.Kind == types.KindTypeParam {
-				tmp := e.freshTmp("rhs")
-				sz := e.typeInfoExpr(dropOp.Type) + "->size"
-				e.line("uint8_t %s[%s];", tmp, sz)
-				e.line("memcpy(%s, %s, %s);", tmp, rhs, sz)
-				e.line("%s", e.dropCallStmt(*dropOp))
-				e.line("memcpy(%s, %s, %s);", lhs, tmp, sz)
-			} else {
-				tmp := e.freshTmp("rhs")
-				e.line("%s %s = %s;", e.cType(dropOp.Type, false), tmp, rhs)
-				e.line("%s", e.dropCallStmt(*dropOp))
-				e.line("%s = %s;", lhs, tmp)
-			}
-		} else if tgtT != nil && tgtT.Kind == types.KindTypeParam {
-			e.line("memcpy(%s, %s, %s->size);", lhs, rhs, e.typeInfoExpr(tgtT))
-		} else if e.file.Exprs[s.Target].Kind == ast.ExprIdent && s.Op != lexer.SlashEq {
-			e.line("%s %s %s;", lhs, s.Op.String(), rhs)
-		} else {
-			// C does not order the two sides. Evaluate the value first, so a call in it cannot move what
-			// the target's place points into.
-			tmp := e.freshTmp("rhs")
-			ct := e.cType(tgtT, false)
-			e.line("%s %s = %s;", ct, tmp, rhs)
-			if s.Op == lexer.SlashEq {
-				place := e.freshTmp("place")
-				e.line("%s* %s = &%s;", ct, place, lhs)
-				e.line("*%s = %s;", place, e.renderDivision(lexer.Slash, tgtT, "*"+place, tmp, s.Expr))
-			} else {
-				e.line("%s %s %s;", lhs, s.Op.String(), tmp)
-			}
-		}
+		e.emitAssign(sid, s)
+		e.emitDropOps(e.drops.TempDrops[sid])
 
 	case ast.StmtReturn:
 		earlyDrops := e.drops.EarlyExits[sid]
@@ -868,8 +824,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			// The condition needs statements of its own (a `?`, for one), which must run every iteration.
 			e.line("while (1) {")
 			e.indent++
-			e.flushPreStmts()
-			e.line("if (!(%s)) break;", cond)
+			e.line("if (!(%s)) break;", e.endExpr(sid, "bool", cond))
 			e.writeIndent()
 			e.emitBlock(s.Body)
 			e.sb.WriteByte('\n')
@@ -886,11 +841,17 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		defer e.pushLoop()()
 		rng := e.file.Exprs[s.Expr]
 		t := e.checked.StmtTypes[sid]
-		startStr := e.renderExpr(rng.LHS)
-		endStr := e.renderExpr(rng.RHS)
-		e.flushPreStmts()
-		endTmp := e.freshTmp("end")
 		ct := e.cType(t, false)
+		bounds := []ast.ExprID{rng.LHS, rng.RHS}
+		ends := e.renderOrdered(bounds, func(i int) (string, string) { return e.renderExpr(bounds[i]), ct })
+		startStr, endStr := ends[0], ends[1]
+		e.flushPreStmts()
+		if drops := e.drops.TempDrops[sid]; len(drops) > 0 {
+			startStr, endStr = e.freshTmp("from"), e.freshTmp("to")
+			e.line("%s %s = %s, %s = %s;", ct, startStr, ends[0], endStr, ends[1])
+			e.emitDropOps(drops)
+		}
+		endTmp := e.freshTmp("end")
 		vName := MangleLocal(s.Name)
 		e.writeIndent()
 		fmt.Fprintf(e.sb, "for (%s %s = %s, %s = %s; %s < %s; %s++) ", ct, vName, startStr, endTmp, endStr, vName, endTmp, vName)
@@ -920,11 +881,13 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			defer func() { l.matchDepth-- }()
 		}
 		e.emitMatch(sid, s)
+		e.emitDropOps(e.drops.TempDrops[sid])
 
 	case ast.StmtExpr:
 		exprStr := e.renderExpr(s.Expr)
 		e.flushPreStmts()
 		e.line("%s;", exprStr)
+		e.emitDropOps(e.drops.TempDrops[sid])
 	}
 }
 
@@ -962,6 +925,62 @@ func (e *Emitter) renderDivision(op lexer.Kind, t *types.Type, a, b string, divi
 	return fmt.Sprintf("aster_%s_%s(%s, %s, %s)", name, t.Name, a, b, e.panicLoc(divisor))
 }
 
+func (e *Emitter) emitAssign(sid ast.StmtID, s ast.Stmt) {
+	// The value is evaluated before the target, as the borrow checker assumes.
+	rhs := e.renderExpr(s.Expr)
+	lhs := e.renderExpr(s.Target)
+	e.flushPreStmts()
+	tgtT := e.checked.ExprTypes[s.Target]
+	if kind := e.file.Exprs[s.Target].Kind; kind != ast.ExprIdent && s.Op == lexer.Assign && tgtT.NeedsDrop() {
+		// A field or element is always initialized (there are no partial moves), so assigning to it
+		// replaces and drops the old value.
+		if tgtT.Kind == types.KindTypeParam {
+			place := e.freshTmp("place")
+			e.line("void* %s = %s;", place, lhs)
+			e.line("%s", e.dropPlaceStmt(tgtT, place))
+			e.line("memcpy(%s, %s, %s->size);", place, rhs, e.typeInfoExpr(tgtT))
+			return
+		}
+		tmp, place := e.freshTmp("rhs"), e.freshTmp("place")
+		ct := e.cType(tgtT, false)
+		e.line("%s %s = %s;", ct, tmp, rhs)
+		e.line("%s* %s = &%s;", ct, place, lhs)
+		e.line("%s", e.dropPlaceStmt(tgtT, place))
+		e.line("*%s = %s;", place, tmp)
+	} else if dropOp := e.drops.AssignDrops[sid]; dropOp != nil {
+		if dropOp.Type.Kind == types.KindTypeParam {
+			tmp := e.freshTmp("rhs")
+			sz := e.typeInfoExpr(dropOp.Type) + "->size"
+			e.line("uint8_t %s[%s];", tmp, sz)
+			e.line("memcpy(%s, %s, %s);", tmp, rhs, sz)
+			e.line("%s", e.dropCallStmt(*dropOp))
+			e.line("memcpy(%s, %s, %s);", lhs, tmp, sz)
+		} else {
+			tmp := e.freshTmp("rhs")
+			e.line("%s %s = %s;", e.cType(dropOp.Type, false), tmp, rhs)
+			e.line("%s", e.dropCallStmt(*dropOp))
+			e.line("%s = %s;", lhs, tmp)
+		}
+	} else if tgtT != nil && tgtT.Kind == types.KindTypeParam {
+		e.line("memcpy(%s, %s, %s->size);", lhs, rhs, e.typeInfoExpr(tgtT))
+	} else if e.file.Exprs[s.Target].Kind == ast.ExprIdent && s.Op != lexer.SlashEq {
+		e.line("%s %s %s;", lhs, s.Op.String(), rhs)
+	} else {
+		// C does not order the two sides. Evaluate the value first, so a call in it cannot move what
+		// the target's place points into.
+		tmp := e.freshTmp("rhs")
+		ct := e.cType(tgtT, false)
+		e.line("%s %s = %s;", ct, tmp, rhs)
+		if s.Op == lexer.SlashEq {
+			place := e.freshTmp("place")
+			e.line("%s* %s = &%s;", ct, place, lhs)
+			e.line("*%s = %s;", place, e.renderDivision(lexer.Slash, tgtT, "*"+place, tmp, s.Expr))
+		} else {
+			e.line("%s %s %s;", lhs, s.Op.String(), tmp)
+		}
+	}
+}
+
 // loopCtx is an enclosing loop: how many matches are open inside it, and the label after it that a
 // `break` within one of them jumps to (empty until one needs it).
 type loopCtx struct {
@@ -983,8 +1002,7 @@ func (e *Emitter) pushLoop() func() {
 
 func (e *Emitter) emitIfStmt(sid ast.StmtID) {
 	s := e.file.Stmts[sid]
-	cond := e.renderExpr(s.Expr)
-	e.flushPreStmts()
+	cond := e.endExpr(sid, "bool", e.renderExpr(s.Expr))
 	e.writeIndent()
 	fmt.Fprintf(e.sb, "if (%s) ", cond)
 	e.emitBlock(s.Body)
@@ -1106,6 +1124,21 @@ func (e *Emitter) renderCallArg(arg ast.ExprID, param types.ParamInfo, isExtern 
 }
 
 func (e *Emitter) renderExpr(eid ast.ExprID) string {
+	name, ok := e.drops.Temps[eid]
+	if !ok {
+		return e.renderValue(eid)
+	}
+	// The value needs an owner until its statement is done: keep it in a hidden variable.
+	val := e.renderValue(eid)
+	ct := "void*" // a T value is represented as a pointer to its storage
+	if t := e.checked.ExprTypes[eid]; t.Kind != types.KindTypeParam {
+		ct = e.cType(t, false)
+	}
+	e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", ct, MangleLocal(name), val))
+	return MangleLocal(name)
+}
+
+func (e *Emitter) renderValue(eid ast.ExprID) string {
 	ex := e.file.Exprs[eid]
 
 	// Enum unit or payload variant constructor.
@@ -1153,8 +1186,15 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 	case ast.ExprStructLit:
 		st := e.checked.ExprTypes[eid]
 		var parts []string
-		for _, fi := range ex.Fields {
-			parts = append(parts, fmt.Sprintf(".%s = %s", MangleField(fi.Name), e.renderExpr(fi.Expr)))
+		ids := make([]ast.ExprID, len(ex.Fields))
+		for i, fi := range ex.Fields {
+			ids[i] = fi.Expr
+		}
+		vals := e.renderOrdered(ids, func(i int) (string, string) {
+			return e.renderExpr(ids[i]), e.cType(e.checked.ExprTypes[ids[i]], false)
+		})
+		for i, fi := range ex.Fields {
+			parts = append(parts, fmt.Sprintf(".%s = %s", MangleField(fi.Name), vals[i]))
 		}
 		if len(parts) == 0 {
 			return fmt.Sprintf("((%s){ 0 })", e.cType(st, false))
@@ -1168,10 +1208,7 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 			return fmt.Sprintf("((%s){ .ptr = NULL, .len = 0 })", ct)
 		}
 		elemCT := e.cType(slT.Elem, false)
-		var elems []string
-		for _, a := range ex.Args {
-			elems = append(elems, e.renderExpr(a))
-		}
+		elems := e.renderOrdered(ex.Args, func(i int) (string, string) { return e.renderExpr(ex.Args[i]), elemCT })
 		return fmt.Sprintf("((%s){ .ptr = (%s[]){ %s }, .len = %d })", ct, elemCT, strings.Join(elems, ", "), len(elems))
 
 	case ast.ExprField:
@@ -1183,8 +1220,14 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 	case ast.ExprIndex:
 		if sig := e.checked.BorrowIndex[eid]; sig != nil {
 			// A user accessor returns a pointer to the element; the place is what it points at.
-			recv := e.renderCallArg(ex.LHS, sig.Params[0], false)
-			return fmt.Sprintf("(*%s(%s, (%s)%s))", e.fnCSymbol(sig), recv, e.cType(sig.Params[1].Type, false), e.renderExpr(ex.RHS))
+			idxCT := e.cType(sig.Params[1].Type, false)
+			parts := e.renderOrdered([]ast.ExprID{ex.LHS, ex.RHS}, func(i int) (string, string) {
+				if i == 0 {
+					return e.renderCallArg(ex.LHS, sig.Params[0], false), e.cParamType(sig.Params[0], false)
+				}
+				return e.renderExpr(ex.RHS), idxCT
+			})
+			return fmt.Sprintf("(*%s(%s, (%s)%s))", e.fnCSymbol(sig), parts[0], idxCT, parts[1])
 		}
 		recvT := e.checked.ExprTypes[ex.LHS]
 		recvStr := e.renderExpr(ex.LHS)
@@ -1231,10 +1274,21 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s%s)", ex.Op.String(), e.renderExpr(ex.LHS)))
 
 	case ast.ExprBinary:
+		op := ex.Op.String()
+		if op != "&&" && op != "||" {
+			ids := []ast.ExprID{ex.LHS, ex.RHS}
+			parts := e.renderOrdered(ids, func(i int) (string, string) {
+				return e.renderExpr(ids[i]), e.cType(e.checked.ExprTypes[ids[i]], false)
+			})
+			if ex.Op == lexer.Slash || ex.Op == lexer.Percent {
+				return e.renderDivision(ex.Op, e.checked.ExprTypes[eid], parts[0], parts[1], ex.RHS)
+			}
+			return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s %s %s)", parts[0], op, parts[1]))
+		}
 		lhs := e.renderExpr(ex.LHS)
 		mark := len(e.preStmts)
 		rhs := e.renderExpr(ex.RHS)
-		if op := ex.Op.String(); (op == "&&" || op == "||") && len(e.preStmts) > mark {
+		if len(e.preStmts) > mark {
 			// The right side needs statements of its own; run them only if the left side does not decide.
 			rhsStmts := append([]string(nil), e.preStmts[mark:]...)
 			tmp := e.freshTmp("cond")
@@ -1244,13 +1298,14 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 			}
 			e.preStmts = append(e.preStmts[:mark], fmt.Sprintf("bool %s = %s;", tmp, lhs), fmt.Sprintf("if (%s) {", test))
 			e.preStmts = append(e.preStmts, rhsStmts...)
-			e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", tmp, rhs), "}")
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", tmp, rhs))
+			for _, op := range e.drops.LazyDrops[eid] {
+				e.preStmts = append(e.preStmts, e.dropCallStmt(op))
+			}
+			e.preStmts = append(e.preStmts, "}")
 			return tmp
 		}
-		if ex.Op == lexer.Slash || ex.Op == lexer.Percent {
-			return e.renderDivision(ex.Op, e.checked.ExprTypes[eid], lhs, rhs, ex.RHS)
-		}
-		return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s %s %s)", lhs, ex.Op.String(), rhs))
+		return fmt.Sprintf("(%s %s %s)", lhs, op, rhs)
 
 	case ast.ExprLambda:
 		return e.renderLambda(eid, ex)
@@ -1261,11 +1316,14 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 			return e.renderClosureCall(ex, ct)
 		}
 		if ft, ok := e.checked.FnPtrCalls[eid]; ok {
-			var args []string
-			for i, arg := range ex.Args {
-				args = append(args, e.renderCallArg(arg, ft.FnParams[i], false))
-			}
-			return fmt.Sprintf("(%s)(%s)", e.renderExpr(ex.LHS), strings.Join(args, ", "))
+			ids := append([]ast.ExprID{ex.LHS}, ex.Args...)
+			parts := e.renderOrdered(ids, func(i int) (string, string) {
+				if i == 0 {
+					return e.renderExpr(ex.LHS), e.cType(ft, false)
+				}
+				return e.renderCallArg(ids[i], ft.FnParams[i-1], false), e.cParamType(ft.FnParams[i-1], false)
+			})
+			return fmt.Sprintf("(%s)(%s)", parts[0], strings.Join(parts[1:], ", "))
 		}
 		if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 			argStr := e.renderExpr(ex.Args[0])
@@ -1285,15 +1343,14 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 				e.preStmts = append(e.preStmts, fmt.Sprintf("uint8_t %s[%s->type->size];", retTmp, wName))
 				args = append(args, retTmp)
 			}
-			args = append(args, e.renderExpr(callee.LHS))
-			for i, arg := range ex.Args {
-				p := tmRef.Method.Params[i+1]
-				if p.Type == types.SelfType {
-					args = append(args, e.renderExpr(arg))
-				} else {
-					args = append(args, e.renderCallArg(arg, p, false))
+			ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
+			args = append(args, e.renderOrdered(ids, func(i int) (string, string) {
+				p := tmRef.Method.Params[i]
+				if i == 0 || p.Type == types.SelfType {
+					return e.renderExpr(ids[i]), "void*"
 				}
-			}
+				return e.renderCallArg(ids[i], p, false), e.cParamType(p, false)
+			})...)
 			call := fmt.Sprintf("%s->m_%s(%s)", wName, tmRef.Method.Name, strings.Join(args, ", "))
 			if retTmp != "" {
 				e.preStmts = append(e.preStmts, call+";")
@@ -1302,11 +1359,10 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 			return call
 		}
 		if mSig, ok := e.checked.MethodCalls[eid]; ok {
-			var args []string
-			args = append(args, e.renderCallArg(callee.LHS, mSig.Params[0], false))
-			for i, arg := range ex.Args {
-				args = append(args, e.renderCallArg(arg, mSig.Params[i+1], false))
-			}
+			ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
+			args := e.renderOrdered(ids, func(i int) (string, string) {
+				return e.renderCallArg(ids[i], mSig.Params[i], false), e.cParamType(mSig.Params[i], false)
+			})
 			return fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(args, ", "))
 		}
 		sig := e.checked.PkgFnCalls[eid]
@@ -1337,30 +1393,30 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 				e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s;", retCT, retTmp))
 				args = append(args, "&"+retTmp)
 			}
-			for i, arg := range ex.Args {
-				p := sig.Params[i]
+			args = append(args, e.renderOrdered(ex.Args, func(i int) (string, string) {
+				arg, p := ex.Args[i], sig.Params[i]
+				ct := e.cParamType(p, false)
 				if p.Type.Kind == types.KindTypeParam {
-					args = append(args, e.renderGenericValueArg(arg, p))
+					return e.renderGenericValueArg(arg, p), ct
 				} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
-					args = append(args, e.renderGenericSliceArg(arg, p.Mode))
+					return e.renderGenericSliceArg(arg, p.Mode), ct
 				} else if p.Type.Kind == types.KindFn && len(p.Type.FnParams) == 1 && p.Type.FnParams[0].Type.Kind == types.KindTypeParam {
 					// Forwarding a concrete fn(sink Concrete) -> Ret to a generic fn(sink T) -> Ret:
 					// if Concrete is itself a TypeParam (pass-through), forward directly; else emit a void* thunk!
 					concParamT := targs[p.Type.FnParams[0].Type.TypeParamIndex]
 					if concParamT.Kind == types.KindTypeParam {
-						args = append(args, e.renderExpr(arg))
+						return e.renderExpr(arg), ct
 					} else {
 						fnSym := e.renderExpr(arg)
 						thunk := e.freshTmp("fnth")
 						retC := e.cType(p.Type.FnReturn, false)
 						ct := e.cType(concParamT, false)
 						fmt.Fprintf(&e.fnThunks, "static %s %s(void* _p) { return %s(*(%s*)_p); }\n", retC, thunk, fnSym, ct)
-						args = append(args, thunk)
+						return thunk, ct
 					}
-				} else {
-					args = append(args, e.renderCallArg(arg, p, false))
 				}
-			}
+				return e.renderCallArg(arg, p, false), ct
+			})...)
 			call := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
 			if retTmp != "" {
 				e.preStmts = append(e.preStmts, call+";")
@@ -1368,10 +1424,10 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 			}
 			return call
 		}
-		var args []string
-		for i, arg := range ex.Args {
-			args = append(args, e.renderCallArg(arg, sig.Params[i], sig.IsExtern && !isRuntimeExtern(sig)))
-		}
+		ext := sig.IsExtern && !isRuntimeExtern(sig)
+		args := e.renderOrdered(ex.Args, func(i int) (string, string) {
+			return e.renderCallArg(ex.Args[i], sig.Params[i], ext), e.cParamType(sig.Params[i], ext)
+		})
 		return fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
 	}
 	return "0"
