@@ -11,6 +11,9 @@
 
 Aster is a memory-safe, garbage-collector-free systems language engineered for **Go-like compile times** and **Rust-like runtime safety and performance**.
 
+The principles behind these goals, and the decisions already settled, are listed with IDs in
+[docs/PRINCIPLES.md](docs/PRINCIPLES.md).
+
 ### Core Pillars
 1. **No GC, deterministic destruction (`Drop`)** with predictable native performance.
 2. **Memory safety without lifetimes (`'a`):** References cannot be stored in structs or returned from functions; borrowing is expressed via `let` / `inout` / `sink` parameter modes and checked locally.

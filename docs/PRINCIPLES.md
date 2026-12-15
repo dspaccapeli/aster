@@ -1,0 +1,55 @@
+# Aster: Principles and Settled Decisions
+
+This file holds what we've agreed Aster is for, so later designs can be checked against it. Each entry has an ID to cite
+in designs, reviews and commit messages ("breaks P2", "follows D3"). Change an entry only on purpose, and say why in the
+commit.
+
+## Principles
+
+**P1. Builds must be fast, like Go, not like Rust.** Build time is a feature that we measure, not a side effect.
+- Generic code is compiled once, not copied per type ([D3](#decisions)).
+- Packages compile separately. Editing a function body rebuilds only its own package.
+- A design that adds build cost gives a number for it. Debug programs may run somewhat slower to keep builds fast (slice
+  15 accepted up to 3× in debug and 1.5× in release; it measured at most 1.4×).
+
+**P2. Memory safety without lifetimes, but flexible enough for most programs.**
+- No stored or returned references and no lifetime annotations. Ownership, parameter modes (`let`, `inout`, `sink`) and
+  call-site exclusivity are checked locally.
+- When the checker rejects ordinary correct code, that's a problem to fix in the rules (make them more precise), not
+  something to work around with new annotations.
+- `unsafe` and `Ptr<T>` are the way out, kept inside libraries like `std/vec`, not in everyday code.
+
+**P3. Deterministic memory management, no garbage collector.** Every value has one owner and is dropped at a known
+point. Sharing by counting is used only where a value is naturally shared and immutable (`str`).
+
+**P4. Expected failures are values; bugs stop the program.**
+- `Option`, `Result`, `match` and `?` handle anything that can go wrong in normal use.
+- A panic means a bug: it prints where it happened and aborts, with no unwinding or recovery (like Swift and Zig).
+- Every operation that panics has a form that returns `Option` or `Result` instead (`m[k]` and `m.get(k)`).
+
+**P5. No special cases. One way to do each thing.**
+- One text type, one generics model, one way to index.
+- Before adding a construct, compare with Go, Swift, Rust and Zig, and prefer what they share.
+- Prefer a library over a language feature, and a general feature over a narrow one.
+
+**P6. A small compiler.** Go host, C11 output, forward-only type inference, no macros, no LLVM dependency.
+
+**P7. Measure, don't guess.** Risky designs start with a prototype and numbers (as slice 15 did). Every slice ends with
+tests passing, including under the sanitizers.
+
+**When principles conflict:** safety (P2, P3) is never traded away. Among safe designs, prefer the one that builds faster
+(P1), then the one that's simpler to learn (P5).
+
+## Decisions
+
+Settled choices, with where they were made. Reopening one needs a reason that the original discussion didn't weigh.
+
+| ID | Decision | Where |
+| :--- | :--- | :--- |
+| D1 | `str` is the one text type, immutable and shared with a count; `string.Builder` builds text. | [slice 13](slices/13-one-text-type.md) |
+| D2 | Panics abort; there is no `recover` or unwinding. | SPEC §1 non-goals |
+| D3 | Generic code is checked and compiled once, with type descriptors and a witness table per bound (the Swift model). Release builds may later add per-type copies as an optimization only. | [slice 15](slices/15-compile-generics-once.md) |
+| D4 | References can't be stored in structs or returned; no lifetimes. | SPEC §1 |
+| D5 | No partial moves, so `Map.insert` returns nothing and `Map.remove` returns `bool`. | [slice 14](slices/14-loops-and-map.md) |
+| D6 | Indexing a missing key or index panics at the caller's line; `get` returns `Option`. | [slice 14](slices/14-loops-and-map.md) |
+| D7 | Only `Slice<T>` and `str` have built-in indexing; library types define theirs with `borrow` accessors. | SPEC §4.6 |

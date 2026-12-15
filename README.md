@@ -20,6 +20,8 @@ to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
   a `.h` header and a cached `.o`. Generics are compiled once per package using witness tables.
 
 The full design is in [SPEC.md](SPEC.md); each slice has a short design note under [docs/slices](docs/slices).
+The principles every design is checked against, and the decisions already settled, are in
+[docs/PRINCIPLES.md](docs/PRINCIPLES.md).
 
 ## A taste
 
