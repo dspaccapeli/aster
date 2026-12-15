@@ -487,6 +487,10 @@ takes one bound per type parameter, because it receives one witness table for it
 ### 6.2 Witness-Table Polymorphism
 - **Generic functions** are compiled **once** per package using witness tables (never monomorphized in dev builds).
 - **Generic structs/enums** emit lightweight concrete C `typedef struct` layout declarations per instantiation, while their methods remain polymorphic.
+
+> **Implementation note:** as built, the methods of a generic struct are checked and compiled again for each type argument,
+> in each package that uses it, and generic enums are not supported. [Slice 15](docs/slices/15-compile-generics-once.md)
+> proposes returning to the model above.
 - **Built-in derives:** `@derive(Debug, Eq, Clone, Hash)` directly synthesizes `impl` methods during type-checking.
 
 ---

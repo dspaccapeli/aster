@@ -1,0 +1,44 @@
+import "std/io"
+import "std/vec"
+import "std/map"
+import "std/string"
+
+fn key(i: i64) -> str {
+    var b = string.Builder.new()
+    b.push("k")
+    b.push_i64(i)
+    return b.to_str()
+}
+
+fn vec_i32(n: i32) -> i64 {
+    var v = vec.Vec<i32>.new()
+    for i in 0..n { v.push(i) }
+    var s: i64 = 0
+    for r in 0..10 { for i in 0..v.len() { s += v[i] as i64 } }
+    return s
+}
+
+fn map_i32(n: i32) -> i64 {
+    var m = map.Map<i32, i32>.new()
+    for i in 0..n { m.insert(i, i) }
+    var s: i64 = 0
+    for r in 0..5 { for i in 0..n { s += m[i] as i64 } }
+    return s
+}
+
+fn map_str(keys: vec.Vec<str>) -> i64 {
+    var m = map.Map<str, i64>.new()
+    for i in 0..keys.len() { m.insert(keys[i], i as i64) }
+    var s: i64 = 0
+    for r in 0..5 { for i in 0..keys.len() { s += m[keys[i]] } }
+    return s
+}
+
+fn main() -> i32 {
+    var keys = vec.Vec<str>.new()
+    for i in 0..1000000 { keys.push(key(i as i64)) }
+    io.println_i64(vec_i32(10000000))
+    io.println_i64(map_i32(1000000))
+    io.println_i64(map_str(keys))
+    return 0
+}

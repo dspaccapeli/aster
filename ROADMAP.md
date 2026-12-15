@@ -18,6 +18,7 @@
 | **12** | `Vec<T>` and `String` | Generic structs across packages, borrowed `str` parameters, named accessors, `std/vec`, `std/string` | [12-vec-and-string.md](docs/slices/12-vec-and-string.md) |
 | **13** | One text type | `str` stored anywhere, shared with a count; `string.Builder` | [13-one-text-type.md](docs/slices/13-one-text-type.md) |
 | **14** | Loops over containers and `Map` | `for x in v`, `Hash`, `Map<K, V>` | [14-loops-and-map.md](docs/slices/14-loops-and-map.md) |
+| **15** | Compile generic code once (proposed) | One generics model: functions and generic struct methods checked and compiled once | [15-compile-generics-once.md](docs/slices/15-compile-generics-once.md) |
 
 ## Working Rules
 - **Always green:** Every slice ends with automated Go tests (`go test ./...`) covering both positive (compile + run + assert output/exit code) and negative (expected compile error) cases.
@@ -28,11 +29,11 @@
 
 Items 1-4 of the previous list are done: `Slice<T>`, `Option<T>` and `Result<T, E>` now have one C type shared by every package; `scoped fn(T)` types, `Slice<T>` parameters and closures work in generic functions; named functions can be passed as closures and captures are tracked per field; `extern "C"` calls and the new typed pointer `Ptr<T>` require `unsafe`. The typed-pointer part of the old item 5 is done too. What is left:
 
-1. **Containers are done:** `Vec<T>`, one text type, `for x in v` and `Map<K, V>` ([slices 12](docs/slices/12-vec-and-string.md) to [14](docs/slices/14-loops-and-map.md)). Generic functions over generic structs (`fn f<T>(v: Vec<T>)`) are still missing.
+1. **Containers are done:** `Vec<T>`, one text type, `for x in v` and `Map<K, V>` ([slices 12](docs/slices/12-vec-and-string.md) to [14](docs/slices/14-loops-and-map.md)). Next is **one generics model** ([slice 15](docs/slices/15-compile-generics-once.md)): generic struct methods compiled once like generic functions, which brings `fn f<T>(v: Vec<T>)`, generic enums, several bounds and `@derive` on generic structs. Then `==` through `Eq`, one `print`, and text operations (`s[a..b]`, `split`, `find`, parsing numbers).
 2. ~~Slice literals that outlive their block.~~ Done: slices can only be used or passed to a call (SPEC section 3.2). Returning a slice derived from a parameter, and `s[a..b]`, could be allowed later.
 3. **Swapping elements in generic code.** Moving an element out of a `Slice<T>` index is rejected, so `sort_by<T>` cannot be written. A `swap(inout a, inout b)` intrinsic or `Ptr<T>`-based helper in `std/core` would unblock it (and a generic `swap<T>`).
 4. **Owned closures (slice 09).** Design written, see [09-owned-closures.md](docs/slices/09-owned-closures.md). Now unblocked by the generic-closure work.
 5. **Scoped threads and a generic `Mutex<T>`**, then remove the `rawptr` handle-sharing APIs from `std/thread` (they are `unsafe fn` now, which makes the hole visible but does not close it).
 6. **Run the `tcc` dev backend over the closure and pointer programs.** `TestClosureProgramsBuildWithTCC` exists and skips when `tcc` is not on `PATH`.
 
-Smaller known gaps: `for x in slice` is not supported (only `for i in a..b`); match-arm binding modes (`Variant(sink v)`) are specified but not parsed; a `JoinHandle` that is never joined leaks its thread record; one syntax error can produce many follow-on diagnostics; parallel compilation of independent packages (the benchmarks show process spawning dominates build time).
+Smaller known gaps: match-arm binding modes (`Variant(sink v)`) are specified but not parsed; a `JoinHandle` that is never joined leaks its thread record; one syntax error can produce many follow-on diagnostics; parallel compilation of independent packages (the benchmarks show process spawning dominates build time).
