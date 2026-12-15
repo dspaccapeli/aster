@@ -79,7 +79,7 @@ func (c *checker) checkOperands(ops []operand) {
 		if !canReturn[i] || t == nil || !t.NeedsDrop() {
 			continue
 		}
-		if e := c.file.Exprs[op.expr]; e.Kind == ast.ExprIdent {
+		if e := c.file.Exprs[op.expr]; e.Kind == ast.ExprIdent && !c.plan.Copies[op.expr] {
 			// A moved variable: its own slot says so, so a nameless one stands in for it.
 			if sl, _ := c.lookup(e.Text); sl != nil {
 				top := c.scopes[len(c.scopes)-1]

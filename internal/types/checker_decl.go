@@ -305,8 +305,8 @@ func (c *Checker) registerMethods(d ast.Decl, target *Type) {
 				c.diags.Add(md.Span, "a borrow accessor belongs in an inherent impl, not a trait impl")
 				continue
 			}
-			if ret != Str && ret.Kind != KindSlice && ret != Invalid {
-				c.diags.Add(md.Span, "borrow accessor %q must return a view, str or Slice<T>, for now", md.Name)
+			if ret.Kind != KindSlice && ret != Invalid {
+				c.diags.Add(md.Span, "borrow accessor %q must return a Slice<T>. A method that gives text returns a str, which is shared, not borrowed", md.Name)
 			}
 			if len(params) == 0 || !params[0].IsSelf || params[0].Mode != ast.ModeLet {
 				c.diags.Add(md.Span, "borrow accessor %q must take `self` first, read-only", md.Name)

@@ -1,6 +1,6 @@
 # Slice 13 (proposed): one text type
 
-**Status: design only.** It changes `str` and `std/string` from [slice 12](12-vec-and-string.md), and comes before [slice 14](14-loops-and-map.md),
+**Status: built.** It changes `str` and `std/string` from [slice 12](12-vec-and-string.md), and comes before [slice 14](14-loops-and-map.md),
 whose maps use `str` keys.
 
 ## Goal
@@ -67,7 +67,7 @@ Later, a slice of text (`s[a..b]`) can share the block too, without copying. As 
 - **Removed rules:** borrowed text, and the errors that say to write `sink` or copy into a `String`. `sink s: str` is still allowed and means what it
   means for any type.
 - **`@copy` structs cannot contain `str`,** because copying one now changes a count. Such a struct stops being `@copy`, and is then moved, not
-  copied. Two examples in the repository (`pipeline`) need this.
+  copied. No example in the repository had one.
 - **View accessors return only `Slice<T>`.** A method that gives text returns a `str`, which is simply shared.
 - **`p.as_str(n)` on a `Ptr<u8>` stays, inside `unsafe`.** It makes a `str` with no block, so the memory must last as long as the text is used.
 - **Passing text to C:** C functions expect a zero byte after the text. Text from literals and from `to_str()` has one. Once slices of text exist, a
@@ -93,6 +93,13 @@ Later, a slice of text (`s[a..b]`) can share the block too, without copying. As 
 2. Compiler: copy and drop for `str` everywhere values are copied and dropped, also inside generic code (`T` may be `str`); keep plain parameters free.
 3. Remove the borrowed-text rules and `String`; add `Builder`; switch `read_line`.
 4. Update the examples, SPEC (sections 3.2, 4.6, 5), README and std/README.
+
+## Results
+
+- 100 million copies of a stored `str` cost nothing measurable for a literal. For text made at run time they take 1.7 s, about 17 ns
+  per copy and drop, almost all of it the atomic count. Before this slice such text could not be stored at all.
+- A program that copies, replaces and drops text 100 times has no leaks (`leaks`, debug and release). Eight threads copying the same
+  text pass the address and thread sanitizers.
 
 ## Done when
 

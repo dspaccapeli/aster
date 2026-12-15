@@ -64,7 +64,7 @@ func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, arg
 		case generic:
 			return fmt.Sprintf("aster_drop_any(%s, (%s))", e.typeInfoExpr(elem), p)
 		case elem.NeedsDrop():
-			return fmt.Sprintf("%s(%s)", MangleDrop(e.pkgOf(elem.PkgPath), elem.Name), p)
+			return fmt.Sprintf("%s(%s)", e.dropFn(elem), p)
 		}
 		return fmt.Sprintf("((void)(%s))", p)
 	case "free":

@@ -1,30 +1,29 @@
-// std/string: text that a program builds and owns.
+// std/string: a Builder puts text together.
 //
-//     var name = string.String.from("Ada")
-//     name.push(" Lovelace")
-//     io.println(name.as_str())
+//     var b = string.Builder.new()
+//     b.push("Ada")
+//     b.push(" Lovelace")
+//     let name = b.to_str()
 //
-// A `str` points at text owned by something else; a `String` owns its text and frees it when dropped.
+// Text itself is `str`, which can be stored and shared. A Builder is only for making it.
 
 import "std/vec"
 
 extern "C" fn aster_str_copy(dst: Ptr<u8>, s: str)
 extern "C" fn aster_f64_to_text(dst: Ptr<u8>, v: f64) -> usize
+extern "C" fn aster_str_from_bytes(src: Ptr<u8>, len: usize) -> str
 
-pub struct String {
-    // The text. Whenever there is any, a zero byte follows it, for C functions that expect one.
+pub struct Builder {
     bytes: vec.Vec<u8>,
 }
 
-impl String {
-    pub fn new() -> String {
-        return String { bytes: vec.Vec.new() }
+impl Builder {
+    pub fn new() -> Builder {
+        return Builder { bytes: vec.Vec.new() }
     }
 
-    pub fn from(s: str) -> String {
-        var t = String.new()
-        t.push(s)
-        return t
+    pub fn with_capacity(n: usize) -> Builder {
+        return Builder { bytes: vec.Vec.with_capacity(n) }
     }
 
     // The length in bytes, as for `str`.
@@ -98,34 +97,13 @@ impl String {
         self.bytes.clear()
     }
 
-    // The text, as a view to read, compare or pass to a function.
-    pub borrow as_str(self) -> str {
-        if self.bytes.is_empty() {
-            return ""
-        }
-        unsafe { return self.bytes.as_ptr().as_str(self.bytes.len()) }
+    // The text so far, as a str of its own. The builder can go on.
+    pub fn to_str(self) -> str {
+        unsafe { return aster_str_from_bytes(self.bytes.as_ptr(), self.bytes.len()) }
     }
 
     unsafe fn terminate(inout self, n: usize) {
         self.bytes.as_ptr().add(n).write(0)
         self.bytes.set_len(n)
-    }
-}
-
-impl Eq for String {
-    fn eq(self, other: String) -> bool {
-        return self.as_str() == other.as_str()
-    }
-}
-
-impl Clone for String {
-    fn clone(self) -> String {
-        return String.from(self.as_str())
-    }
-}
-
-impl Debug for String {
-    fn debug_print(self) {
-        self.as_str().debug_print()
     }
 }

@@ -118,7 +118,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 				prologue = append(prologue, fmt.Sprintf("%s* %s = (%s*)%s;", ct, name, ct, g))
 			case p.Mode == ast.ModeSink:
 				prologue = append(prologue, fmt.Sprintf("%s %s = *(%s*)%s;", ct, name, ct, g))
-			case p.Type.IsCopy:
+			case passByValue(p.Type):
 				prologue = append(prologue, fmt.Sprintf("%s %s = *(const %s*)%s;", ct, name, ct, g))
 			default:
 				prologue = append(prologue, fmt.Sprintf("const %s* %s = (const %s*)%s;", ct, name, ct, g))

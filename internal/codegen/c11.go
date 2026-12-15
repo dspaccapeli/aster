@@ -259,13 +259,27 @@ func (e *Emitter) dropPlaceStmt(t *types.Type, ptr string) string {
 		return fmt.Sprintf("for (size_t %s = 0; %s < (%s)->len; %s++) { %s }", i, i, ptr, i,
 			e.dropPlaceStmt(t.Elem, fmt.Sprintf("&(%s)->ptr[%s]", ptr, i)))
 	}
-	return fmt.Sprintf("%s(%s);", MangleDrop(e.pkgOf(t.PkgPath), t.Name), ptr)
+	return fmt.Sprintf("%s(%s);", e.dropFn(t), ptr)
+}
+
+// dropFn is the C function that drops a value of type t, given a pointer to it.
+func (e *Emitter) dropFn(t *types.Type) string {
+	if t.Kind == types.KindStr {
+		return "aster_str_drop"
+	}
+	return MangleDrop(e.pkgOf(t.PkgPath), t.Name)
 }
 
 func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
 	for _, op := range ops {
 		e.line("%s", e.dropCallStmt(op))
 	}
+}
+
+// passByValue reports whether a plain parameter of type t is passed as a value rather than as a pointer to
+// the caller's. A str is passed as a value, like a number: the caller keeps the text counted for the call.
+func passByValue(t *types.Type) bool {
+	return t.IsCopy || t.Kind == types.KindStr
 }
 
 // isRuntimeExtern reports whether sig is an `extern "C"` function provided by runtime.h
@@ -285,7 +299,7 @@ func (e *Emitter) paramIsPtr(p types.ParamInfo, isExtern bool) bool {
 	if p.Mode == ast.ModeInout {
 		return true
 	}
-	if p.Mode == ast.ModeLet && p.Type != nil && !p.Type.IsCopy {
+	if p.Mode == ast.ModeLet && p.Type != nil && !passByValue(p.Type) {
 		return true
 	}
 	return false
@@ -306,7 +320,7 @@ func (e *Emitter) cParamType(p types.ParamInfo, isExtern bool) string {
 	case ast.ModeInout:
 		return base + "*"
 	case ast.ModeLet:
-		if p.Type != nil && !p.Type.IsCopy {
+		if p.Type != nil && !passByValue(p.Type) {
 			return "const " + base + "*"
 		}
 		return base
@@ -516,7 +530,7 @@ func (e *Emitter) emitDropHelpers(exportPub bool) {
 			for i := len(t.Fields) - 1; i >= 0; i-- {
 				f := t.Fields[i]
 				if f.Type.NeedsDrop() {
-					e.line("%s(&self->%s);", MangleDrop(e.pkgOf(f.Type.PkgPath), f.Type.Name), MangleField(f.Name))
+					e.line("%s", e.dropPlaceStmt(f.Type, "&self->"+MangleField(f.Name)))
 				}
 			}
 		case types.KindEnum:
@@ -525,7 +539,7 @@ func (e *Emitter) emitDropHelpers(exportPub bool) {
 				e.indent++
 				for i, v := range t.Variants {
 					if v.Payload != nil && v.Payload.NeedsDrop() {
-						e.line("case %d: %s(&self->%s); break;", i, MangleDrop(e.pkgOf(v.Payload.PkgPath), v.Payload.Name), MangleField(v.Name))
+						e.line("case %d: %s break;", i, e.dropPlaceStmt(v.Payload, "&self->"+MangleField(v.Name)))
 					}
 				}
 				e.line("default: break;")
@@ -1130,12 +1144,15 @@ func (e *Emitter) renderCallArg(arg ast.ExprID, param types.ParamInfo, isExtern 
 }
 
 func (e *Emitter) renderExpr(eid ast.ExprID) string {
+	val := e.renderValue(eid)
+	if e.drops.Copies[eid] {
+		val = fmt.Sprintf("aster_str_retain(%s)", val)
+	}
 	name, ok := e.drops.Temps[eid]
 	if !ok {
-		return e.renderValue(eid)
+		return val
 	}
 	// The value needs an owner until its statement is done: keep it in a hidden variable.
-	val := e.renderValue(eid)
 	ct := "void*" // a T value is represented as a pointer to its storage
 	if t := e.checked.ExprTypes[eid]; t.Kind != types.KindTypeParam {
 		ct = e.cType(t, false)

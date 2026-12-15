@@ -180,14 +180,14 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
   - A slice variable is therefore always a parameter or a literal, no slice outlives its elements, and only read-only parameters can share elements.
   - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. A literal whose elements need dropping must initialize a variable.
   - Assigning to an element, or to a struct field, drops the old value.
-- **`str`**: UTF-8 text, as a pointer and a length in bytes. String literals have type `str`. It is `@copy`, but text that a `String`
-  owns can be freed, so a `str` may be kept only if its text lasts as long as the program:
-  - A plain parameter `s: str` accepts any text and is borrowed for the call. It can be read, compared and passed on as a plain
-    argument, but not returned, stored, put in a variable or passed as `sink`.
-  - A `sink s: str` parameter may be kept. The caller can pass a literal, a constant, or a `str` read from a variable, field or
-    element, but not a borrowed one.
-  - The result of a view accessor such as `name.as_str()` (§4.6) is borrowed too. To keep such text, copy it into a `String`.
-  - A `clone()` of borrowed text is still borrowed, and borrowed text cannot be passed for a type parameter bounded by `Clone`.
+- **`str`**: UTF-8 text that never changes, as a pointer, a length in bytes and the block that holds it. String literals have
+  type `str`. A `str` can be stored, returned, put in containers and sent to threads, like a number:
+  - Copying is implicit: `let b = a` and storing `a` in a struct make a copy and leave `a` usable. A copy does not copy the
+    text: text made at run time keeps a count of the values that point at it, and is freed when the last one is dropped.
+    Counts are atomic, so threads can share text. Literals and constants have no count and are never freed.
+  - A plain parameter `s: str` changes no count: the caller keeps the text for the call.
+  - A `str` is not `@copy`, because copying one changes a count, so a `@copy` struct cannot contain one.
+  - `string.Builder` puts text together (`std/README.md`).
 - **`Option<T>`**: `enum Option<T> { Some(T), None }`
 - **`Result<T, E>`**: `enum Result<T, E> { Ok(T), Err(E) }`
 
@@ -249,7 +249,7 @@ For a value `p: Ptr<T>`:
 | `p.realloc(n)`, `p.free()` | `realloc`/`free` of the whole block |
 | `p.copy_from(src, n)` | `memmove` of `n` elements |
 | `p.as_slice(n)` | the `n` elements at `p` as a `Slice<T>`, to pass to a call or return from a `borrow` accessor |
-| `p.as_str(n)` | for a `Ptr<u8>`: `n` bytes as a `str`, likewise. They must be UTF-8 and followed by a zero byte, because C functions take a `str` as a C string |
+| `p.as_str(n)` | for a `Ptr<u8>`: `n` bytes as a `str` with no count. They must be UTF-8, followed by a zero byte (C functions take a `str` as a C string), and last as long as the `str` and its copies |
 | `p.is_null()` | safe; compare with null |
 
 `ptr_alloc` and `realloc` panic if the size in bytes does not fit.
@@ -376,11 +376,11 @@ pub borrow as_slice(self) -> Slice<T> { ... }     // v.as_slice()
 ```
 - **`borrow [i: I]`** makes `value[i]` a place: it can be read, assigned, changed in part (`v[i].n += 1`) and passed as `inout`. Its body
   returns a `Ptr<T>` to the element. A panic in it is reported at the line that says `value[i]`.
-- **`borrow name`** is called like a method and returns a *view*, a `str` or a `Slice<T>`, of something `self` holds. The caller may use the
-  view or pass it to a call, but not keep it, as with a borrowed `str` (§3.2). Its body must return a view of `self`: another accessor's
-  result on `self` or a part of it, `p.as_str(n)` or `p.as_slice(n)`, or, for `str`, text that lasts.
+- **`borrow name`** is called like a method and returns a *view*, a `Slice<T>`, of something `self` holds. The caller may use the
+  view or pass it to a call, but not keep it (§3.2). Its body must return a view of `self`: another accessor's result on `self` or a
+  part of it, or `p.as_slice(n)`. A method that gives text returns a `str`, which is shared rather than borrowed.
 - While a view is in use, until the end of the statement, the value it came from cannot be changed or moved:
-  `f(name.as_str(), grow(inout name))` is an error. In one call the exclusivity rule applies to it (`name.push(name.as_str())`).
+  `f(v.as_slice(), grow(inout v))` is an error. In one call the exclusivity rule applies to it (`v.extend(v.as_slice())`).
 
 > **Implementation note:** a named accessor cannot return a place (`borrow first(self) -> T`) yet.
 
@@ -594,7 +594,7 @@ design promises versus what ships.
 | `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln`, `flush`, number and bool variants, `read_line` |
 | `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
-| `std/string` | (not in the original design) | `String`, text that the program builds and owns |
+| `std/string` | (not in the original design) | `Builder`, which puts text together |
 | `std/thread` | `JoinHandle<T>`, `spawn`, `Mutex<T>`, `Channel<T>`, `AtomicI64` | `spawn<T>`, non-generic `JoinHandle` (the thread function returns `i32`), `MutexI32`, `ChannelI32`, `AtomicI64` |
 
 ### 10.1 Sharing state across threads

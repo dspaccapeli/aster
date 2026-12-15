@@ -10,9 +10,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Text made while the program runs lives in a block that counts the str values pointing at it, and is
+   freed when the count reaches zero. Text never changes, so a block can be shared, also between threads.
+   Literals and constants have no block. The text is followed by a zero byte, for C functions. */
+typedef struct {
+    _Atomic size_t count;
+    char bytes[];
+} AsterTextBlock;
+
 typedef struct {
     const char* ptr;
     size_t len;
+    AsterTextBlock* block;
 } AsterStr;
 
 /* A non-escaping closure: `fn` is the lifted body (cast back to its real type at each call) and
@@ -36,6 +45,7 @@ static inline AsterStr aster_str_lit(const char* ptr, size_t len) {
     AsterStr s;
     s.ptr = ptr;
     s.len = len;
+    s.block = NULL;
     return s;
 }
 
@@ -167,6 +177,39 @@ static inline size_t aster_array_size(size_t n, size_t size, const char* file, i
 
 static inline void aster_free(void* ptr) {
     free(ptr);
+}
+
+/* A copy of a str: the same text, counted once more. */
+static inline AsterStr aster_str_retain(AsterStr s) {
+    if (s.block) {
+        atomic_fetch_add_explicit(&s.block->count, 1, memory_order_relaxed);
+    }
+    return s;
+}
+
+static inline void aster_str_drop(AsterStr* s) {
+    if (s->block && atomic_fetch_sub_explicit(&s->block->count, 1, memory_order_acq_rel) == 1) {
+        free(s->block);
+    }
+}
+
+/* New text: a copy of the len bytes at src, in a block of its own. */
+static inline AsterStr aster_str_from_bytes(const uint8_t* src, size_t len) {
+    if (len == 0) {
+        return aster_str_lit("", 0);
+    }
+    if (len > SIZE_MAX - sizeof(AsterTextBlock) - 1) {
+        aster_panic("allocation too large", __FILE__, __LINE__);
+    }
+    AsterTextBlock* b = (AsterTextBlock*)aster_alloc(sizeof(AsterTextBlock) + len + 1);
+    atomic_init(&b->count, 1);
+    memcpy(b->bytes, src, len);
+    b->bytes[len] = 0;
+    AsterStr s;
+    s.ptr = b->bytes;
+    s.len = len;
+    s.block = b;
+    return s;
 }
 
 typedef struct {

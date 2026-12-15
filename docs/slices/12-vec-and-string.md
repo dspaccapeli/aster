@@ -1,6 +1,6 @@
 # Slice 12: `Vec<T>` and `String`
 
-**Status: built.** What differs from the design below:
+**Status: built.** [Slice 13](13-one-text-type.md) later replaced `String` with `string.Builder` and borrowed text with shared text. What differs from the design below:
 
 - A named accessor returns only views (`str`, `Slice<T>`), not places.
 - `str` still satisfies a `Clone` bound. Instead, borrowed text cannot be passed for a type parameter with that bound, so `Vec<str>` can

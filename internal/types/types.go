@@ -90,6 +90,8 @@ func (t *Type) NeedsDrop() bool {
 		return true
 	}
 	switch t.Kind {
+	case KindStr:
+		return true
 	case KindStruct:
 		for _, f := range t.Fields {
 			if f.Type.NeedsDrop() {
@@ -179,7 +181,7 @@ var (
 	Usize    = &Type{Kind: KindUsize, Name: "usize", IsCopy: true}
 	F32      = &Type{Kind: KindF32, Name: "f32", IsCopy: true}
 	F64      = &Type{Kind: KindF64, Name: "f64", IsCopy: true}
-	Str      = &Type{Kind: KindStr, Name: "str", IsCopy: true}
+	Str      = &Type{Kind: KindStr, Name: "str"} // counted: copying it adds to the count, see runtime.h
 	RawPtr   = &Type{Kind: KindRawPtr, Name: "rawptr", IsCopy: true}
 	SelfType = &Type{Kind: KindSelf, Name: "Self"}
 )

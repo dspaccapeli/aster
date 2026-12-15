@@ -22,6 +22,7 @@ type DropPlan struct {
 	TempDrops    map[ast.StmtID][]DropOp // temporaries dropped once the statement's expression (or match) is done
 	LazyDrops    map[ast.ExprID][]DropOp // temporaries of the right side of && or ||
 	LambdaDrops  map[ast.ExprID][]DropOp // a closure's own sink params and locals dropped on fallthrough
+	Copies       map[ast.ExprID]bool     // str places read where a value is kept: the text is counted once more
 }
 
 func NewDropPlan() *DropPlan {
@@ -35,5 +36,6 @@ func NewDropPlan() *DropPlan {
 		TempDrops:    make(map[ast.StmtID][]DropOp),
 		LazyDrops:    make(map[ast.ExprID][]DropOp),
 		LambdaDrops:  make(map[ast.ExprID][]DropOp),
+		Copies:       make(map[ast.ExprID]bool),
 	}
 }

@@ -19,7 +19,6 @@ type varSlot struct {
 	typ     *types.Type
 	owned   bool // true for locals & sink params; false for let/inout params
 	isInout bool // true for inout params (must drop old value on reassignment)
-	text    bool // true for a str that is only borrowed for the call: a plain parameter (see views.go)
 	elems   bool // true for a slice variable initialized with a literal, which owns the elements
 	state   varState
 	movedAt diag.Span
@@ -421,8 +420,9 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 	}
 	t := c.checked.ExprTypes[eid]
 	e := c.file.Exprs[eid]
-	if from := c.borrowedText(eid); from != ast.NoExpr {
-		c.reportKeptText(eid, from)
+	if c.isTextPlace(eid) {
+		c.visit(eid)
+		c.plan.Copies[eid] = true
 		return
 	}
 	if t != nil && !t.IsCopy {
@@ -702,9 +702,6 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 	for i, a := range e.Args {
 		move := i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeSink
 		t := c.checked.ExprTypes[a]
-		if i+paramOffset < len(sig.Params) {
-			c.checkTextClone(a, sig.Params[i+paramOffset].Type, sig.Name)
-		}
 		inout := i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeInout
 		ops = append(ops, operand{a, move, inout || t != nil && !t.IsCopy})
 	}

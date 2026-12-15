@@ -99,7 +99,7 @@ func (e *Emitter) emitSynthesizedImpls() {
 }
 
 func (e *Emitter) synthValAccess(name string, t *types.Type) string {
-	if !t.IsCopy {
+	if !passByValue(t) {
 		return fmt.Sprintf("(*%s)", MangleLocal(name))
 	}
 	return MangleLocal(name)
@@ -122,7 +122,7 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 			eqSig := impl.Methods["eq"]
 			fa := fmt.Sprintf("(%s).%s", a, MangleField(f.Name))
 			fb := fmt.Sprintf("(%s).%s", b, MangleField(f.Name))
-			if !f.Type.IsCopy {
+			if !passByValue(f.Type) {
 				fa = "&" + fa
 				fb = "&" + fb
 			}
@@ -146,7 +146,7 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 			eqSig := impl.Methods["eq"]
 			fa := fmt.Sprintf("(%s).%s", a, MangleField(v.Name))
 			fb := fmt.Sprintf("(%s).%s", b, MangleField(v.Name))
-			if !v.Payload.IsCopy {
+			if !passByValue(v.Payload) {
 				fa = "&" + fa
 				fb = "&" + fb
 			}
@@ -169,7 +169,7 @@ func (e *Emitter) emitSynthClone(t *types.Type) {
 			impl := e.checked.LookupTraitImpl("Clone", f.Type)
 			clSig := impl.Methods["clone"]
 			fa := fmt.Sprintf("(%s).%s", a, MangleField(f.Name))
-			if !f.Type.IsCopy {
+			if !passByValue(f.Type) {
 				fa = "&" + fa
 			}
 			parts = append(parts, fmt.Sprintf(".%s = %s(%s)", MangleField(f.Name), e.fnCSymbol(clSig), fa))
@@ -194,7 +194,7 @@ func (e *Emitter) emitSynthClone(t *types.Type) {
 			impl := e.checked.LookupTraitImpl("Clone", v.Payload)
 			clSig := impl.Methods["clone"]
 			fa := fmt.Sprintf("(%s).%s", a, MangleField(v.Name))
-			if !v.Payload.IsCopy {
+			if !passByValue(v.Payload) {
 				fa = "&" + fa
 			}
 			e.line("case %d: return (%s){ .tag = %d, .%s = %s(%s) };", i, e.cType(t, false), i, MangleField(v.Name), e.fnCSymbol(clSig), fa)
@@ -202,6 +202,8 @@ func (e *Emitter) emitSynthClone(t *types.Type) {
 		e.line("default: return %s;", a)
 		e.indent--
 		e.line("}")
+	case types.KindStr:
+		e.line("return aster_str_retain(%s);", a)
 	default:
 		e.line("return %s;", a)
 	}
@@ -234,7 +236,7 @@ func (e *Emitter) emitSynthDebug(t *types.Type) {
 			impl := e.checked.LookupTraitImpl("Debug", f.Type)
 			dbgSig := impl.Methods["debug_print"]
 			fa := fmt.Sprintf("(%s).%s", a, MangleField(f.Name))
-			if !f.Type.IsCopy {
+			if !passByValue(f.Type) {
 				fa = "&" + fa
 			}
 			e.line("%s(%s);", e.fnCSymbol(dbgSig), fa)
@@ -250,7 +252,7 @@ func (e *Emitter) emitSynthDebug(t *types.Type) {
 				impl := e.checked.LookupTraitImpl("Debug", v.Payload)
 				dbgSig := impl.Methods["debug_print"]
 				fa := fmt.Sprintf("(%s).%s", a, MangleField(v.Name))
-				if !v.Payload.IsCopy {
+				if !passByValue(v.Payload) {
 					fa = "&" + fa
 				}
 				e.line("case %d: printf(\"%s.%s(\"); %s(%s); printf(\")\"); break;", i, t.Name, v.Name, e.fnCSymbol(dbgSig), fa)
@@ -279,7 +281,7 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 		dropRef := "NULL"
 		if t.NeedsDrop() {
 			dt := MangleDropThunk(e.pkgName, t.Name)
-			e.line("static void %s(void* p) { %s((%s*)p); }", dt, MangleDrop(e.pkgName, t.Name), ct)
+			e.line("static void %s(void* p) { %s((%s*)p); }", dt, e.dropFn(t), ct)
 			dropRef = dt
 		}
 		linkage := "static "
@@ -323,7 +325,7 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 				if p.Type == types.SelfType {
 					if p.Mode == ast.ModeLet {
 						thunkParams = append(thunkParams, "const void* "+pName)
-						if t.IsCopy {
+						if passByValue(t) {
 							callArgs = append(callArgs, fmt.Sprintf("*(const %s*)%s", ct, pName))
 						} else {
 							callArgs = append(callArgs, fmt.Sprintf("(const %s*)%s", ct, pName))

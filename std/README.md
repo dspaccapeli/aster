@@ -32,7 +32,7 @@ literals. Each `println` is a single write, so lines from different threads do n
 `print`, `println`, `eprint`, `eprintln`, `flush`, plus `print_*` / `println_*` for `i32`, `i64`, `usize`,
 `f32`, `f64` and `bool`. Floats print as the shortest decimal that reads back as the same number. There is no formatting.
 
-`read_line() -> Option<String>` reads one line of standard input without its line ending, and returns `None` at the end of the input.
+`read_line() -> Option<str>` reads one line of standard input without its line ending, and returns `None` at the end of the input.
 
 ## `std/vec`
 
@@ -53,15 +53,14 @@ variable for the element first.
 
 ## `std/string`
 
-`String` is UTF-8 text that the program builds and owns.
+Text is `str`, which can be stored and shared. A `Builder` puts it together, like Go's `strings.Builder`.
 
 | Item | Description |
 | :--- | :--- |
-| `String.new()`, `String.from(s)` | Empty, or a copy of a `str` |
-| `push(s)`, `push_i64(n)`, `push_u64(n)`, `push_f64(x)`, `push_bool(b)`, `clear` | Building it |
+| `Builder.new()`, `Builder.with_capacity(n)` | An empty builder |
+| `push(s)`, `push_i64(n)`, `push_u64(n)`, `push_f64(x)`, `push_bool(b)`, `clear` | Building the text |
 | `len`, `is_empty` | The length is in bytes, as for `str` |
-| `as_str()` | The text, as a view to read, compare or pass to a function |
-| `eq`, `clone`, `debug_print` | So structs with a `String` can derive `Eq`, `Clone` and `Debug` |
+| `to_str()` | A copy of the text so far, as a `str`. The builder can go on |
 | `push_byte(b)` | `unsafe`: the caller keeps the text valid UTF-8 |
 
 ## `std/mem`

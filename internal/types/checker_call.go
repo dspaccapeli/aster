@@ -384,7 +384,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 		case ast.ModeSink:
 			if callMode == ast.ModeInout {
 				c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
-			} else if got != nil && got != Invalid && !got.IsCopy && callMode != ast.ModeSink {
+			} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) {
 				if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
 					c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)
 				}
@@ -502,7 +502,7 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 			case ast.ModeSink:
 				if callMode == ast.ModeInout {
 					c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
-				} else if got != nil && got != Invalid && !got.IsCopy && callMode != ast.ModeSink {
+				} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) {
 					// For move-only variables, require explicit `sink` at call site (temporaries like StructLit are already rvalues).
 					if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
 						c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)
@@ -515,4 +515,11 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 			}
 		}
 	}
+}
+
+// isVariantValue reports whether eid names an enum variant without a payload, such as `Option<R>.None`: a
+// new value, not a place to move from.
+func (c *Checker) isVariantValue(eid ast.ExprID) bool {
+	_, ok := c.checked.VariantExprs[eid]
+	return ok
 }

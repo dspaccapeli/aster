@@ -18,8 +18,8 @@ extern "C" fn aster_io_read_byte() -> i32
 
 // Reads one line, without its line ending, or returns None at the end of the input. Prompts written
 // with `print` appear before it waits. The bytes are kept as they come, whether or not they are UTF-8.
-pub fn read_line() -> Option<string.String> {
-    var line = string.String.new()
+pub fn read_line() -> Option<str> {
+    var line = string.Builder.new()
     unsafe {
         aster_io_flush()
         var c = aster_io_read_byte()
@@ -41,7 +41,7 @@ pub fn read_line() -> Option<string.String> {
             line.push_byte(13)
         }
     }
-    return Option.Some(line)
+    return Option.Some(line.to_str())
 }
 
 // --- stdout ---

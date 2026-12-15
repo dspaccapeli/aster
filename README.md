@@ -124,7 +124,8 @@ Benchmarks are described in [bench/README.md](bench/README.md).
   over ranges, function pointers, `panic`.
 - Non-escaping closures (`scoped fn(...)` parameters), including over generic element types
   (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
-- Generic structs and `borrow` accessors, and with them `vec.Vec<T>` and `string.String` in the standard library.
+- Generic structs and `borrow` accessors, and with them `vec.Vec<T>` in the standard library.
+- One text type, `str`, which can be stored anywhere and is shared with a count; `string.Builder` puts text together.
 - `unsafe` blocks and `unsafe fn`, required for `extern "C"` calls and for `Ptr<T>`, the typed-pointer
   primitive that user-level containers are built from.
 - `let`/`var`, `@copy` versus move, `let`/`inout`/`sink` parameters, deterministic `Drop`.
@@ -141,7 +142,6 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
 - No stored or returned references, partial moves, unwinding panics, or macros.
 - `Slice<T>` is a borrowed view: it can be used or passed to a call, but not returned, copied, stored or sent to a thread.
   Taking part of a slice (`s[a..b]`) is not supported.
-- A plain `str` parameter is borrowed for the call: to store or return it, declare it `sink` or copy it into a `String`.
 - There is no `Map<K, V>`, no `for x in v`, and no generic function over a generic struct (`fn f<T>(v: Vec<T>)`).
 - The thread library is monomorphic (`MutexI32`, `ChannelI32`, `AtomicI64`) and passes shared handles as
   `rawptr`. See [std/README.md](std/README.md).

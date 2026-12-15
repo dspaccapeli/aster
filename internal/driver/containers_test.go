@@ -26,7 +26,10 @@ fn rs(n: i32) -> vec.Vec<R> { var v = vec.Vec<R>.new()
 fn show(xs: Slice<i32>) { for i in 0..xs.len() { io.print_i32(xs[i]) }
  io.print(";") }
 fn dot() { io.print(".") }
-fn text(s: str) -> string.String { return string.String.from(s) }
+// Text made at run time, so that it is counted, unlike a literal.
+fn text(s: str) -> str { var b = string.Builder.new()
+ b.push(s)
+ return b.to_str() }
 `
 
 var containerPrograms = []struct{ name, want, src string }{
@@ -116,12 +119,13 @@ var containerPrograms = []struct{ name, want, src string }{
  set(inout v[0])
  io.print_i32(v[0].id)
  v[0].id = 0`},
-	{"string", "Ada Lovelace12", `var s = text("Ada")
- s.push(" ")
- s.push("Lovelace")
- io.print(s.as_str())
- io.print_usize(s.len())`},
-	{"string numbers", "-9223372036854775808,18446744073709551615,0,-7,1.5,false", `var s = string.String.new()
+	{"builder", "Ada Lovelace12", `var b = string.Builder.new()
+ b.push("Ada")
+ b.push(" ")
+ b.push(text("Lovelace"))
+ io.print(b.to_str())
+ io.print_usize(b.len())`},
+	{"builder numbers", "-9223372036854775808,18446744073709551615,0,-7,1.5,false", `var s = string.Builder.new()
  s.push_i64(-9223372036854775807 - 1)
  s.push(",")
  s.push_u64(18446744073709551615)
@@ -133,43 +137,83 @@ var containerPrograms = []struct{ name, want, src string }{
  s.push_f64(1.5)
  s.push(",")
  s.push_bool(false)
- io.print(s.as_str())`},
-	{"string one byte at a time", "true", `var s = string.String.new()
+ io.print(s.to_str())`},
+	{"builder one byte at a time", "true", `var s = string.Builder.with_capacity(4)
  for i in 0..1000 { unsafe { s.push_byte(97) } }
- var t = string.String.new()
+ var t = string.Builder.new()
  for i in 0..500 { t.push("aa") }
- io.print_bool(s.eq(t))`},
-	{"empty string", "true0[]", `var s = text("abc")
+ io.print_bool(s.to_str() == t.to_str())`},
+	{"empty builder", "true0[]", `var s = string.Builder.new()
+ s.push("abc")
  s.clear()
- io.print_bool(s.is_empty() && s.as_str() == "")
+ io.print_bool(s.is_empty() && s.to_str() == "")
  io.print_usize(s.len())
  io.print("[")
- io.print(s.as_str())
+ io.print(s.to_str())
  io.print("]")`},
-	{"string eq and clone", "truefalsea", `let a = text("a")
- var b = a.clone()
- io.print_bool(a.eq(b))
+	{"builder goes on after to_str", "a|ab", `var b = string.Builder.new()
+ b.push("a")
+ let first = b.to_str()
  b.push("b")
- io.print_bool(a.eq(b))
- io.print(a.as_str())`},
+ io.print(first)
+ io.print("|")
+ io.print(b.to_str())`},
+	{"shared text", "truetrueab", `let a = text("a")
+ var b = a
+ let c = a.clone()
+ io.print_bool(a == b && b == c)
+ b = text("b")
+ io.print_bool(a == c)
+ io.print(a)
+ io.print(b)`},
 	{"derived impls reach into containers", "truefalse1", `let a = Doc { title: text("t"), tags: tags() }
  var b = a.clone()
  io.print_bool(a.eq(b))
- b.tags[0].push("!")
+ b.tags[0] = text("zz")
  io.print_bool(a.eq(b))
  io.print_usize(a.tags[0].len())`},
-	{"view of a temporary", "ab2", `io.print(text("ab").as_str())
- io.print_usize(text("cd").as_str().len())`},
-	{"view of an element", "xy", `var v = vec.Vec<string.String>.new()
+	{"text from a call", "ab2", `io.print(text("ab"))
+ io.print_usize(text("cd").len())`},
+	{"text in a vector", "xy", `var v = vec.Vec<str>.new()
  v.push(text("x"))
- v[0].push("y")
- io.print(v[0].as_str())`},
+ let x = v[0]
+ v[0] = text("y")
+ io.print(x)
+ io.print(v[0])`},
 	{"text through functions", "hihi5", `let s = text("hi")
- echo(s.as_str())
- echo2(s.as_str())
- io.print_usize(keep("hello").len())`},
-	{"closures see borrowed text", "2", `let s = text("hi")
- with(s.as_str(), |t| { io.print_usize(t.len()) })`},
+ echo(s)
+ echo2(s)
+ io.print_usize(keep(text("hello")).len())`},
+	{"closures see text", "2", `let s = text("hi")
+ with(s, |t| { io.print_usize(t.len()) })`},
+	{"text kept anywhere", "hi|hi|hi|hi|hi", `let s = text("hi")
+ let p = P { name: s }
+ let o = Option<str>.Some(s)
+ let k = again(s)
+ let n = Named.Name(s)
+ io.print(p.name)
+ io.print("|")
+ match o { Option.Some(t) => { io.print(t) }, Option.None => {} }
+ io.print("|")
+ io.print(k)
+ io.print("|")
+ match n { Named.Name(t) => { io.print(t) }, Named.Nobody => {} }
+ io.print("|")
+ io.print(s)`},
+	{"text replaced", "b.c", `var s = text("a")
+ s = text("b")
+ var q = P { name: text("c") }
+ let old = q.name
+ q.name = s
+ io.print(q.name)
+ io.print(".")
+ io.print(old)`},
+	{"text waiting for a call when ? returns", "none", `let s = text("a")
+ match pair(s, Option<str>.None) { Option.Some(p) => {}, Option.None => { io.print("none") } }`},
+	{"text kept in a loop", "4", `var v = vec.Vec<str>.new()
+ let s = text("ab")
+ for i in 0..4 { v.push(s) }
+ io.print_usize(v.len())`},
 }
 
 const containersHelpers = `
@@ -177,12 +221,18 @@ fn set(inout r: R) { r.id = 3 }
 fn echo(s: str) { io.print(s) }
 fn echo2(s: str) { echo(s) }
 fn keep(sink s: str) -> str { return s }
+fn again(s: str) -> str { let t = s
+ return t }
+struct P { name: str }
+enum Named { Name(str), Nobody }
+struct Two { a: str, b: str }
+fn pair(a: str, sink o: Option<str>) -> Option<Two> { return Option.Some(Two { a: a, b: o? }) }
 fn with(s: str, f: scoped fn(str)) { f(s) }
-fn tags() -> vec.Vec<string.String> { var v = vec.Vec<string.String>.new()
+fn tags() -> vec.Vec<str> { var v = vec.Vec<str>.new()
  v.push(text("a"))
  return v }
 @derive(Eq, Clone)
-struct Doc { title: string.String, tags: vec.Vec<string.String> }
+struct Doc { title: str, tags: vec.Vec<str> }
 `
 
 func containerProgram(body string) string {
@@ -233,7 +283,7 @@ func TestContainerPanics(t *testing.T) {
 		{"capacity overflow", "Vec is too large", `var v = nums(1)
  v.reserve(0xFFFF_FFFF_FFFF_FFFF)`},
 		{"text as a message", "broken", `let s = text("broken")
- panic(s.as_str())`},
+ panic(s)`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -251,79 +301,32 @@ func TestContainerPanics(t *testing.T) {
 	}
 }
 
-func TestBorrowedTextAndViewsCannotBeKept(t *testing.T) {
+func TestViewsCannotBeKept(t *testing.T) {
 	cases := []struct{ name, want, src, decls string }{
-		{"view in a variable", "cannot keep the result of as_str()", `let s = text("a")
- let t = s.as_str()`, ""},
-		{"view assigned", "cannot keep the result of as_str()", `let s = text("a")
- var t = ""
- t = s.as_str()`, ""},
 		{"slice view in a variable", "a slice cannot be copied into another variable", `let v = nums(1)
  let t = v.as_slice()`, ""},
-		{"view returned", "cannot keep the result of as_str()", ``, `fn f(s: string.String) -> str { return s.as_str() }`},
-		{"view in a field", "cannot keep the result of as_str()", `let s = text("a")
- let l = L { t: s.as_str() }`, `struct L { t: str }`},
-		{"view in an option", "cannot keep the result of as_str()", `let s = text("a")
- let o = Option<str>.Some(s.as_str())`, ""},
-		{"view pushed", "cannot keep the result of as_str()", `let s = text("a")
- var v = vec.Vec<str>.new()
- v.push(s.as_str())`, ""},
-		{"view in a slice literal", "cannot keep the result of as_str()", `let s = text("a")
- let v = ["b", s.as_str()]`, ""},
-		{"view for a sink parameter", "cannot keep the result of as_str()", `let s = text("a")
- let t = keep(s.as_str())`, ""},
-		{"clone of a view", "cannot keep the result of as_str()", `let s = text("a")
- let t = s.as_str().clone()`, ""},
-		{"parameter returned", "cannot keep \"s\"", ``, `fn f(s: str) -> str { return s }`},
-		{"parameter stored", "cannot keep \"s\"", ``, `struct L { t: str }
-fn f(s: str) -> L { return L { t: s } }`},
-		{"parameter in a variable", "cannot keep \"s\"", ``, `fn f(s: str) { let t = s }`},
-		{"parameter pushed", "cannot keep \"s\"", ``, `fn f(inout v: vec.Vec<str>, s: str) { v.push(s) }`},
-		{"parameter through inout", "cannot keep \"s\"", ``, `fn f(inout o: str, s: str) { o = s }`},
-		{"parameter cloned", "cannot keep \"s\"", ``, `fn f(s: str) -> str { return s.clone() }`},
-		{"self of str", "cannot keep `self`", ``, `trait Dup { fn dup(self) -> Self }
-impl Dup for str { fn dup(self) -> str { return self } }`},
-		{"closure parameter", "cannot keep \"t\"", `var o = ""
- with(text("a").as_str(), |t| { o = t })`, ""},
-		{"captured parameter", "cannot keep \"s\"", ``, `fn f(inout o: str, s: str) { with("a", |t| { o = s }) }`},
-		{"generic clone", "cannot pass borrowed text to \"cp\"", `let s = text("a")
- let t = cp(s.as_str())`, `fn cp<T: Clone>(x: T) -> T { return x.clone() }`},
-		{"instance clone", "cannot keep \"x\"", `var b = Box<str> { v: "" }
- b.set(text("a").as_str())`, `struct Box<T> { v: T }
-impl<T: Clone> Box<T> { fn set(inout self, x: T) { self.v = x.clone() } }`},
-		{"changed while viewed", "cannot change \"s\" in the same statement as as_str() on it", `var s = text("a")
- both(s.as_str(), grow(inout s))`, `fn both(s: str, n: i32) {}
-fn grow(inout s: string.String) -> i32 { s.push("b")
- return 0 }`},
-		{"compared while changing", "cannot change \"s\" in the same statement as as_str() on it", `var s = text("a")
- let b = s.as_str().len() == grow(inout s)`, `fn grow(inout s: string.String) -> usize { s.push("b")
- return 0 }`},
-		{"moved while viewed", "cannot move \"s\" in the same statement as as_str() on it", `let s = text("a")
- both(s.as_str(), eat(sink s))`, `fn both(s: str, n: i32) {}
-fn eat(sink s: string.String) -> i32 { return 0 }`},
-		{"pushed onto itself", "aliasing violation", `var s = text("a")
- s.push(s.as_str())`, ""},
 		{"extended with itself", "aliasing violation", `var v = nums(2)
  v.extend(v.as_slice())`, ""},
-		{"captured while viewed", "aliasing violation", `var s = text("a")
- with(s.as_str(), |t| { s.push(t) })`, ""},
-		{"view of a container in use", "cannot change \"v\"", `var v = vec.Vec<string.String>.new()
- v.push(text("a"))
- both(v[0].as_str(), drain(inout v))`, `fn both(s: str, n: i32) {}
-fn drain(inout v: vec.Vec<string.String>) -> i32 { v.clear()
+		{"changed while viewed", "cannot change \"v\" in the same statement as as_slice() on it", `var v = nums(1)
+ both(v.as_slice(), grow(inout v))`, `fn both(s: Slice<i32>, n: i32) {}
+fn grow(inout v: vec.Vec<i32>) -> i32 { v.push(1)
  return 0 }`},
 		{"write through a view", "invalid assignment target", `var v = nums(1)
  v.as_slice()[0] = 1`, ""},
-		{"accessor returning a local's view", "must return a view of self", ``, `struct A { s: string.String }
-impl A { borrow t(self) -> str { let x = text("a")
- return x.as_str() } }`},
-		{"accessor returning its argument", "must return a view of self", ``, `struct A { s: string.String }
-impl A { borrow t(self, x: str) -> str { return x } }`},
-		{"accessor returning a literal slice", "must return a view of self", ``, `struct A { s: string.String }
+		{"accessor returning a local's view", "must return a view of self", ``, `struct A { v: vec.Vec<i32> }
+impl A { borrow t(self) -> Slice<i32> { let x = nums(1)
+ return x.as_slice() } }`},
+		{"accessor returning its argument", "must return a view of self", ``, `struct A { n: i32 }
+impl A { borrow t(self, x: Slice<i32>) -> Slice<i32> { return x } }`},
+		{"accessor returning a literal slice", "must return a view of self", ``, `struct A { n: i32 }
 impl A { borrow t(self) -> Slice<i32> { return [1] } }`},
-		{"accessor of another type", "must return a view", ``, `struct A { n: i32 }
+		{"accessor of another type", "must return a Slice<T>", ``, `struct A { n: i32 }
 impl A { borrow t(self) -> i32 { return self.n } }`},
+		{"accessor of text", "A method that gives text returns a str", ``, `struct A { s: str }
+impl A { borrow t(self) -> str { return self.s } }`},
 		{"view operation in safe code", "is unsafe", ``, `fn f(p: Ptr<u8>) -> usize { return p.as_str(3).len() }`},
+		{"@copy struct with text", "@copy", ``, `@copy
+struct C { s: str }`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -338,19 +341,19 @@ impl A { borrow t(self) -> i32 { return self.n } }`},
 
 func TestAccessorForwardsAView(t *testing.T) {
 	code, out, errOut := buildProjectAndRun(t, containersPrelude+containersHelpers+`
-struct Page { title: string.String, rows: vec.Vec<string.String>, nums: vec.Vec<i32> }
+struct Page { title: str, rows: vec.Vec<str>, nums: vec.Vec<i32> }
 impl Page {
- borrow name(self) -> str { if self.title.is_empty() { return "untitled" }
- return self.title.as_str() }
- borrow row(self, i: usize) -> str { return self.rows[i].as_str() }
+ fn name(self) -> str { if self.title.len() == 0 { return "untitled" }
+ return self.title }
  borrow all(self) -> Slice<i32> { return self.nums.as_slice() }
+ borrow first(self) -> Slice<i32> { return self.all() }
 }
-fn main() -> i32 { var p = Page { title: text(""), rows: tags(), nums: nums(3) }
+fn main() -> i32 { var p = Page { title: "", rows: tags(), nums: nums(3) }
  io.print(p.name())
- p.title.push("T")
+ p.title = text("T")
  io.print(p.name())
- io.print(p.row(0))
- show(p.all())
+ io.print(p.rows[0])
+ show(p.first())
  return 0 }`)
 	if want := "untitledTa012;"; code != 0 || out != want {
 		t.Fatalf("exit %d, output %q, stderr %q, want %q", code, out, errOut, want)
@@ -511,7 +514,7 @@ func TestReadLine(t *testing.T) {
 	root := writeProject(t, map[string]string{"app/main.aster": `import "std/io"
 fn main() -> i32 { while true { match io.read_line() {
  Option.Some(l) => { io.print_usize(l.len())
- io.print(l.as_str())
+ io.print(l)
  io.print("|") }
  Option.None => { break } } }
  return 0 }
@@ -533,6 +536,42 @@ fn main() -> i32 { while true { match io.read_line() {
 		cmd.Stdin = strings.NewReader(in)
 		if out, err := cmd.Output(); err != nil || string(out) != want {
 			t.Errorf("input %q: got %q (%v), want %q", in, out, err, want)
+		}
+	}
+}
+
+// Threads copy and drop the same text at once, so its count must be updated atomically.
+func TestTextSharedBetweenThreads(t *testing.T) {
+	src := `import "std/io"
+import "std/vec"
+import "std/string"
+import "std/thread"
+struct Job { name: str, n: i32 }
+fn work(sink j: Job) -> i32 { var v = vec.Vec<str>.new()
+ for i in 0..2000 { v.push(j.name)
+  if v.len() > 10 { v.clear() } }
+ return j.n }
+fn main() -> i32 { var b = string.Builder.new()
+ b.push("shared")
+ let s = b.to_str()
+ var hs = vec.Vec<thread.JoinHandle>.new()
+ for i in 0..8 { hs.push(thread.spawn(work, Job { name: s, n: i })) }
+ var sum = 0
+ while !hs.is_empty() { sum += hs.remove(0).join() }
+ io.print(s)
+ io.print_i32(sum)
+ return 0 }
+`
+	code, out, errOut := buildProjectAndRun(t, src)
+	if code != 0 || out != "shared28" {
+		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+	}
+	if len(sanitizerModes()) == 0 {
+		return
+	}
+	for _, san := range requireSanitizers(t) {
+		if code, out := runSanitized(t, sanitizedProgram(t, src, san)); code != 0 || out != "shared28" {
+			t.Fatalf("%s: exit %d, output %q", san, code, out)
 		}
 	}
 }
