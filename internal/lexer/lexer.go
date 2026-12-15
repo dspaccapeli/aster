@@ -80,14 +80,10 @@ func (l *Lexer) scanAll() []Token {
 			continue
 		}
 
-		// Integer literals
+		// Number literals
 		if isDigit(ch) {
-			l.pos++
-			for l.pos < len(l.src) && (isDigit(l.src[l.pos]) || l.src[l.pos] == '_') {
-				l.pos++
-			}
-			text := strings.ReplaceAll(string(l.src[start:l.pos]), "_", "")
-			emit(IntLit, text, start, l.pos)
+			kind, text := l.scanNumber()
+			emit(kind, text, start, l.pos)
 			continue
 		}
 
@@ -132,7 +128,11 @@ func (l *Lexer) scanAll() []Token {
 				emit(Slash, "/", start, l.pos)
 			}
 		case '%':
-			emit(Percent, "%", start, l.pos)
+			if l.match('=') {
+				emit(PercentEq, "%=", start, l.pos)
+			} else {
+				emit(Percent, "%", start, l.pos)
+			}
 		case '=':
 			if l.match('=') {
 				emit(Eq, "==", start, l.pos)
@@ -158,6 +158,12 @@ func (l *Lexer) scanAll() []Token {
 		case '<':
 			if l.match('=') {
 				emit(LtEq, "<=", start, l.pos)
+			} else if l.match('<') {
+				if l.match('=') {
+					emit(ShlEq, "<<=", start, l.pos)
+				} else {
+					emit(Shl, "<<", start, l.pos)
+				}
 			} else {
 				emit(Lt, "<", start, l.pos)
 			}
@@ -170,13 +176,22 @@ func (l *Lexer) scanAll() []Token {
 		case '&':
 			if l.match('&') {
 				emit(AndAnd, "&&", start, l.pos)
+			} else if l.match('=') {
+				emit(AmpEq, "&=", start, l.pos)
 			} else {
-				l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unexpected character '&'")
-				emit(Illegal, "&", start, l.pos)
+				emit(Amp, "&", start, l.pos)
+			}
+		case '^':
+			if l.match('=') {
+				emit(CaretEq, "^=", start, l.pos)
+			} else {
+				emit(Caret, "^", start, l.pos)
 			}
 		case '|':
 			if l.match('|') {
 				emit(OrOr, "||", start, l.pos)
+			} else if l.match('=') {
+				emit(PipeEq, "|=", start, l.pos)
 			} else {
 				emit(Pipe, "|", start, l.pos)
 			}

@@ -49,6 +49,7 @@ func (c *Checker) registerBuiltinTraits() {
 	for _, tr := range []*TraitInfo{eqTrait, cloneTrait, debugTrait} {
 		c.checked.Traits[tr.Name] = tr
 		c.checked.TraitOrder = append(c.checked.TraitOrder, tr)
+		c.builtinTraits[tr.Name] = tr
 	}
 
 	// Register built-in Eq, Clone, Debug for all primitive types.
@@ -117,7 +118,7 @@ func (c *Checker) processDerives(d ast.Decl) {
 		for _, traitName := range attr.Args {
 			switch traitName {
 			case "Eq", "Clone", "Debug":
-				tr := c.checked.Traits[traitName]
+				tr := c.builtinTraits[traitName]
 				if !c.validateDeriveFields(d, target, traitName) {
 					continue
 				}
@@ -135,7 +136,7 @@ func (c *Checker) validateDeriveFields(d ast.Decl, target *Type, traitName strin
 		if ft == nil || ft == Invalid {
 			return
 		}
-		if c.checked.LookupTraitImpl(traitName, ft) == nil {
+		if !c.implements(ft, c.builtinTraits[traitName]) {
 			c.diags.Add(d.Span, "cannot @derive(%s) for %q: field %q of type %s does not implement %s", traitName, target.Name, name, ft, traitName)
 			ok = false
 		}

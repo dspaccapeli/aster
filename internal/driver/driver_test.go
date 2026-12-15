@@ -118,7 +118,7 @@ fn main() -> i32 {
     return 0
 }
 `,
-			wantErr: "matching integer operands",
+			wantErr: "matching number operands",
 		},
 		{
 			name: "return type mismatch",

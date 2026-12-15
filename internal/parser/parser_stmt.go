@@ -59,14 +59,20 @@ func (p *Parser) parseStmt() ast.StmtID {
 			p.file.Stmts[b].Unsafe = true
 		}
 		return b
+	case lexer.KwConst:
+		p.diags.Add(p.cur().Span, "constants are declared outside functions; use `let` here")
+		p.advance()
+		return ast.NoStmt
 	default:
 		lhs := p.parseExpr(0)
 		if lhs == ast.NoExpr {
 			p.advance()
 			return ast.NoStmt
 		}
-		if isAssignOp(p.cur().Kind) {
-			op := p.advance()
+		if op, width := p.operator(); isAssignOp(op) {
+			for ; width > 0; width-- {
+				p.advance()
+			}
 			rhs := p.parseExpr(0)
 			if rhs == ast.NoExpr {
 				return ast.NoStmt
@@ -75,7 +81,7 @@ func (p *Parser) parseStmt() ast.StmtID {
 				Kind:   ast.StmtAssign,
 				Span:   diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Exprs[rhs].Span.End},
 				Target: lhs,
-				Op:     op.Kind,
+				Op:     op,
 				Expr:   rhs,
 			})
 		}
@@ -89,7 +95,8 @@ func (p *Parser) parseStmt() ast.StmtID {
 
 func isAssignOp(k lexer.Kind) bool {
 	switch k {
-	case lexer.Assign, lexer.PlusEq, lexer.MinusEq, lexer.StarEq, lexer.SlashEq:
+	case lexer.Assign, lexer.PlusEq, lexer.MinusEq, lexer.StarEq, lexer.SlashEq, lexer.PercentEq,
+		lexer.AmpEq, lexer.PipeEq, lexer.CaretEq, lexer.ShlEq, lexer.ShrEq:
 		return true
 	default:
 		return false
@@ -277,6 +284,10 @@ func (p *Parser) parseMatch() ast.StmtID {
 func (p *Parser) parsePattern() (ast.Pattern, bool) {
 	tok := p.cur()
 	switch tok.Kind {
+	case lexer.Minus:
+		p.advance()
+		num, ok := p.expect(lexer.IntLit)
+		return ast.Pattern{Kind: ast.PatInt, Span: diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: num.Span.End}, Name: "-" + num.Text}, ok
 	case lexer.IntLit:
 		p.advance()
 		return ast.Pattern{Kind: ast.PatInt, Span: tok.Span, Name: tok.Text}, true

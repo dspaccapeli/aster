@@ -1,6 +1,8 @@
 package types
 
 import (
+	"math/big"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/lexer"
 )
@@ -40,8 +42,8 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	c.curFn = sig
-	if b := c.declBind[did]; b != nil {
-		c.typeParams = b // an instance method of a generic struct: its type parameters are concrete
+	if env, ok := c.declEnv[did]; ok {
+		c.typeParams, c.home = env.bindings, env.home
 	}
 	c.unsafeDepth = 0
 	if d.Unsafe {
@@ -66,7 +68,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 		c.diags.Add(d.Span, "function %q returns %s, but it can reach its end without returning: add a `return` or `panic`", d.Name, sig.Return)
 	}
 	c.popScope()
-	c.typeParams = nil
+	c.typeParams, c.home = nil, nil
 	c.curFn = nil
 }
 
@@ -120,12 +122,23 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			c.diags.Add(s.Span, "a slice variable cannot be reassigned; assign its elements or declare a new variable")
 			return
 		}
+		if s.Op == lexer.ShlEq || s.Op == lexer.ShrEq {
+			c.checkShift(ast.Expr{Op: s.Op, Span: s.Span}, lhsType, s.Expr)
+			return
+		}
 		rhsType := c.checkExpr(s.Expr, lhsType)
 		if lhsType != Invalid && rhsType != Invalid {
-			if s.Op != lexer.Assign && !lhsType.IsInt() {
-				c.diags.Add(s.Span, "compound assignment %s requires integer type, got %s", s.Op, lhsType)
+			switch s.Op {
+			case lexer.PlusEq, lexer.MinusEq, lexer.StarEq, lexer.SlashEq:
+				if !lhsType.IsNumeric() {
+					c.diags.Add(s.Span, "compound assignment %s requires a number, got %s", s.Op, lhsType)
+				}
+			case lexer.PercentEq, lexer.AmpEq, lexer.PipeEq, lexer.CaretEq:
+				if !lhsType.IsInt() {
+					c.diags.Add(s.Span, "compound assignment %s requires integer type, got %s", s.Op, lhsType)
+				}
 			}
-			if s.Op == lexer.SlashEq {
+			if s.Op == lexer.SlashEq || s.Op == lexer.PercentEq {
 				c.checkDivisor(s.Expr)
 			}
 			if lhsType != rhsType {
@@ -171,7 +184,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			return
 		}
 		var startT, endT *Type
-		if c.file.Exprs[iterExpr.LHS].Kind == ast.ExprIntLit && c.file.Exprs[iterExpr.RHS].Kind != ast.ExprIntLit {
+		if c.isLiteral(iterExpr.LHS) && !c.isLiteral(iterExpr.RHS) {
 			endT = c.checkExpr(iterExpr.RHS, nil)
 			startT = c.checkExpr(iterExpr.LHS, endT)
 		} else {
@@ -225,8 +238,14 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string) {
 		}
 		if ok {
 			c.noteCapture(e.Text, v, idx, true, fields)
+		} else if c.checked.ExprTypes[target] != Invalid {
+			c.notAssignable(target, e.Text)
 		}
 	case ast.ExprField:
+		if c.checked.ConstExprs[target] != nil || c.checked.FnValExprs[target] != nil {
+			c.notAssignable(target, e.Text)
+			return
+		}
 		c.checkAssignableAt(e.LHS, append([]string{e.Text}, fields...))
 	case ast.ExprIndex:
 		recvT := c.checked.ExprTypes[e.LHS]
@@ -240,9 +259,21 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string) {
 	}
 }
 
+func (c *Checker) notAssignable(target ast.ExprID, name string) {
+	what := "function"
+	if c.checked.ConstExprs[target] != nil {
+		what = "constant"
+	}
+	c.diags.Add(c.file.Exprs[target].Span, "cannot change %s %q", what, name)
+}
+
 func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	scrutT := c.checkExpr(s.Expr, nil)
 	if scrutT == Invalid {
+		return
+	}
+	if scrutT.Kind != KindEnum && scrutT != Bool && !scrutT.IsInt() {
+		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, integers and bools, not %s; use if and ==", scrutT)
 		return
 	}
 	armIndices := make([]int, len(s.Arms))
@@ -252,6 +283,7 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 
 	hasWildcard := false
 	covered := make(map[int]bool)
+	seenInts := make(map[string]bool)
 	seenTrue, seenFalse := false, false
 
 	for i, arm := range s.Arms {
@@ -264,6 +296,12 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 		case ast.PatInt:
 			if !scrutT.IsInt() {
 				c.diags.Add(pat.Span, "integer pattern cannot match type %s", scrutT)
+			} else if v, ok := new(big.Int).SetString(pat.Name, 10); !ok || !scrutT.FitsInt(v) {
+				c.diags.Add(pat.Span, "%s does not fit in %s", pat.Name, scrutT)
+			} else if seenInts[v.String()] {
+				c.diags.Add(pat.Span, "duplicate pattern %s", v)
+			} else {
+				seenInts[v.String()] = true
 			}
 
 		case ast.PatBool:

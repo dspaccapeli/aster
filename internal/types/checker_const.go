@@ -1,0 +1,290 @@
+package types
+
+import (
+	"math"
+	"math/big"
+	"strconv"
+
+	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
+	"aster-lang/internal/lexer"
+	"aster-lang/internal/pkg"
+)
+
+// Constant is a named value computed by the compiler. Every use is replaced by the value.
+type Constant struct {
+	Type  *Type
+	Value *pkg.ConstValue
+}
+
+type constDecl struct {
+	decl  ast.Decl
+	state int // 0 = not evaluated, 1 = being evaluated, 2 = done
+	val   *Constant
+}
+
+func (c *Checker) registerConst(d ast.Decl) {
+	_, isFn := c.checked.Fns[d.Name]
+	_, isType := c.checked.NamedTypes[d.Name]
+	switch {
+	case c.consts[d.Name] != nil:
+		c.diags.Add(d.Span, "duplicate constant %q", d.Name)
+		return
+	case isFn || isType || c.templates[d.Name] != nil || c.imported[d.Name] != nil || d.Name == "Option" || d.Name == "Result":
+		c.diags.Add(d.Span, "constant %q has the same name as a function, type or import", d.Name)
+		return
+	}
+	c.consts[d.Name] = &constDecl{decl: d}
+}
+
+// constant returns the named constant of this package, evaluating it on first use. The result is nil if it has
+// an error, which has then been reported.
+func (c *Checker) constant(name string, use diag.Span) *Constant {
+	cd := c.consts[name]
+	switch cd.state {
+	case 1:
+		c.diags.Add(use, "constant %q is defined in terms of itself", name)
+	case 0:
+		cd.state = 1
+		cd.val = c.evalConst(cd.decl)
+		cd.state = 2
+		if cd.val != nil {
+			c.checked.Consts[name] = cd.val
+		}
+	}
+	return cd.val
+}
+
+func (c *Checker) evalConst(d ast.Decl) *Constant {
+	var bad *ast.Expr
+	c.file.AnyExpr(d.Value, func(_ ast.ExprID, e ast.Expr) bool {
+		switch e.Kind {
+		case ast.ExprIntLit, ast.ExprFloatLit, ast.ExprBoolLit, ast.ExprStrLit, ast.ExprIdent, ast.ExprUnary, ast.ExprBinary, ast.ExprCast:
+			return false
+		case ast.ExprField: // pkg.NAME
+			if lhs := c.file.Exprs[e.LHS]; lhs.Kind == ast.ExprIdent && c.imported[lhs.Text] != nil {
+				return false
+			}
+		}
+		bad = &e
+		return true
+	})
+	if bad != nil {
+		c.diags.Add(bad.Span, "the value of a constant can only use literals, operators, casts and other constants")
+		return nil
+	}
+
+	var want *Type
+	if d.Type != ast.NoType {
+		if want = c.resolveType(d.Type); want == Invalid {
+			return nil
+		}
+	}
+	before := len(c.diags.Diags)
+	t := c.checkExpr(d.Value, want)
+	if t == Invalid || len(c.diags.Diags) > before {
+		return nil
+	}
+	if want != nil && t != want {
+		c.diags.Add(d.Span, "cannot initialize %q of type %s with value of type %s", d.Name, want, t)
+		return nil
+	}
+	if !t.IsNumeric() && t != Bool && t != Str {
+		c.diags.Add(d.Span, "a constant must be a number, bool or str, got %s", t)
+		return nil
+	}
+	v := c.eval(d.Value)
+	if v == nil {
+		return nil
+	}
+	return &Constant{Type: t, Value: v}
+}
+
+// eval computes a checked constant expression. It reports anything that would panic or lose information and
+// returns nil.
+func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
+	if v := c.checked.ConstExprs[eid]; v != nil {
+		return v
+	}
+	e, t := c.file.Exprs[eid], c.checked.ExprTypes[eid]
+	fail := func(format string, args ...any) *pkg.ConstValue {
+		c.diags.Add(e.Span, format, args...)
+		return nil
+	}
+	integer := func(v *big.Int) *pkg.ConstValue {
+		if !t.FitsInt(v) {
+			if v.BitLen() > 64 {
+				return fail("constant does not fit in %s", t)
+			}
+			return fail("constant %s does not fit in %s", v, t)
+		}
+		return &pkg.ConstValue{Int: v}
+	}
+	float := func(v float64) *pkg.ConstValue {
+		if t == F32 {
+			v = float64(float32(v))
+		}
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			return fail("constant does not fit in %s", t)
+		}
+		return &pkg.ConstValue{Float: v}
+	}
+
+	switch e.Kind {
+	case ast.ExprIntLit:
+		v := c.literalInt(e, false)
+		if t.IsFloat() {
+			f, _ := new(big.Float).SetInt(v).Float64()
+			return float(f)
+		}
+		return &pkg.ConstValue{Int: v} // checked as a literal; a negated one may be one too large on its own
+	case ast.ExprFloatLit:
+		bits := 64
+		if t == F32 {
+			bits = 32
+		}
+		f, _ := strconv.ParseFloat(e.Text, bits)
+		return float(f)
+	case ast.ExprBoolLit:
+		return &pkg.ConstValue{Bool: e.BoolVal}
+	case ast.ExprStrLit:
+		return &pkg.ConstValue{Str: e.Text}
+
+	case ast.ExprUnary:
+		x := c.eval(e.LHS)
+		if x == nil {
+			return nil
+		}
+		switch {
+		case e.Op == lexer.Bang:
+			return &pkg.ConstValue{Bool: !x.Bool}
+		case t.IsFloat():
+			return float(-x.Float)
+		case e.Op == lexer.Caret && !t.IsSigned():
+			bits, _ := t.intBits()
+			all := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), bits), big.NewInt(1))
+			return integer(all.Xor(all, x.Int))
+		case e.Op == lexer.Caret:
+			return integer(new(big.Int).Not(x.Int))
+		}
+		return integer(new(big.Int).Neg(x.Int))
+
+	case ast.ExprCast:
+		x, from := c.eval(e.LHS), c.checked.ExprTypes[e.LHS]
+		switch {
+		case x == nil:
+			return nil
+		case from == Bool:
+			n := big.NewInt(0)
+			if x.Bool {
+				n.SetInt64(1)
+			}
+			if t.IsFloat() {
+				return float(float64(n.Int64()))
+			}
+			return integer(n)
+		case from.IsFloat() && t.IsFloat():
+			return float(x.Float)
+		case from.IsFloat():
+			n, _ := new(big.Float).SetFloat64(x.Float).Int(nil)
+			return integer(n)
+		case t.IsFloat():
+			f, _ := new(big.Float).SetInt(x.Int).Float64()
+			return float(f)
+		}
+		return integer(x.Int)
+
+	case ast.ExprBinary:
+		a, b := c.eval(e.LHS), c.eval(e.RHS)
+		if a == nil || b == nil {
+			return nil
+		}
+		opT := c.checked.ExprTypes[e.LHS]
+		cmp := func(n int) *pkg.ConstValue {
+			ok := false
+			switch e.Op {
+			case lexer.Eq:
+				ok = n == 0
+			case lexer.NotEq:
+				ok = n != 0
+			case lexer.Lt:
+				ok = n < 0
+			case lexer.LtEq:
+				ok = n <= 0
+			case lexer.Gt:
+				ok = n > 0
+			case lexer.GtEq:
+				ok = n >= 0
+			}
+			return &pkg.ConstValue{Bool: ok}
+		}
+		differ := func(d bool) int {
+			if d {
+				return 1
+			}
+			return 0
+		}
+		switch {
+		case e.Op == lexer.AndAnd:
+			return &pkg.ConstValue{Bool: a.Bool && b.Bool}
+		case e.Op == lexer.OrOr:
+			return &pkg.ConstValue{Bool: a.Bool || b.Bool}
+		case opT == Bool:
+			return cmp(differ(a.Bool != b.Bool))
+		case opT == Str:
+			return cmp(differ(a.Str != b.Str))
+		case opT.IsFloat():
+			switch e.Op {
+			case lexer.Plus:
+				return float(a.Float + b.Float)
+			case lexer.Minus:
+				return float(a.Float - b.Float)
+			case lexer.Star:
+				return float(a.Float * b.Float)
+			case lexer.Slash:
+				if b.Float == 0 {
+					return fail("division by zero")
+				}
+				return float(a.Float / b.Float)
+			}
+			return cmp(big.NewFloat(a.Float).Cmp(big.NewFloat(b.Float)))
+		}
+		r := new(big.Int)
+		switch e.Op {
+		case lexer.Plus:
+			return integer(r.Add(a.Int, b.Int))
+		case lexer.Minus:
+			return integer(r.Sub(a.Int, b.Int))
+		case lexer.Star:
+			return integer(r.Mul(a.Int, b.Int))
+		case lexer.Slash, lexer.Percent:
+			if b.Int.Sign() == 0 {
+				return fail("division by zero")
+			}
+			if e.Op == lexer.Slash {
+				return integer(r.Quo(a.Int, b.Int))
+			}
+			return integer(r.Rem(a.Int, b.Int))
+		case lexer.Amp:
+			return integer(r.And(a.Int, b.Int))
+		case lexer.Pipe:
+			return integer(r.Or(a.Int, b.Int))
+		case lexer.Caret:
+			return integer(r.Xor(a.Int, b.Int))
+		case lexer.Shl, lexer.Shr:
+			if b.Int.Sign() < 0 {
+				return fail("shift by a negative number")
+			}
+			n := uint(64) // enough to shift everything out
+			if b.Int.IsInt64() && b.Int.Int64() < 64 {
+				n = uint(b.Int.Int64())
+			}
+			if e.Op == lexer.Shr {
+				return integer(r.Rsh(a.Int, n))
+			}
+			return integer(r.Lsh(a.Int, n))
+		}
+		return cmp(a.Int.Cmp(b.Int))
+	}
+	return nil
+}

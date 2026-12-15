@@ -236,11 +236,15 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		c.diags.Add(d.Span, "coherence violation: cannot implement trait %q for foreign type %q", d.TraitName, d.Name)
 		return
 	}
+	c.registerMethods(d, target)
+}
 
+// registerMethods adds the methods of an impl block to its target type.
+func (c *Checker) registerMethods(d ast.Decl, target *Type) {
 	var traitInfo *TraitInfo
 	if d.TraitName != "" && d.TraitName != "Drop" {
-		tr, exists := c.checked.Traits[d.TraitName]
-		if !exists {
+		tr := c.lookupTrait(d.TraitName)
+		if tr == nil {
 			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
 			return
 		}
@@ -274,7 +278,10 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		}
 		ret := Void
 		if md.ReturnType != ast.NoType {
-			ret = c.noSlice(c.resolveType(md.ReturnType), c.file.Types[md.ReturnType].Span, "be returned")
+			ret = c.resolveType(md.ReturnType)
+			if !md.Borrow {
+				ret = c.noSlice(ret, c.file.Types[md.ReturnType].Span, "be returned")
+			}
 			if ret == SelfType {
 				ret = target
 			}
@@ -293,7 +300,20 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		}
 		c.checked.DeclSigs[mid] = sig
 
-		if md.Borrow {
+		if md.Borrow && md.Name != "borrow[]" {
+			if d.TraitName != "" {
+				c.diags.Add(md.Span, "a borrow accessor belongs in an inherent impl, not a trait impl")
+				continue
+			}
+			if ret != Str && ret.Kind != KindSlice && ret != Invalid {
+				c.diags.Add(md.Span, "borrow accessor %q must return a view, str or Slice<T>, for now", md.Name)
+			}
+			if len(params) == 0 || !params[0].IsSelf || params[0].Mode != ast.ModeLet {
+				c.diags.Add(md.Span, "borrow accessor %q must take `self` first, read-only", md.Name)
+				continue
+			}
+			sig.View = true
+		} else if md.Borrow {
 			// borrow [i: I](self) -> T: the body yields a Ptr<T> to the element; `value[i]` is the place it points at.
 			if d.TraitName != "" {
 				c.diags.Add(md.Span, "a borrow accessor belongs in an inherent impl, not a trait impl")
@@ -488,25 +508,26 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	}
 
 	if te.Pkg != "" {
-		ip, ok := c.imported[te.Pkg]
+		ip, ok := c.lookupImport(te.Pkg)
 		if !ok {
 			c.diags.Add(te.Span, "unknown imported package %q", te.Pkg)
 			return Invalid
 		}
 		if t, ok := ip.types[te.Name]; ok {
-			return t
-		}
-		c.diags.Add(te.Span, "type %q is not exported by package %q", te.Name, te.Pkg)
-		return Invalid
-	}
-	if tm, ok := c.templates[te.Name]; ok && te.Pkg == "" {
-		args := make([]*Type, len(te.Args))
-		for i, a := range te.Args {
-			if args[i] = c.resolveType(a); args[i] == Invalid {
+			if len(te.Args) > 0 {
+				c.diags.Add(te.Span, "type %q does not take type arguments", te.Name)
 				return Invalid
 			}
+			return t
 		}
-		return c.instantiate(tm, args, te.Span)
+		if ip.templates[te.Name] == nil {
+			c.diags.Add(te.Span, "type %q is not exported by package %q", te.Name, te.Pkg)
+			return Invalid
+		}
+		return c.resolveInstance(ip.templates[te.Name], te)
+	}
+	if tm := c.lookupTemplate(te.Name); tm != nil {
+		return c.resolveInstance(tm, te)
 	}
 	if len(te.Args) > 0 {
 		c.diags.Add(te.Span, "type %q does not take type arguments", te.Name)
@@ -523,9 +544,19 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if t := LookupPrimitive(te.Name); t != nil {
 		return t
 	}
-	if t, ok := c.checked.NamedTypes[te.Name]; ok {
+	if t, ok := c.lookupNamedType(te.Name); ok {
 		return t
 	}
 	c.diags.Add(te.Span, "unknown type %q", te.Name)
 	return Invalid
+}
+
+func (c *Checker) resolveInstance(tm *Template, te ast.TypeExpr) *Type {
+	args := make([]*Type, len(te.Args))
+	for i, a := range te.Args {
+		if args[i] = c.resolveType(a); args[i] == Invalid {
+			return Invalid
+		}
+	}
+	return c.instantiate(tm, args, te.Span)
 }

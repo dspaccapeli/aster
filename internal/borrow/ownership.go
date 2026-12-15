@@ -19,6 +19,7 @@ type varSlot struct {
 	typ     *types.Type
 	owned   bool // true for locals & sink params; false for let/inout params
 	isInout bool // true for inout params (must drop old value on reassignment)
+	text    bool // true for a str that is only borrowed for the call: a plain parameter (see views.go)
 	elems   bool // true for a slice variable initialized with a literal, which owns the elements
 	state   varState
 	movedAt diag.Span
@@ -51,6 +52,7 @@ type checker struct {
 	fnBase int
 
 	holds     []hold     // variables in use through a match binding or a `?` (see holds.go)
+	inView    bool       // checking the body of a `borrow name(self)` accessor
 	writes    []write    // writes so far in the current statement
 	fnWrites  int        // index of the first write made by the current function or closure body
 	moveOwner ast.ExprID // the `?` whose operand is being moved, or NoExpr
@@ -154,9 +156,10 @@ func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
 	c.loopExits = nil
 	c.fnBase = 0
 	c.holds, c.writes, c.fnWrites = nil, nil, 0
+	c.inView = sig.View
 	c.pushScope() // scope 0: parameters
 	for _, p := range sig.Params {
-		c.define(p.Name, p.Type, p.Mode == ast.ModeSink, p.Mode == ast.ModeInout)
+		c.defineParam(p)
 	}
 	terminated := c.checkStmt(d.Body)
 	if !terminated {
@@ -208,6 +211,10 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		if s.Expr != ast.NoExpr {
 			c.fullExpr(ast.NoStmt, func() {
 				defer func() { c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase) }()
+				if c.inView {
+					c.checkViewResult(s.Expr)
+					return
+				}
 				// `return o` ends every match arm it is in, so no binding is used after the move.
 				if c.file.Exprs[s.Expr].Kind == ast.ExprIdent {
 					saved := c.holds
@@ -414,6 +421,10 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 	}
 	t := c.checked.ExprTypes[eid]
 	e := c.file.Exprs[eid]
+	if from := c.borrowedText(eid); from != ast.NoExpr {
+		c.reportKeptText(eid, from)
+		return
+	}
 	if t != nil && !t.IsCopy {
 		switch e.Kind {
 		case ast.ExprIdent:
@@ -523,6 +534,11 @@ func (c *checker) visit(eid ast.ExprID) {
 
 	case ast.ExprCall:
 		c.checkCall(eid, e)
+		if sig := c.checked.MethodCalls[eid]; sig != nil && sig.View {
+			if sl, path := c.holdPath(eid); sl != nil {
+				c.holds = append(c.holds, hold{slot: sl, path: path, owner: eid, view: sig.Name})
+			}
+		}
 
 	case ast.ExprLambda:
 		c.checkLambda(eid, e)
@@ -544,13 +560,14 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 		}
 	}
 
-	savedBase, savedLoops, savedExits, savedWrites := c.fnBase, c.loopScopes, c.loopExits, c.fnWrites
+	savedBase, savedLoops, savedExits, savedWrites, savedView := c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView
+	c.inView = false
 	c.fnBase = len(c.scopes)
 	c.fnWrites = len(c.writes)
 	c.loopScopes, c.loopExits = nil, nil
 	c.pushScope()
 	for _, p := range info.Params {
-		c.define(p.Name, p.Type, p.Mode == ast.ModeSink, p.Mode == ast.ModeInout)
+		c.defineParam(p)
 	}
 	if e.IsBlock {
 		if !c.checkStmt(e.Body) {
@@ -567,7 +584,7 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 		})
 	}
 	c.popScope()
-	c.fnBase, c.loopScopes, c.loopExits, c.fnWrites = savedBase, savedLoops, savedExits, savedWrites
+	c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView = savedBase, savedLoops, savedExits, savedWrites, savedView
 
 	// The body was checked against the holds above; the rest of the statement sees its writes.
 	for _, cp := range info.Captures {
@@ -620,12 +637,12 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		sig = tmRef.Method
 		paramOffset = 1
 		recvMode := sig.Params[0].Mode
-		paths = append(paths, extractPath(c.file, callee.LHS, recvMode))
+		paths = append(paths, extractPath(c.checked, callee.LHS, recvMode))
 	} else if mSig, ok := c.checked.MethodCalls[eid]; ok {
 		sig = mSig
 		paramOffset = 1
 		recvMode := sig.Params[0].Mode
-		paths = append(paths, extractPath(c.file, callee.LHS, recvMode))
+		paths = append(paths, extractPath(c.checked, callee.LHS, recvMode))
 	} else if ct, ok := c.checked.ClosureCalls[eid]; ok {
 		sig = &types.FnSig{Name: callee.Text, Params: ct.FnParams, Return: ct.FnReturn}
 	} else if ft, ok := c.checked.FnPtrCalls[eid]; ok {
@@ -647,7 +664,7 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		if i+paramOffset < len(sig.Params) {
 			mode = sig.Params[i+paramOffset].Mode
 		}
-		paths = append(paths, extractPath(c.file, a, mode))
+		paths = append(paths, extractPath(c.checked, a, mode))
 		// A closure argument borrows each variable it captures for the whole call: writing one counts
 		// as an inout access, reading one as a let access.
 		if lam := c.file.Exprs[a]; lam.Kind == ast.ExprLambda {
@@ -685,6 +702,9 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 	for i, a := range e.Args {
 		move := i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeSink
 		t := c.checked.ExprTypes[a]
+		if i+paramOffset < len(sig.Params) {
+			c.checkTextClone(a, sig.Params[i+paramOffset].Type, sig.Name)
+		}
 		inout := i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeInout
 		ops = append(ops, operand{a, move, inout || t != nil && !t.IsCopy})
 	}

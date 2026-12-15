@@ -8,14 +8,15 @@ import (
 )
 
 // A hold records that some code is using a value through a copy of its bits rather than through its
-// variable. Three constructs do that: a `match` payload binding, for the whole arm; `expr?`, for the rest of
-// the statement; and an element of a container passed to a call, for the rest of its arguments. Moving, assigning or passing the variable as inout meanwhile could free what
+// variable. Four constructs do that: a `match` payload binding, for the whole arm; `expr?`, for the rest of
+// the statement; a view such as `name.as_str()`, likewise; and an element of a container passed to a call, for the rest of its arguments. Moving, assigning or passing the variable as inout meanwhile could free what
 // the copy still points at.
 type hold struct {
 	slot    *varSlot
 	path    accessPath
 	owner   ast.ExprID // the `?` expression, or NoExpr for a match binding
 	binding string     // the match binding; empty for the others
+	view    string     // the accessor that made a view; empty for the others
 	element bool       // an element of a container, passed earlier in the same call
 }
 
@@ -29,7 +30,7 @@ type write struct {
 
 // holdPath resolves an expression to the variable it reads from; slot is nil if there is none.
 func (c *checker) holdPath(eid ast.ExprID) (*varSlot, accessPath) {
-	p := extractPath(c.file, eid, ast.ModeLet)
+	p := extractPath(c.checked, eid, ast.ModeLet)
 	if p.root == "" {
 		return nil, p
 	}
@@ -71,6 +72,8 @@ func (c *checker) checkHolds(slot *varSlot, path accessPath, owner ast.ExprID, v
 		}
 		if h.element {
 			c.diags.Add(span, "cannot %s %q here: an element of it is already in use in the same call", verb, path.root)
+		} else if h.view != "" {
+			c.diags.Add(span, "cannot %s %q in the same statement as %s() on it, which refers to its contents; split the statement in two", verb, path.root, h.view)
 		} else if h.binding != "" {
 			c.diags.Add(span, "cannot %s %q inside this match arm: %q still refers to its contents", verb, path.root, h.binding)
 		} else {

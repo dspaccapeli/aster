@@ -221,7 +221,7 @@ func (e *Emitter) emitSynthDebug(t *types.Type) {
 	case types.KindU64, types.KindUsize:
 		e.line("printf(\"%%llu\", (unsigned long long)(%s));", a)
 	case types.KindF32, types.KindF64:
-		e.line("printf(\"%%g\", (double)(%s));", a)
+		e.line("aster_print_float((double)(%s), %t);", a, t.Kind == types.KindF32)
 	case types.KindStr:
 		e.line("printf(\"\\\"%%.*s\\\"\", (int)(%s).len, (%s).ptr);", a, a)
 	case types.KindStruct:

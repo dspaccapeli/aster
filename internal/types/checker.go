@@ -23,14 +23,22 @@ type Checker struct {
 	curFn      *FnSig
 	loopDepth  int
 
-	lambdas          []*lambdaCtx                    // enclosing closure bodies, innermost last
-	unsafeDepth      int                             // > 0 inside an `unsafe { }` block or an `unsafe fn`
-	identFields      map[ast.ExprID][]string         // root identifier of a field chain -> the fields accessed through it (inside closures)
-	templates        map[string]*Template            // generic structs by name
-	declBind         map[ast.DeclID]map[string]*Type // instance method decl -> its type parameter bindings
-	pendingBodies    []ast.DeclID                    // instance methods whose bodies still need checking
-	pendingImpls     []func()                        // impl registrations waiting until traits are known
+	lambdas          []*lambdaCtx            // enclosing closure bodies, innermost last
+	unsafeDepth      int                     // > 0 inside an `unsafe { }` block or an `unsafe fn`
+	identFields      map[ast.ExprID][]string // root identifier of a field chain -> the fields accessed through it (inside closures)
+	templates        map[string]*Template    // this package's generic structs by name
+	builtinTraits    map[string]*TraitInfo
+	byPath           map[string]*importedPkg    // every package this one depends on
+	home             *importedPkg               // the package whose generic struct is being instantiated, or nil for this one
+	declEnv          map[ast.DeclID]instanceEnv // instance method decl -> the names its body sees
+	pendingBodies    []ast.DeclID               // instance methods whose bodies still need checking
+	pendingImpls     []func()                   // impl registrations waiting until traits are known
+	boundedImpls     []func()                   // impls with bounds, waiting until every other impl is known
 	implsReady       bool
+	boundsReady      bool
+	derives          map[*Type]map[string]bool // traits each type derives
+	provingBounds    map[TraitImplKey]bool
+	consts           map[string]*constDecl
 	argOK            map[ast.ExprID]bool // expressions in a position where a closure value may appear
 	sliceInit        map[ast.ExprID]bool // slice literals that initialize a variable, which then owns their elements
 	layoutDone       map[*Type]bool      // types known not to contain themselves
@@ -39,10 +47,12 @@ type Checker struct {
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
-	return CheckWithImports("main", file, nil, diags)
+	return CheckWithImports("main", file, nil, nil, diags)
 }
 
-func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.Interface, diags *diag.Bag) *CheckedFile {
+// CheckWithImports checks a package against the interfaces of its imports, by alias. The source of imported
+// generic structs is added to fs.
+func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.Interface, fs *diag.FileSet, diags *diag.Bag) *CheckedFile {
 	cf := &CheckedFile{
 		PkgPath:          pkgPath,
 		File:             file,
@@ -68,22 +78,29 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		ClosureCalls:     make(map[ast.ExprID]*Type),
 		FnPtrCalls:       make(map[ast.ExprID]*Type),
 		CaptureIdents:    make(map[ast.ExprID]bool),
+		Consts:           make(map[string]*Constant),
+		ConstExprs:       make(map[ast.ExprID]*pkg.ConstValue),
 	}
 	c := &Checker{
 		pkgPath:    pkgPath,
 		file:       file,
 		diags:      diags,
 		checked:    cf,
+		consts:     make(map[string]*constDecl),
 		argOK:      make(map[ast.ExprID]bool),
 		sliceInit:  make(map[ast.ExprID]bool),
 		layoutDone: make(map[*Type]bool),
 
-		templates: make(map[string]*Template),
-		declBind:  make(map[ast.DeclID]map[string]*Type),
+		templates:     make(map[string]*Template),
+		builtinTraits: make(map[string]*TraitInfo),
+		declEnv:       make(map[ast.DeclID]instanceEnv),
+		derives:       make(map[*Type]map[string]bool),
+
+		provingBounds: make(map[TraitImplKey]bool),
 	}
 
 	c.registerBuiltinTraits()
-	c.loadImports(imports)
+	c.loadImports(imports, fs)
 
 	// Pass 1a: register user struct/enum names (forward declarations). A generic struct is a
 	// template, instantiated on use.
@@ -114,6 +131,14 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		top = append(top, did)
 	}
 	file.Top = top
+	// Instances add their impl blocks to file.Top as they are created; those are registered and checked
+	// separately, so the passes below go over the declarations that were written.
+	top = append(top[:0:0], top...)
+	for _, did := range top {
+		if d := file.Decls[did]; d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
+			c.noteDerives(d)
+		}
+	}
 
 	// Pass 1b: resolve struct fields, enum variant payloads, and trait definitions.
 	for _, did := range file.Top {
@@ -134,7 +159,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 
 	// Pass 1c: register all top-level function signatures and impl blocks.
 	c.flushPendingImpls()
-	for _, did := range file.Top {
+	for _, did := range top {
 		d := file.Decls[did]
 		switch d.Kind {
 		case ast.DeclFn, ast.DeclExternFn:
@@ -146,6 +171,17 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		}
 	}
 
+	for _, did := range file.Top {
+		if d := file.Decls[did]; d.Kind == ast.DeclConst {
+			c.registerConst(d)
+		}
+	}
+	for _, did := range file.Top {
+		if d := file.Decls[did]; d.Kind == ast.DeclConst && c.consts[d.Name] != nil {
+			c.constant(d.Name, d.Span)
+		}
+	}
+
 	// Pass 1d: process @derive(...) attributes and validate @copy constraints.
 	for _, did := range file.Top {
 		d := file.Decls[did]
@@ -154,9 +190,13 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 			c.validateCopyAttr(d)
 		}
 	}
+	c.flushBoundedImpls()
+	for _, name := range sortedKeys(c.templates) {
+		c.checkExportable(c.templates[name])
+	}
 
 	// Pass 2: type-check function and method bodies.
-	for _, did := range file.Top {
+	for _, did := range top {
 		d := file.Decls[did]
 		switch d.Kind {
 		case ast.DeclFn:

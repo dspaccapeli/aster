@@ -82,6 +82,67 @@ ASTER_DIV_UNSIGNED(uint32_t, u32)
 ASTER_DIV_UNSIGNED(uint64_t, u64)
 ASTER_DIV_UNSIGNED(size_t, usize)
 
+/* Shifts. C leaves a count that is negative or not less than the width undefined: the first panics, the
+   second shifts every bit out. */
+static inline uint64_t aster_shift_count(int64_t n, const char* file, int line) {
+    if (n < 0) aster_panic("shift by a negative number", file, line);
+    return (uint64_t)n;
+}
+#define ASTER_INT_OPS(T, name, MIN, MAX, LOW, HIGH) \
+    static inline T aster_shl_##name(T a, uint64_t n) { \
+        return n >= sizeof(T) * 8 ? (T)0 : (T)((uint64_t)a << n); \
+    } \
+    static inline T aster_shr_##name(T a, uint64_t n) { \
+        return (T)(a >> (n >= sizeof(T) * 8 ? sizeof(T) * 8 - 1 : n)) >> (n >= sizeof(T) * 8); \
+    } \
+    /* Float to integer: rounds toward zero, and clamps what does not fit. NaN becomes 0. LOW and HIGH are \
+       the limits as doubles; HIGH is one past MAX. */ \
+    static inline T aster_f2i_##name(double v) { \
+        if (v != v) return 0; \
+        if (v <= LOW) return MIN; \
+        if (v >= HIGH) return MAX; \
+        return (T)v; \
+    }
+ASTER_INT_OPS(int8_t, i8, INT8_MIN, INT8_MAX, -128.0, 128.0)
+ASTER_INT_OPS(int16_t, i16, INT16_MIN, INT16_MAX, -32768.0, 32768.0)
+ASTER_INT_OPS(int32_t, i32, INT32_MIN, INT32_MAX, -2147483648.0, 2147483648.0)
+ASTER_INT_OPS(int64_t, i64, INT64_MIN, INT64_MAX, -9223372036854775808.0, 9223372036854775808.0)
+ASTER_INT_OPS(ptrdiff_t, isize, PTRDIFF_MIN, PTRDIFF_MAX, -9223372036854775808.0, 9223372036854775808.0)
+ASTER_INT_OPS(uint8_t, u8, 0, UINT8_MAX, 0.0, 256.0)
+ASTER_INT_OPS(uint16_t, u16, 0, UINT16_MAX, 0.0, 65536.0)
+ASTER_INT_OPS(uint32_t, u32, 0, UINT32_MAX, 0.0, 4294967296.0)
+ASTER_INT_OPS(uint64_t, u64, 0, UINT64_MAX, 0.0, 18446744073709551616.0)
+ASTER_INT_OPS(size_t, usize, 0, SIZE_MAX, 0.0, 18446744073709551616.0)
+
+static inline bool aster_str_eq(AsterStr a, AsterStr b) {
+    return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, a.len) == 0);
+}
+
+/* Writes the shortest decimal that reads back as the same number. */
+#define ASTER_FLOAT_BUF 48
+static inline void aster_format_float(char* buf, double v, bool single) {
+    if (v != v || v - v != 0) {
+        strcpy(buf, v != v ? "nan" : v < 0 ? "-inf" : "inf");
+        return;
+    }
+    int digits = 1;
+    for (; digits <= 17; digits++) {
+        snprintf(buf, ASTER_FLOAT_BUF, "%.*e", digits - 1, v);
+        if (single ? strtof(buf, NULL) == (float)v : strtod(buf, NULL) == v) break;
+    }
+    int exp = atoi(strchr(buf, 'e') + 1);
+    if (exp >= -5 && exp < 21) { /* otherwise keep the exponent */
+        int decimals = digits - 1 - exp;
+        snprintf(buf, ASTER_FLOAT_BUF, "%.*f", decimals > 0 ? decimals : 0, v);
+    }
+}
+
+static inline void aster_print_float(double v, bool single) {
+    char buf[ASTER_FLOAT_BUF];
+    aster_format_float(buf, v, single);
+    fputs(buf, stdout);
+}
+
 static inline void* aster_alloc(size_t size) {
     void* p = malloc(size == 0 ? 1 : size);
     if (!p) {
@@ -96,6 +157,12 @@ static inline void* aster_realloc(void* ptr, size_t size) {
         aster_panic("out of memory", __FILE__, __LINE__);
     }
     return p;
+}
+
+/* The size of n elements. A product that does not fit would allocate too little for what follows. */
+static inline size_t aster_array_size(size_t n, size_t size, const char* file, int line) {
+    if (size != 0 && n > PTRDIFF_MAX / size) aster_panic("allocation too large", file, line);
+    return n * size;
 }
 
 static inline void aster_free(void* ptr) {
@@ -330,9 +397,41 @@ static inline void aster_io_write_u64(int32_t fd, uint64_t v, bool nl) {
     }
 }
 
+static inline void aster_io_write_f64(int32_t fd, double v, bool nl) {
+    char buf[ASTER_FLOAT_BUF];
+    aster_format_float(buf, v, false);
+    fprintf(aster_io_stream(fd), nl ? "%s\n" : "%s", buf);
+}
+
+static inline void aster_io_write_f32(int32_t fd, float v, bool nl) {
+    char buf[ASTER_FLOAT_BUF];
+    aster_format_float(buf, (double)v, true);
+    fprintf(aster_io_stream(fd), nl ? "%s\n" : "%s", buf);
+}
+
 static inline void aster_io_flush(void) {
     fflush(stdout);
     fflush(stderr);
+}
+
+/* The next byte of standard input, or -1 at its end. */
+static inline int32_t aster_io_read_byte(void) {
+    int c = getchar();
+    return c == EOF ? -1 : (int32_t)c;
+}
+
+// --- std/string ---
+
+static inline void aster_str_copy(uint8_t* dst, AsterStr s) {
+    if (s.len > 0) {
+        memcpy(dst, s.ptr, s.len);
+    }
+}
+
+/* Writes a number to dst, which has room for ASTER_FLOAT_BUF bytes, and returns its length. */
+static inline size_t aster_f64_to_text(uint8_t* dst, double v) {
+    aster_format_float((char*)dst, v, false);
+    return strlen((char*)dst);
 }
 
 // --- std/mem: raw allocation helpers (aster_alloc / aster_realloc / aster_free are above) ---

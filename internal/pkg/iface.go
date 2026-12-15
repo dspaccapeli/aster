@@ -6,18 +6,21 @@ import (
 	"encoding/json"
 
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 )
 
-// Interface is the serialized `.iface` summary of a package's `pub` declarations (never function bodies).
+// Interface is the serialized `.iface` summary of a package's `pub` declarations. Function bodies are left out, except
+// those of generic structs.
 type Interface struct {
 	PkgPath string        `json:"pkg_path"`
 	Structs []StructIface `json:"structs,omitempty"`
 	Enums   []EnumIface   `json:"enums,omitempty"`
 	Traits  []TraitIface  `json:"traits,omitempty"`
 	Fns     []FnIface     `json:"fns,omitempty"`
+	Consts  []ConstIface  `json:"consts,omitempty"`
 	Impls   []ImplIface   `json:"impls,omitempty"`
-	// Templates are generic structs. Each is exported as the syntax of the struct and its impl blocks
-	// (an ast.File), because every importer instantiates its own copies.
+	// Templates are generic structs. Each is exported as the source of the struct and its impl blocks,
+	// because every importer compiles its own instances.
 	Templates []TemplateIface `json:"templates,omitempty"`
 	// Deps are the interfaces of the packages this one imports, set by the driver. Types from them are
 	// written qualified ("pkg/path.Name") in this interface.
@@ -25,8 +28,9 @@ type Interface struct {
 }
 
 type TemplateIface struct {
-	Name   string          `json:"name"`
-	Source json.RawMessage `json:"source"`
+	Name   string         `json:"name"`
+	IsCopy bool           `json:"is_copy,omitempty"`
+	Source []diag.Excerpt `json:"source"`
 }
 
 type FieldIface struct {
@@ -74,6 +78,8 @@ type FnIface struct {
 	Params     []ParamIface     `json:"params,omitempty"`
 	Return     string           `json:"return"`
 	Unsafe     bool             `json:"unsafe,omitempty"`
+	Borrow     bool             `json:"borrow,omitempty"` // a `borrow [i]` accessor
+	View       bool             `json:"view,omitempty"`   // a `borrow name` accessor
 }
 
 type TraitIface struct {

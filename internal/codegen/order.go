@@ -46,7 +46,7 @@ func (e *Emitter) calls(id ast.ExprID) bool {
 		case ast.ExprTry, ast.ExprIndex:
 			return true
 		case ast.ExprBinary:
-			return x.Op == lexer.Slash || x.Op == lexer.Percent
+			return x.Op == lexer.Slash || x.Op == lexer.Percent || x.Op == lexer.Shl || x.Op == lexer.Shr
 		}
 		return false
 	})

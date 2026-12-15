@@ -1,0 +1,131 @@
+// std/string: text that a program builds and owns.
+//
+//     var name = string.String.from("Ada")
+//     name.push(" Lovelace")
+//     io.println(name.as_str())
+//
+// A `str` points at text owned by something else; a `String` owns its text and frees it when dropped.
+
+import "std/vec"
+
+extern "C" fn aster_str_copy(dst: Ptr<u8>, s: str)
+extern "C" fn aster_f64_to_text(dst: Ptr<u8>, v: f64) -> usize
+
+pub struct String {
+    // The text. Whenever there is any, a zero byte follows it, for C functions that expect one.
+    bytes: vec.Vec<u8>,
+}
+
+impl String {
+    pub fn new() -> String {
+        return String { bytes: vec.Vec.new() }
+    }
+
+    pub fn from(s: str) -> String {
+        var t = String.new()
+        t.push(s)
+        return t
+    }
+
+    // The length in bytes, as for `str`.
+    pub fn len(self) -> usize {
+        return self.bytes.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        return self.bytes.is_empty()
+    }
+
+    pub fn push(inout self, s: str) {
+        if s.len() == 0 {
+            return
+        }
+        let end = self.bytes.len()
+        self.bytes.reserve(s.len() + 1)
+        unsafe {
+            aster_str_copy(self.bytes.as_ptr().add(end), s)
+            self.terminate(end + s.len())
+        }
+    }
+
+    pub fn push_i64(inout self, n: i64) {
+        if n < 0 {
+            self.push("-")
+            self.push_u64(0 - (n as u64)) // also right for the smallest i64, which has no positive
+        } else {
+            self.push_u64(n as u64)
+        }
+    }
+
+    pub fn push_u64(inout self, n: u64) {
+        var unit: u64 = 1
+        while n / unit >= 10 {
+            unit *= 10
+        }
+        while unit > 0 {
+            unsafe { self.push_byte(48 + (n / unit % 10) as u8) }
+            unit /= 10
+        }
+    }
+
+    // Appends the shortest decimal that reads back as the same number.
+    pub fn push_f64(inout self, x: f64) {
+        let end = self.bytes.len()
+        self.bytes.reserve(48)
+        unsafe {
+            let n = aster_f64_to_text(self.bytes.as_ptr().add(end), x)
+            self.terminate(end + n)
+        }
+    }
+
+    pub fn push_bool(inout self, b: bool) {
+        if b {
+            self.push("true")
+        } else {
+            self.push("false")
+        }
+    }
+
+    // Appends one byte. The caller keeps the text valid UTF-8.
+    pub unsafe fn push_byte(inout self, b: u8) {
+        let end = self.bytes.len()
+        self.bytes.reserve(2)
+        self.bytes.as_ptr().add(end).write(b)
+        self.terminate(end + 1)
+    }
+
+    pub fn clear(inout self) {
+        self.bytes.clear()
+    }
+
+    // The text, as a view to read, compare or pass to a function.
+    pub borrow as_str(self) -> str {
+        if self.bytes.is_empty() {
+            return ""
+        }
+        unsafe { return self.bytes.as_ptr().as_str(self.bytes.len()) }
+    }
+
+    unsafe fn terminate(inout self, n: usize) {
+        self.bytes.as_ptr().add(n).write(0)
+        self.bytes.set_len(n)
+    }
+}
+
+impl Eq for String {
+    fn eq(self, other: String) -> bool {
+        return self.as_str() == other.as_str()
+    }
+}
+
+impl Clone for String {
+    fn clone(self) -> String {
+        return String.from(self.as_str())
+    }
+}
+
+impl Debug for String {
+    fn debug_print(self) {
+        self.as_str().debug_print()
+    }
+}

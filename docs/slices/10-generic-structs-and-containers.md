@@ -1,6 +1,6 @@
 # Slice 10 (proposed): Generic Structs, `borrow` Accessors, `Vec<T>` and `Map<K, V>`
 
-**Status: design only. Nothing in this document is implemented.** What it builds on is: `unsafe` and `Ptr<T>` (SPEC section 3.6 and 4.7), generic functions over `Slice<T>` and `scoped fn(T)` (slice 08 follow-ups), and package-independent `Slice`/`Option`/`Result` C types.
+**Status: built, except `Map`.** Generic structs are compiled once per type argument instead of as section 1 proposes. [Slice 12](12-vec-and-string.md) replaces sections 1-3; [slice 14](14-loops-and-map.md) replaces section 4. What it builds on is: `unsafe` and `Ptr<T>` (SPEC section 3.6 and 4.7), generic functions over `Slice<T>` and `scoped fn(T)` (slice 08 follow-ups), and package-independent `Slice`/`Option`/`Result` C types.
 
 ## Why this is its own slice
 

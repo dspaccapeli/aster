@@ -43,6 +43,37 @@ func (p *Parser) parseAttrs() []ast.Attr {
 	return attrs
 }
 
+func (p *Parser) parseConstDecl(pub bool, attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'const'
+	if len(attrs) > 0 {
+		p.diags.Add(attrs[0].Span, "attributes are not supported on constants")
+	}
+	nameTok, ok := p.expect(lexer.Ident)
+	if !ok {
+		return ast.NoDecl
+	}
+	typ := ast.NoType
+	if p.cur().Kind == lexer.Colon {
+		p.advance()
+		typ = p.parseType()
+	}
+	if _, ok := p.expect(lexer.Assign); !ok {
+		return ast.NoDecl
+	}
+	val := p.parseExpr(0)
+	if val == ast.NoExpr {
+		return ast.NoDecl
+	}
+	return p.file.AddDecl(ast.Decl{
+		Kind:  ast.DeclConst,
+		Pub:   pub,
+		Span:  diag.Span{File: start.File, Start: start.Start, End: p.file.Exprs[val].Span.End},
+		Name:  nameTok.Text,
+		Type:  typ,
+		Value: val,
+	})
+}
+
 func (p *Parser) parseTraitDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	start := p.advance().Span // 'trait'
 	nameTok, ok := p.expect(lexer.Ident)
@@ -231,11 +262,22 @@ func (p *Parser) parseStructDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	})
 }
 
-// parseBorrowAccessor parses `borrow [i: usize](inout self) -> T { body }`: a scoped accessor that
-// makes `value[i]` valid for user types. It is stored as a method whose parameters are (self, i);
-// its body returns a Ptr<T> to the element (see SPEC 4.6).
+// parseBorrowAccessor parses `borrow [i: usize](inout self) -> T { body }`, a scoped accessor that makes
+// `value[i]` valid for user types, or `borrow name(self) -> str { body }`, a method whose result is a view of
+// self. The first is stored as a method whose parameters are (self, i); its body returns a Ptr<T> to the
+// element (see SPEC 4.6).
 func (p *Parser) parseBorrowAccessor(pub bool) ast.DeclID {
 	start := p.advance().Span // 'borrow'
+	if p.cur().Kind == lexer.Ident {
+		id := p.parseFnAfterKeyword(start, pub, nil)
+		if id != ast.NoDecl {
+			p.file.Decls[id].Borrow = true
+			if d := p.file.Decls[id]; len(d.TypeParams) > 0 {
+				p.diags.Add(d.Span, "a borrow accessor cannot have type parameters")
+			}
+		}
+		return id
+	}
 	if _, ok := p.expect(lexer.LBracket); !ok {
 		return ast.NoDecl
 	}
@@ -352,7 +394,10 @@ func (p *Parser) parseExternFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 }
 
 func (p *Parser) parseFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
-	start := p.advance().Span // 'fn'
+	return p.parseFnAfterKeyword(p.advance().Span, pub, attrs)
+}
+
+func (p *Parser) parseFnAfterKeyword(start diag.Span, pub bool, attrs []ast.Attr) ast.DeclID {
 	name, tparams, params, retType, _, ok := p.parseFnSig()
 	if !ok {
 		return ast.NoDecl

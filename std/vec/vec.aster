@@ -1,0 +1,211 @@
+// std/vec: a growable array that owns its elements.
+//
+//     var scores = vec.Vec<i32>.new()
+//     scores.push(42)
+//     scores[0] += 1
+//
+// Elements are dropped when they are replaced, when the vector shrinks and when it is dropped itself.
+// Indexing, `insert`, `remove` and `swap` panic if an index is out of bounds.
+
+pub struct Vec<T> {
+    ptr: Ptr<T>,
+    count: usize,
+    cap: usize,
+}
+
+impl<T> Drop for Vec<T> {
+    fn drop(inout self) {
+        self.truncate(0)
+        unsafe { self.ptr.free() }
+    }
+}
+
+impl<T> Vec<T> {
+    // An empty vector. It allocates nothing until the first element is added.
+    pub fn new() -> Vec<T> {
+        unsafe { return Vec<T> { ptr: ptr_null(), count: 0, cap: 0 } }
+    }
+
+    // An empty vector with room for `n` elements.
+    pub fn with_capacity(n: usize) -> Vec<T> {
+        var v = Vec<T>.new()
+        v.reserve(n)
+        return v
+    }
+
+    pub fn len(self) -> usize {
+        return self.count
+    }
+
+    pub fn is_empty(self) -> bool {
+        return self.count == 0
+    }
+
+    pub fn capacity(self) -> usize {
+        return self.cap
+    }
+
+    // Makes room for at least `extra` more elements.
+    pub fn reserve(inout self, extra: usize) {
+        let need = self.count + extra
+        if need < extra {
+            panic("Vec is too large")
+        }
+        if need <= self.cap {
+            return
+        }
+        var cap = self.cap * 2
+        if cap < need {
+            cap = need
+        }
+        if cap < 4 && extra == 1 {
+            cap = 4
+        }
+        unsafe { self.ptr = self.ptr.realloc(cap) }
+        self.cap = cap
+    }
+
+    pub fn push(inout self, sink x: T) {
+        if self.count == self.cap {
+            self.reserve(1)
+        }
+        unsafe { self.ptr.add(self.count).write(sink x) }
+        self.count += 1
+    }
+
+    // Removes the last element and returns it.
+    pub fn pop(inout self) -> Option<T> {
+        if self.count == 0 {
+            return Option.None
+        }
+        self.count -= 1
+        unsafe { return Option.Some(self.ptr.add(self.count).take()) }
+    }
+
+    // Puts `x` at index `i`, moving the elements from there on up by one.
+    pub fn insert(inout self, i: usize, sink x: T) {
+        if i > self.count {
+            panic("Vec.insert: index out of bounds")
+        }
+        self.reserve(1)
+        unsafe {
+            let at = self.ptr.add(i)
+            at.add(1).copy_from(at, self.count - i)
+            at.write(sink x)
+        }
+        self.count += 1
+    }
+
+    // Takes out the element at index `i`, moving the ones after it down by one.
+    pub fn remove(inout self, i: usize) -> T {
+        if i >= self.count {
+            panic("Vec.remove: index out of bounds")
+        }
+        self.count -= 1
+        unsafe {
+            let at = self.ptr.add(i)
+            let x = at.take()
+            at.copy_from(at.add(1), self.count - i)
+            return x
+        }
+    }
+
+    pub fn swap(inout self, i: usize, j: usize) {
+        if i >= self.count || j >= self.count {
+            panic("Vec.swap: index out of bounds")
+        }
+        unsafe {
+            let a = self.ptr.add(i).take()
+            let b = self.ptr.add(j).take()
+            self.ptr.add(i).write(sink b)
+            self.ptr.add(j).write(sink a)
+        }
+    }
+
+    // Drops elements from the end until at most `n` are left. Keeps the capacity.
+    pub fn truncate(inout self, n: usize) {
+        while self.count > n {
+            self.count -= 1
+            unsafe { self.ptr.add(self.count).drop_in_place() }
+        }
+    }
+
+    pub fn clear(inout self) {
+        self.truncate(0)
+    }
+
+    pub borrow [i: usize](self) -> T {
+        if i >= self.count {
+            panic("index out of bounds")
+        }
+        unsafe { return self.ptr.add(i) }
+    }
+
+    // All elements, as a view to pass to a function.
+    pub borrow as_slice(self) -> Slice<T> {
+        unsafe { return self.ptr.as_slice(self.count) }
+    }
+
+    // The first element's address. Null or dangling if there is no capacity, and invalid once the vector grows.
+    pub unsafe fn as_ptr(self) -> Ptr<T> {
+        return self.ptr
+    }
+
+    // Declares that the first `n` elements exist. They must be initialized and fit in the capacity.
+    pub unsafe fn set_len(inout self, n: usize) {
+        self.count = n
+    }
+}
+
+impl<T: Eq> Vec<T> {
+    pub fn contains(self, x: T) -> bool {
+        for i in 0..self.count {
+            if self[i].eq(x) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // The index of the first element equal to `x`.
+    pub fn index_of(self, x: T) -> Option<usize> {
+        for i in 0..self.count {
+            if self[i].eq(x) {
+                return Option.Some(i)
+            }
+        }
+        return Option.None
+    }
+}
+
+impl<T: Clone> Vec<T> {
+    // Appends a clone of every element of `xs`.
+    pub fn extend(inout self, xs: Slice<T>) {
+        self.reserve(xs.len())
+        for i in 0..xs.len() {
+            self.push(xs[i].clone())
+        }
+    }
+}
+
+impl<T: Eq> Eq for Vec<T> {
+    fn eq(self, other: Vec<T>) -> bool {
+        if self.count != other.count {
+            return false
+        }
+        for i in 0..self.count {
+            if !self[i].eq(other[i]) {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+impl<T: Clone> Clone for Vec<T> {
+    fn clone(self) -> Vec<T> {
+        var v = Vec<T>.with_capacity(self.count)
+        v.extend(self.as_slice())
+        return v
+    }
+}

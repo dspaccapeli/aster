@@ -5,6 +5,9 @@ import (
 	"strings"
 
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
+	"aster-lang/internal/lexer"
+	"aster-lang/internal/parser"
 	"aster-lang/internal/pkg"
 )
 
@@ -13,9 +16,25 @@ type importedPkg struct {
 	types  map[string]*Type
 	traits map[string]*TraitInfo
 	fns    map[string]*FnSig
+	consts map[string]*Constant
+
+	templates map[string]*Template
+	imports   map[string]*importedPkg // what it imports, by alias
 }
 
-func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
+func newImportedPkg(path string) *importedPkg {
+	return &importedPkg{
+		path:      path,
+		types:     make(map[string]*Type),
+		traits:    make(map[string]*TraitInfo),
+		fns:       make(map[string]*FnSig),
+		consts:    make(map[string]*Constant),
+		templates: make(map[string]*Template),
+		imports:   make(map[string]*importedPkg),
+	}
+}
+
+func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSet) {
 	c.imported = make(map[string]*importedPkg)
 	if len(imports) == 0 {
 		return
@@ -31,13 +50,14 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 	// An imported signature may mention types of packages this one does not import itself, so the
 	// interfaces of all dependencies are loaded; only direct imports can be named in source.
 	byPath := make(map[string]*importedPkg)
+	c.byPath = byPath
 	var ifaces []*pkg.Interface
 	var collect func(iface *pkg.Interface)
 	collect = func(iface *pkg.Interface) {
 		if iface == nil || byPath[iface.PkgPath] != nil {
 			return
 		}
-		byPath[iface.PkgPath] = &importedPkg{}
+		byPath[iface.PkgPath] = newImportedPkg(iface.PkgPath)
 		ifaces = append(ifaces, iface)
 		for _, dep := range iface.Deps {
 			collect(dep)
@@ -51,13 +71,13 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 
 	// Pass 1: register exported types and traits.
 	for _, iface := range ifaces {
-		ip := &importedPkg{
-			path:   iface.PkgPath,
-			types:  make(map[string]*Type),
-			traits: make(map[string]*TraitInfo),
-			fns:    make(map[string]*FnSig),
+		ip := byPath[iface.PkgPath]
+		for _, dep := range iface.Deps {
+			ip.imports[dep.PkgPath[strings.LastIndex(dep.PkgPath, "/")+1:]] = byPath[dep.PkgPath]
 		}
-		byPath[iface.PkgPath] = ip
+		for _, t := range iface.Templates {
+			ip.templates[t.Name] = c.loadTemplate(t, ip, fs)
+		}
 
 		for _, s := range iface.Structs {
 			ip.types[s.Name] = &Type{
@@ -152,6 +172,17 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 				if lt := strings.Index(name, "<"); lt > 0 {
 					base := name[:lt]
 					args := splitTypeArgs(name[lt+1 : len(name)-1])
+					owner, tmName := ip, base
+					if path, bare := splitQualified(base); path != "" {
+						owner, tmName = byPath[path], bare
+					}
+					if owner != nil && owner.templates[tmName] != nil {
+						targs := make([]*Type, len(args))
+						for i, a := range args {
+							targs[i] = resolveIfaceType(a, tparams)
+						}
+						return c.instantiate(owner.templates[tmName], targs, diag.Span{})
+					}
 					switch {
 					case base == "Ptr" && len(args) == 1:
 						return c.checked.InternPtr(resolveIfaceType(args[0], tparams))
@@ -207,7 +238,14 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 				params = append(params, ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt})
 			}
 			ret := resolveIfaceType(fi.Return, tpMap)
+			var place *Type
+			if fi.Borrow && ret.Kind == KindPtr {
+				place = ret.Elem
+			}
 			return &FnSig{
+				Borrow:     fi.Borrow,
+				View:       fi.View,
+				PlaceType:  place,
 				PkgPath:    iface.PkgPath,
 				Pub:        true,
 				Unsafe:     fi.Unsafe,
@@ -252,6 +290,11 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 		for _, f := range iface.Fns {
 			ip.fns[f.Name] = decodeFn(f, nil, "")
 		}
+		for _, k := range iface.Consts {
+			if t, v := LookupPrimitive(k.Type), k.Decode(); t != nil && v != nil {
+				ip.consts[k.Name] = &Constant{Type: t, Value: v}
+			}
+		}
 		for _, imp := range iface.Impls {
 			tr := resolveTrait(imp.Trait)
 			tgt := resolveIfaceType(imp.Target, nil)
@@ -279,9 +322,35 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface) {
 	}
 }
 
+// loadTemplate parses the source of a generic struct that another package exports.
+func (c *Checker) loadTemplate(t pkg.TemplateIface, ip *importedPkg, fs *diag.FileSet) *Template {
+	src := fs.AddExcerpts(t.Source)
+	file := parser.Parse(src.ID, lexer.Scan(src, c.diags), c.diags)
+	tm := &Template{Name: t.Name, Src: file, Pub: true, Copy: t.IsCopy, src: file, pkgPath: ip.path, home: ip}
+	for _, did := range file.Top {
+		if d := file.Decls[did]; d.Kind == ast.DeclStruct {
+			tm.Decl, tm.Params = did, d.TypeParams
+		} else {
+			tm.impls = append(tm.impls, did)
+		}
+	}
+	return tm
+}
+
 // BuildInterface extracts the `.iface` summary of all `pub` items from a checked package.
-func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
+func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Interface {
 	iface := &pkg.Interface{PkgPath: pkgPath}
+
+	for _, tm := range cf.Templates {
+		if !tm.Pub {
+			continue
+		}
+		ti := pkg.TemplateIface{Name: tm.Name, IsCopy: tm.Copy}
+		for _, id := range append([]ast.DeclID{tm.Decl}, tm.impls...) {
+			ti.Source = append(ti.Source, fs.Excerpt(tm.src.Decls[id].Span))
+		}
+		iface.Templates = append(iface.Templates, ti)
+	}
 
 	traitRef := func(tr *TraitInfo) string {
 		if tr.PkgPath == pkgPath {
@@ -313,6 +382,8 @@ func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 			Params:     params,
 			Return:     sig.Return.String(),
 			Unsafe:     sig.Unsafe,
+			Borrow:     sig.Borrow,
+			View:       sig.View,
 		}
 	}
 
@@ -381,6 +452,9 @@ func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 
 	for _, did := range cf.File.Top {
 		d := cf.File.Decls[did]
+		if k := cf.Consts[d.Name]; d.Kind == ast.DeclConst && d.Pub && k != nil {
+			iface.Consts = append(iface.Consts, pkg.EncodeConst(d.Name, k.Type.Name, k.Value))
+		}
 		if d.Kind != ast.DeclFn || !d.Pub {
 			continue
 		}
@@ -393,8 +467,8 @@ func BuildInterface(pkgPath string, cf *CheckedFile) *pkg.Interface {
 		if imp.Imported || imp.IsBuiltin || imp.PkgPath != pkgPath {
 			continue
 		}
-		if !imp.Target.Pub && imp.Target.PkgPath != "" {
-			continue
+		if !imp.Target.Pub && imp.Target.PkgPath != "" || imp.Target.InstArgs != nil {
+			continue // importers add the impls of a generic struct to the instances they create
 		}
 		ii := pkg.ImplIface{
 			Trait:       traitRef(imp.Trait),

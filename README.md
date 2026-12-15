@@ -119,10 +119,12 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 
 ## What works today
 
+- Integer, float and bitwise arithmetic, `0xFF`-style literals, `const`, and `==` on numbers and text.
 - Primitives, `struct`, tagged-union `enum`, shallow exhaustive `match`, `?`, `Slice<T>`, `str`, `for`
   over ranges, function pointers, `panic`.
 - Non-escaping closures (`scoped fn(...)` parameters), including over generic element types
   (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
+- Generic structs and `borrow` accessors, and with them `vec.Vec<T>` and `string.String` in the standard library.
 - `unsafe` blocks and `unsafe fn`, required for `extern "C"` calls and for `Ptr<T>`, the typed-pointer
   primitive that user-level containers are built from.
 - `let`/`var`, `@copy` versus move, `let`/`inout`/`sink` parameters, deterministic `Drop`.
@@ -139,8 +141,8 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
 - No stored or returned references, partial moves, unwinding panics, or macros.
 - `Slice<T>` is a borrowed view: it can be used or passed to a call, but not returned, copied, stored or sent to a thread.
   Taking part of a slice (`s[a..b]`) is not supported.
-- Only `Slice<T>` supports `[i]`. There is no generic `Vec<T>` or `Map<K, V>`: they need generic structs and `borrow`
-  accessors, designed in [docs/slices/10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md).
+- A plain `str` parameter is borrowed for the call: to store or return it, declare it `sink` or copy it into a `String`.
+- There is no `Map<K, V>`, no `for x in v`, and no generic function over a generic struct (`fn f<T>(v: Vec<T>)`).
 - The thread library is monomorphic (`MutexI32`, `ChannelI32`, `AtomicI64`) and passes shared handles as
   `rawptr`. See [std/README.md](std/README.md).
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them

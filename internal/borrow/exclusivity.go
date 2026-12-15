@@ -3,6 +3,7 @@ package borrow
 import (
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
+	"aster-lang/internal/types"
 )
 
 // accessPath represents a root variable and a chain of struct field projections (e.g. s.a.b).
@@ -16,13 +17,16 @@ type accessPath struct {
 	captured bool
 }
 
-func extractPath(file *ast.File, eid ast.ExprID, mode ast.ParamMode) accessPath {
-	e := file.Exprs[eid]
+func extractPath(checked *types.CheckedFile, eid ast.ExprID, mode ast.ParamMode) accessPath {
+	e := checked.File.Exprs[eid]
+	if checked.ConstExprs[eid] != nil {
+		return accessPath{mode: mode, span: e.Span} // a value with no storage to share
+	}
 	switch e.Kind {
 	case ast.ExprIdent:
 		return accessPath{root: e.Text, mode: mode, span: e.Span}
 	case ast.ExprField:
-		p := extractPath(file, e.LHS, mode)
+		p := extractPath(checked, e.LHS, mode)
 		if p.root != "" {
 			p.fields = append(p.fields, e.Text)
 			p.span = e.Span
@@ -30,17 +34,23 @@ func extractPath(file *ast.File, eid ast.ExprID, mode ast.ParamMode) accessPath 
 		return p
 	case ast.ExprIndex:
 		// Dynamic index aliases the entire base container/slice.
-		p := extractPath(file, e.LHS, mode)
+		p := extractPath(checked, e.LHS, mode)
 		p.span = e.Span
 		return p
 	case ast.ExprTry:
 		// The payload of `o?` is part of o.
-		p := extractPath(file, e.LHS, mode)
+		p := extractPath(checked, e.LHS, mode)
 		p.span = e.Span
 		return p
-	default:
-		return accessPath{mode: mode, span: e.Span}
+	case ast.ExprCall:
+		// A view is part of what it was taken from.
+		if sig := checked.MethodCalls[eid]; sig != nil && sig.View {
+			p := extractPath(checked, checked.File.Exprs[e.LHS].LHS, mode)
+			p.span = e.Span
+			return p
+		}
 	}
+	return accessPath{mode: mode, span: e.Span}
 }
 
 func pathsOverlap(a, b accessPath) bool {

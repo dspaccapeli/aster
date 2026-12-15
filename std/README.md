@@ -11,7 +11,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `Slice<T>`, `str`, `rawptr`, `Ptr<T>`, primitives | Built-in types. `Ptr<T>` and its operations (`ptr_alloc`, `.add`, `.take`, ...) need `unsafe`, see SPEC §3.6 |
 | `panic(msg)` | Compiler intrinsic, lowers to `aster_panic` |
 | `Drop` | Special-cased trait; `impl Drop for T` schedules `drop` at scope exit |
-| `Eq`, `Clone`, `Debug` | Provided only through `@derive(...)`, which synthesizes the methods |
+| `Eq`, `Clone`, `Debug` | Built-in traits. `@derive(...)` synthesizes the methods, or a type implements them itself |
 
 ## `std/core`
 
@@ -29,8 +29,40 @@ A generic `swap<T>` is not provided yet.
 Length-aware output on top of the runtime, so it is correct for any `str`, not only NUL-terminated
 literals. Each `println` is a single write, so lines from different threads do not interleave.
 
-`print`, `println`, `eprint`, `eprintln`, `flush`, plus `print_*` / `println_*` for `i32`, `i64`, `usize`
-and `bool`. There is no formatting and no input.
+`print`, `println`, `eprint`, `eprintln`, `flush`, plus `print_*` / `println_*` for `i32`, `i64`, `usize`,
+`f32`, `f64` and `bool`. Floats print as the shortest decimal that reads back as the same number. There is no formatting.
+
+`read_line() -> Option<String>` reads one line of standard input without its line ending, and returns `None` at the end of the input.
+
+## `std/vec`
+
+`Vec<T>` is a growable array that owns its elements and drops them.
+
+| Item | Description |
+| :--- | :--- |
+| `Vec<T>.new()`, `Vec<T>.with_capacity(n)` | An empty vector. `new` does not allocate |
+| `len`, `is_empty`, `capacity`, `reserve(n)`, `truncate(n)`, `clear` | Size. `reserve` makes room for `n` more elements |
+| `push(sink x)`, `pop() -> Option<T>`, `insert(i, sink x)`, `remove(i) -> T`, `swap(i, j)` | Changing it |
+| `v[i]`, `as_slice()` | Access. The slice is a view to pass to a function |
+| `contains(x)`, `index_of(x) -> Option<usize>`, `eq` | If `T` has `Eq` |
+| `extend(xs: Slice<T>)`, `clone` | If `T` has `Clone` |
+| `as_ptr`, `set_len` | `unsafe`, for code that fills the memory itself |
+
+An index out of bounds panics. The argument of `push` may not come straight from the same vector, so `v.push(v[0])` needs a
+variable for the element first.
+
+## `std/string`
+
+`String` is UTF-8 text that the program builds and owns.
+
+| Item | Description |
+| :--- | :--- |
+| `String.new()`, `String.from(s)` | Empty, or a copy of a `str` |
+| `push(s)`, `push_i64(n)`, `push_u64(n)`, `push_f64(x)`, `push_bool(b)`, `clear` | Building it |
+| `len`, `is_empty` | The length is in bytes, as for `str` |
+| `as_str()` | The text, as a view to read, compare or pass to a function |
+| `eq`, `clone`, `debug_print` | So structs with a `String` can derive `Eq`, `Clone` and `Debug` |
+| `push_byte(b)` | `unsafe`: the caller keeps the text valid UTF-8 |
 
 ## `std/mem`
 

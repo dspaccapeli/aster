@@ -114,6 +114,8 @@ func (p *Parser) parseFile() {
 			id = p.parseTraitDecl(pub, attrs)
 		case lexer.KwImpl:
 			id = p.parseImplDecl(attrs)
+		case lexer.KwConst:
+			id = p.parseConstDecl(pub, attrs)
 		default:
 			p.diags.Add(p.cur().Span, "expected top-level declaration, got %s", p.cur().Kind)
 			p.advance()

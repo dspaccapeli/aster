@@ -6,6 +6,7 @@ import (
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
+	"aster-lang/internal/pkg"
 )
 
 type Kind int
@@ -68,12 +69,13 @@ type Type struct {
 	HasDrop        bool
 	DropFn         *FnSig
 	Methods        map[string]*FnSig
-	OriginPkg      string      // for an instance of a generic struct: the package that declares the template
-	InstArgs       []*Type     // for an instance of a generic struct: its type arguments (BaseName is the template)
-	TypeParamIndex int         // for KindTypeParam
-	Bound          *TraitInfo  // for KindTypeParam (nil if unbounded)
-	FnParams       []ParamInfo // for KindFn and KindClosure
-	FnReturn       *Type       // for KindFn and KindClosure
+	OriginPkg      string            // for an instance of a generic struct: the package that declares the template
+	InstArgs       []*Type           // for an instance of a generic struct: its type arguments (BaseName is the template)
+	Unmet          map[string]string // for an instance: the methods it lacks because of an impl's bounds, and why
+	TypeParamIndex int               // for KindTypeParam
+	Bound          *TraitInfo        // for KindTypeParam (nil if unbounded)
+	FnParams       []ParamInfo       // for KindFn and KindClosure
+	FnReturn       *Type             // for KindFn and KindClosure
 }
 
 // NeedsDrop reports whether values of this type require running Drop (directly or recursively).
@@ -271,6 +273,7 @@ type FnSig struct {
 	IsExtern   bool
 	Unsafe     bool  // declared `unsafe fn`
 	Borrow     bool  // a `borrow [i](self) -> T` accessor: returns Ptr<T> to the element
+	View       bool  // a `borrow name(self) -> V` accessor: returns a view of self, valid for one statement
 	PlaceType  *Type // for a borrow accessor: T, the type of the place `value[i]`
 	ABI        string
 	TypeParams []*Type // non-empty for polymorphic generic functions
@@ -291,16 +294,18 @@ type CheckedFile struct {
 	File             *ast.File
 	Fns              map[string]*FnSig
 	NamedTypes       map[string]*Type
-	TypeOrder        []*Type // user + instantiated Slice/Option/Result types in C emission order
+	Templates        []*Template // generic structs declared here, in source order
+	TypeOrder        []*Type     // user + instantiated Slice/Option/Result types in C emission order
 	Traits           map[string]*TraitInfo
 	TraitOrder       []*TraitInfo
 	TraitImpls       map[TraitImplKey]*TraitImpl
 	TraitImplOrder   []*TraitImpl
-	ExprTypes        []*Type // indexed by ast.ExprID
-	StmtTypes        []*Type // indexed by ast.StmtID (Let/Var/For)
+	ExprTypes        []*Type                        // indexed by ast.ExprID
+	StmtTypes        []*Type                        // indexed by ast.StmtID (Let/Var/For)
+	Consts           map[string]*Constant           // constants declared here
+	ConstExprs       map[ast.ExprID]*pkg.ConstValue // uses of constants, replaced by their value
 	VariantExprs     map[ast.ExprID]VariantRef
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
-	Templates        map[string]*Template  // generic structs declared here, for the .iface
 	BorrowIndex      map[ast.ExprID]*FnSig // v[i] on a user type: the borrow accessor it calls
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures

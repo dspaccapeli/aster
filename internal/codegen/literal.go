@@ -1,0 +1,126 @@
+package codegen
+
+import (
+	"fmt"
+	"math/big"
+	"strconv"
+	"strings"
+
+	"aster-lang/internal/ast"
+	"aster-lang/internal/lexer"
+	"aster-lang/internal/pkg"
+	"aster-lang/internal/types"
+)
+
+// renderConst renders a literal or constant so that its C type is the C type of t. A bare `4000000000` would
+// be a long in C, and arithmetic on it would not wrap like a u32.
+func (e *Emitter) renderConst(t *types.Type, v *pkg.ConstValue) string {
+	switch {
+	case t == types.Bool:
+		return strconv.FormatBool(v.Bool)
+	case t == types.Str:
+		return fmt.Sprintf("aster_str_lit(%s, %d)", quoteCString(v.Str), len(v.Str))
+	case t.IsFloat():
+		bits := 64
+		if t.Kind == types.KindF32 {
+			bits = 32
+		}
+		s := strconv.FormatFloat(v.Float, 'g', -1, bits)
+		if !strings.ContainsAny(s, ".e") {
+			s += ".0"
+		}
+		if bits == 32 {
+			s += "f"
+		}
+		if v.Float < 0 {
+			return "(" + s + ")"
+		}
+		return s
+	}
+	return e.renderInt(t, v.Int)
+}
+
+func (e *Emitter) renderInt(t *types.Type, v *big.Int) string {
+	if v.Sign() < 0 && (t.Kind == types.KindI32 || t.Kind == types.KindI64 || t.Kind == types.KindIsize) {
+		// C has no negative literals: -2147483648 negates a long. Write it as -2147483647 - 1.
+		return fmt.Sprintf("(-%s - 1)", e.renderInt(t, new(big.Int).Not(v)))
+	}
+	switch t.Kind {
+	case types.KindU32:
+		return v.String() + "U"
+	case types.KindI64:
+		return "INT64_C(" + v.String() + ")"
+	case types.KindU64:
+		return "UINT64_C(" + v.String() + ")"
+	case types.KindIsize, types.KindUsize:
+		return fmt.Sprintf("((%s)%sULL)", e.cType(t, false), v)
+	}
+	if v.Sign() < 0 {
+		return "(" + v.String() + ")"
+	}
+	return v.String()
+}
+
+// renderNumber renders an IntLit or FloatLit, negated if neg is set.
+func (e *Emitter) renderNumber(eid ast.ExprID, neg bool) string {
+	t, text := e.checked.ExprTypes[eid], e.file.Exprs[eid].Text
+	if neg {
+		text = "-" + text
+	}
+	if t.IsFloat() {
+		bits := 64
+		if t.Kind == types.KindF32 {
+			bits = 32
+		}
+		f, _ := strconv.ParseFloat(text, bits)
+		return e.renderConst(t, &pkg.ConstValue{Float: f})
+	}
+	v, _ := new(big.Int).SetString(text, 10)
+	return e.renderInt(t, v)
+}
+
+// isPlace reports whether an expression renders as a C lvalue. A constant does not, though it looks like a variable.
+func (e *Emitter) isPlace(eid ast.ExprID) bool {
+	switch e.file.Exprs[eid].Kind {
+	case ast.ExprIdent, ast.ExprField, ast.ExprIndex:
+		return e.checked.ConstExprs[eid] == nil
+	}
+	return false
+}
+
+// renderArith renders an arithmetic, bitwise or comparison operator on rendered operands. t is the type of the
+// result, and rhs the right operand.
+func (e *Emitter) renderArith(op lexer.Kind, t *types.Type, a, b string, rhs ast.ExprID) string {
+	switch op {
+	case lexer.Slash, lexer.Percent:
+		if t.IsInt() {
+			return e.renderDivision(op, t, a, b, rhs)
+		}
+	case lexer.Shl, lexer.Shr:
+		count := fmt.Sprintf("(uint64_t)(%s)", b)
+		if rt := e.checked.ExprTypes[rhs]; rt.IsSigned() && e.file.Exprs[rhs].Kind != ast.ExprIntLit {
+			count = fmt.Sprintf("aster_shift_count((int64_t)(%s), %s)", b, e.panicLoc(rhs))
+		}
+		name := "shl"
+		if op == lexer.Shr {
+			name = "shr"
+		}
+		return fmt.Sprintf("aster_%s_%s(%s, %s)", name, t.Name, a, count)
+	case lexer.Eq, lexer.NotEq:
+		if e.checked.ExprTypes[rhs] == types.Str {
+			not := ""
+			if op == lexer.NotEq {
+				not = "!"
+			}
+			return fmt.Sprintf("(%saster_str_eq(%s, %s))", not, a, b)
+		}
+	}
+	return e.narrow(t, fmt.Sprintf("(%s %s %s)", a, op.String(), b))
+}
+
+// compoundOp maps `op=` to the operator to apply.
+var compoundOp = map[lexer.Kind]lexer.Kind{
+	lexer.PlusEq: lexer.Plus, lexer.MinusEq: lexer.Minus, lexer.StarEq: lexer.Star, lexer.SlashEq: lexer.Slash,
+	lexer.PercentEq: lexer.Percent, lexer.AmpEq: lexer.Amp, lexer.PipeEq: lexer.Pipe, lexer.CaretEq: lexer.Caret,
+	lexer.ShlEq: lexer.Shl, lexer.ShrEq: lexer.Shr,
+}

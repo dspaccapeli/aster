@@ -1,13 +1,48 @@
-// std/io: length-aware output on top of the runtime.
+// std/io: length-aware output, and line input, on top of the runtime.
 //
 // Unlike libc's `puts`, these functions take Aster's `str` (pointer + length), so they are
 // correct for any string, not just NUL-terminated literals. Each `println` call is a single
 // write, so lines printed from different threads are never interleaved mid-line.
 
+import "std/string"
+
 extern "C" fn aster_io_write(fd: i32, s: str, nl: bool)
 extern "C" fn aster_io_write_i64(fd: i32, v: i64, nl: bool)
 extern "C" fn aster_io_write_u64(fd: i32, v: u64, nl: bool)
+extern "C" fn aster_io_write_f64(fd: i32, v: f64, nl: bool)
+extern "C" fn aster_io_write_f32(fd: i32, v: f32, nl: bool)
 extern "C" fn aster_io_flush()
+extern "C" fn aster_io_read_byte() -> i32
+
+// --- stdin ---
+
+// Reads one line, without its line ending, or returns None at the end of the input. Prompts written
+// with `print` appear before it waits. The bytes are kept as they come, whether or not they are UTF-8.
+pub fn read_line() -> Option<string.String> {
+    var line = string.String.new()
+    unsafe {
+        aster_io_flush()
+        var c = aster_io_read_byte()
+        if c < 0 {
+            return Option.None
+        }
+        var cr = false
+        while c >= 0 && c != 10 {
+            if cr {
+                line.push_byte(13)
+            }
+            cr = c == 13
+            if !cr {
+                line.push_byte(c as u8)
+            }
+            c = aster_io_read_byte()
+        }
+        if cr && c < 0 {
+            line.push_byte(13)
+        }
+    }
+    return Option.Some(line)
+}
 
 // --- stdout ---
 
@@ -41,6 +76,22 @@ pub fn print_usize(v: usize) {
 
 pub fn println_usize(v: usize) {
     unsafe { aster_io_write_u64(1, v as u64, true) }
+}
+
+pub fn print_f64(v: f64) {
+    unsafe { aster_io_write_f64(1, v, false) }
+}
+
+pub fn println_f64(v: f64) {
+    unsafe { aster_io_write_f64(1, v, true) }
+}
+
+pub fn print_f32(v: f32) {
+    unsafe { aster_io_write_f32(1, v, false) }
+}
+
+pub fn println_f32(v: f32) {
+    unsafe { aster_io_write_f32(1, v, true) }
 }
 
 pub fn print_bool(v: bool) {

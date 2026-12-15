@@ -69,6 +69,18 @@ func (c *Checker) checkPtrMethod(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt
 		params = []ParamInfo{let(pt), let(Usize)}
 	case "is_null":
 		ret, safe = Bool, true
+	case "as_slice":
+		if elem.Kind == KindTypeParam {
+			c.diags.Add(callee.Span, "Ptr<%s>.as_slice() is not supported in a generic function yet", elem)
+			return Invalid
+		}
+		params, ret = []ParamInfo{let(Usize)}, c.checked.InternSlice(elem)
+	case "as_str":
+		if elem != U8 {
+			c.diags.Add(callee.Span, "only a Ptr<u8> can be viewed as a str, not a %s", pt)
+			return Invalid
+		}
+		params, ret = []ParamInfo{let(Usize)}, Str
 	default:
 		c.diags.Add(callee.Span, "type %s has no method %q", pt, callee.Text)
 		return Invalid

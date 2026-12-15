@@ -206,8 +206,7 @@ func TestEmptyInput(t *testing.T) {
 }
 
 func TestIllegalCharacters(t *testing.T) {
-	expectError(t, "a & b", "unexpected character '&'")
-	expectError(t, "a ^ b", "unexpected character '^'")
+	expectError(t, "a # b", "unexpected character '#'")
 	expectError(t, "a # b", "unexpected character")
 	expectError(t, "a $ b", "unexpected character")
 	// Non-ASCII outside strings is rejected rather than silently skipped.

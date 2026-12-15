@@ -79,6 +79,35 @@ func (fs *FileSet) AddFiles(names []string, srcs [][]byte) *File {
 	return f
 }
 
+// Excerpt is a piece of a source file, starting on the given line.
+type Excerpt struct {
+	File string `json:"file"`
+	Line int    `json:"line"`
+	Text string `json:"text"`
+}
+
+// Excerpt returns the text of a span, padded so that its first line keeps its columns.
+func (fs *FileSet) Excerpt(sp Span) Excerpt {
+	f, pos := fs.File(sp.File), fs.Position(sp)
+	if f == nil {
+		return Excerpt{File: pos.File, Line: pos.Line}
+	}
+	return Excerpt{File: pos.File, Line: pos.Line, Text: strings.Repeat(" ", pos.Col-1) + string(f.Src[sp.Start:sp.End])}
+}
+
+// AddExcerpts joins pieces of source files into one File whose positions name the original files and lines.
+func (fs *FileSet) AddExcerpts(xs []Excerpt) *File {
+	names, srcs := make([]string, len(xs)), make([][]byte, len(xs))
+	for i, x := range xs {
+		names[i], srcs[i] = x.File, []byte(x.Text)
+	}
+	f := fs.AddFiles(names, srcs)
+	for i := range f.parts {
+		f.parts[i].line -= xs[i].Line - 1
+	}
+	return f
+}
+
 func (fs *FileSet) File(id int) *File {
 	if id < 0 || id >= len(fs.files) {
 		return nil

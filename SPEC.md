@@ -26,7 +26,7 @@ Aster is a memory-safe, garbage-collector-free systems language engineered for *
 - `async` / `await` (stackless coroutines).
 - Macros / `comptime` (replaced by compiler built-in `@derive`).
 - Associated types, default trait methods, blanket impls, or `Deref` coercions.
-- Throwaway built-in indexing hacks for `Vec`/`Map` (only primitive `Slice<T>` has built-in `[i]` in v0.1; general `borrow` accessors arrive in v0.2).
+- Throwaway built-in indexing hacks for `Vec`/`Map` (only `Slice<T>` and `str` have built-in `[i]`; library types define theirs with `borrow`, §4.6).
 
 ---
 
@@ -42,12 +42,29 @@ Aster is a memory-safe, garbage-collector-free systems language engineered for *
 pub   import  struct  enum    trait   impl    fn      extern  unsafe
 let   var     inout   sink    borrow  scoped  return  if      else
 while for     in      match   break   continue true   false
-void  self    Self    as
+void  self    Self    as      const
 ```
 *(Note: `borrow` is reserved for user-defined container accessors, and `scoped` only appears as `scoped fn` (§3.5).)*
 
-> **Implementation note:** the operators `%`, `&&`, `||`, `!`, `..` and `?` are implemented as in any C-family language; `..` has the lowest
-> precedence and `as` binds tighter than any binary operator.
+**Operators**, from the tightest binding to the loosest. Binary operators group to the left:
+
+| Operators | |
+| :--- | :--- |
+| `f(x)` `a.b` `a[i]` `x?` | postfix |
+| `-` `!` `^` | unary; `^x` inverts every bit |
+| `as` | cast |
+| `*` `/` `%` `<<` `>>` `&` | |
+| `+` `-` `\|` `^` | |
+| `<` `<=` `>` `>=` | |
+| `==` `!=` | |
+| `&&` | |
+| `\|\|` | |
+| `..` | range |
+
+The bitwise operators bind like arithmetic, as in Go and unlike C: `x & 1 == 0` means `(x & 1) == 0`.
+Every arithmetic and bitwise operator has an assignment form: `+=` `-=` `*=` `/=` `%=` `&=` `|=` `^=` `<<=` `>>=`.
+
+**Number literals:** `42`, `1_000_000`, `0xFF`, `0o17`, `0b1010`, `1.5`, `2e-3`. A decimal number cannot start with `0`.
 
 ### 2.3 Attributes
 Compiler-recognized attributes use `@name` or `@name(...)`:
@@ -61,7 +78,9 @@ File        = { ImportDecl } { TopDecl } ;
 ImportDecl  = "import" StringLit ;
 
 TopDecl     = [ Attributes ] [ "pub" ]
-              ( StructDecl | EnumDecl | TraitDecl | ImplDecl | FnDecl | ExternFnDecl ) ;
+              ( StructDecl | EnumDecl | TraitDecl | ImplDecl | FnDecl | ExternFnDecl | ConstDecl ) ;
+
+ConstDecl   = "const" Ident [ ":" Type ] "=" Expr ;       (* §3.1.1 *)
 
 Attributes  = { "@" Ident [ "(" Ident { "," Ident } ")" ] } ;
 
@@ -72,7 +91,8 @@ EnumDecl    = "enum" Ident [ TypeParams ] "{" { VariantDecl } "}" ;
 VariantDecl = Ident [ "(" Type ")" ] [ "," ] ;
 
 TraitDecl   = "trait" Ident "{" { FnSig } "}" ;
-ImplDecl    = "impl" [ TypeParams ] [ Ident "for" ] Type "{" { FnDecl } "}" ;
+ImplDecl    = "impl" [ TypeParams ] [ Ident "for" ] Type "{" { FnDecl | BorrowDecl } "}" ;
+BorrowDecl  = [ "pub" ] "borrow" ( "[" Ident ":" Type "]" "(" [ ParamMode ] "self" ")" | Ident "(" ParamList ")" ) "->" Type Block ;   (* §4.6 *)
 
 FnDecl      = FnSig Block ;
 ExternFnDecl= "extern" StringLit FnSig ;
@@ -85,7 +105,7 @@ ParamList   = Param { "," Param } ;
 Param       = [ ParamMode ] ( "self" | Ident ":" Type ) ;
 ParamMode   = "let" | "inout" | "sink" ;          (* default is "let" *)
 
-Type        = Ident [ "<" Type { "," Type } ">" ]
+Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
             | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
             | "scoped" "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
             | "void" ;
@@ -101,7 +121,7 @@ Stmt        = LetStmt | VarStmt | ReturnStmt | BreakStmt | ContinueStmt
 
 LetStmt     = "let" Ident [ ":" Type ] "=" Expr ;
 VarStmt     = "var" Ident [ ":" Type ] "=" Expr ;
-AssignStmt  = Place ( "=" | "+=" | "-=" | "*=" | "/=" ) Expr ;
+AssignStmt  = Place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) Expr ;
 ReturnStmt  = "return" [ Expr ] ;
 WhileStmt   = "while" Expr Block ;
 ForStmt     = "for" Ident "in" Expr Block ;
@@ -132,8 +152,27 @@ Pattern     = "_"
 
 No implicit numeric coercions. Explicit casts use `expr as Type`.
 
+A number literal, or an operation on literals only, has no type of its own. It takes the type of the other operand or of
+the place it goes to, and is otherwise `i32`, or `f64` if it has a fraction or exponent. So `x / 2` works for a float `x`, and
+`let m: u32 = 1 << 31` is a `u32`. A literal that does not fit its type is a compile error.
+
+`==` and `!=` compare numbers, `bool`, `str` (by content), pointers and plain functions. Structs and enums are compared with `a.eq(b)`,
+from `@derive(Eq)`.
+
 Integer arithmetic wraps on overflow, including `MIN / -1` (which is `MIN`, with remainder 0). Dividing by zero, or taking a
-remainder by zero, panics; a literal zero divisor is a compile error.
+remainder by zero, panics; a literal or constant zero divisor is a compile error.
+
+Shifting by the width of the type or more shifts every bit out: the result is 0, or -1 for a negative number shifted right.
+The count may have any integer type. Shifting by a negative count panics. `>>` on a signed type keeps the sign.
+
+Float arithmetic follows IEEE 754, so dividing by zero gives an infinity or NaN. Casting a float to an integer rounds toward zero;
+a value out of range becomes the nearest limit, and NaN becomes 0.
+
+#### 3.1.1 Constants
+`const NAME = expr`, optionally with a type and `pub`, declares a constant outside functions. Its value is a number, `bool` or `str`
+computed at compile time from literals, operators, casts and other constants, in any order of declaration. Other packages
+use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 8` is an `i32`, so write
+`const N: usize = 8` to use it as a `usize`. A constant whose value overflows its type is a compile error.
 
 ### 3.2 Built-in Compound Types
 - **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` (panics on out-of-bounds). It is a borrowed view, so like a closure value it can only be used (`s[i]`, `s.len()`) or passed to a call:
@@ -141,7 +180,14 @@ remainder by zero, panics; a literal zero divisor is a compile error.
   - A slice variable is therefore always a parameter or a literal, no slice outlives its elements, and only read-only parameters can share elements.
   - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. A literal whose elements need dropping must initialize a variable.
   - Assigning to an element, or to a struct field, drops the old value.
-- **`str`**: UTF-8 byte slice (`Slice<u8>`). String literals have type `str`.
+- **`str`**: UTF-8 text, as a pointer and a length in bytes. String literals have type `str`. It is `@copy`, but text that a `String`
+  owns can be freed, so a `str` may be kept only if its text lasts as long as the program:
+  - A plain parameter `s: str` accepts any text and is borrowed for the call. It can be read, compared and passed on as a plain
+    argument, but not returned, stored, put in a variable or passed as `sink`.
+  - A `sink s: str` parameter may be kept. The caller can pass a literal, a constant, or a `str` read from a variable, field or
+    element, but not a borrowed one.
+  - The result of a view accessor such as `name.as_str()` (§4.6) is borrowed too. To keep such text, copy it into a `String`.
+  - A `clone()` of borrowed text is still borrowed, and borrowed text cannot be passed for a type parameter bounded by `Clone`.
 - **`Option<T>`**: `enum Option<T> { Some(T), None }`
 - **`Result<T, E>`**: `enum Result<T, E> { Ok(T), Err(E) }`
 
@@ -161,6 +207,26 @@ A `fn` value can be stored in a local, field or slice, passed, returned and call
 
 > **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded (as `thread.spawn` does,
 > given a function by name), not called, and a `fn` value cannot be passed for a type parameter `T` itself.
+
+#### Generic structs
+
+```rust
+pub struct Vec<T> { ptr: Ptr<T>, count: usize, cap: usize }
+impl<T> Vec<T> { pub fn new() -> Vec<T> { ... } }
+impl<T: Eq> Vec<T> { pub fn contains(self, x: T) -> bool { ... } }
+impl<T: Clone> Clone for Vec<T> { ... }
+```
+
+Unlike a generic function, a generic struct is compiled once for each set of type arguments. `Vec<i32>.new()` names the
+instance; the arguments can be left out where the type is known (`let v: Vec<i32> = Vec.new()`).
+- An `impl` with a bound applies only to instances whose arguments have the trait. Otherwise its methods do not exist, and calling
+  one names the missing trait.
+- A method body is checked for each instance, with the type arguments filled in, and not before it is used.
+- An instance is the same type in every package. Each package compiles the methods of the instances it uses, so a `pub` generic
+  struct can use only `pub` items of its own package, besides what it imports. Its private fields and methods stay private.
+
+> **Implementation note:** there are no generic enums, and a generic function cannot mention an instance such as `Vec<T>`
+> of its own type parameter yet.
 
 ### 3.4 Type Inference
 Strictly **forward-only** (single pass, no unification or backtracking):
@@ -182,7 +248,11 @@ For a value `p: Ptr<T>`:
 | `p.drop_in_place()` | run `T`'s drop glue on the slot |
 | `p.realloc(n)`, `p.free()` | `realloc`/`free` of the whole block |
 | `p.copy_from(src, n)` | `memmove` of `n` elements |
+| `p.as_slice(n)` | the `n` elements at `p` as a `Slice<T>`, to pass to a call or return from a `borrow` accessor |
+| `p.as_str(n)` | for a `Ptr<u8>`: `n` bytes as a `str`, likewise. They must be UTF-8 and followed by a zero byte, because C functions take a `str` as a C string |
 | `p.is_null()` | safe; compare with null |
+
+`ptr_alloc` and `realloc` panic if the size in bytes does not fit.
 
 Inside a generic function, element offsets and drops go through `T`'s `AsterTypeInfo`, so one compiled function
 serves every element type. `Ptr<T>` may be stored in structs (it is not a borrowed view like `Slice<T>`).
@@ -298,14 +368,21 @@ Because references cannot be stored in variables/structs or returned from functi
 - **Evaluation order:** Operands, arguments, fields and elements are evaluated left to right. In an assignment the value comes before the target.
 - **Elements in a call:** While an element reached through a `borrow` accessor is being passed, later arguments may not change its container: `f(v[0], v.clear())` is an error.
 
-### 4.6 `borrow` Accessors (Reserved for v0.2)
-In v0.1, only `Slice<T>` supports `[i]` indexing (a bounds-checked temporary place valid for one statement).  
-In v0.2, user types (`Vec<T>`, `Map<K, V>`) will define scoped accessors using the reserved `borrow` keyword:
+### 4.6 `borrow` Accessors
+A type can give access to what it holds with `borrow` accessors in an inherent `impl`:
 ```rust
-// v0.2 preview (not implemented in v0.1)
-borrow [i: usize](inout self) -> T { ... }
-borrow first(inout self) -> T { ... }
+pub borrow [i: usize](self) -> T { ... }          // v[i]
+pub borrow as_slice(self) -> Slice<T> { ... }     // v.as_slice()
 ```
+- **`borrow [i: I]`** makes `value[i]` a place: it can be read, assigned, changed in part (`v[i].n += 1`) and passed as `inout`. Its body
+  returns a `Ptr<T>` to the element. A panic in it is reported at the line that says `value[i]`.
+- **`borrow name`** is called like a method and returns a *view*, a `str` or a `Slice<T>`, of something `self` holds. The caller may use the
+  view or pass it to a call, but not keep it, as with a borrowed `str` (§3.2). Its body must return a view of `self`: another accessor's
+  result on `self` or a part of it, `p.as_str(n)` or `p.as_slice(n)`, or, for `str`, text that lasts.
+- While a view is in use, until the end of the statement, the value it came from cannot be changed or moved:
+  `f(name.as_str(), grow(inout name))` is an error. In one call the exclusivity rule applies to it (`name.push(name.as_str())`).
+
+> **Implementation note:** a named accessor cannot return a place (`borrow first(self) -> T`) yet.
 
 ### 4.7 `unsafe`
 The compiler cannot check what foreign code or a raw pointer operation does, so it makes the caller say that it
@@ -401,10 +478,10 @@ trait Drop {
 - Imports form a **strictly acyclic DAG** (`import "std/io"`). Cyclic imports are a compile error.
 - Items are package-private by default; `pub` exports them.
 - Compiling a package produces three artifacts in the build cache:
-  1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures (no function bodies).
+  1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures. The only function bodies in it are those of `pub` generic structs, as source.
   2. **`pkg.h`** — generated C11 header declaring the package's exported types, witness tables, and function prototypes.
   3. **`pkg.c` → `pkg.o`** — compiled object file.
-- Modifying a function body only recompiles that package's `.c` → `.o` and re-links; dependent packages are not re-parsed or re-typechecked.
+- Modifying a function body only recompiles that package's `.c` → `.o` and re-links; dependent packages are not re-parsed or re-typechecked. A `pub` generic struct is the exception: its users compile its methods, so they are rebuilt too.
 
 **Type identity.** A type is identified by its declaring package and name: `a.Pt` and `b.Pt` are unrelated, and so are
 `Slice<a.Pt>` and `Slice<b.Pt>`. The same holds for traits. A `.iface` file writes its own package's types bare and every
@@ -514,8 +591,10 @@ design promises versus what ships.
 | Package | Design | Shipped |
 | :--- | :--- | :--- |
 | `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Ord`, `max`, `max_i32`, `swap_i32`. `Option`, `Result` and `Drop` are compiler built-ins; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
-| `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln`, `flush` and integer/bool variants |
+| `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln`, `flush`, number and bool variants, `read_line` |
 | `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
+| `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
+| `std/string` | (not in the original design) | `String`, text that the program builds and owns |
 | `std/thread` | `JoinHandle<T>`, `spawn`, `Mutex<T>`, `Channel<T>`, `AtomicI64` | `spawn<T>`, non-generic `JoinHandle` (the thread function returns `i32`), `MutexI32`, `ChannelI32`, `AtomicI64` |
 
 ### 10.1 Sharing state across threads
@@ -524,4 +603,4 @@ Moving a value into `thread.spawn` is checked: the spawner loses access to it. S
 threads is currently **not** checked. The shared primitive is created in the parent, its `raw_handle()` (a `rawptr`) is placed
 in the argument struct moved to each thread, and the thread uses the free functions `mutex_i32_add`, `chan_i32_send`, and so on.
 Nothing stops the parent from dropping the primitive while a thread still holds its handle. A sound design needs shared ownership
-(an `Arc`-like type) or scoped threads, and is deferred to v0.2 together with the `borrow` accessors.
+(an `Arc`-like type) or scoped threads, and is deferred to v0.2.

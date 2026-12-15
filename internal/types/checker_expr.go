@@ -1,8 +1,6 @@
 package types
 
 import (
-	"strings"
-
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
@@ -39,7 +37,7 @@ func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) *Type {
 		}
 		return nil
 	}
-	if t, ok := c.checked.NamedTypes[e.Text]; ok && t.Kind == KindEnum {
+	if t, ok := c.lookupNamedType(e.Text); ok && t.Kind == KindEnum {
 		return t
 	}
 	return nil
@@ -54,11 +52,10 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 
 	switch e.Kind {
 	case ast.ExprIntLit:
-		if expected != nil && expected.IsInt() {
-			t = expected
-		} else {
-			t = I32
-		}
+		t = c.checkIntLit(eid, expected, false)
+
+	case ast.ExprFloatLit:
+		t = c.checkFloatLit(e, expected)
 
 	case ast.ExprBoolLit:
 		t = Bool
@@ -75,9 +72,11 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			if t != nil && t.Kind == KindClosure && !c.argOK[eid] {
 				c.diags.Add(e.Span, "closure value %q can only be called or passed directly as a function argument; closures cannot be stored, copied or returned", e.Text)
 			}
-		} else if sig, ok := c.checked.Fns[e.Text]; ok && len(sig.TypeParams) == 0 && expected != nil && expected.Kind == KindClosure && c.argOK[eid] {
+		} else if k, ok := c.lookupConst(e.Text, e.Span); ok {
+			t = c.useConst(eid, k)
+		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 && expected != nil && expected.Kind == KindClosure && c.argOK[eid] {
 			t = c.checkNamedFnAsClosure(eid, e, sig, expected)
-		} else if sig, ok := c.checked.Fns[e.Text]; ok && len(sig.TypeParams) == 0 {
+		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 {
 			t = c.fnValue(eid, e.Span, sig)
 		} else {
 			c.diags.Add(e.Span, "undefined identifier %q", e.Text)
@@ -88,19 +87,23 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		var st *Type
 		var ok bool
 		if e.Pkg != "" {
-			ip, hasPkg := c.imported[e.Pkg]
+			ip, hasPkg := c.lookupImport(e.Pkg)
 			if !hasPkg {
 				c.diags.Add(e.Span, "unknown imported package %q", e.Pkg)
 				t = Invalid
 				break
 			}
-			st, ok = ip.types[e.Text]
-			if !ok || st.Kind != KindStruct {
+			if tm := ip.templates[e.Text]; tm != nil {
+				if st = c.genericInstanceFor(tm, e, expected); st == Invalid {
+					t = Invalid
+					break
+				}
+			} else if st, ok = ip.types[e.Text]; !ok || st.Kind != KindStruct {
 				c.diags.Add(e.Span, "struct %q is not exported by package %q", e.Text, e.Pkg)
 				t = Invalid
 				break
 			}
-		} else if tm := c.templates[e.Text]; tm != nil {
+		} else if tm := c.lookupTemplate(e.Text); tm != nil {
 			st = c.genericInstanceFor(tm, e, expected)
 			ok = st != nil && st != Invalid
 			if !ok {
@@ -108,7 +111,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 				break
 			}
 		} else {
-			st, ok = c.checked.NamedTypes[e.Text]
+			st, ok = c.lookupNamedType(e.Text)
 			if !ok || st.Kind != KindStruct {
 				c.diags.Add(e.Span, "unknown struct %q", e.Text)
 				t = Invalid
@@ -129,7 +132,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 				continue
 			}
 			if !c.fieldVisible(st, fInfo) {
-				c.diags.Add(fi.Span, "field %q of struct %s.%s is private", fi.Name, st.PkgPath, st.Name)
+				c.diags.Add(fi.Span, "field %q of struct %s.%s is private", fi.Name, c.declaringPkg(st), st.BaseName)
 			}
 			vt := c.checkExpr(fi.Expr, fInfo.Type)
 			if vt != Invalid && fInfo.Type != Invalid && vt != fInfo.Type {
@@ -195,15 +198,19 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			break
 		}
 
-		// A function exported by another package, used as a value: pkg.name.
+		// A constant or function exported by another package: pkg.name.
 		if lhs := c.file.Exprs[e.LHS]; lhs.Kind == ast.ExprIdent {
 			if _, _, isLocal := c.resolveLocal(lhs.Text); !isLocal {
-				if ip, isPkg := c.imported[lhs.Text]; isPkg {
+				if ip, isPkg := c.lookupImport(lhs.Text); isPkg {
+					if k := ip.consts[e.Text]; k != nil {
+						t = c.useConst(eid, k)
+						break
+					}
 					if sig, ok := ip.fns[e.Text]; ok && len(sig.TypeParams) == 0 {
 						t = c.fnValue(eid, e.Span, sig)
 						break
 					}
-					c.diags.Add(e.Span, "package %q exports no plain function %q", lhs.Text, e.Text)
+					c.diags.Add(e.Span, "package %q exports no constant or plain function %q", lhs.Text, e.Text)
 					t = Invalid
 					break
 				}
@@ -227,7 +234,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			break
 		}
 		if !c.fieldVisible(recvT, fInfo) {
-			c.diags.Add(e.Span, "field %q of struct %s.%s is private", e.Text, recvT.PkgPath, recvT.Name)
+			c.diags.Add(e.Span, "field %q of struct %s.%s is private", e.Text, c.declaringPkg(recvT), recvT.BaseName)
 		}
 		t = fInfo.Type
 
@@ -240,6 +247,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		}
 		if recvT.Kind == KindStruct && recvT.Methods["borrow[]"] != nil {
 			sig := recvT.Methods["borrow[]"]
+			c.checkMethodVisible(recvT, sig, e.Span)
 			idxT := c.checkExpr(e.RHS, sig.Params[1].Type)
 			if idxT != Invalid && idxT != sig.Params[1].Type {
 				c.diags.Add(c.file.Exprs[e.RHS].Span, "index of %s must be %s, got %s", recvT, sig.Params[1].Type, idxT)
@@ -290,8 +298,8 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		}
 
 	case ast.ExprCast:
-		srcT := c.checkExpr(e.LHS, nil)
 		dstT := c.resolveType(e.CastType)
+		srcT := c.checkExpr(e.LHS, c.castHint(e.LHS, dstT))
 		if srcT == Invalid || dstT == Invalid {
 			t = Invalid
 			break
@@ -312,15 +320,27 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		t = lt
 
 	case ast.ExprUnary:
-		opType := c.checkExpr(e.LHS, expected)
+		var opType *Type
+		if e.Op == lexer.Minus && c.file.Exprs[e.LHS].Kind == ast.ExprIntLit {
+			opType = c.checkIntLit(e.LHS, expected, true) // -128 fits in i8 although 128 does not
+		} else {
+			opType = c.checkExpr(e.LHS, expected)
+		}
 		if opType == Invalid {
 			t = Invalid
 			break
 		}
 		switch e.Op {
 		case lexer.Minus:
+			if !opType.IsNumeric() {
+				c.diags.Add(e.Span, "unary '-' requires a number, got %s", opType)
+				t = Invalid
+			} else {
+				t = opType
+			}
+		case lexer.Caret:
 			if !opType.IsInt() {
-				c.diags.Add(e.Span, "unary '-' requires integer type, got %s", opType)
+				c.diags.Add(e.Span, "unary '^' requires integer type, got %s", opType)
 				t = Invalid
 			} else {
 				t = opType
@@ -337,47 +357,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		}
 
 	case ast.ExprBinary:
-		lt := c.checkExpr(e.LHS, nil)
-		rt := c.checkExpr(e.RHS, lt)
-		if lt == Invalid || rt == Invalid {
-			t = Invalid
-			break
-		}
-		switch e.Op {
-		case lexer.Plus, lexer.Minus, lexer.Star, lexer.Slash, lexer.Percent:
-			if !lt.IsInt() || lt != rt {
-				c.diags.Add(e.Span, "operator %s requires matching integer operands, got %s and %s", e.Op, lt, rt)
-				t = Invalid
-			} else {
-				t = lt
-				if e.Op == lexer.Slash || e.Op == lexer.Percent {
-					c.checkDivisor(e.RHS)
-				}
-			}
-		case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
-			if !lt.IsInt() || lt != rt {
-				c.diags.Add(e.Span, "operator %s requires matching integer operands, got %s and %s", e.Op, lt, rt)
-				t = Invalid
-			} else {
-				t = Bool
-			}
-		case lexer.Eq, lexer.NotEq:
-			if lt != rt {
-				c.diags.Add(e.Span, "operator %s requires matching operand types, got %s and %s", e.Op, lt, rt)
-				t = Invalid
-			} else {
-				t = Bool
-			}
-		case lexer.AndAnd, lexer.OrOr:
-			if lt != Bool || rt != Bool {
-				c.diags.Add(e.Span, "operator %s requires bool operands, got %s and %s", e.Op, lt, rt)
-				t = Invalid
-			} else {
-				t = Bool
-			}
-		default:
-			t = Invalid
-		}
+		t = c.checkBinary(e, expected)
 
 	case ast.ExprCall:
 		t = c.checkCall(eid, e, expected)
@@ -388,6 +368,14 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 
 	c.checked.ExprTypes[eid] = t
 	return t
+}
+
+func (c *Checker) useConst(eid ast.ExprID, k *Constant) *Type {
+	if k == nil {
+		return Invalid
+	}
+	c.checked.ConstExprs[eid] = k.Value
+	return k.Type
 }
 
 // fnValue is the type of a plain function used as a value.
@@ -405,11 +393,4 @@ func (c *Checker) fnValue(eid ast.ExprID, span diag.Span, sig *FnSig) *Type {
 	}
 	c.checked.FnValExprs[eid] = sig
 	return c.checked.InternFn(sig.Params, sig.Return)
-}
-
-// checkDivisor rejects a literal zero divisor; any other zero panics at run time.
-func (c *Checker) checkDivisor(eid ast.ExprID) {
-	if d := c.file.Exprs[eid]; d.Kind == ast.ExprIntLit && strings.Trim(d.Text, "0_") == "" {
-		c.diags.Add(d.Span, "division by zero")
-	}
 }

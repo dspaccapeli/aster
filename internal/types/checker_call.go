@@ -26,7 +26,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	// Built-in pointer constructors `ptr_alloc(n)` and `ptr_null()`: the element type comes from the
 	// type the result is used as.
 	if callee.Kind == ast.ExprIdent && (callee.Text == "ptr_alloc" || callee.Text == "ptr_null") {
-		if _, user := c.checked.Fns[callee.Text]; !user {
+		if _, user := c.lookupFn(callee.Text); !user {
 			return c.checkPtrConstructor(eid, e, callee, expected)
 		}
 	}
@@ -42,7 +42,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			}
 			sig := t.Methods[callee.Text]
 			if sig == nil {
-				c.diags.Add(callee.Span, "type %s has no function %q", t, callee.Text)
+				c.noMethod(t, "function", callee)
 				return Invalid
 			}
 			if len(sig.Params) > 0 && sig.Params[0].IsSelf {
@@ -50,6 +50,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				return Invalid
 			}
 			c.checked.PkgFnCalls[eid] = sig
+			c.checkMethodVisible(t, sig, callee.Span)
 			c.requireUnsafe(sig, callee.Span)
 			c.checkCallArgs(e, sig, 0)
 			return sig.Return
@@ -59,7 +60,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	// Enum payload constructor OR cross-package function call (e.g. math.dot(a, b)).
 	if callee.Kind == ast.ExprField {
 		if recvIdent := c.file.Exprs[callee.LHS]; recvIdent.Kind == ast.ExprIdent {
-			if ip, isPkg := c.imported[recvIdent.Text]; isPkg {
+			if ip, isPkg := c.lookupImport(recvIdent.Text); isPkg {
 				sig, ok := ip.fns[callee.Text]
 				if !ok {
 					c.diags.Add(callee.Span, "function %q is not exported by package %q", callee.Text, recvIdent.Text)
@@ -140,6 +141,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		if recvT != nil && recvT.Methods != nil {
 			if mSig, ok := recvT.Methods[callee.Text]; ok {
 				c.checked.MethodCalls[eid] = mSig
+				c.checkMethodVisible(recvT, mSig, callee.Span)
 				c.requireUnsafe(mSig, callee.Span)
 				if len(mSig.Params) == 0 || !mSig.Params[0].IsSelf {
 					c.diags.Add(callee.Span, "method %q does not take self", callee.Text)
@@ -175,7 +177,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				}
 			}
 		}
-		c.diags.Add(callee.Span, "type %s has no method %q", recvT, callee.Text)
+		c.noMethod(recvT, "method", callee)
 		return Invalid
 	}
 
@@ -201,7 +203,10 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && v.typ != nil && v.typ.Kind == KindFn {
 		return c.checkFnPtrCall(eid, e, callee.Text)
 	}
-	sig, ok := c.checked.Fns[callee.Text]
+	sig, ok := c.lookupFn(callee.Text)
+	if ok && c.home != nil {
+		c.checked.PkgFnCalls[eid] = sig
+	}
 	if !ok {
 		c.diags.Add(callee.Span, "undefined function %q", callee.Text)
 		for _, a := range e.Args {
@@ -215,6 +220,28 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	}
 	c.checkCallArgs(e, sig, 0)
 	return sig.Return
+}
+
+// noMethod reports a method that t lacks, with the reason if an impl would have had it.
+func (c *Checker) noMethod(t *Type, what string, callee ast.Expr) {
+	if t != nil && t.Unmet[callee.Text] != "" {
+		c.diags.Add(callee.Span, "type %s has no %s %q because %s", t, what, callee.Text, t.Unmet[callee.Text])
+		return
+	}
+	c.diags.Add(callee.Span, "type %s has no %s %q", t, what, callee.Text)
+}
+
+// checkMethodVisible reports the use of a private method of another package's generic struct. The private
+// methods of its other types are not in its interface at all.
+func (c *Checker) checkMethodVisible(t *Type, sig *FnSig, span diag.Span) {
+	if sig.Pub || sig.TraitName != "" || t.InstArgs == nil || t.OriginPkg == c.sourcePkg() {
+		return
+	}
+	name := sig.Name
+	if sig.Borrow {
+		name = "borrow [i]"
+	}
+	c.diags.Add(span, "%q of %s.%s is private", name, t.OriginPkg, t.BaseName)
 }
 
 // checkFnPtrCall checks a call whose callee is an expression of fn type.

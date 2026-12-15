@@ -11,7 +11,8 @@ const (
 
 	// Literals & identifiers
 	Ident
-	IntLit
+	IntLit   // decimal digits
+	FloatLit // decimal digits with a fraction or exponent
 	StrLit
 
 	// Keywords
@@ -45,33 +46,44 @@ const (
 	KwTrue
 	KwFalse
 	KwVoid
+	KwConst
 
 	// Operators
-	Plus     // +
-	Minus    // -
-	Star     // *
-	Slash    // /
-	Percent  // %
-	Assign   // =
-	PlusEq   // +=
-	MinusEq  // -=
-	StarEq   // *=
-	SlashEq  // /=
-	Eq       // ==
-	NotEq    // !=
-	Lt       // <
-	LtEq     // <=
-	Gt       // >
-	GtEq     // >=
-	AndAnd   // &&
-	OrOr     // ||
-	Pipe     // | (closure parameter delimiter)
-	Bang     // !
-	Arrow    // ->
-	FatArrow // =>
-	Dot      // .
-	DotDot   // ..
-	Question // ?
+	Plus      // +
+	Minus     // -
+	Star      // *
+	Slash     // /
+	Percent   // %
+	Assign    // =
+	PlusEq    // +=
+	MinusEq   // -=
+	StarEq    // *=
+	SlashEq   // /=
+	Eq        // ==
+	NotEq     // !=
+	Lt        // <
+	LtEq      // <=
+	Gt        // >
+	GtEq      // >=
+	AndAnd    // &&
+	OrOr      // ||
+	Pipe      // | (also delimits closure parameters)
+	Amp       // &
+	Caret     // ^
+	Shl       // <<
+	Shr       // >> (the lexer emits two Gt, which may close nested type arguments; the parser joins them)
+	PercentEq // %=
+	AmpEq     // &=
+	PipeEq    // |=
+	CaretEq   // ^=
+	ShlEq     // <<=
+	ShrEq     // >>= (joined by the parser)
+	Bang      // !
+	Arrow     // ->
+	FatArrow  // =>
+	Dot       // .
+	DotDot    // ..
+	Question  // ?
 
 	// Delimiters
 	LParen   // (
@@ -116,6 +128,7 @@ var keywords = map[string]Kind{
 	"true":     KwTrue,
 	"false":    KwFalse,
 	"void":     KwVoid,
+	"const":    KwConst,
 }
 
 func LookupKeyword(ident string) Kind {
@@ -128,7 +141,7 @@ func LookupKeyword(ident string) Kind {
 // CanEndStmt reports whether a newline after this token inserts a synthetic Semi.
 func (k Kind) CanEndStmt() bool {
 	switch k {
-	case Ident, IntLit, StrLit, KwTrue, KwFalse, KwVoid, KwSelf, KwSelfType,
+	case Ident, IntLit, FloatLit, StrLit, KwTrue, KwFalse, KwVoid, KwSelf, KwSelfType,
 		KwReturn, KwBreak, KwContinue,
 		RParen, RBrace, RBracket, Question:
 		return true
@@ -149,6 +162,8 @@ func (k Kind) String() string {
 		return "identifier"
 	case IntLit:
 		return "integer"
+	case FloatLit:
+		return "float"
 	case StrLit:
 		return "string"
 	case KwPub:
@@ -211,6 +226,8 @@ func (k Kind) String() string {
 		return "false"
 	case KwVoid:
 		return "void"
+	case KwConst:
+		return "const"
 	case Plus:
 		return "+"
 	case Minus:
@@ -249,6 +266,26 @@ func (k Kind) String() string {
 		return "||"
 	case Pipe:
 		return "|"
+	case Amp:
+		return "&"
+	case Caret:
+		return "^"
+	case Shl:
+		return "<<"
+	case Shr:
+		return ">>"
+	case PercentEq:
+		return "%="
+	case AmpEq:
+		return "&="
+	case PipeEq:
+		return "|="
+	case CaretEq:
+		return "^="
+	case ShlEq:
+		return "<<="
+	case ShrEq:
+		return ">>="
 	case Bang:
 		return "!"
 	case Arrow:

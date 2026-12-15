@@ -143,8 +143,11 @@ func (c *Cloner) Expr(id ExprID) ExprID {
 	switch e.Kind {
 	case ExprIdent:
 		e.TypeArgs = c.types(e.TypeArgs)
-	case ExprUnary, ExprTry, ExprField:
+	case ExprUnary, ExprTry:
 		e.LHS = c.Expr(e.LHS)
+	case ExprField:
+		e.LHS = c.Expr(e.LHS)
+		e.TypeArgs = c.types(e.TypeArgs)
 	case ExprBinary, ExprIndex, ExprRange:
 		e.LHS = c.Expr(e.LHS)
 		e.RHS = c.Expr(e.RHS)

@@ -69,6 +69,7 @@ const (
 	DeclEnum
 	DeclTrait
 	DeclImpl
+	DeclConst
 )
 
 type TypeParam struct {
@@ -141,6 +142,8 @@ type Decl struct {
 	Fields     []FieldDecl
 	Variants   []VariantDecl
 	Methods    []DeclID // for DeclImpl and DeclTrait
+	Type       TypeID   // DeclConst: annotation, or NoType
+	Value      ExprID   // DeclConst
 }
 
 // --- Statements ---
@@ -175,7 +178,7 @@ type Pattern struct {
 	Kind     PatternKind
 	Span     diag.Span
 	EnumName string // optional qualifier e.g. "ParseErr"
-	Name     string // variant name (PatVariant) or digits (PatInt)
+	Name     string // variant name (PatVariant) or digits with optional '-' (PatInt)
 	BoolVal  bool   // PatBool
 	Binding  string // optional payload binding variable name
 }
@@ -192,7 +195,7 @@ type Stmt struct {
 	Name     string     // Let, Var, For loop variable
 	Type     TypeID     // optional annotation on Let/Var
 	Target   ExprID     // Assign LHS place (Ident, Field, Index)
-	Op       lexer.Kind // Assign op (=, +=, -=, *=, /=)
+	Op       lexer.Kind // Assign op (=, +=, <<=, ...)
 	Expr     ExprID     // Let/Var/Assign rhs, Return value, If/While/Match scrutinee, For range, ExprStmt
 	Body     StmtID     // If then-branch, While/For body
 	ElseBody StmtID     // If else-branch (Block or IfStmt, or NoStmt)
@@ -221,6 +224,7 @@ const (
 	ExprStructLit
 	ExprSliceLit
 	ExprLambda // |params| expr  or  |params| { block }; only valid as a call argument
+	ExprFloatLit
 )
 
 type FieldInit struct {
@@ -241,7 +245,7 @@ type Expr struct {
 	Kind     ExprKind
 	Span     diag.Span
 	Pkg      string        // optional package qualifier for ExprStructLit (e.g. "math")
-	Text     string        // IntLit digits, StrLit value, Ident name, Field name, StructLit type name
+	Text     string        // IntLit or FloatLit digits, StrLit value, Ident name, Field name, StructLit type name
 	BoolVal  bool          // BoolLit
 	Op       lexer.Kind    // Unary / Binary op
 	LHS      ExprID        // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start

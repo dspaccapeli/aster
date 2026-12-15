@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"math/big"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -377,7 +378,7 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 			for i, a := range t.InstArgs {
 				argsC[i] = e.cType(a, false)
 			}
-			return MangleBuiltinGeneric("Inst_"+t.BaseName, argsC...)
+			return MangleBuiltinGeneric("Inst_"+sanitizeIdent(t.OriginPkg)+"_"+t.BaseName, argsC...)
 		}
 		return MangleType(e.pkgOf(t.PkgPath), t.Name)
 	default:
@@ -724,6 +725,9 @@ func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {
 			cParams = append(cParams, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
 		}
 	}
+	if sig.Borrow {
+		cParams = append(cParams, "const char* _file", "int _line")
+	}
 	if len(cParams) == 0 {
 		e.sb.WriteString("void")
 	} else {
@@ -902,8 +906,12 @@ func (e *Emitter) narrow(t *types.Type, expr string) string {
 }
 
 // panicLoc renders the file and line arguments of a runtime check for expression eid. The line is given
-// outright because a statement can become several C lines, which would make __LINE__ drift.
+// outright because a statement can become several C lines, which would make __LINE__ drift. An accessor is
+// the body of `v[i]`, so it blames the place that says `v[i]`, which its callers pass along.
 func (e *Emitter) panicLoc(eid ast.ExprID) string {
+	if e.curFn != nil && e.curFn.Borrow {
+		return "_file, _line"
+	}
 	if e.fs != nil {
 		if pos := e.fs.Position(e.file.Exprs[eid].Span); pos.Line > 0 {
 			return fmt.Sprintf("__FILE__, %d", pos.Line)
@@ -915,7 +923,7 @@ func (e *Emitter) panicLoc(eid ast.ExprID) string {
 // renderDivision renders a / b or a % b through a checked helper, unless the divisor is a literal (the
 // type checker has rejected a literal zero).
 func (e *Emitter) renderDivision(op lexer.Kind, t *types.Type, a, b string, divisor ast.ExprID) string {
-	if e.file.Exprs[divisor].Kind == ast.ExprIntLit {
+	if e.file.Exprs[divisor].Kind == ast.ExprIntLit { // cannot be -1
 		return fmt.Sprintf("(%s %s %s)", a, op.String(), b)
 	}
 	name := "div"
@@ -963,18 +971,18 @@ func (e *Emitter) emitAssign(sid ast.StmtID, s ast.Stmt) {
 		}
 	} else if tgtT != nil && tgtT.Kind == types.KindTypeParam {
 		e.line("memcpy(%s, %s, %s->size);", lhs, rhs, e.typeInfoExpr(tgtT))
-	} else if e.file.Exprs[s.Target].Kind == ast.ExprIdent && s.Op != lexer.SlashEq {
+	} else if simple := s.Op != lexer.SlashEq && s.Op != lexer.PercentEq && s.Op != lexer.ShlEq && s.Op != lexer.ShrEq; simple && e.file.Exprs[s.Target].Kind == ast.ExprIdent {
 		e.line("%s %s %s;", lhs, s.Op.String(), rhs)
 	} else {
 		// C does not order the two sides. Evaluate the value first, so a call in it cannot move what
 		// the target's place points into.
 		tmp := e.freshTmp("rhs")
 		ct := e.cType(tgtT, false)
-		e.line("%s %s = %s;", ct, tmp, rhs)
-		if s.Op == lexer.SlashEq {
+		e.line("%s %s = %s;", e.cType(e.checked.ExprTypes[s.Expr], false), tmp, rhs)
+		if !simple {
 			place := e.freshTmp("place")
 			e.line("%s* %s = &%s;", ct, place, lhs)
-			e.line("*%s = %s;", place, e.renderDivision(lexer.Slash, tgtT, "*"+place, tmp, s.Expr))
+			e.line("*%s = %s;", place, e.renderArith(compoundOp[s.Op], tgtT, "*"+place, tmp, s.Expr))
 		} else {
 			e.line("%s %s %s;", lhs, s.Op.String(), tmp)
 		}
@@ -1045,7 +1053,8 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 		case ast.PatWildcard:
 			e.line("default: {")
 		case ast.PatInt:
-			e.line("case %s: {", pat.Name)
+			v, _ := new(big.Int).SetString(pat.Name, 10)
+			e.line("case %s: {", e.renderInt(scrutT, v))
 		case ast.PatBool:
 			if pat.BoolVal {
 				e.line("case true: {")
@@ -1080,9 +1089,7 @@ func (e *Emitter) renderGenericValueArg(arg ast.ExprID, p types.ParamInfo) strin
 	if at != nil && at.Kind == types.KindTypeParam {
 		return aStr // a T value is already a pointer to its storage
 	}
-	argEx := e.file.Exprs[arg]
-	isLval := argEx.Kind == ast.ExprIdent || argEx.Kind == ast.ExprField || argEx.Kind == ast.ExprIndex
-	if p.Mode == ast.ModeInout || (p.Mode == ast.ModeLet && isLval) {
+	if p.Mode == ast.ModeInout || (p.Mode == ast.ModeLet && e.isPlace(arg)) {
 		return fmt.Sprintf("&(%s)", aStr)
 	}
 	garg := e.freshTmp("garg")
@@ -1112,8 +1119,7 @@ func (e *Emitter) renderCallArg(arg ast.ExprID, param types.ParamInfo, isExtern 
 		return fmt.Sprintf("(%s).ptr", aStr)
 	}
 	if e.paramIsPtr(param, isExtern) {
-		ex := e.file.Exprs[arg]
-		if ex.Kind == ast.ExprIdent || ex.Kind == ast.ExprField || ex.Kind == ast.ExprIndex {
+		if e.isPlace(arg) {
 			return fmt.Sprintf("&(%s)", aStr)
 		}
 		tmp := e.freshTmp("arg")
@@ -1140,6 +1146,9 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 
 func (e *Emitter) renderValue(eid ast.ExprID) string {
 	ex := e.file.Exprs[eid]
+	if v := e.checked.ConstExprs[eid]; v != nil {
+		return e.renderConst(e.checked.ExprTypes[eid], v)
+	}
 
 	// Enum unit or payload variant constructor.
 	if vref, ok := e.checked.VariantExprs[eid]; ok {
@@ -1153,8 +1162,8 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 	}
 
 	switch ex.Kind {
-	case ast.ExprIntLit:
-		return ex.Text
+	case ast.ExprIntLit, ast.ExprFloatLit:
+		return e.renderNumber(eid, false)
 
 	case ast.ExprBoolLit:
 		if ex.BoolVal {
@@ -1227,7 +1236,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 				}
 				return e.renderExpr(ex.RHS), idxCT
 			})
-			return fmt.Sprintf("(*%s(%s, (%s)%s))", e.fnCSymbol(sig), parts[0], idxCT, parts[1])
+			return fmt.Sprintf("(*%s(%s, (%s)%s, %s))", e.fnCSymbol(sig), parts[0], idxCT, parts[1], e.panicLoc(eid))
 		}
 		recvT := e.checked.ExprTypes[ex.LHS]
 		recvStr := e.renderExpr(ex.LHS)
@@ -1268,10 +1277,20 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 
 	case ast.ExprCast:
 		dstT := e.checked.ExprTypes[eid]
+		if dstT.IsInt() && e.checked.ExprTypes[ex.LHS].IsFloat() {
+			return fmt.Sprintf("aster_f2i_%s(%s)", dstT.Name, e.renderExpr(ex.LHS))
+		}
 		return fmt.Sprintf("((%s)(%s))", e.cType(dstT, false), e.renderExpr(ex.LHS))
 
 	case ast.ExprUnary:
-		return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s%s)", ex.Op.String(), e.renderExpr(ex.LHS)))
+		op := ex.Op.String()
+		switch {
+		case ex.Op == lexer.Minus && e.file.Exprs[ex.LHS].Kind == ast.ExprIntLit:
+			return e.renderNumber(ex.LHS, true)
+		case ex.Op == lexer.Caret:
+			op = "~"
+		}
+		return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s%s)", op, e.renderExpr(ex.LHS)))
 
 	case ast.ExprBinary:
 		op := ex.Op.String()
@@ -1280,10 +1299,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			parts := e.renderOrdered(ids, func(i int) (string, string) {
 				return e.renderExpr(ids[i]), e.cType(e.checked.ExprTypes[ids[i]], false)
 			})
-			if ex.Op == lexer.Slash || ex.Op == lexer.Percent {
-				return e.renderDivision(ex.Op, e.checked.ExprTypes[eid], parts[0], parts[1], ex.RHS)
-			}
-			return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s %s %s)", parts[0], op, parts[1]))
+			return e.renderArith(ex.Op, e.checked.ExprTypes[eid], parts[0], parts[1], ex.RHS)
 		}
 		lhs := e.renderExpr(ex.LHS)
 		mark := len(e.preStmts)
@@ -1450,10 +1466,13 @@ func quoteCString(s string) string {
 		case '\t':
 			sb.WriteString(`\t`)
 		case 0:
-			sb.WriteString(`\0`)
+			sb.WriteString(`\000`)
+		case '?':
+			sb.WriteString(`\?`) // "??=" and the like would be C trigraphs
 		default:
 			if ch < 32 || ch >= 127 {
-				fmt.Fprintf(&sb, `\x%02x`, ch)
+				// Three octal digits end the escape; a hex one would swallow hex digits that follow.
+				fmt.Fprintf(&sb, `\%03o`, ch)
 			} else {
 				sb.WriteByte(ch)
 			}

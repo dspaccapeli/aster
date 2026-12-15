@@ -6,6 +6,25 @@ import (
 	"aster-lang/internal/lexer"
 )
 
+// operator returns the operator at the cursor and how many tokens it spans. `>>` and `>>=` come as two tokens,
+// because `>>` also closes nested type arguments.
+func (p *Parser) operator() (lexer.Kind, int) {
+	tok, next := p.cur(), p.peek(1)
+	if tok.Kind == lexer.Gt && next.Span.Start == tok.Span.End {
+		switch next.Kind {
+		case lexer.Gt:
+			return lexer.Shr, 2
+		case lexer.GtEq:
+			return lexer.ShrEq, 2
+		}
+	}
+	return tok.Kind, 1
+}
+
+const unaryPrec = 8 // higher than any binary operator
+
+// binaryPrec is the precedence of a binary operator, or 0. As in Go, the bitwise operators bind like the
+// arithmetic ones, so `x & 1 == 0` means `(x & 1) == 0`.
 func binaryPrec(k lexer.Kind) int {
 	switch k {
 	case lexer.DotDot:
@@ -18,9 +37,9 @@ func binaryPrec(k lexer.Kind) int {
 		return 4
 	case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
 		return 5
-	case lexer.Plus, lexer.Minus:
+	case lexer.Plus, lexer.Minus, lexer.Pipe, lexer.Caret:
 		return 6
-	case lexer.Star, lexer.Slash, lexer.Percent:
+	case lexer.Star, lexer.Slash, lexer.Percent, lexer.Shl, lexer.Shr, lexer.Amp:
 		return 7
 	default:
 		return 0
@@ -74,10 +93,19 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			if !ok {
 				return ast.NoExpr
 			}
+			// A generic type of another package: vec.Vec<i32>.new() or vec.Vec<i32> { ... }
+			var targs []ast.TypeID
+			if p.cur().Kind == lexer.Lt && p.file.Exprs[lhs].Kind == ast.ExprIdent && p.genericTypeExprAhead() {
+				targs, _ = p.parseTypeArgs()
+			}
 			if p.allowStructLit && p.cur().Kind == lexer.LBrace && p.file.Exprs[lhs].Kind == ast.ExprIdent {
 				pkgName := p.file.Exprs[lhs].Text
 				startSpan := p.file.Exprs[lhs].Span
 				lhs = p.parseStructLit(pkgName, fTok, startSpan)
+				if lhs == ast.NoExpr {
+					return ast.NoExpr
+				}
+				p.file.Exprs[lhs].TypeArgs = targs
 				continue
 			}
 			lhs = p.file.AddExpr(ast.Expr{
@@ -85,6 +113,8 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: fTok.Span.End},
 				LHS:  lhs,
 				Text: fTok.Text,
+
+				TypeArgs: targs,
 			})
 			continue
 		}
@@ -114,8 +144,8 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			continue
 		}
 
-		// Postfix cast: expr as Type
-		if p.cur().Kind == lexer.KwAs {
+		// Cast: expr as Type. It binds tighter than binary operators but looser than unary ones.
+		if p.cur().Kind == lexer.KwAs && minPrec < unaryPrec {
 			p.advance()
 			ct := p.parseType()
 			if ct == ast.NoType {
@@ -130,16 +160,19 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			continue
 		}
 
-		prec := binaryPrec(p.cur().Kind)
+		op, width := p.operator()
+		prec := binaryPrec(op)
 		if prec == 0 || prec <= minPrec {
 			break
 		}
-		op := p.advance()
+		for ; width > 0; width-- {
+			p.advance()
+		}
 		rhs := p.parseExpr(prec)
 		if rhs == ast.NoExpr {
 			return ast.NoExpr
 		}
-		if op.Kind == lexer.DotDot {
+		if op == lexer.DotDot {
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind: ast.ExprRange,
 				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Exprs[rhs].Span.End},
@@ -150,7 +183,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind: ast.ExprBinary,
 				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Exprs[rhs].Span.End},
-				Op:   op.Kind,
+				Op:   op,
 				LHS:  lhs,
 				RHS:  rhs,
 			})
@@ -165,6 +198,9 @@ func (p *Parser) parsePrefix() ast.ExprID {
 	case lexer.IntLit:
 		p.advance()
 		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIntLit, Span: tok.Span, Text: tok.Text})
+	case lexer.FloatLit:
+		p.advance()
+		return p.file.AddExpr(ast.Expr{Kind: ast.ExprFloatLit, Span: tok.Span, Text: tok.Text})
 	case lexer.KwTrue:
 		p.advance()
 		return p.file.AddExpr(ast.Expr{Kind: ast.ExprBoolLit, Span: tok.Span, BoolVal: true})
@@ -244,9 +280,9 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		})
 	case lexer.Pipe, lexer.OrOr:
 		return p.parseLambda()
-	case lexer.Minus, lexer.Bang:
+	case lexer.Minus, lexer.Bang, lexer.Caret:
 		p.advance()
-		operand := p.parseExpr(8)
+		operand := p.parseExpr(unaryPrec)
 		if operand == ast.NoExpr {
 			return ast.NoExpr
 		}

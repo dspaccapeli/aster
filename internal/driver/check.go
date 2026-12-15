@@ -144,7 +144,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 		imports[dep[strings.LastIndex(dep, "/")+1:]] = ifaces[dep]
 		deps = append(deps, ifaces[dep])
 	}
-	checked := types.CheckWithImports(p.ImportPath, astFile, imports, diags)
+	checked := types.CheckWithImports(p.ImportPath, astFile, imports, src.fs, diags)
 	if diags.HasErrors() {
 		return nil, errors.New(diags.Format(src.fs))
 	}
@@ -152,7 +152,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	if diags.HasErrors() {
 		return nil, errors.New(diags.Format(src.fs))
 	}
-	iface := types.BuildInterface(p.ImportPath, checked)
+	iface := types.BuildInterface(p.ImportPath, checked, src.fs)
 	iface.Deps = deps
 	return &checkedPackage{checked: checked, drops: drops, iface: iface}, nil
 }
@@ -185,7 +185,7 @@ func withSiblingHint(srcPath string, err error) error {
 		toks := lexer.Scan(diag.NewFileSet().AddFile(sib, data), &diag.Bag{})
 		for i := 0; i+1 < len(toks); i++ {
 			switch toks[i].Kind {
-			case lexer.KwFn, lexer.KwStruct, lexer.KwEnum, lexer.KwTrait:
+			case lexer.KwFn, lexer.KwStruct, lexer.KwEnum, lexer.KwTrait, lexer.KwConst:
 				if name := toks[i+1].Text; toks[i+1].Kind == lexer.Ident && missing[name] {
 					return fmt.Errorf("%s\nnote: %q is declared in %s. To use the whole package, pass its directory: %s",
 						strings.TrimRight(err.Error(), "\n"), name, sib, dir)
