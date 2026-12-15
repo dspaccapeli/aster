@@ -61,8 +61,9 @@ type EnumIface struct {
 }
 
 type TypeParamIface struct {
-	Name  string `json:"name"`
-	Bound string `json:"bound,omitempty"`
+	Name  string   `json:"name"`
+	Bound string   `json:"bound,omitempty"`
+	More  []string `json:"more,omitempty"` // further bounds
 }
 
 type ParamIface struct {

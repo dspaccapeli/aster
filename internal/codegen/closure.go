@@ -92,7 +92,9 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		}
 		// A closure inside a generic function needs the function's type information.
 		for _, tp := range e.tparams {
-			e.line("%s;", e.witnessParamDecl(tp))
+			for _, h := range e.hiddenParams(tp) {
+				e.line("%s;", h.decl)
+			}
 		}
 		e.indent--
 		e.line("};")
@@ -137,7 +139,9 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	if hasEnv {
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
 		for _, tp := range e.tparams {
-			e.line("%s = _env->%s;", e.witnessParamDecl(tp), e.witnessParamName(tp))
+			for _, h := range e.hiddenParams(tp) {
+				e.line("%s = _env->%s;", h.decl, h.name)
+			}
 		}
 	} else {
 		e.line("(void)_envp;")
@@ -182,7 +186,9 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 			inits = append(inits, e.captureAddr(cp))
 		}
 		for _, tp := range e.tparams {
-			inits = append(inits, e.witnessParamName(tp))
+			for _, h := range e.hiddenParams(tp) {
+				inits = append(inits, h.name)
+			}
 		}
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = { %s };", envType, envVar, strings.Join(inits, ", ")))
 		envPtr = "&" + envVar

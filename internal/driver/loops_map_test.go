@@ -255,7 +255,7 @@ impl A { borrow [i: i32](self) -> i32 { let x = 1
  m.insert(1.5, 1)`, ""},
 		{"value without Clone for get", "does not implement Clone", `var m = map.Map<i32, R>.new()
  let o = m.get(1)`, ""},
-		{"several bounds on a function", "only an impl block can bound a type parameter by several traits", ``, `fn f<T: Eq + Hash>(x: T) {}`},
+		{"several bounds on a struct", "only a function or impl block can bound a type parameter by several traits", ``, `struct S<T: Eq + Hash> { x: T }`},
 		{"derive Hash with a float", `field "x" of type f64 does not implement Hash`, ``, `@derive(Hash)
 struct F { x: f64 }`},
 		{"own trait called Hash", `duplicate trait "Hash"`, ``, `trait Hash { fn hash(self) -> u64 }`},

@@ -292,15 +292,20 @@ static inline AsterStr aster_str_from_bytes(const uint8_t* src, size_t len) {
     return s;
 }
 
-typedef struct {
+/* A type's descriptor, which generic code receives for each type parameter. drop receives the descriptor itself,
+   so a type put together at run time can reach its parts' descriptors through its layout. */
+typedef struct AsterTypeInfo AsterTypeInfo;
+typedef struct AsterLayout AsterLayout;
+struct AsterTypeInfo {
     size_t size;
     size_t align;
-    void (*drop)(void* self);
-} AsterTypeInfo;
+    void (*drop)(const AsterTypeInfo* self, void* value); /* NULL: nothing to drop */
+    const AsterLayout* layout;                            /* NULL unless a generic struct or enum instance */
+};
 
 static inline void aster_drop_any(const AsterTypeInfo* ti, void* ptr) {
     if (ti && ti->drop) {
-        ti->drop(ptr);
+        ti->drop(ti, ptr);
     }
 }
 

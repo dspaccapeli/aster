@@ -158,19 +158,19 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	if len(d.TypeParams) > 0 {
 		c.typeParams = make(map[string]*Type, len(d.TypeParams))
 		for i, tp := range d.TypeParams {
-			var bound *TraitInfo
-			if tp.Bound != "" {
-				var ok bool
-				bound, ok = c.checked.Traits[tp.Bound]
-				if !ok {
-					c.diags.Add(tp.Span, "unknown trait bound %q", tp.Bound)
+			var bounds []*TraitInfo
+			for _, b := range tp.Bounds() {
+				if tr, ok := c.checked.Traits[b]; ok {
+					bounds = append(bounds, tr)
+				} else {
+					c.diags.Add(tp.Span, "unknown trait bound %q", b)
 				}
 			}
 			tpt := &Type{
 				Kind:           KindTypeParam,
 				Name:           tp.Name,
 				TypeParamIndex: i,
-				Bound:          bound,
+				Bounds:         bounds,
 			}
 			c.typeParams[tp.Name] = tpt
 			tparams = append(tparams, tpt)

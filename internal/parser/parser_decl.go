@@ -446,7 +446,6 @@ func (p *Parser) parseFnSig() (string, []ast.TypeParam, []ast.Param, ast.TypeID,
 	if !ok {
 		return "", nil, nil, ast.NoType, nameTok.Span, false
 	}
-	p.oneBoundEach(tparams)
 	params, retType, endSpan, ok := p.parseParamsAndReturn()
 	if !ok {
 		return "", nil, nil, ast.NoType, nameTok.Span, false
@@ -455,12 +454,11 @@ func (p *Parser) parseFnSig() (string, []ast.TypeParam, []ast.Param, ast.TypeID,
 }
 
 // parseTypeParams parses an optional `<T, U: Bound>` list.
-// oneBoundEach reports type parameters with several bounds outside an impl block. A generic function passes
-// one witness table per type parameter, so it can take only one bound for now.
+// oneBoundEach reports type parameters of a struct with several bounds.
 func (p *Parser) oneBoundEach(tps []ast.TypeParam) {
 	for _, tp := range tps {
 		if len(tp.More) > 0 {
-			p.diags.Add(tp.Span, "only an impl block can bound a type parameter by several traits, for now")
+			p.diags.Add(tp.Span, "only a function or impl block can bound a type parameter by several traits")
 		}
 	}
 }

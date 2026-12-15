@@ -9,25 +9,26 @@ import (
 )
 
 func (e *Emitter) typeInfoExpr(tp *types.Type) string {
-	if tp.Bound != nil {
-		return fmt.Sprintf("w_%s->type", tp.Name)
-	}
-	return fmt.Sprintf("ti_%s", tp.Name)
-}
-
-// witnessParamDecl declares (as a parameter or local) the witness or type-info pointer of a type parameter.
-func (e *Emitter) witnessParamDecl(tp *types.Type) string {
-	if tp.Bound != nil {
-		return fmt.Sprintf("const %s* %s", MangleWitnessType(e.pkgOf(tp.Bound.PkgPath), tp.Bound.Name), e.witnessParamName(tp))
-	}
-	return fmt.Sprintf("const AsterTypeInfo* %s", e.witnessParamName(tp))
-}
-
-func (e *Emitter) witnessParamName(tp *types.Type) string {
-	if tp.Bound != nil {
-		return "w_" + tp.Name
-	}
 	return "ti_" + tp.Name
+}
+
+// witnessName names the witness table a generic function receives for type parameter tp's bound tr.
+func witnessName(tp *types.Type, tr *types.TraitInfo) string {
+	return "w_" + tp.Name + "_" + tr.Name
+}
+
+// hidden is a C parameter a generic function receives for one of its type parameters.
+type hidden struct{ decl, name string }
+
+// hiddenParams lists what a generic function receives for type parameter tp: its descriptor, then one witness
+// table per bound.
+func (e *Emitter) hiddenParams(tp *types.Type) []hidden {
+	hs := []hidden{{"const AsterTypeInfo* " + e.typeInfoExpr(tp), e.typeInfoExpr(tp)}}
+	for _, b := range tp.Bounds {
+		w := witnessName(tp, b)
+		hs = append(hs, hidden{fmt.Sprintf("const %s* %s", MangleWitnessType(e.pkgOf(b.PkgPath), b.Name), w), w})
+	}
+	return hs
 }
 
 // emitWitnessDecls emits witness struct typedefs for all traits defined in this package.
@@ -38,7 +39,6 @@ func (e *Emitter) emitWitnessDecls(onlyLocal bool) {
 		}
 		e.line("typedef struct {")
 		e.indent++
-		e.line("const AsterTypeInfo* type;")
 		for _, m := range tr.Methods {
 			e.line("%s;", e.witnessMethodField(m))
 		}
@@ -283,14 +283,14 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 		dropRef := "NULL"
 		if t.NeedsDrop() {
 			dt := MangleDropThunk(e.pkgName, t.Name)
-			e.line("static void %s(void* p) { %s((%s*)p); }", dt, e.dropFn(t), ct)
+			e.line("static void %s(const AsterTypeInfo* ti, void* p) { (void)ti; %s((%s*)p); }", dt, e.dropFn(t), ct)
 			dropRef = dt
 		}
 		linkage := "static "
 		if exportPub && t.Pub && t.PkgPath == e.pkgName {
 			linkage = ""
 		}
-		e.line("%sconst AsterTypeInfo %s = { sizeof(%s), _Alignof(%s), %s };", linkage, MangleTypeInfo(e.pkgName, t.Name), ct, ct, dropRef)
+		e.line("%sconst AsterTypeInfo %s = { sizeof(%s), _Alignof(%s), %s, NULL };", linkage, MangleTypeInfo(e.pkgName, t.Name), ct, ct, dropRef)
 	}
 
 	for _, impl := range e.checked.TraitImplOrder {
@@ -361,7 +361,6 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 		}
 
 		var fields []string
-		fields = append(fields, fmt.Sprintf(".type = &%s", MangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)))
 		for _, tm := range impl.Trait.Methods {
 			fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)))
 		}

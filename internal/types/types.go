@@ -73,7 +73,7 @@ type Type struct {
 	InstArgs       []*Type           // for an instance of a generic struct: its type arguments (BaseName is the template)
 	Unmet          map[string]string // for an instance: the methods it lacks because of an impl's bounds, and why
 	TypeParamIndex int               // for KindTypeParam
-	Bound          *TraitInfo        // for KindTypeParam (nil if unbounded)
+	Bounds         []*TraitInfo      // for KindTypeParam: the traits it is bounded by, `T: Eq + Hash`
 	FnParams       []ParamInfo       // for KindFn and KindClosure
 	FnReturn       *Type             // for KindFn and KindClosure
 }
@@ -572,4 +572,14 @@ func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
 	t := &Type{Kind: KindClosure, Name: name, IsCopy: true, FnParams: ps, FnReturn: ret}
 	cf.ClosureTypes[key] = t
 	return t
+}
+
+// HasBound reports whether type parameter t is bounded by trait tr.
+func (t *Type) HasBound(tr *TraitInfo) bool {
+	for _, b := range t.Bounds {
+		if b == tr {
+			return true
+		}
+	}
+	return false
 }

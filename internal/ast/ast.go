@@ -75,7 +75,7 @@ const (
 type TypeParam struct {
 	Name  string
 	Bound string   // optional flat trait bound (e.g. "Ord")
-	More  []string // further bounds, `T: Eq + Hash`; only an impl block may have them
+	More  []string // further bounds, `T: Eq + Hash`
 	Span  diag.Span
 }
 

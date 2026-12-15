@@ -221,11 +221,15 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 			var tps []*Type
 			tpMap := make(map[string]*Type)
 			for i, tp := range fi.TypeParams {
-				var bound *TraitInfo
-				if tp.Bound != "" {
-					bound = resolveTrait(tp.Bound)
+				var bounds []*TraitInfo
+				for _, b := range append([]string{tp.Bound}, tp.More...) {
+					if b != "" {
+						if tr := resolveTrait(b); tr != nil {
+							bounds = append(bounds, tr)
+						}
+					}
 				}
-				tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bound: bound}
+				tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds}
 				tps = append(tps, tpt)
 				tpMap[tp.Name] = tpt
 			}
@@ -361,11 +365,15 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 	encodeFn := func(sig *FnSig) pkg.FnIface {
 		var tps []pkg.TypeParamIface
 		for _, tp := range sig.TypeParams {
-			b := ""
-			if tp.Bound != nil {
-				b = traitRef(tp.Bound)
+			tpi := pkg.TypeParamIface{Name: tp.Name}
+			for i, b := range tp.Bounds {
+				if i == 0 {
+					tpi.Bound = traitRef(b)
+				} else {
+					tpi.More = append(tpi.More, traitRef(b))
+				}
 			}
-			tps = append(tps, pkg.TypeParamIface{Name: tp.Name, Bound: b})
+			tps = append(tps, tpi)
 		}
 		var params []pkg.ParamIface
 		for _, p := range sig.Params {

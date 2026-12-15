@@ -115,18 +115,32 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		}
 		// Method call on a generic type parameter `T: Trait`.
 		if recvT != nil && recvT.Kind == KindTypeParam {
-			if recvT.Bound == nil {
+			if len(recvT.Bounds) == 0 {
 				c.diags.Add(callee.Span, "type parameter %s has no trait bound for method %q", recvT.Name, callee.Text)
 				return Invalid
 			}
-			mSig := recvT.Bound.MethodByName(callee.Text)
+			var mSig *FnSig
+			var trait *TraitInfo
+			for _, b := range recvT.Bounds {
+				if m := b.MethodByName(callee.Text); m != nil {
+					if mSig != nil {
+						c.diags.Add(callee.Span, "method %q of %s is in both %s and %s", callee.Text, recvT.Name, trait.Name, b.Name)
+						return Invalid
+					}
+					mSig, trait = m, b
+				}
+			}
 			if mSig == nil {
-				c.diags.Add(callee.Span, "trait %s has no method %q", recvT.Bound.Name, callee.Text)
+				if len(recvT.Bounds) == 1 {
+					c.diags.Add(callee.Span, "trait %s has no method %q", recvT.Bounds[0].Name, callee.Text)
+				} else {
+					c.diags.Add(callee.Span, "none of the traits bounding %s has a method %q", recvT.Name, callee.Text)
+				}
 				return Invalid
 			}
 			c.checked.TraitMethodCalls[eid] = TraitMethodRef{
 				TypeParam: recvT,
-				Trait:     recvT.Bound,
+				Trait:     trait,
 				Method:    mSig,
 			}
 			if mSig.Params[0].Mode == ast.ModeInout {
@@ -406,9 +420,9 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 		if c.noSlice(concrete, e.Span, fmt.Sprintf("be passed for the type parameter %s of %q", tp.Name, sig.Name)) == Invalid {
 			return Invalid
 		}
-		if tp.Bound != nil {
-			if c.checked.LookupTraitImpl(tp.Bound.Key(), concrete) == nil {
-				c.diags.Add(e.Span, "type %s does not implement trait %q required by %q", concrete, tp.Bound.Name, sig.Name)
+		for _, b := range tp.Bounds {
+			if !c.satisfies(concrete, b) {
+				c.diags.Add(e.Span, "type %s does not implement trait %q required by %q", concrete, b.Name, sig.Name)
 			}
 		}
 	}
@@ -522,4 +536,13 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 func (c *Checker) isVariantValue(eid ast.ExprID) bool {
 	_, ok := c.checked.VariantExprs[eid]
 	return ok
+}
+
+// satisfies reports whether t may be passed for a type parameter bounded by tr. Inside a generic function, one of its
+// own type parameters satisfies the bounds it was declared with.
+func (c *Checker) satisfies(t *Type, tr *TraitInfo) bool {
+	if t.Kind == KindTypeParam {
+		return t.HasBound(tr)
+	}
+	return c.implements(t, tr)
 }

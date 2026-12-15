@@ -484,8 +484,9 @@ trait Drop {
 program's keys cannot make them collide on purpose: text is hashed with SipHash-1-3, numbers with a seeded mixing function.
 A hash must therefore not be saved or sent to another program.
 
-**Several bounds** (`impl<K: Eq + Hash, V> Map<K, V>`) are allowed on an impl block of a generic struct. A generic function
-takes one bound per type parameter, because it receives one witness table for it.
+**Several bounds** (`fn f<K: Eq + Hash>`, `impl<K: Eq + Hash, V> Map<K, V>`) are allowed on functions and impl blocks. A
+generic function receives, for each type parameter, its descriptor and one witness table per bound. A method called on
+the type parameter must belong to exactly one of its bounds.
 
 ### 6.2 Witness-Table Polymorphism
 - **Generic functions** are compiled **once** per package using witness tables (never monomorphized in dev builds).

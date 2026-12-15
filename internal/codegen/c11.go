@@ -727,10 +727,8 @@ func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {
 
 	var cParams []string
 	for _, tp := range sig.TypeParams {
-		if tp.Bound != nil {
-			cParams = append(cParams, fmt.Sprintf("const %s* %s", MangleWitnessType(e.pkgOf(tp.Bound.PkgPath), tp.Bound.Name), e.witnessParamName(tp)))
-		} else {
-			cParams = append(cParams, fmt.Sprintf("const AsterTypeInfo* %s", e.witnessParamName(tp)))
+		for _, h := range e.hiddenParams(tp) {
+			cParams = append(cParams, h.decl)
 		}
 	}
 	if returnsGeneric {
@@ -1382,12 +1380,12 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return e.renderPtrOp(eid, ex, callee, method)
 		}
 		if tmRef, ok := e.checked.TraitMethodCalls[eid]; ok {
-			wName := e.witnessParamName(tmRef.TypeParam)
+			wName := witnessName(tmRef.TypeParam, tmRef.Trait)
 			var args []string
 			retTmp := ""
 			if tmRef.Method.Return == types.SelfType {
 				retTmp = e.freshTmp("tm")
-				e.preStmts = append(e.preStmts, fmt.Sprintf("uint8_t %s[%s->type->size];", retTmp, wName))
+				e.preStmts = append(e.preStmts, fmt.Sprintf("uint8_t %s[%s->size];", retTmp, e.typeInfoExpr(tmRef.TypeParam)))
 				args = append(args, retTmp)
 			}
 			ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
@@ -1420,17 +1418,21 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			var args []string
 			for i, tp := range sig.TypeParams {
 				ct := targs[i]
-				if tp.Bound != nil {
-					impl := e.checked.LookupTraitImpl(tp.Bound.Key(), ct)
-					wPkg := e.pkgName
-					if impl != nil {
-						wPkg = e.pkgOf(impl.PkgPath)
-					}
-					args = append(args, "&"+MangleWitnessInst(wPkg, ct.Name, tp.Bound.Name))
-				} else if ct.Kind == types.KindTypeParam {
+				if ct.Kind == types.KindTypeParam {
 					args = append(args, e.typeInfoExpr(ct))
 				} else {
 					args = append(args, "&"+MangleTypeInfo(e.pkgOf(ct.PkgPath), ct.Name))
+				}
+				for _, b := range tp.Bounds {
+					if ct.Kind == types.KindTypeParam {
+						args = append(args, witnessName(ct, b))
+						continue
+					}
+					wPkg := e.pkgName
+					if impl := e.checked.LookupTraitImpl(b.Key(), ct); impl != nil {
+						wPkg = e.pkgOf(impl.PkgPath)
+					}
+					args = append(args, "&"+MangleWitnessInst(wPkg, ct.Name, b.Name))
 				}
 			}
 			retTmp := ""
