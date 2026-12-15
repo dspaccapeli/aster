@@ -23,6 +23,7 @@ type varSlot struct {
 	state   varState
 	movedAt diag.Span
 	dropAs  string // a pending move of the variable with this name (see temps.go); name is empty
+	element bool   // a for loop's variable, borrowed from the container
 }
 
 func (sl *varSlot) dropName() string {
@@ -214,6 +215,13 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 					c.checkViewResult(s.Expr)
 					return
 				}
+				if c.checked.PlaceReturns[sid] {
+					if !c.isSelfPlace(s.Expr) {
+						c.diags.Add(c.file.Exprs[s.Expr].Span, "a borrow accessor must return a field or element of self, or a Ptr to the element")
+					}
+					c.checkRead(s.Expr)
+					return
+				}
 				// `return o` ends every match arm it is in, so no binding is used after the move.
 				if c.file.Exprs[s.Expr].Kind == ast.ExprIdent {
 					saved := c.holds
@@ -278,6 +286,9 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return false
 
 	case ast.StmtFor:
+		if _, each := c.checked.ForEach[sid]; each {
+			return c.checkForEach(sid, s)
+		}
 		rng := c.file.Exprs[s.Expr]
 		c.fullExpr(sid, func() {
 			c.checkRead(rng.LHS)
@@ -453,6 +464,10 @@ func (c *checker) moveIdent(e ast.Expr) {
 	}
 	if sIdx < c.fnBase {
 		c.diags.Add(e.Span, "cannot move captured variable %q out of a closure; closures only borrow what they capture", e.Text)
+		return
+	}
+	if sl.element {
+		c.diags.Add(e.Span, "cannot move %q out of the container it belongs to; take a copy with clone(), or remove it from the container", e.Text)
 		return
 	}
 	if !sl.owned {
@@ -664,6 +679,9 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		if i+paramOffset < len(sig.Params) {
 			mode = sig.Params[i+paramOffset].Mode
 		}
+		if t := c.checked.ExprTypes[a]; mode == ast.ModeSink && (t != nil && t.IsCopy || c.isTextPlace(a)) {
+			mode = ast.ModeLet // a copy is passed, so the argument is only read
+		}
 		paths = append(paths, extractPath(c.checked, a, mode))
 		// A closure argument borrows each variable it captures for the whole call: writing one counts
 		// as an inout access, reading one as a let access.
@@ -706,4 +724,26 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		ops = append(ops, operand{a, move, inout || t != nil && !t.IsCopy})
 	}
 	c.checkOperands(ops)
+}
+
+// checkForEach checks `for x in v`. v is evaluated once, and a temporary lives until the loop is done. v cannot
+// be changed or moved inside the loop, and x is borrowed from it.
+func (c *checker) checkForEach(sid ast.StmtID, s ast.Stmt) bool {
+	c.pushScope()
+	defer c.popScope()
+	c.holdsScope(func() { c.checkRead(s.Expr) })
+	holds := len(c.holds)
+	if sl, path := c.holdPath(s.Expr); sl != nil {
+		c.holds = append(c.holds, hold{slot: sl, path: path, owner: ast.NoExpr, loop: s.Name})
+	}
+	before := c.enterLoop()
+	c.pushScope()
+	c.define(s.Name, c.checked.StmtTypes[sid], false, false)
+	top := c.scopes[len(c.scopes)-1]
+	top.slots[len(top.slots)-1].element = true
+	c.checkLoopBody(s, before)
+	c.popScope()
+	c.holds = c.holds[:holds]
+	c.plan.TempDrops[sid] = c.takeTemps(0)
+	return false
 }

@@ -309,6 +309,8 @@ type CheckedFile struct {
 	VariantExprs     map[ast.ExprID]VariantRef
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
 	BorrowIndex      map[ast.ExprID]*FnSig // v[i] on a user type: the borrow accessor it calls
+	PlaceReturns     map[ast.StmtID]bool   // `return self.f` in a borrow [i] accessor: the place, not a Ptr to it
+	ForEach          map[ast.StmtID]*FnSig // `for x in v` over elements: v's as_slice accessor, or nil if v is a Slice
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
 	FnClosureExprs   map[ast.ExprID]*FnSig // ExprIdent naming a plain function passed where a scoped fn(...) -> R is expected

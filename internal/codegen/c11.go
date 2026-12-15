@@ -192,8 +192,10 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 	if isMainPkg {
 		if mainSig, ok := c.checked.Fns["main"]; ok && !mainSig.IsExtern {
 			mangled := MangleFn(pkgName, "main")
+			c.line("uint64_t aster_hash_seed;")
 			c.line("int main(void) {")
 			c.indent++
+			c.line("aster_hash_init();")
 			if mainSig.Return == types.Void {
 				c.line("%s();", mangled)
 				c.line("return 0;")
@@ -498,8 +500,10 @@ func (e *Emitter) emitFile() {
 	// 5. Emit C entry point if `main` exists.
 	if mainSig, ok := e.checked.Fns["main"]; ok && !mainSig.IsExtern {
 		mangled := MangleFn(e.pkgName, "main")
+		e.line("uint64_t aster_hash_seed;")
 		e.line("int main(void) {")
 		e.indent++
+		e.line("aster_hash_init();")
 		if mainSig.Return == types.Void {
 			e.line("%s();", mangled)
 			e.line("return 0;")
@@ -821,6 +825,9 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			e.line("return;")
 		} else {
 			val := e.renderExpr(s.Expr)
+			if e.checked.PlaceReturns[sid] {
+				val = fmt.Sprintf("((%s)&(%s))", e.cType(e.curFn.Return, false), val)
+			}
 			e.flushPreStmts()
 			if len(earlyDrops) > 0 {
 				tmp := e.freshTmp("ret")
@@ -856,6 +863,10 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		e.sb.WriteByte('\n')
 
 	case ast.StmtFor:
+		if acc, each := e.checked.ForEach[sid]; each {
+			e.emitForEach(sid, s, acc)
+			return
+		}
 		defer e.pushLoop()()
 		rng := e.file.Exprs[s.Expr]
 		t := e.checked.StmtTypes[sid]
@@ -1246,14 +1257,10 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 	case ast.ExprIndex:
 		if sig := e.checked.BorrowIndex[eid]; sig != nil {
 			// A user accessor returns a pointer to the element; the place is what it points at.
-			idxCT := e.cType(sig.Params[1].Type, false)
 			parts := e.renderOrdered([]ast.ExprID{ex.LHS, ex.RHS}, func(i int) (string, string) {
-				if i == 0 {
-					return e.renderCallArg(ex.LHS, sig.Params[0], false), e.cParamType(sig.Params[0], false)
-				}
-				return e.renderExpr(ex.RHS), idxCT
+				return e.renderCallArg([]ast.ExprID{ex.LHS, ex.RHS}[i], sig.Params[i], false), e.cParamType(sig.Params[i], false)
 			})
-			return fmt.Sprintf("(*%s(%s, (%s)%s, %s))", e.fnCSymbol(sig), parts[0], idxCT, parts[1], e.panicLoc(eid))
+			return fmt.Sprintf("(*%s(%s, %s, %s))", e.fnCSymbol(sig), parts[0], parts[1], e.panicLoc(eid))
 		}
 		recvT := e.checked.ExprTypes[ex.LHS]
 		recvStr := e.renderExpr(ex.LHS)
@@ -1500,3 +1507,45 @@ func quoteCString(s string) string {
 }
 
 var _ = lexer.Plus
+
+// emitForEach emits `for x in v`: v's slice once, then x bound to each element in turn. x is a bitwise copy
+// that is never dropped, as for a match binding; for an element of generic type it points at the element.
+func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
+	var sliceT *types.Type
+	var val string
+	if acc == nil {
+		sliceT = e.checked.ExprTypes[s.Expr]
+		val = e.renderExpr(s.Expr)
+	} else {
+		sliceT = acc.Return
+		val = fmt.Sprintf("%s(%s)", e.fnCSymbol(acc), e.renderCallArg(s.Expr, acc.Params[0], false))
+	}
+	elem := e.checked.StmtTypes[sid]
+	e.flushPreStmts()
+	e.line("{")
+	e.indent++
+	xs, i := e.freshTmp("each"), e.freshTmp("i")
+	sliceCT := e.cType(sliceT, false)
+	if elem.Kind == types.KindTypeParam {
+		sliceCT = "aster_Slice_void"
+	}
+	e.line("%s %s = %s;", sliceCT, xs, val)
+	func() {
+		defer e.pushLoop()()
+		e.line("for (size_t %s = 0; %s < %s.len; %s++) {", i, i, xs, i)
+		e.indent++
+		if elem.Kind == types.KindTypeParam {
+			e.line("void* %s = (char*)%s.ptr + %s * %s->size;", MangleLocal(s.Name), xs, i, e.typeInfoExpr(elem))
+		} else {
+			e.line("%s %s = %s.ptr[%s];", e.cType(elem, false), MangleLocal(s.Name), xs, i)
+		}
+		e.writeIndent()
+		e.emitBlock(s.Body)
+		e.sb.WriteByte('\n')
+		e.indent--
+		e.line("}")
+	}()
+	e.emitDropOps(e.drops.TempDrops[sid])
+	e.indent--
+	e.line("}")
+}

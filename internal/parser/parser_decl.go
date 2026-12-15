@@ -217,6 +217,7 @@ func (p *Parser) parseStructDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	if !ok {
 		return ast.NoDecl
 	}
+	p.oneBoundEach(structParams)
 	if _, ok := p.expect(lexer.LBrace); !ok {
 		return ast.NoDecl
 	}
@@ -445,6 +446,7 @@ func (p *Parser) parseFnSig() (string, []ast.TypeParam, []ast.Param, ast.TypeID,
 	if !ok {
 		return "", nil, nil, ast.NoType, nameTok.Span, false
 	}
+	p.oneBoundEach(tparams)
 	params, retType, endSpan, ok := p.parseParamsAndReturn()
 	if !ok {
 		return "", nil, nil, ast.NoType, nameTok.Span, false
@@ -453,6 +455,16 @@ func (p *Parser) parseFnSig() (string, []ast.TypeParam, []ast.Param, ast.TypeID,
 }
 
 // parseTypeParams parses an optional `<T, U: Bound>` list.
+// oneBoundEach reports type parameters with several bounds outside an impl block. A generic function passes
+// one witness table per type parameter, so it can take only one bound for now.
+func (p *Parser) oneBoundEach(tps []ast.TypeParam) {
+	for _, tp := range tps {
+		if len(tp.More) > 0 {
+			p.diags.Add(tp.Span, "only an impl block can bound a type parameter by several traits, for now")
+		}
+	}
+}
+
 func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 	var tparams []ast.TypeParam
 	if p.cur().Kind == lexer.Lt {
@@ -473,9 +485,20 @@ func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 				bound = bTok.Text
 				end = bTok.Span.End
 			}
+			var more []string
+			for bound != "" && p.cur().Kind == lexer.Plus {
+				p.advance()
+				bTok, ok := p.expect(lexer.Ident)
+				if !ok {
+					return nil, false
+				}
+				more = append(more, bTok.Text)
+				end = bTok.Span.End
+			}
 			tparams = append(tparams, ast.TypeParam{
 				Name:  tpTok.Text,
 				Bound: bound,
+				More:  more,
 				Span:  diag.Span{File: tpTok.Span.File, Start: tpTok.Span.Start, End: end},
 			})
 			if p.cur().Kind == lexer.Comma {

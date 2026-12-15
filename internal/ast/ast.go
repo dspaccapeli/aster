@@ -74,8 +74,17 @@ const (
 
 type TypeParam struct {
 	Name  string
-	Bound string // optional single flat trait bound (e.g. "Ord")
+	Bound string   // optional flat trait bound (e.g. "Ord")
+	More  []string // further bounds, `T: Eq + Hash`; only an impl block may have them
 	Span  diag.Span
+}
+
+// Bounds returns every trait the parameter is bounded by.
+func (tp TypeParam) Bounds() []string {
+	if tp.Bound == "" {
+		return nil
+	}
+	return append([]string{tp.Bound}, tp.More...)
 }
 
 type ParamMode int

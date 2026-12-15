@@ -25,6 +25,24 @@ func (c *checker) isTextPlace(eid ast.ExprID) bool {
 	return false
 }
 
+// isSelfPlace reports whether eid is a field or element reached from self, such as self.items[i].value.
+func (c *checker) isSelfPlace(eid ast.ExprID) bool {
+	e := c.file.Exprs[eid]
+	switch e.Kind {
+	case ast.ExprField:
+		if _, isVariant := c.checked.VariantExprs[eid]; isVariant {
+			return false
+		}
+	case ast.ExprIndex:
+	default:
+		return false
+	}
+	if lhs := c.file.Exprs[e.LHS]; lhs.Kind == ast.ExprIdent && lhs.Text == "self" {
+		return true
+	}
+	return c.isSelfPlace(e.LHS)
+}
+
 // checkViewResult checks what a view accessor returns: something that lives as long as self does.
 func (c *checker) checkViewResult(eid ast.ExprID) {
 	if c.checked.BuiltinMethods[eid] == "ptr.as_slice" {

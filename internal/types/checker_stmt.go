@@ -153,8 +153,14 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			}
 			return
 		}
-		valType := c.checkExpr(s.Expr, c.curFn.Return)
-		if c.curFn.Return != Invalid && valType != Invalid && valType != c.curFn.Return {
+		want := c.curFn.Return
+		if c.curFn.Borrow {
+			want = nil // a Ptr<T> to the element, or the element itself as a place in self
+		}
+		valType := c.checkExpr(s.Expr, want)
+		if c.curFn.Borrow && valType == c.curFn.PlaceType && valType != Invalid {
+			c.checked.PlaceReturns[sid] = true
+		} else if c.curFn.Return != Invalid && valType != Invalid && valType != c.curFn.Return {
 			c.diags.Add(s.Span, "cannot return value of type %s from function returning %s", valType, c.curFn.Return)
 		}
 
@@ -180,7 +186,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 	case ast.StmtFor:
 		iterExpr := c.file.Exprs[s.Expr]
 		if iterExpr.Kind != ast.ExprRange {
-			c.diags.Add(iterExpr.Span, "for loop requires a range expression (start..end)")
+			c.checkForEach(sid, s)
 			return
 		}
 		var startT, endT *Type
@@ -359,4 +365,33 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 			c.diags.Add(s.Span, "non-exhaustive match on %s: wildcard '_' arm required", scrutT)
 		}
 	}
+}
+
+// checkForEach checks `for x in v`, where v is a Slice<T> or has an accessor `borrow as_slice(self) -> Slice<T>`.
+// x is each element in turn, read-only: a copy if T is @copy, otherwise borrowed from v.
+func (c *Checker) checkForEach(sid ast.StmtID, s ast.Stmt) {
+	t := c.checkExpr(s.Expr, nil)
+	var elem *Type
+	switch {
+	case t == Invalid:
+		elem = Invalid
+	case t.Kind == KindSlice:
+		elem = t.Elem
+		c.checked.ForEach[sid] = nil
+	case t.Kind == KindStruct && t.Methods["as_slice"] != nil && t.Methods["as_slice"].View && len(t.Methods["as_slice"].Params) == 1:
+		sig := t.Methods["as_slice"]
+		c.checkMethodVisible(t, sig, c.file.Exprs[s.Expr].Span)
+		elem = sig.Return.Elem
+		c.checked.ForEach[sid] = sig
+	default:
+		c.diags.Add(c.file.Exprs[s.Expr].Span, "cannot loop over %s: a for loop takes a range (a..b), a Slice<T>, or a value with an accessor `borrow as_slice(self) -> Slice<T>`", t)
+		elem = Invalid
+	}
+	c.checked.StmtTypes[sid] = elem
+	c.pushScope()
+	c.defineVar(s.Name, localVar{typ: elem, mutable: false, span: s.Span})
+	c.loopDepth++
+	c.checkStmt(s.Body)
+	c.loopDepth--
+	c.popScope()
 }

@@ -18,6 +18,7 @@ type hold struct {
 	binding string     // the match binding; empty for the others
 	view    string     // the accessor that made a view; empty for the others
 	element bool       // an element of a container, passed earlier in the same call
+	loop    string     // the variable of a for loop over the container; empty for the others
 }
 
 // write is a move, inout access or reborrow of a variable earlier in the statement being checked.
@@ -74,6 +75,8 @@ func (c *checker) checkHolds(slot *varSlot, path accessPath, owner ast.ExprID, v
 			c.diags.Add(span, "cannot %s %q here: an element of it is already in use in the same call", verb, path.root)
 		} else if h.view != "" {
 			c.diags.Add(span, "cannot %s %q in the same statement as %s() on it, which refers to its contents; split the statement in two", verb, path.root, h.view)
+		} else if h.loop != "" {
+			c.diags.Add(span, "cannot %s %q inside a loop over it: %q refers to its elements. Loop over the indexes (for i in 0..n) to change it", verb, path.root, h.loop)
 		} else if h.binding != "" {
 			c.diags.Add(span, "cannot %s %q inside this match arm: %q still refers to its contents", verb, path.root, h.binding)
 		} else {

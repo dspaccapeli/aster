@@ -1,0 +1,220 @@
+// std/map: a hash map from keys to values.
+//
+//     var ages = map.Map<str, i32>.new()
+//     ages.insert("Ada", 36)
+//     ages["Ada"] += 1
+//     for e in ages { io.print(e.key) }
+//
+// Keys need Eq and Hash. Entries are kept one after another in the order they were added, with a separate
+// table of positions, so a loop sees them in that order. remove moves the last entry into the removed one's
+// place.
+
+import "std/vec"
+
+pub struct Entry<K, V> {
+    pub key: K,
+    pub value: V,
+}
+
+impl<K: Clone, V: Clone> Clone for Entry<K, V> {
+    fn clone(self) -> Entry<K, V> {
+        return Entry<K, V> { key: self.key.clone(), value: self.value.clone() }
+    }
+}
+
+pub struct Map<K, V> {
+    entries: vec.Vec<Entry<K, V>>,
+    // The hash of each entry's key, so that growing does not hash again.
+    hashes: vec.Vec<u64>,
+    // Open addressing with linear probing: 0 is free, n is entries[n - 1]. Empty, or a power of two at
+    // least twice the number of entries, so a probe always reaches a free slot.
+    slots: vec.Vec<usize>,
+}
+
+impl<K, V> Map<K, V> {
+    pub fn new() -> Map<K, V> {
+        return Map<K, V> { entries: vec.Vec.new(), hashes: vec.Vec.new(), slots: vec.Vec.new() }
+    }
+
+    pub fn len(self) -> usize {
+        return self.entries.len()
+    }
+
+    pub fn is_empty(self) -> bool {
+        return self.entries.is_empty()
+    }
+
+    pub fn clear(inout self) {
+        self.entries.clear()
+        self.hashes.clear()
+        self.slots.clear()
+    }
+
+    // The entries, in order, for `for e in m`.
+    pub borrow as_slice(self) -> Slice<Entry<K, V>> {
+        return self.entries.as_slice()
+    }
+
+    // Where the entry at position p belongs in the slots, or where it is.
+    fn home(self, h: u64) -> usize {
+        return (h as usize) & (self.slots.len() - 1)
+    }
+
+    fn place(inout self, p: usize) {
+        let mask = self.slots.len() - 1
+        var i = self.home(self.hashes[p])
+        while self.slots[i] != 0 {
+            i = (i + 1) & mask
+        }
+        self.slots[i] = p + 1
+    }
+
+    fn grow(inout self) {
+        var n: usize = 8
+        while n < self.entries.len() * 2 {
+            n *= 2
+        }
+        self.slots.clear()
+        self.slots.reserve(n)
+        for i in 0..n {
+            self.slots.push(0)
+        }
+        for p in 0..self.entries.len() {
+            self.place(p)
+        }
+    }
+
+    // The slot that holds entry p.
+    fn slot_of(self, p: usize) -> usize {
+        let mask = self.slots.len() - 1
+        var i = self.home(self.hashes[p])
+        while self.slots[i] != p + 1 {
+            i = (i + 1) & mask
+        }
+        return i
+    }
+
+    // Frees slot s, moving later entries of the same run back so that every entry stays reachable from its home.
+    fn free_slot(inout self, s: usize) {
+        let mask = self.slots.len() - 1
+        var hole = s
+        var j = (s + 1) & mask
+        while self.slots[j] != 0 {
+            let home = self.home(self.hashes[self.slots[j] - 1])
+            if ((j - home) & mask) >= ((j - hole) & mask) {
+                self.slots[hole] = self.slots[j]
+                hole = j
+            }
+            j = (j + 1) & mask
+        }
+        self.slots[hole] = 0
+    }
+}
+
+impl<K: Eq + Hash, V> Map<K, V> {
+    // The position of k's entry.
+    fn find(self, k: K) -> Option<usize> {
+        if self.entries.is_empty() {
+            return Option.None
+        }
+        let h = k.hash()
+        let mask = self.slots.len() - 1
+        var i = self.home(h)
+        while self.slots[i] != 0 {
+            let p = self.slots[i] - 1
+            if self.hashes[p] == h && self.entries[p].key.eq(k) {
+                return Option.Some(p)
+            }
+            i = (i + 1) & mask
+        }
+        return Option.None
+    }
+
+    pub fn contains(self, k: K) -> bool {
+        match self.find(k) {
+            Option.Some(p) => { return true },
+            Option.None => { return false },
+        }
+    }
+
+    // Adds k with value v, or gives k the value v if it is there already.
+    pub fn insert(inout self, sink k: K, sink v: V) {
+        match self.find(k) {
+            Option.Some(p) => {
+                self.entries[p].value = v
+                return
+            },
+            Option.None => {},
+        }
+        self.hashes.push(k.hash())
+        self.entries.push(Entry<K, V> { key: k, value: v })
+        if self.entries.len() * 2 > self.slots.len() {
+            self.grow()
+        } else {
+            self.place(self.entries.len() - 1)
+        }
+    }
+
+    // Removes k and its value, if it is there, and says whether it was.
+    pub fn remove(inout self, k: K) -> bool {
+        var p: usize = 0
+        match self.find(k) {
+            Option.Some(q) => { p = q },
+            Option.None => { return false },
+        }
+        self.free_slot(self.slot_of(p))
+        let last = self.entries.len() - 1
+        if p != last {
+            self.slots[self.slot_of(last)] = p + 1
+            self.entries.swap(p, last)
+            self.hashes.swap(p, last)
+        }
+        self.entries.truncate(last)
+        self.hashes.truncate(last)
+        return true
+    }
+
+    // m[k]: the value of k, to read or change. Panics if k is not there.
+    pub borrow [k: K](self) -> V {
+        match self.find(k) {
+            Option.Some(p) => { return self.entries[p].value },
+            Option.None => { panic("key not found") },
+        }
+    }
+}
+
+impl<K: Eq + Hash, V: Clone> Map<K, V> {
+    // A copy of k's value, or None if k is not there.
+    pub fn get(self, k: K) -> Option<V> {
+        match self.find(k) {
+            Option.Some(p) => { return Option.Some(self.entries[p].value.clone()) },
+            Option.None => { return Option.None },
+        }
+    }
+}
+
+impl<K: Eq + Hash, V: Eq> Eq for Map<K, V> {
+    // The same keys with equal values, in any order.
+    fn eq(self, other: Map<K, V>) -> bool {
+        if self.len() != other.len() {
+            return false
+        }
+        for e in self.entries {
+            match other.find(e.key) {
+                Option.Some(p) => {
+                    if !other.entries[p].value.eq(e.value) {
+                        return false
+                    }
+                },
+                Option.None => { return false },
+            }
+        }
+        return true
+    }
+}
+
+impl<K: Clone, V: Clone> Clone for Map<K, V> {
+    fn clone(self) -> Map<K, V> {
+        return Map<K, V> { entries: self.entries.clone(), hashes: self.hashes.clone(), slots: self.slots.clone() }
+    }
+}

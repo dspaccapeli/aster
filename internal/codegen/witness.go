@@ -90,6 +90,8 @@ func (e *Emitter) emitSynthesizedImpls() {
 				e.emitSynthClone(impl.Target)
 			case "Debug":
 				e.emitSynthDebug(impl.Target)
+			case "Hash":
+				e.emitSynthHash(impl.Target)
 			}
 			e.indent--
 			e.line("}")
@@ -373,5 +375,43 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 			MangleWitnessInst(e.pkgName, t.Name, impl.Trait.Name),
 			strings.Join(fields, ", "))
 		e.sb.WriteByte('\n')
+	}
+}
+
+// emitSynthHash emits a built-in or derived Hash: numbers and text through the runtime, structs and enums by
+// mixing the hashes of their parts (and an enum's tag).
+func (e *Emitter) emitSynthHash(t *types.Type) {
+	a := e.synthValAccess("self", t)
+	part := func(pt *types.Type, val string) string {
+		impl := e.checked.LookupTraitImpl("Hash", pt)
+		if !passByValue(pt) {
+			val = "&" + val
+		}
+		return fmt.Sprintf("%s(%s)", e.fnCSymbol(impl.Methods["hash"]), val)
+	}
+	switch t.Kind {
+	case types.KindStr:
+		e.line("return aster_hash_bytes((%s).ptr, (%s).len);", a, a)
+	case types.KindStruct:
+		e.line("uint64_t h = aster_hash_u64(%d);", len(t.Fields))
+		for _, f := range t.Fields {
+			e.line("h = aster_hash_mix(h, %s);", part(f.Type, fmt.Sprintf("(%s).%s", a, MangleField(f.Name))))
+		}
+		e.line("return h;")
+	case types.KindEnum:
+		e.line("uint64_t h = aster_hash_u64((uint64_t)(%s).tag);", a)
+		if t.HasPayloads() {
+			e.line("switch ((%s).tag) {", a)
+			for i, v := range t.Variants {
+				if v.Payload != nil && v.Payload != types.Void {
+					e.line("case %d: h = aster_hash_mix(h, %s); break;", i, part(v.Payload, fmt.Sprintf("(%s).%s", a, MangleField(v.Name))))
+				}
+			}
+			e.line("default: break;")
+			e.line("}")
+		}
+		e.line("return h;")
+	default:
+		e.line("return aster_hash_u64((uint64_t)(%s));", a)
 	}
 }

@@ -11,7 +11,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `Slice<T>`, `str`, `rawptr`, `Ptr<T>`, primitives | Built-in types. `Ptr<T>` and its operations (`ptr_alloc`, `.add`, `.take`, ...) need `unsafe`, see SPEC §3.6 |
 | `panic(msg)` | Compiler intrinsic, lowers to `aster_panic` |
 | `Drop` | Special-cased trait; `impl Drop for T` schedules `drop` at scope exit |
-| `Eq`, `Clone`, `Debug` | Built-in traits. `@derive(...)` synthesizes the methods, or a type implements them itself |
+| `Eq`, `Clone`, `Debug`, `Hash` | Built-in traits. `@derive(...)` synthesizes the methods, or a type implements them itself. `Hash` is seeded per run (SPEC §6.1) |
 
 ## `std/core`
 
@@ -45,11 +45,26 @@ literals. Each `println` is a single write, so lines from different threads do n
 | `push(sink x)`, `pop() -> Option<T>`, `insert(i, sink x)`, `remove(i) -> T`, `swap(i, j)` | Changing it |
 | `v[i]`, `as_slice()` | Access. The slice is a view to pass to a function |
 | `contains(x)`, `index_of(x) -> Option<usize>`, `eq` | If `T` has `Eq` |
-| `extend(xs: Slice<T>)`, `clone` | If `T` has `Clone` |
+| `extend(xs: Slice<T>)`, `clone`, `get(i) -> Option<T>` | If `T` has `Clone`. `get` gives a copy, or `None` out of bounds |
 | `as_ptr`, `set_len` | `unsafe`, for code that fills the memory itself |
 
 An index out of bounds panics. The argument of `push` may not come straight from the same vector, so `v.push(v[0])` needs a
 variable for the element first.
+
+## `std/map`
+
+`Map<K, V>` maps keys to values. Keys need `Eq` and `Hash`. Entries are kept in the order they were added, so a loop sees
+them in that order on every run.
+
+| Item | Description |
+| :--- | :--- |
+| `Map<K, V>.new()`, `len`, `is_empty`, `clear` | An empty map does not allocate |
+| `insert(sink k, sink v)` | Adds `k`, or gives it the value `v` if it is there already |
+| `m[k]` | The value, to read or change (`m[k] += 1`). Panics if `k` is missing; `m[k] = v` does not add a key |
+| `contains(k)`, `remove(k) -> bool` | `remove` says whether `k` was there. The last entry takes the removed one's place |
+| `get(k) -> Option<V>` | A copy of the value, or `None`. Needs `V: Clone` |
+| `for e in m` | `e.key` and `e.value`, read-only |
+| `eq`, `clone` | The same keys with equal values, in any order; a copy |
 
 ## `std/string`
 

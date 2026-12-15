@@ -1,6 +1,14 @@
-# Slice 14 (proposed): `for x in v` and `Map<K, V>`
+# Slice 14: `for x in v` and `Map<K, V>`
 
-**Status: design only.** It replaces section 4 of [slice 10](10-generic-structs-and-containers.md) and needs [slice 13](13-one-text-type.md), where `str` becomes the one text type.
+**Status: built.** What differs from the design below:
+
+- `insert` returns nothing and `remove(k)` returns whether `k` was there, as in Go, instead of the old value. Giving back a
+  value means moving it out of its entry, which is a partial move, and the language has none. `m[k]` or `get` read it first.
+- Also fixed on the way: passing the same `@copy` value or `str` to two `sink` parameters (`m.insert(i, i)`) was rejected
+  as aliasing, and a slice literal of text literals had to be put in a variable.
+- `Vec<T>` gained `get(i) -> Option<T>` too, the counterpart of `Map.get` for an index that may be out of bounds.
+
+It replaces section 4 of [slice 10](10-generic-structs-and-containers.md) and needs [slice 13](13-one-text-type.md), where `str` becomes the one text type.
 
 ## Goal
 
@@ -65,9 +73,9 @@ To change elements, loop over the indexes: `for i in 0..v.len() { v[i] += 1 }`.
 | | |
 | :--- | :--- |
 | `Map<K, V>.new()`, `len`, `is_empty`, `clear` | an empty map does not allocate |
-| `insert(sink k, sink v) -> Option<V>` | adds or replaces, and returns the old value |
+| `insert(sink k, sink v)` | adds or replaces |
 | `m[k]` | the value, to read or change. Panics if the key is missing |
-| `contains(k)`, `remove(k) -> Option<V>` | |
+| `contains(k)`, `remove(k) -> bool` | |
 | `get(k) -> Option<V>` | a copy of the value; needs `V: Clone` |
 | `for e in m` | `e.key` and `e.value`, read-only |
 | `eq`, `clone` | if the keys and values have them |

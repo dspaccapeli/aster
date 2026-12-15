@@ -67,6 +67,8 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		MethodCalls:      make(map[ast.ExprID]*FnSig),
 		PkgFnCalls:       make(map[ast.ExprID]*FnSig),
 		BorrowIndex:      make(map[ast.ExprID]*FnSig),
+		PlaceReturns:     make(map[ast.StmtID]bool),
+		ForEach:          make(map[ast.StmtID]*FnSig),
 		FnValExprs:       make(map[ast.ExprID]*FnSig),
 		FnClosureExprs:   make(map[ast.ExprID]*FnSig),
 		TraitMethodCalls: make(map[ast.ExprID]TraitMethodRef),

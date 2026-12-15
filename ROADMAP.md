@@ -17,7 +17,7 @@
 | **11** | `aster check` on Packages | `check` on directories and imports; single files with imports for `check`, `build` and `run` | [11-check-packages.md](docs/slices/11-check-packages.md) |
 | **12** | `Vec<T>` and `String` | Generic structs across packages, borrowed `str` parameters, named accessors, `std/vec`, `std/string` | [12-vec-and-string.md](docs/slices/12-vec-and-string.md) |
 | **13** | One text type | `str` stored anywhere, shared with a count; `string.Builder` | [13-one-text-type.md](docs/slices/13-one-text-type.md) |
-| **14** | Loops over containers and `Map` *(proposed, not started)* | `for x in v`, `Hash`, `Map<K, V>` | [14-loops-and-map.md](docs/slices/14-loops-and-map.md) |
+| **14** | Loops over containers and `Map` | `for x in v`, `Hash`, `Map<K, V>` | [14-loops-and-map.md](docs/slices/14-loops-and-map.md) |
 
 ## Working Rules
 - **Always green:** Every slice ends with automated Go tests (`go test ./...`) covering both positive (compile + run + assert output/exit code) and negative (expected compile error) cases.
@@ -28,7 +28,7 @@
 
 Items 1-4 of the previous list are done: `Slice<T>`, `Option<T>` and `Result<T, E>` now have one C type shared by every package; `scoped fn(T)` types, `Slice<T>` parameters and closures work in generic functions; named functions can be passed as closures and captures are tracked per field; `extern "C"` calls and the new typed pointer `Ptr<T>` require `unsafe`. The typed-pointer part of the old item 5 is done too. What is left:
 
-1. **`for x in v` and `Map<K, V>`.** Generic structs, `borrow` accessors, `Vec<T>` and one text type are done ([slice 12](docs/slices/12-vec-and-string.md), [slice 13](docs/slices/13-one-text-type.md)). The rest is designed in [14-loops-and-map.md](docs/slices/14-loops-and-map.md). Generic functions over generic structs (`fn f<T>(v: Vec<T>)`) are still missing.
+1. **Containers are done:** `Vec<T>`, one text type, `for x in v` and `Map<K, V>` ([slices 12](docs/slices/12-vec-and-string.md) to [14](docs/slices/14-loops-and-map.md)). Generic functions over generic structs (`fn f<T>(v: Vec<T>)`) are still missing.
 2. ~~Slice literals that outlive their block.~~ Done: slices can only be used or passed to a call (SPEC section 3.2). Returning a slice derived from a parameter, and `s[a..b]`, could be allowed later.
 3. **Swapping elements in generic code.** Moving an element out of a `Slice<T>` index is rejected, so `sort_by<T>` cannot be written. A `swap(inout a, inout b)` intrinsic or `Ptr<T>`-based helper in `std/core` would unblock it (and a generic `swap<T>`).
 4. **Owned closures (slice 09).** Design written, see [09-owned-closures.md](docs/slices/09-owned-closures.md). Now unblocked by the generic-closure work.

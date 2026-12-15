@@ -227,15 +227,14 @@ func (c *Checker) addBoundedImpl(tm *Template, inst *Type, impl ast.Decl, bindin
 	missing := ""
 	c.within(instanceEnv{home: tm.home}, func() {
 		for _, tp := range impl.TypeParams {
-			if tp.Bound == "" {
-				continue
-			}
-			tr := c.lookupTrait(tp.Bound)
-			if tr == nil {
-				c.diags.Add(tp.Span, "unknown trait bound %q", tp.Bound)
-				missing = "-"
-			} else if t := bindings[tp.Name]; t != nil && t != Invalid && !c.implements(t, tr) && missing == "" {
-				missing = fmt.Sprintf("%s does not implement %s", t, tr.Name)
+			for _, b := range tp.Bounds() {
+				tr := c.lookupTrait(b)
+				if tr == nil {
+					c.diags.Add(tp.Span, "unknown trait bound %q", b)
+					missing = "-"
+				} else if t := bindings[tp.Name]; t != nil && t != Invalid && !c.implements(t, tr) && missing == "" {
+					missing = fmt.Sprintf("%s does not implement %s", t, tr.Name)
+				}
 			}
 		}
 	})
@@ -304,16 +303,17 @@ func (c *Checker) implements(t *Type, tr *TraitInfo) bool {
 			if ok = c.lookupTrait(impl.TraitName) == tr; !ok {
 				return
 			}
-			bounds := make(map[string]string)
+			bounds := make(map[string][]string)
 			for _, tp := range impl.TypeParams {
-				bounds[tp.Name] = tp.Bound
+				bounds[tp.Name] = tp.Bounds()
 			}
 			for i, ta := range impl.TargetArgs {
-				bound, isParam := bounds[tm.src.Types[ta].Name]
+				bs, isParam := bounds[tm.src.Types[ta].Name]
 				if !isParam {
 					ok = false // a concrete argument: such an impl has no bounds and is registered by now
-				} else if bound != "" {
-					want := c.lookupTrait(bound)
+				}
+				for _, b := range bs {
+					want := c.lookupTrait(b)
 					ok = ok && want != nil && c.implements(t.InstArgs[i], want)
 				}
 			}
@@ -374,8 +374,10 @@ func (c *Checker) checkExportable(tm *Template) {
 		checkBounds := func(tps []ast.TypeParam) {
 			for _, tp := range tps {
 				locals[tp.Name] = true
-				if tr := c.checked.Traits[tp.Bound]; tr != nil && tr.PkgPath == c.pkgPath && !tr.Pub {
-					report(tp.Span, "trait", tp.Bound)
+				for _, b := range tp.Bounds() {
+					if tr := c.checked.Traits[b]; tr != nil && tr.PkgPath == c.pkgPath && !tr.Pub {
+						report(tp.Span, "trait", b)
+					}
 				}
 			}
 		}

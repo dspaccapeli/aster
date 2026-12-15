@@ -179,6 +179,14 @@ impl<T: Eq> Vec<T> {
 }
 
 impl<T: Clone> Vec<T> {
+    // A copy of element i, or None if i is out of bounds. v[i] panics instead.
+    pub fn get(self, i: usize) -> Option<T> {
+        if i >= self.count {
+            return Option.None
+        }
+        return Option.Some(self[i].clone())
+    }
+
     // Appends a clone of every element of `xs`.
     pub fn extend(inout self, xs: Slice<T>) {
         self.reserve(xs.len())

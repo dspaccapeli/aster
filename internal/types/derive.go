@@ -46,7 +46,21 @@ func (c *Checker) registerBuiltinTraits() {
 		},
 	}
 
-	for _, tr := range []*TraitInfo{eqTrait, cloneTrait, debugTrait} {
+	hashTrait := &TraitInfo{
+		Name: "Hash",
+		Methods: []*FnSig{
+			{
+				Name:      "hash",
+				TraitName: "Hash",
+				Params: []ParamInfo{
+					{Mode: ast.ModeLet, IsSelf: true, Name: "self", Type: SelfType},
+				},
+				Return: U64,
+			},
+		},
+	}
+
+	for _, tr := range []*TraitInfo{eqTrait, cloneTrait, debugTrait, hashTrait} {
 		c.checked.Traits[tr.Name] = tr
 		c.checked.TraitOrder = append(c.checked.TraitOrder, tr)
 		c.builtinTraits[tr.Name] = tr
@@ -57,6 +71,10 @@ func (c *Checker) registerBuiltinTraits() {
 	for _, pt := range prims {
 		for _, tr := range []*TraitInfo{eqTrait, cloneTrait, debugTrait} {
 			c.registerSynthesizedImpl(tr, pt, true, ast.Decl{})
+		}
+		// Floats have no Hash: NaN is not equal to itself, so it could never be found again.
+		if pt != F32 && pt != F64 {
+			c.registerSynthesizedImpl(hashTrait, pt, true, ast.Decl{})
 		}
 	}
 }
@@ -117,14 +135,14 @@ func (c *Checker) processDerives(d ast.Decl) {
 		}
 		for _, traitName := range attr.Args {
 			switch traitName {
-			case "Eq", "Clone", "Debug":
+			case "Eq", "Clone", "Debug", "Hash":
 				tr := c.builtinTraits[traitName]
 				if !c.validateDeriveFields(d, target, traitName) {
 					continue
 				}
 				c.registerSynthesizedImpl(tr, target, false, d)
 			default:
-				c.diags.Add(attr.Span, "unsupported @derive(%s); supported: Debug, Eq, Clone", traitName)
+				c.diags.Add(attr.Span, "unsupported @derive(%s); supported: Debug, Eq, Clone, Hash", traitName)
 			}
 		}
 	}

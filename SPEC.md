@@ -69,7 +69,7 @@ Every arithmetic and bitwise operator has an assignment form: `+=` `-=` `*=` `/=
 ### 2.3 Attributes
 Compiler-recognized attributes use `@name` or `@name(...)`:
 - `@copy` — marks a `struct` or `enum` as trivially copyable.
-- `@derive(Debug, Eq, Clone)` — generates standard trait implementations.
+- `@derive(Debug, Eq, Clone, Hash)` — generates standard trait implementations.
 
 ### 2.4 Core Grammar (EBNF)
 
@@ -99,7 +99,7 @@ ExternFnDecl= "extern" StringLit FnSig ;
 FnSig       = "fn" Ident [ TypeParams ] "(" [ ParamList ] ")" [ "->" Type ] ;
 
 TypeParams  = "<" TypeParam { "," TypeParam } ">" ;
-TypeParam   = Ident [ ":" Ident ] ;               (* at most one flat trait bound in v0.1 *)
+TypeParam   = Ident [ ":" Ident { "+" Ident } ] ;  (* several bounds only on an impl block in v0.1 *)
 
 ParamList   = Param { "," Param } ;
 Param       = [ ParamMode ] ( "self" | Ident ":" Type ) ;
@@ -124,7 +124,7 @@ VarStmt     = "var" Ident [ ":" Type ] "=" Expr ;
 AssignStmt  = Place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) Expr ;
 ReturnStmt  = "return" [ Expr ] ;
 WhileStmt   = "while" Expr Block ;
-ForStmt     = "for" Ident "in" Expr Block ;
+ForStmt     = "for" Ident "in" Expr Block ;       (* a range a..b, a Slice<T>, or a value with as_slice() *)
 
 MatchExpr   = "match" Expr "{" { MatchArm } "}" ;
 MatchArm    = Pattern "=>" ( Expr | Block ) [ "," ] ;
@@ -375,7 +375,8 @@ pub borrow [i: usize](self) -> T { ... }          // v[i]
 pub borrow as_slice(self) -> Slice<T> { ... }     // v.as_slice()
 ```
 - **`borrow [i: I]`** makes `value[i]` a place: it can be read, assigned, changed in part (`v[i].n += 1`) and passed as `inout`. Its body
-  returns a `Ptr<T>` to the element. A panic in it is reported at the line that says `value[i]`.
+  returns a `Ptr<T>` to the element, or the element itself as a field or element reached from `self`
+  (`return self.entries[p].value`). A panic in it is reported at the line that says `value[i]`.
 - **`borrow name`** is called like a method and returns a *view*, a `Slice<T>`, of something `self` holds. The caller may use the
   view or pass it to a call, but not keep it (§3.2). Its body must return a view of `self`: another accessor's result on `self` or a
   part of it, or `p.as_slice(n)`. A method that gives text returns a `str`, which is shared rather than borrowed.
@@ -411,6 +412,16 @@ it, has to be one that cannot fall through:
 
 The rule is structural: conditions are not evaluated (other than the literal `true` above), so `while` and `for`
 can otherwise always fall through. There is no implicit last-expression return, and `main` follows the same rule.
+
+### 5.0.1 `for` loops
+
+`for i in a..b` counts from `a` up to `b`, not including `b`. `for x in v` goes over the elements of a `Slice<T>`, or of a
+value whose type has an accessor `borrow as_slice(self) -> Slice<T>` (such as `Vec<T>` and `Map<K, V>`):
+
+- `v` is evaluated once. A temporary, as in `for r in make()`, lives until the loop ends and is dropped on every way out.
+- `x` is read-only: a copy if `T` is `@copy`, otherwise borrowed from `v`, so it cannot be moved out. A `str` element can be
+  kept, since keeping one copies it.
+- Inside the loop, `v` cannot be changed, assigned or moved. To change elements, loop over the indexes.
 
 ### 5.1 Shallow `match`
 `match` inspects a single enum or primitive value (no nested patterns or guards in v0.1):
@@ -461,14 +472,22 @@ trait Drop {
 - No associated types, no default method bodies, no supertraits, no blanket impls.
 - **Coherence:** `impl Trait for Type` is **only allowed in the package that defines `Type`**.
 
-> **Implementation note:** `Drop` is special-cased by the compiler (it drives the drop schedule). `Eq`, `Clone` and `Debug`
-> exist only as `@derive` targets and are not declared as traits in the standard library, while `Ord` is an ordinary trait in
+> **Implementation note:** `Drop` is special-cased by the compiler (it drives the drop schedule). `Eq`, `Clone`, `Debug` and
+> `Hash` are built in: `@derive` synthesizes them, or a type implements them itself. `Ord` is an ordinary trait in
 > `std/core`. `@derive` rejects any other trait name.
+
+**`Hash`** (`fn hash(self) -> u64`) is what `Map` keys need, with `Eq`. Integers, `bool` and `str` have it; floats do not, because
+`NaN` is not equal to itself. Hashes depend on a random seed chosen when the program starts, so that someone who picks a
+program's keys cannot make them collide on purpose: text is hashed with SipHash-1-3, numbers with a seeded mixing function.
+A hash must therefore not be saved or sent to another program.
+
+**Several bounds** (`impl<K: Eq + Hash, V> Map<K, V>`) are allowed on an impl block of a generic struct. A generic function
+takes one bound per type parameter, because it receives one witness table for it.
 
 ### 6.2 Witness-Table Polymorphism
 - **Generic functions** are compiled **once** per package using witness tables (never monomorphized in dev builds).
 - **Generic structs/enums** emit lightweight concrete C `typedef struct` layout declarations per instantiation, while their methods remain polymorphic.
-- **Built-in derives:** `@derive(Debug, Eq, Clone)` directly synthesizes `impl` methods during type-checking.
+- **Built-in derives:** `@derive(Debug, Eq, Clone, Hash)` directly synthesizes `impl` methods during type-checking.
 
 ---
 

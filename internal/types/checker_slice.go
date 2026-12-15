@@ -33,7 +33,7 @@ func (c *Checker) checkSliceLit(eid ast.ExprID, e ast.Expr, elem *Type) *Type {
 	case elem.Kind == KindTypeParam:
 		c.diags.Add(e.Span, "a slice literal of type parameter %s is not supported yet", elem)
 		return Invalid
-	case len(e.Args) > 0 && elem.NeedsDrop() && !c.sliceInit[eid]:
+	case len(e.Args) > 0 && elem.NeedsDrop() && !c.sliceInit[eid] && !c.allConst(e.Args):
 		c.diags.Add(e.Span, "bind this slice to a variable first: its %s elements must be dropped", elem)
 		return Invalid
 	}
@@ -41,4 +41,14 @@ func (c *Checker) checkSliceLit(eid ast.ExprID, e ast.Expr, elem *Type) *Type {
 		return Invalid
 	}
 	return c.checked.InternSlice(elem)
+}
+
+// allConst reports whether every expression is a constant, such as a text literal, which needs no drop.
+func (c *Checker) allConst(ids []ast.ExprID) bool {
+	for _, id := range ids {
+		if c.checked.ConstExprs[id] == nil && c.file.Exprs[id].Kind != ast.ExprStrLit {
+			return false
+		}
+	}
+	return true
 }

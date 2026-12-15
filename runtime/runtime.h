@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* Text made while the program runs lives in a block that counts the str values pointing at it, and is
    freed when the count reaches zero. Text never changes, so a block can be shared, also between threads.
@@ -123,6 +124,85 @@ ASTER_INT_OPS(uint16_t, u16, 0, UINT16_MAX, 0.0, 65536.0)
 ASTER_INT_OPS(uint32_t, u32, 0, UINT32_MAX, 0.0, 4294967296.0)
 ASTER_INT_OPS(uint64_t, u64, 0, UINT64_MAX, 0.0, 18446744073709551616.0)
 ASTER_INT_OPS(size_t, usize, 0, SIZE_MAX, 0.0, 18446744073709551616.0)
+
+/* --- Hashing (the Hash trait) ---
+   Hashes depend on a seed chosen when the program starts, so that someone who chooses a program's keys cannot
+   make them collide on purpose. The seed is defined next to `main`. Text is hashed with SipHash-1-3, as in Rust;
+   numbers with a seeded mixing function. */
+extern uint64_t aster_hash_seed;
+
+static inline void aster_hash_init(void) {
+    uint64_t s = 0;
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
+    arc4random_buf(&s, sizeof s);
+#else
+    FILE* f = fopen("/dev/urandom", "rb");
+    if (f) {
+        if (fread(&s, 1, sizeof s, f) != sizeof s) {
+            s = 0;
+        }
+        fclose(f);
+    }
+    s ^= (uint64_t)time(NULL) ^ (uint64_t)(uintptr_t)&s;
+#endif
+    aster_hash_seed = s;
+}
+
+static inline uint64_t aster_hash_fin(uint64_t x) {
+    x ^= x >> 30;
+    x *= 0xbf58476d1ce4e5b9ULL;
+    x ^= x >> 27;
+    x *= 0x94d049bb133111ebULL;
+    x ^= x >> 31;
+    return x;
+}
+
+static inline uint64_t aster_hash_u64(uint64_t v) {
+    return aster_hash_fin(v ^ aster_hash_seed);
+}
+
+/* Combines the hash so far with the next part's, for structs and enums. */
+static inline uint64_t aster_hash_mix(uint64_t h, uint64_t v) {
+    return aster_hash_fin((h ^ aster_hash_seed) * 0x9E3779B97F4A7C15ULL + v);
+}
+
+#define ASTER_ROTL(x, b) (uint64_t)(((x) << (b)) | ((x) >> (64 - (b))))
+#define ASTER_SIPROUND \
+    do { \
+        v0 += v1; v1 = ASTER_ROTL(v1, 13); v1 ^= v0; v0 = ASTER_ROTL(v0, 32); \
+        v2 += v3; v3 = ASTER_ROTL(v3, 16); v3 ^= v2; \
+        v0 += v3; v3 = ASTER_ROTL(v3, 21); v3 ^= v0; \
+        v2 += v1; v1 = ASTER_ROTL(v1, 17); v1 ^= v2; v2 = ASTER_ROTL(v2, 32); \
+    } while (0)
+
+static inline uint64_t aster_hash_bytes(const char* p, size_t n) {
+    uint64_t k0 = aster_hash_seed, k1 = aster_hash_fin(aster_hash_seed + 1);
+    uint64_t v0 = 0x736f6d6570736575ULL ^ k0, v1 = 0x646f72616e646f6dULL ^ k1;
+    uint64_t v2 = 0x6c7967656e657261ULL ^ k0, v3 = 0x7465646279746573ULL ^ k1;
+    const unsigned char* in = (const unsigned char*)p;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t m = 0;
+        for (int j = 0; j < 8; j++) {
+            m |= (uint64_t)in[i + j] << (8 * j);
+        }
+        v3 ^= m;
+        ASTER_SIPROUND;
+        v0 ^= m;
+    }
+    uint64_t last = (uint64_t)n << 56;
+    for (int j = 0; i + j < n; j++) {
+        last |= (uint64_t)in[i + j] << (8 * j);
+    }
+    v3 ^= last;
+    ASTER_SIPROUND;
+    v0 ^= last;
+    v2 ^= 0xff;
+    ASTER_SIPROUND;
+    ASTER_SIPROUND;
+    ASTER_SIPROUND;
+    return v0 ^ v1 ^ v2 ^ v3;
+}
 
 static inline bool aster_str_eq(AsterStr a, AsterStr b) {
     return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, a.len) == 0);
