@@ -303,6 +303,55 @@ struct AsterTypeInfo {
     const AsterLayout* layout;                            /* NULL unless a generic struct or enum instance */
 };
 
+/* Where the parts of a generic struct or enum instance are, for code that only knows its type arguments' descriptors.
+   off[i] is field i of a struct; for an enum, off[0] is where every payload starts (the tag is at 0). args are the
+   descriptors of the fields (struct) or payloads (enum, NULL for a variant without one). */
+struct AsterLayout {
+    size_t n;
+    const size_t* off;
+    const AsterTypeInfo* const* args;
+};
+
+static inline size_t aster_align_up(size_t n, size_t a) {
+    return (n + a - 1) & ~(a - 1);
+}
+
+/* The layout C gives a struct whose fields have descriptors f[0..n): offsets go to off, the alignment to *align, and the
+   size is returned. An empty struct holds one byte, as the generated C declares it. */
+static inline size_t aster_layout_struct(const AsterTypeInfo* const* f, size_t n, size_t* off, size_t* align) {
+    size_t size = 0, al = 1;
+    for (size_t i = 0; i < n; i++) {
+        size = aster_align_up(size, f[i]->align);
+        off[i] = size;
+        size += f[i]->size;
+        if (f[i]->align > al) al = f[i]->align;
+    }
+    if (n == 0) size = 1;
+    *align = al;
+    return aster_align_up(size, al);
+}
+
+/* The layout C gives an enum: a uint32_t tag, then a union of the payloads p[0..n) (NULL for a variant without one).
+   The payloads' offset goes to *payload_off, the alignment to *align, and the size is returned. */
+static inline size_t aster_layout_enum(const AsterTypeInfo* const* p, size_t n, size_t* payload_off, size_t* align) {
+    size_t usize = 0, ual = 1;
+    bool any = false;
+    for (size_t i = 0; i < n; i++) {
+        if (!p[i]) continue;
+        any = true;
+        if (p[i]->size > usize) usize = p[i]->size;
+        if (p[i]->align > ual) ual = p[i]->align;
+    }
+    size_t al = ual > _Alignof(uint32_t) ? ual : _Alignof(uint32_t);
+    *align = al;
+    if (!any) {
+        *payload_off = sizeof(uint32_t);
+        return sizeof(uint32_t);
+    }
+    *payload_off = aster_align_up(sizeof(uint32_t), ual);
+    return aster_align_up(*payload_off + aster_align_up(usize, ual), al);
+}
+
 static inline void aster_drop_any(const AsterTypeInfo* ti, void* ptr) {
     if (ti && ti->drop) {
         ti->drop(ti, ptr);
