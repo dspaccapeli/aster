@@ -64,3 +64,72 @@ fn main() -> i32 { return 0 }`, `method "go" of T is in both A and B`},
 		})
 	}
 }
+
+// Option<T> and Result<T, E> are values of generic code: built, matched, returned, propagated with ? and dropped
+// through descriptors computed when the function starts.
+const optionOfTProgram = `import "std/io"
+import "std/string"
+fn text(s: str) -> str { var b = string.Builder.new()
+ b.push(s)
+ return b.to_str() }
+@derive(Debug)
+struct Oops { code: i32, why: str }
+fn first<T: Clone>(xs: Slice<T>) -> Option<T> {
+    if xs.len() == 0 { return Option<T>.None }
+    return Option.Some(xs[0].clone())
+}
+fn or<T: Clone>(o: Option<T>, d: T) -> T {
+    match o {
+        Option.Some(v) => { return v.clone() },
+        Option.None => { return d.clone() },
+    }
+}
+fn again<T: Clone>(xs: Slice<T>) -> Option<T> {
+    let a = first(xs)?
+    return Option.Some(a)
+}
+fn check<T>(sink x: T, ok: bool) -> Result<T, Oops> {
+    if ok { return Result.Ok(x) }
+    return Result.Err(Oops { code: 7, why: text("no") })
+}
+fn twice<T>(sink x: T) -> Result<T, Oops> {
+    let y = check(sink x, true)?
+    return check(sink y, false)
+}
+fn dropped<T>(sink x: T) {
+    let o = Option<T>.Some(x)
+    let n: Option<T> = Option<T>.None
+}
+fn main() -> i32 {
+    let none: Slice<str> = []
+    let words = [text("a"), text("b")]
+    io.println(or(first(words), text("none")))
+    io.println(or(first(none), text("none")))
+    io.println_i32(or(again([7, 8]), 0))
+    dropped(text("gone"))
+    match twice(text("t")) {
+        Result.Ok(v) => { io.println(v) },
+        Result.Err(e) => { io.println(e.why) },
+    }
+    match check(5, true) {
+        Result.Ok(v) => { return v },
+        Result.Err(e) => { return e.code },
+    }
+}
+`
+
+func TestOptionAndResultOfT(t *testing.T) {
+	code, out, errOut := buildProjectAndRun(t, optionOfTProgram)
+	if code != 5 || out != "a\nnone\n7\nno\n" {
+		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestOptionAndResultOfTUnderSanitizers(t *testing.T) {
+	for _, san := range requireSanitizers(t) {
+		code, out := runSanitized(t, sanitizedProgram(t, optionOfTProgram, san))
+		if code != 5 || !strings.HasPrefix(out, "a\nnone\n7\nno\n") {
+			t.Fatalf("%s: exit %d, output %q", san, code, out)
+		}
+	}
+}

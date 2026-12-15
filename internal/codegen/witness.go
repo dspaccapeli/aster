@@ -8,10 +8,6 @@ import (
 	"aster-lang/internal/types"
 )
 
-func (e *Emitter) typeInfoExpr(tp *types.Type) string {
-	return "ti_" + tp.Name
-}
-
 // witnessName names the witness table a generic function receives for type parameter tp's bound tr.
 func witnessName(tp *types.Type, tr *types.TraitInfo) string {
 	return "w_" + tp.Name + "_" + tr.Name
@@ -302,6 +298,28 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 		for _, ta := range targs {
 			emitTI(ta)
 		}
+	}
+	// Generic code builds descriptors of types like Result<T, E> from those of their concrete parts.
+	var parts func(t *types.Type)
+	parts = func(t *types.Type) {
+		if !opaque(t) || t.Kind == types.KindTypeParam {
+			return
+		}
+		for _, v := range t.Variants {
+			if v.Payload != nil && v.Payload != types.Void {
+				if opaque(v.Payload) {
+					parts(v.Payload)
+				} else {
+					emitTI(v.Payload)
+				}
+			}
+		}
+	}
+	for _, t := range e.checked.ExprTypes {
+		parts(t)
+	}
+	for _, t := range e.checked.StmtTypes {
+		parts(t)
 	}
 	e.sb.WriteByte('\n')
 

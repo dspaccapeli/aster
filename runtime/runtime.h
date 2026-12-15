@@ -352,6 +352,14 @@ static inline size_t aster_layout_enum(const AsterTypeInfo* const* p, size_t n, 
     return aster_align_up(*payload_off + aster_align_up(usize, ual), al);
 }
 
+/* Drops an enum value known through its descriptor: the payload of the variant its tag names, if any. */
+static inline void aster_drop_enum(const AsterTypeInfo* ti, void* value) {
+    const AsterTypeInfo* p = ti->layout->args[*(const uint32_t*)value];
+    if (p && p->drop) {
+        p->drop(p, (char*)value + ti->layout->off[0]);
+    }
+}
+
 static inline void aster_drop_any(const AsterTypeInfo* ti, void* ptr) {
     if (ti && ti->drop) {
         ti->drop(ti, ptr);

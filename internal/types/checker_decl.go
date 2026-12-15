@@ -191,8 +191,8 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	ret := Void
 	if d.ReturnType != ast.NoType {
 		ret = c.noSlice(c.resolveType(d.ReturnType), c.file.Types[d.ReturnType].Span, "be returned")
-		if ret.Kind != KindTypeParam && ContainsTypeParam(ret) {
-			c.diags.Add(c.file.Types[d.ReturnType].Span, "a generic function can return T itself, but not a type built from it such as %s, yet", ret)
+		if ret.Kind != KindTypeParam && !ret.IsOption && !ret.IsResult && ContainsTypeParam(ret) {
+			c.diags.Add(c.file.Types[d.ReturnType].Span, "a generic function can return T, Option<T> or Result<T, E>, but not a type built from it such as %s, yet", ret)
 			ret = Invalid
 		}
 	}

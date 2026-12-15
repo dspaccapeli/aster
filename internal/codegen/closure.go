@@ -149,28 +149,32 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	for _, l := range prologue {
 		e.line("%s", l)
 	}
-	if ex.IsBlock {
-		for _, child := range e.file.Stmts[ex.Body].Stmts {
-			e.emitStmt(child)
-		}
-		e.emitDropOps(e.drops.BlockExits[ex.Body])
-		e.emitDropOps(e.drops.LambdaDrops[eid])
-	} else {
-		val := e.renderExpr(ex.RHS)
-		e.flushPreStmts()
-		if ret == types.Void {
-			e.line("(void)(%s);", val)
-			e.emitDropOps(e.drops.LambdaDrops[eid])
-		} else if drops := e.drops.LambdaDrops[eid]; len(drops) > 0 {
-			tmp := e.freshTmp("ret")
-			e.line("%s %s = %s;", e.cType(ret, false), tmp, val)
-			e.emitDropOps(drops)
-			e.line("return %s;", tmp)
-		} else {
-			e.line("return %s;", val)
-		}
-	}
 	e.indent--
+	e.withDescriptors(e.sb.Len(), func() {
+		e.indent++
+		if ex.IsBlock {
+			for _, child := range e.file.Stmts[ex.Body].Stmts {
+				e.emitStmt(child)
+			}
+			e.emitDropOps(e.drops.BlockExits[ex.Body])
+			e.emitDropOps(e.drops.LambdaDrops[eid])
+		} else {
+			val := e.renderExpr(ex.RHS)
+			e.flushPreStmts()
+			if ret == types.Void {
+				e.line("(void)(%s);", val)
+				e.emitDropOps(e.drops.LambdaDrops[eid])
+			} else if drops := e.drops.LambdaDrops[eid]; len(drops) > 0 {
+				tmp := e.freshTmp("ret")
+				e.line("%s %s = %s;", e.cType(ret, false), tmp, val)
+				e.emitDropOps(drops)
+				e.line("return %s;", tmp)
+			} else {
+				e.line("return %s;", val)
+			}
+		}
+		e.indent--
+	})
 	e.line("}")
 	e.line("")
 	text := e.sb.String()

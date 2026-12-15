@@ -1,7 +1,8 @@
 # Slice 15 (proposed): Compile Generic Code Once
 
-**Status: design, with Step 0 done.** The prototype's measurements are within the agreed limits, so the rest can go ahead
-(see "Step 0: results"). Nothing in the compiler is changed yet.
+**Status: in progress.** Step 0's measurements are within the agreed limits (see "Step 0: results"). Built so far: work
+items 2 to 4 (descriptors with a layout, a witness per bound and several bounds on functions, run-time layouts, and
+`Option<T>`/`Result<T, E>` values in generic functions).
 
 ## Decision
 
@@ -174,9 +175,9 @@ header as `static inline` functions, independently of this slice.
 ## Work, in order
 
 1. ~~Step 0, and record the results here.~~ Done.
-2. Descriptor changes (`drop` with its descriptor, `layout`), one witness per bound, multiple bounds on functions.
-3. Layout computation in the runtime, with a test that compares computed offsets with `offsetof` for many field mixes.
-4. Values of `Option<T>`, `Result<T, E>` and generic enums in generic functions (fixes limit 2).
+2. ~~Descriptor changes (`drop` with its descriptor, `layout`), one witness per bound, multiple bounds on functions.~~ Done.
+3. ~~Layout computation in the runtime, with a test that compares computed offsets with `offsetof` for many field mixes.~~ Done.
+4. ~~Values of `Option<T>`, `Result<T, E>` and generic enums in generic functions (fixes limit 2).~~ Done; user generic enums wait for item 6.
 5. Methods of generic structs compiled once; remove per-instance checking; `.iface` without bodies.
 6. `fn f<T>(v: Vec<T>)` and generic enums in the parser and checker; `@derive` on generic structs.
 7. Port `std/vec` and `std/map`; all existing tests pass; SPEC sections 6.2 and 7 updated.

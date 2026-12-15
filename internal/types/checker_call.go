@@ -470,6 +470,13 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 		return got.Kind == KindSlice && c.unify(pt.Elem, got.Elem, bindings)
 	case KindPtr:
 		return got.Kind == KindPtr && c.unify(pt.Elem, got.Elem, bindings)
+	case KindEnum:
+		if pt.IsOption {
+			return got.IsOption && c.unify(pt.Elem, got.Elem, bindings)
+		}
+		if pt.IsResult {
+			return got.IsResult && c.unify(pt.Elem, got.Elem, bindings) && c.unify(pt.ErrType, got.ErrType, bindings)
+		}
 	case KindClosure:
 		if got.Kind != KindClosure || len(pt.FnParams) != len(got.FnParams) {
 			return false
