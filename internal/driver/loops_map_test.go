@@ -270,3 +270,25 @@ struct F { x: f64 }`},
 		})
 	}
 }
+
+// A parameter passed by pointer in C stays reachable around a local, loop variable or match binding of the
+// same name, and is hidden inside it.
+func TestLocalsMayReuseParameterNames(t *testing.T) {
+	code, out, errOut := buildProjectAndRun(t, `import "std/io"
+struct R { id: i32 }
+fn f(r: R) -> i32 { var t = r.id
+ if true { let r = 3
+  t += r }
+ for r in 0..2 { t += r }
+ for r in [5] { t += r }
+ match Option<i32>.Some(1) { Option.Some(r) => { t += r }, Option.None => { t += r.id } }
+ t += r.id
+ let r = 7
+ return t + r }
+fn main() -> i32 { io.print_i32(f(R { id: 100 }))
+ return 0 }
+`)
+	if code != 0 || out != "217" {
+		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+	}
+}

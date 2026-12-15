@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"strings"
 
@@ -573,11 +574,10 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 	e.emitFnProto(sig, false)
 	e.sb.WriteString(" {\n")
 	e.indent++
-	body := e.file.Stmts[d.Body]
-	for _, child := range body.Stmts {
-		e.emitStmt(child)
-	}
-	e.emitDropOps(e.drops.BlockExits[d.Body])
+	// The body is a block of its own, so a local may reuse a parameter's name, as in Aster.
+	e.writeIndent()
+	e.emitBlock(d.Body)
+	e.sb.WriteByte('\n')
 	e.emitDropOps(e.drops.FnParamDrops[did])
 	e.indent--
 	e.line("}")
@@ -758,10 +758,12 @@ func (e *Emitter) emitBlock(sid ast.StmtID) {
 	s := e.file.Stmts[sid]
 	e.sb.WriteString("{\n")
 	e.indent++
+	saved := maps.Clone(e.ptrParams) // a local declared in the block hides a parameter only until its end
 	for _, child := range s.Stmts {
 		e.emitStmt(child)
 	}
 	e.emitDropOps(e.drops.BlockExits[sid])
+	e.ptrParams = saved
 	e.indent--
 	e.writeIndent()
 	e.sb.WriteByte('}')
@@ -794,6 +796,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		t := e.checked.StmtTypes[sid]
 		rhs := e.renderExpr(s.Expr)
 		e.flushPreStmts()
+		e.local(s.Name)
 		if s.Name == "_" && t != nil && t.Kind != types.KindTypeParam && (t.NeedsDrop() || t.Kind == types.KindSlice && t.Elem.NeedsDrop()) {
 			tmp := e.freshTmp("unused")
 			e.line("%s %s = %s;", e.cType(t, false), tmp, rhs)
@@ -882,6 +885,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		}
 		endTmp := e.freshTmp("end")
 		vName := MangleLocal(s.Name)
+		defer e.local(s.Name)()
 		e.writeIndent()
 		fmt.Fprintf(e.sb, "for (%s %s = %s, %s = %s; %s < %s; %s++) ", ct, vName, startStr, endTmp, endStr, vName, endTmp, vName)
 		e.emitBlock(s.Body)
@@ -1073,6 +1077,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 
 	armIndices := e.checked.ArmVariantIdx[sid]
 	for i, arm := range s.Arms {
+		show := func() {}
 		pat := arm.Pattern
 		switch pat.Kind {
 		case ast.PatWildcard:
@@ -1094,10 +1099,12 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 				e.indent++
 				e.line("%s %s = %s.%s;", e.cType(v.Payload, false), MangleLocal(pat.Binding), tmp, MangleField(v.Name))
 				e.indent--
+				show = e.local(pat.Binding)
 			}
 		}
 		e.indent++
 		e.emitStmt(arm.Body)
+		show()
 		e.line("break;")
 		e.indent--
 		e.line("}")
@@ -1508,6 +1515,16 @@ func quoteCString(s string) string {
 
 var _ = lexer.Plus
 
+// local declares name as a C local from here on: a parameter of the same name, passed as a pointer, is hidden.
+// The returned function shows the parameter again.
+func (e *Emitter) local(name string) func() {
+	if !e.ptrParams[name] {
+		return func() {}
+	}
+	delete(e.ptrParams, name)
+	return func() { e.ptrParams[name] = true }
+}
+
 // emitForEach emits `for x in v`: v's slice once, then x bound to each element in turn. x is a bitwise copy
 // that is never dropped, as for a match binding; for an element of generic type it points at the element.
 func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
@@ -1534,6 +1551,7 @@ func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
 		defer e.pushLoop()()
 		e.line("for (size_t %s = 0; %s < %s.len; %s++) {", i, i, xs, i)
 		e.indent++
+		defer e.local(s.Name)()
 		if elem.Kind == types.KindTypeParam {
 			e.line("void* %s = (char*)%s.ptr + %s * %s->size;", MangleLocal(s.Name), xs, i, e.typeInfoExpr(elem))
 		} else {
