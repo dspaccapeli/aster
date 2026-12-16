@@ -65,14 +65,22 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 			parts[i] = e.typeInfoExpr(v.Payload) // computed first, if it is itself local
 		}
 	}
+	drop := "aster_drop_enum"
+	if t.DropFn != nil {
+		// Its own Drop needs the type arguments: they follow the payloads, which aster_drop_enum indexes by tag.
+		drop = dropGName(t.OriginPkg, t.BaseName)
+		for _, a := range t.InstArgs {
+			parts = append(parts, e.typeInfoExpr(a))
+		}
+	}
 	n := len(e.descs.names)
 	name := fmt.Sprintf("ti_g%d", n)
 	c := &e.descs.code
 	fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[%d] = { %s };\n", n, len(parts), strings.Join(parts, ", "))
 	fmt.Fprintf(c, "size_t _go%d[1];\n", n)
-	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d };\n", n, len(parts), n, n)
-	fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, aster_drop_enum, &_gl%d };\n", n, n)
-	fmt.Fprintf(c, "_gt%d.size = aster_layout_enum(_gp%d, %d, &_go%d[0], &_gt%d.align);\n", n, n, len(parts), n, n)
+	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d };\n", n, len(t.Variants), n, n)
+	fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
+	fmt.Fprintf(c, "_gt%d.size = aster_layout_enum(_gp%d, %d, &_go%d[0], &_gt%d.align);\n", n, n, len(t.Variants), n, n)
 	fmt.Fprintf(c, "const AsterTypeInfo* %s = &_gt%d;\n", name, n)
 	e.descs.names[key] = name
 	return name

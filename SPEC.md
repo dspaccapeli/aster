@@ -129,7 +129,7 @@ ReturnStmt  = "return" [ Expr ] ;
 WhileStmt   = "while" Expr Block ;
 ForStmt     = "for" Ident "in" Expr Block ;       (* a range a..b, a Slice<T>, or a value with as_slice() *)
 
-MatchExpr   = "match" Expr "{" { MatchArm } "}" ;
+MatchExpr   = "match" [ "sink" ] Expr "{" { MatchArm } "}" ;
 MatchArm    = Pattern "=>" ( Expr | Block ) [ "," ] ;
 Pattern     = "_"
             | Literal
@@ -234,8 +234,6 @@ them from its payload: `Tree.Node(5)` is a `Tree<i32>`. Another package names th
   `Tree<i32>` `@copy` and leaves `Tree<str>` move-only.
 - A `pub` generic type's fields, payloads and method signatures can use only `pub` names of its package, because other
   packages see them. Its method bodies may use anything. Its private fields and methods stay private.
-
-> **Implementation note:** a generic enum cannot implement `Drop` yet.
 
 ### 3.4 Type Inference
 Strictly **forward-only** (single pass, no unification or backtracking):
@@ -373,7 +371,7 @@ Because references cannot be stored in variables/structs or returned from functi
   - *Result:* Zero runtime drop flags. Every variable's liveness is known statically at every program point.
 - **Drop order:** On block exit, `return`, `break`, or `continue`, the compiler emits `Drop.drop(inout x)` in **reverse declaration order** for every `Alive`, non-`Copy` local variable leaving scope.
 - **Reassignment:** Assigning to a mutable `Alive` variable (`x = new_val`) drops the old value of `x` before writing `new_val`. Assigning to a `Moved` `var` variable re-initializes it to `Alive` without dropping.
-- **Temporaries:** A value that is never stored in a variable (`make().len()`, `match make() { ... }`) is dropped at the end of its statement, after the values created later in it. For `match` that is the end of the whole `match`. On the right of `&&` or `||` it is as soon as that side has run. If a `?` returns early, values still waiting to move into a call or literal (`S { a: make(), b: other()? }`) are dropped too.
+- **Temporaries:** A value that is never stored in a variable (`make().len()`) is dropped at the end of its statement, after the values created later in it. A `match` owns the value it matches if that is a temporary (§5.1). On the right of `&&` or `||` it is as soon as that side has run. If a `?` returns early, values still waiting to move into a call or literal (`S { a: make(), b: other()? }`) are dropped too.
 - **Evaluation order:** Operands, arguments, fields and elements are evaluated left to right. In an assignment the value comes before the target.
 - **Elements in a call:** While an element reached through a `borrow` accessor is being passed, later arguments may not change its container: `f(v[0], v.clear())` is an error.
 
@@ -435,16 +433,20 @@ value whose type has an accessor `borrow as_slice(self) -> Slice<T>` (such as `V
 ### 5.1 Shallow `match`
 `match` inspects a single enum or primitive value (no nested patterns or guards in v0.1):
 ```rust
-match res {
+match sink res {
     Result.Ok(val) => use_val(val),
     Result.Err(e)  => return Result.Err(e),
 }
 ```
-- Payload binding defaults to `let` (borrowing from the matched value); `inout v` or `sink v` may be written if the scrutinee is mutable or owned.
+- **Owning match:** `match sink x` gives the variable `x` to the match, as `f(sink x)` gives it to a call, and a match on
+  a temporary (`match make() { ... }`) owns it too. Each arm then owns what it matched: its binding owns the payload and
+  may move it (`return Result.Err(e)`), and whatever the arm does not move is dropped when it ends, the whole value in an
+  arm that binds no payload. `x` is moved after the match whichever arm ran, so no drop flag is needed (§4.5). Like a
+  `sink` argument, `match sink` takes a variable, not a field.
+- Otherwise payload binding borrows from the matched value, read-only.
 
-> **Implementation note:** only the default `let` binding is implemented. `Variant(inout v)` and `Variant(sink v)` are a
-> syntax error today, so a payload cannot yet be moved out of an owned scrutinee with `match`.
-- A non-`@copy` binding refers to the contents of the matched variable for the whole arm. Within that arm the variable, or
+> **Implementation note:** a binding cannot change the payload in place (`Variant(inout v)`) yet.
+- A borrowed non-`@copy` binding refers to the contents of the matched variable for the whole arm. Within that arm the variable, or
   the field that was matched, cannot be assigned, moved or passed as `inout`. Other fields can, and so can `_` arms and
   arms that bind a `@copy` payload. `return o` is allowed, because it ends the arm.
 - Exhaustiveness is checked against the enum's variant set (or requires `_`).

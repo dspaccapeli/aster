@@ -238,6 +238,11 @@ func (p *Parser) parseFor() ast.StmtID {
 
 func (p *Parser) parseMatch() ast.StmtID {
 	kw := p.advance()
+	sink := false
+	if p.cur().Kind == lexer.KwSink {
+		p.advance()
+		sink = true
+	}
 	scrutinee := p.parseHeaderExpr()
 	if scrutinee == ast.NoExpr {
 		return ast.NoStmt
@@ -278,6 +283,7 @@ func (p *Parser) parseMatch() ast.StmtID {
 		Span: diag.Span{File: kw.Span.File, Start: kw.Span.Start, End: rb.Span.End},
 		Expr: scrutinee,
 		Arms: arms,
+		Sink: sink,
 	})
 }
 

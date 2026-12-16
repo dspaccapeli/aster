@@ -336,14 +336,10 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 		return nil
 	}
 	c.inTemplate(tm, bindings, func() { c.addMethods(d, gi.Target, gi) })
-	if gi.Drop && tm.Enum {
-		c.diags.Add(d.Span, "a generic enum cannot implement Drop yet")
-		return nil
-	}
 	if gi.Drop {
 		for _, p := range gi.Params {
 			if len(p.Bounds) > 0 {
-				c.diags.Add(d.Span, "Drop for a generic struct cannot have bounds: every %s is dropped the same way", tm.Name)
+				c.diags.Add(d.Span, "Drop for a generic type cannot have bounds: every %s is dropped the same way", tm.Name)
 				break
 			}
 		}

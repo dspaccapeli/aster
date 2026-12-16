@@ -1141,11 +1141,13 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 	e.indent++
 
 	armIndices := e.checked.ArmVariantIdx[sid]
+	hasDefault := false
 	for i, arm := range s.Arms {
 		show := func() {}
 		pat := arm.Pattern
 		switch pat.Kind {
 		case ast.PatWildcard:
+			hasDefault = true
 			e.line("default: {")
 		case ast.PatInt:
 			v, _ := new(big.Int).SetString(pat.Name, 10)
@@ -1172,15 +1174,39 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 			}
 		}
 		e.indent++
+		if owning := e.drops.OwningMatch[sid]; owning && !bindsPayload(pat) && !(pat.Kind == ast.PatVariant && unitVariant(scrutT.Variants[armIndices[i]])) {
+			// The arm owns the whole value, to drop it.
+			if scrutTI != "" {
+				e.line("void* %s = %s;", MangleLocal(borrow.MatchValueName(sid)), tmp)
+			} else {
+				e.line("%s %s = %s;", e.cType(scrutT, false), MangleLocal(borrow.MatchValueName(sid)), tmp)
+			}
+		}
 		e.emitStmt(arm.Body)
+		if ad := e.drops.ArmDrops[sid]; i < len(ad) {
+			e.emitDropOps(ad[i])
+		}
 		show()
 		e.line("break;")
 		e.indent--
 		e.line("}")
 	}
+	if !hasDefault {
+		// The checker made the arms exhaustive (§5.1), so no other value gets here. Saying so lets C see that a
+		// match whose arms all return ends the function.
+		e.line("default: __builtin_unreachable();")
+	}
 
 	e.indent--
 	e.line("}")
+}
+
+// unitVariant reports whether v has no payload.
+func unitVariant(v types.VariantInfo) bool { return v.Payload == nil || v.Payload == types.Void }
+
+// bindsPayload reports whether a pattern names its payload.
+func bindsPayload(pat ast.Pattern) bool {
+	return pat.Kind == ast.PatVariant && pat.Binding != "" && pat.Binding != "_"
 }
 
 // renderGenericValueArg renders an argument for a parameter of type T: a pointer to the value.

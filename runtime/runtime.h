@@ -50,7 +50,7 @@ static inline AsterStr aster_str_lit(const char* ptr, size_t len) {
     return s;
 }
 
-static inline void aster_panic(const char* msg, const char* file, int line) {
+_Noreturn static inline void aster_panic(const char* msg, const char* file, int line) {
     fflush(stdout);
     fprintf(stderr, "panic at %s:%d: %s\n", file, line, msg);
     abort();

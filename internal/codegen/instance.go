@@ -392,8 +392,8 @@ func dropGName(pkg, base string) string {
 func (e *Emitter) emitTemplateDrops(header bool) {
 	for _, tm := range e.checked.Templates {
 		self := tm.Self
-		if self == nil || self == types.Invalid || tm.Enum {
-			continue // a generic enum's descriptor drops it through aster_drop_enum: it has no Drop of its own
+		if self == nil || self == types.Invalid || (tm.Enum && self.DropFn == nil) {
+			continue // a generic enum's descriptor drops it through aster_drop_enum unless it has a Drop of its own
 		}
 		linkage := "static "
 		if tm.Pub {
@@ -408,13 +408,20 @@ func (e *Emitter) emitTemplateDrops(header bool) {
 		}
 		e.line("%s {", proto)
 		e.indent++
+		first := 0 // a struct's descriptor holds its type arguments; an enum's, its payloads and then those
+		if tm.Enum {
+			first = len(self.Variants)
+		}
 		for i, a := range self.InstArgs {
-			e.line("const AsterTypeInfo* %s = _ti->layout->args[%d];", e.typeInfoExpr(a), i)
+			e.line("const AsterTypeInfo* %s = _ti->layout->args[%d];", e.typeInfoExpr(a), first+i)
 		}
 		e.tparams = self.InstArgs
 		e.withDescriptors(e.sb.Len(), func() {
 			if self.DropFn != nil {
 				e.line("%s(%s);", e.fnCSymbol(self.DropFn.Generic), strings.Join(append(e.hiddenArgs(self.DropFn.Generic, self.DropFn.TypeArgs), "self"), ", "))
+			}
+			if tm.Enum {
+				e.line("aster_drop_enum(_ti, self);")
 			}
 			for i := len(self.Fields) - 1; i >= 0; i-- {
 				f := self.Fields[i]

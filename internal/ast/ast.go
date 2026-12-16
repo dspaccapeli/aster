@@ -210,6 +210,7 @@ type Stmt struct {
 	ElseBody StmtID     // If else-branch (Block or IfStmt, or NoStmt)
 	Stmts    []StmtID   // StmtBlock children
 	Unsafe   bool       // StmtBlock written `unsafe { ... }`
+	Sink     bool       // StmtMatch written `match sink x`: the match takes x and each arm owns what it matched
 	Arms     []MatchArm // StmtMatch arms
 }
 

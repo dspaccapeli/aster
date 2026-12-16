@@ -279,6 +279,9 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, integers and bools, not %s; use if and ==", scrutT)
 		return
 	}
+	if s.Sink && c.file.Exprs[s.Expr].Kind != ast.ExprIdent {
+		c.diags.Add(c.file.Exprs[s.Expr].Span, "match sink takes a variable; a value that is not one is owned by the match already")
+	}
 	armIndices := make([]int, len(s.Arms))
 	for i := range armIndices {
 		armIndices[i] = -1

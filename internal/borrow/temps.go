@@ -19,6 +19,10 @@ import (
 // tempName names the hidden variable holding the value of an expression. No identifier starts with a digit.
 func tempName(eid ast.ExprID) string { return strconv.Itoa(int(eid)) + "t" }
 
+// MatchValueName names the hidden variable through which an arm of owning match sid that binds no payload owns the
+// matched value, to drop it.
+func MatchValueName(sid ast.StmtID) string { return strconv.Itoa(int(sid)) + "m" }
+
 // isOwnedRvalue reports whether an expression creates a value that nothing else owns.
 func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
 	t := c.checked.ExprTypes[eid]

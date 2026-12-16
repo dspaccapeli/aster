@@ -288,7 +288,7 @@ func TestGenericImplErrors(t *testing.T) {
 impl<T: Eq> Eq for C<T> { fn eq(self, other: C<T>) -> bool { return true } }
 impl<T: Eq> Eq for C<T> { fn eq(self, other: C<T>) -> bool { return false } }`, "duplicate impl of Eq for C"},
 		{"Drop with a bound", `struct C<T> { v: T }
-impl<T: Eq> Drop for C<T> { fn drop(inout self) {} }`, "Drop for a generic struct cannot have bounds"},
+impl<T: Eq> Drop for C<T> { fn drop(inout self) {} }`, "Drop for a generic type cannot have bounds"},
 		{"an impl parameter the target lacks", `struct C<T> { v: T }
 impl<T, U> C<T> { fn f(self) {} }`, "type parameter U of this impl does not appear in C<...>"},
 		{"a bound the argument lacks", `struct C<T> { v: T }
@@ -500,8 +500,6 @@ fn main() -> i32 { let e = E.A
 		{"a payload of the wrong type", `enum E<T> { A, B(T) }
 fn main() -> i32 { let e: E<i32> = E.B(true)
  return 0 }`, "payload expects i32, got bool"},
-		{"Drop", `enum E<T> { A, B(T) }
-impl<T> Drop for E<T> { fn drop(inout self) {} }`, "a generic enum cannot implement Drop yet"},
 		{"a derived trait a field lacks", `@derive(Hash)
 struct P<T> { v: T, f: f64 }`, `cannot @derive(Hash) for "P": "f" of type f64 does not implement Hash`},
 		{"a derived trait an argument lacks", `@derive(Hash)

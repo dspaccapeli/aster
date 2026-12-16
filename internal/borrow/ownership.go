@@ -24,6 +24,7 @@ type varSlot struct {
 	movedAt diag.Span
 	dropAs  string // a pending move of the variable with this name (see temps.go); name is empty
 	element bool   // a for loop's variable, borrowed from the container
+	payload bool   // a payload bound by a match that borrows the matched value
 }
 
 func (sl *varSlot) dropName() string {
@@ -305,9 +306,29 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		// Temporaries of the matched expression live until the match is done: bindings refer to them.
 		c.pushScope()
 		defer c.popScope()
-		c.holdsScope(func() { c.checkRead(s.Expr) })
-		scrutSlot, scrutPath := c.holdPath(s.Expr)
 		scrutT := c.checked.ExprTypes[s.Expr]
+		// A match owns what it matches when it is given a variable (`match sink x`) or a value nothing else owns
+		// (`match make()`). Then each arm owns its payload, or the whole value if it binds none, and drops it, so
+		// whichever arm runs, the value is gone afterwards and no drop flag is needed.
+		owning := scrutT != nil && scrutT.NeedsDrop() && (s.Sink || c.isOwnedRvalue(s.Expr))
+		c.holdsScope(func() {
+			switch {
+			case s.Sink:
+				c.checkValueUse(s.Expr)
+			case owning:
+				c.visit(s.Expr)
+			default:
+				c.checkRead(s.Expr)
+			}
+		})
+		var scrutSlot *varSlot
+		var scrutPath accessPath
+		if !owning {
+			scrutSlot, scrutPath = c.holdPath(s.Expr)
+		} else {
+			c.plan.OwningMatch[sid] = true
+			c.plan.ArmDrops[sid] = make([][]DropOp, len(s.Arms))
+		}
 		armIndices := c.checked.ArmVariantIdx[sid]
 		before := c.snapshot()
 		var firstLiveSnap map[*varSlot]varState
@@ -317,17 +338,27 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 			c.restore(before)
 			c.pushScope()
 			holds := len(c.holds)
+			bound := false
 			if arm.Pattern.Kind == ast.PatVariant && arm.Pattern.Binding != "" && arm.Pattern.Binding != "_" {
 				if i < len(armIndices) && armIndices[i] >= 0 && scrutT.Kind == types.KindEnum {
 					v := scrutT.Variants[armIndices[i]]
-					// Match payload binding borrows from scrutinee by default in v0.1 (not owned).
-					c.define(arm.Pattern.Binding, v.Payload, false, false)
+					bound = true
+					// The binding owns the payload in an owning match, and otherwise borrows it from the scrutinee.
+					c.define(arm.Pattern.Binding, v.Payload, owning, false)
+					top := c.scopes[len(c.scopes)-1]
+					top.slots[len(top.slots)-1].payload = !owning
 					if scrutSlot != nil && !v.Payload.IsCopy {
 						c.holds = append(c.holds, hold{slot: scrutSlot, path: scrutPath, owner: ast.NoExpr, binding: arm.Pattern.Binding})
 					}
 				}
 			}
+			if owning && !bound && !unitArm(scrutT, armIndices, i) {
+				c.define(MatchValueName(sid), scrutT, true, false)
+			}
 			armTerm := c.checkStmt(arm.Body)
+			if owning && !armTerm {
+				c.plan.ArmDrops[sid][i] = c.collectDropsFrom(len(c.scopes) - 1)
+			}
 			c.holds = c.holds[:holds]
 			c.popScope()
 			if !armTerm {
@@ -357,6 +388,16 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return false
 	}
 	return false
+}
+
+// unitArm reports whether arm i of a match on an enum of type t matches a variant without a payload, which has
+// nothing to drop.
+func unitArm(t *types.Type, armIndices []int, i int) bool {
+	if t.Kind != types.KindEnum || i >= len(armIndices) || armIndices[i] < 0 {
+		return false
+	}
+	p := t.Variants[armIndices[i]].Payload
+	return p == nil || p == types.Void
 }
 
 func (c *checker) checkAssign(sid ast.StmtID, s ast.Stmt) {
@@ -468,6 +509,10 @@ func (c *checker) moveIdent(e ast.Expr) {
 	}
 	if sl.element {
 		c.diags.Add(e.Span, "cannot move %q out of the container it belongs to; take a copy with clone(), or remove it from the container", e.Text)
+		return
+	}
+	if sl.payload {
+		c.diags.Add(e.Span, "cannot move %q: it borrows from the value being matched; write `match sink` to give that value to the match", e.Text)
 		return
 	}
 	if !sl.owned {

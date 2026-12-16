@@ -54,3 +54,4 @@ Settled choices, with where they were made. Reopening one needs a reason that th
 | D6 | Indexing a missing key or index panics at the caller's line; `get` returns `Option`. | [slice 14](slices/14-loops-and-map.md) |
 | D7 | Only `Slice<T>` and `str` have built-in indexing; library types define theirs with `borrow` accessors. | SPEC §4.6 |
 | D8 | `Option` and `Result` are ordinary generic enums in `std/core`, seen by every package without an import (its prelude). The compiler knows them only for `?`. | SPEC §3.2, [slice 15](slices/15-compile-generics-once.md) |
+| D9 | A `match` moves out of a value only by owning all of it: `match sink x` or a temporary. Each arm owns its payload, so there are no per-arm moves and no drop flags. | SPEC §5.1 |
