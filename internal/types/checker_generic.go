@@ -9,42 +9,49 @@ import (
 	"aster-lang/internal/diag"
 )
 
-// Generic structs are templates that are instantiated by monomorphization: `Vec<i32>` is an ordinary
-// struct type whose fields have the type arguments substituted, and each `impl<T> Vec<T>` block is
-// cloned and checked once per instance with `T` bound to the argument, so an instance is
-// indistinguishable from a hand-written struct for ownership, drops and code generation.
-// Template bodies are only checked where they are instantiated, so they are checked like C++
-// templates: a body that calls a method on `T` fails for a type argument that lacks it.
+// Generic structs are compiled once (slice 15, D3). The impl blocks of a generic struct are checked once, in the package
+// that declares it, with their type parameters known only through their bounds. Each instance, such as `Vec<i32>` or
+// the `Vec<T>` of a generic function, is a struct type of its own whose fields have the arguments substituted. Its
+// methods are the generic ones with the arguments substituted into their signatures; they keep the generic method and
+// the arguments, so that code generation can call the one compiled body with the arguments' descriptors and witnesses.
 
 // Template is a generic struct declaration together with its impl blocks.
 type Template struct {
-	Name   string
-	Src    *ast.File // the file holding Decl and Impls (another package's file for an imported template)
-	Decl   ast.DeclID
-	Params []ast.TypeParam
-	Impls  []ast.DeclID
-	Pub    bool
-	Copy   bool
+	Name string
+	Pub  bool
+	Copy bool
+	// Self is the struct applied to its own type parameters, as the code that drops any instance sees it.
+	Self *Type
+	// Impls are its impl blocks, in source order.
+	Impls []*GenericImpl
 
-	src     *ast.File
+	src     *ast.File // the file holding decl and impls (another package's file for an imported template)
+	decl    ast.DeclID
+	params  []ast.TypeParam
 	impls   []ast.DeclID
 	pkgPath string
 	home    *importedPkg // the package that declares it, or nil for the one being checked
+	state   int          // 0: impls not registered yet, 1: being registered, 2: registered
+	waiting []*Type      // instances created while its impls were being registered
 }
 
-// instanceEnv is what the names in an instance's method mean: its type parameters are concrete, and the
-// rest is looked up in the package that declares the generic struct.
-type instanceEnv struct {
-	bindings map[string]*Type
-	home     *importedPkg
+// GenericImpl is one impl block of a generic struct, such as `impl<T: Eq> Eq for Vec<T>`.
+type GenericImpl struct {
+	Params  []*Type    // its type parameters, with their bounds
+	Target  *Type      // the struct applied to the impl's target arguments
+	Trait   *TraitInfo // the trait it implements, or nil for an inherent impl or Drop
+	Drop    bool
+	Methods []*FnSig // generic over Params, in source order
+	Span    diag.Span
 }
 
-// within runs f with names resolved as in env.
-func (c *Checker) within(env instanceEnv, f func()) {
-	savedTP, savedHome, savedAllow := c.typeParams, c.home, c.allowClosureType
-	c.typeParams, c.home, c.allowClosureType = env.bindings, env.home, false
+// inTemplate runs f with names resolved as in the declaration of tm: bindings give its type parameters (or an
+// impl's), and the rest is looked up in the package that declares it.
+func (c *Checker) inTemplate(tm *Template, bindings map[string]*Type, f func()) {
+	savedTP, savedHome, savedAllow, savedFile := c.typeParams, c.home, c.allowClosureType, c.file
+	c.typeParams, c.home, c.allowClosureType, c.file = bindings, tm.home, false, tm.src
 	f()
-	c.typeParams, c.home, c.allowClosureType = savedTP, savedHome, savedAllow
+	c.typeParams, c.home, c.allowClosureType, c.file = savedTP, savedHome, savedAllow, savedFile
 }
 
 func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
@@ -67,25 +74,23 @@ func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
 		seen[tp.Name] = true
 	}
 	tm := &Template{
-		Name: d.Name, Src: c.file, Decl: did, Params: d.TypeParams, Pub: d.Pub, Copy: hasAttr(d.Attrs, "copy"),
-		src: c.file, pkgPath: c.pkgPath,
+		Name: d.Name, Pub: d.Pub, Copy: hasAttr(d.Attrs, "copy"),
+		src: c.file, decl: did, params: d.TypeParams, pkgPath: c.pkgPath,
 	}
 	c.templates[d.Name] = tm
 	c.checked.Templates = append(c.checked.Templates, tm)
 }
 
-// instantiate returns the struct type for tm applied to args, creating it on first use.
+// instantiate returns the struct type for tm applied to args, creating it on first use. The arguments may mention type
+// parameters, as `Vec<T>` does inside a generic function.
 func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type {
-	if len(args) != len(tm.Params) {
-		c.diags.Add(span, "generic struct %s expects %d type argument(s), got %d", tm.Name, len(tm.Params), len(args))
+	if len(args) != len(tm.params) {
+		c.diags.Add(span, "generic struct %s expects %d type argument(s), got %d", tm.Name, len(tm.params), len(args))
 		return Invalid
 	}
 	names := make([]string, len(args))
+	generic := false
 	for i, a := range args {
-		if ContainsTypeParam(a) {
-			c.diags.Add(span, "generic struct %s cannot be instantiated with %s, a type parameter of a generic function, yet", tm.Name, a)
-			return Invalid
-		}
 		if a.Kind == KindClosure {
 			c.diags.Add(span, "a closure type cannot be a type argument")
 			return Invalid
@@ -94,44 +99,43 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 			return Invalid
 		}
 		names[i] = a.String()
+		generic = generic || ContainsTypeParam(a)
 	}
-	key := tm.Name + "<" + strings.Join(names, ", ") + ">"
+	name := tm.Name + "<" + strings.Join(names, ", ") + ">"
 	if tm.home != nil {
-		key = tm.pkgPath + "." + key
+		name = tm.pkgPath + "." + name
 	}
+	key := name + typeParamKey(args...)
 	if t, ok := c.checked.NamedTypes[key]; ok {
 		return t
 	}
-	if len(key) > maxInstanceName {
+	if len(name) > maxInstanceName {
 		c.diags.Add(span, "generic struct %s keeps mentioning larger instances of itself", tm.Name)
 		return Invalid
 	}
-	// Like Option and Result, an instance belongs to no package: every package that mentions Vec<i32> means
-	// the same type, and compiles its own copy of the methods.
+	// Like Option and Result, an instance belongs to no package: every package that mentions Vec<i32> means the same
+	// type. One whose arguments mention type parameters is in TypeOrder too, for its C struct when its layout does not
+	// depend on them.
 	inst := &Type{
 		Kind:      KindStruct,
 		OriginPkg: tm.pkgPath,
 		Pub:       tm.Pub,
-		Name:      key,
+		Name:      name,
 		BaseName:  tm.Name,
 		InstArgs:  args,
-		IsCopy:    tm.Copy,
+		IsCopy:    tm.Copy && !generic, // in generic code every T is move-only
 		Methods:   make(map[string]*FnSig),
 	}
 	c.checked.NamedTypes[key] = inst
 	c.checked.TypeOrder = append(c.checked.TypeOrder, inst)
 
 	bindings := make(map[string]*Type, len(args))
-	for i, tp := range tm.Params {
+	for i, tp := range tm.params {
 		bindings[tp.Name] = args[i]
 	}
-
-	// Fields: clone the declaration into this file and resolve it with the parameters bound.
-	cl := &ast.Cloner{Src: tm.src, Dst: c.file}
-	declCopy := c.file.Decls[cl.Decl(tm.Decl)]
 	seen := map[string]bool{}
-	c.within(instanceEnv{bindings, tm.home}, func() {
-		for _, f := range declCopy.Fields {
+	c.inTemplate(tm, bindings, func() {
+		for _, f := range c.file.Decls[tm.decl].Fields {
 			if seen[f.Name] {
 				c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, tm.Name)
 				continue
@@ -141,8 +145,8 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 			if ft.Kind == KindSlice {
 				c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, tm.Name)
 			}
-			if tm.Copy && ft != Invalid && !ft.IsCopy {
-				c.diags.Add(span, "%s cannot be @copy because field %q of type %s is not @copy", key, f.Name, ft)
+			if inst.IsCopy && ft != Invalid && !ft.IsCopy {
+				c.diags.Add(span, "%s cannot be @copy because field %q of type %s is not @copy", name, f.Name, ft)
 			}
 			inst.Fields = append(inst.Fields, FieldInfo{Pub: f.Pub, Name: f.Name, Type: ft, Span: f.Span})
 		}
@@ -150,15 +154,12 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	if c.fieldsReady {
 		c.checkLayout(inst)
 	}
-
-	// Impl blocks: cloned per instance. They wait for traits to be registered if that has not happened.
-	register := func() { c.instantiateImpls(tm, inst, args) }
+	// Methods wait until traits are registered, if that has not happened yet.
 	if c.implsReady {
-		register()
+		c.addInstanceMethods(tm, inst)
 	} else {
-		c.pendingImpls = append(c.pendingImpls, register)
+		c.pendingImpls = append(c.pendingImpls, func() { c.addInstanceMethods(tm, inst) })
 	}
-	c.syncArenas()
 	return inst
 }
 
@@ -171,82 +172,174 @@ func (c *Checker) flushPendingImpls() {
 	}
 }
 
-func (c *Checker) instantiateImpls(tm *Template, inst *Type, args []*Type) {
-	for _, implID := range tm.impls {
-		impl := tm.src.Decls[implID]
-		bindings := map[string]*Type{}
-		ok := true
-		if len(impl.TargetArgs) != len(args) {
-			c.diags.Add(impl.Span, "impl for generic struct %s must name its %d type argument(s)", tm.Name, len(args))
-			continue
-		}
-		implParams := map[string]bool{}
-		for _, tp := range impl.TypeParams {
-			implParams[tp.Name] = true
-		}
-		for i, ta := range impl.TargetArgs {
-			ta, te := ta, tm.src.Types[ta]
-			if te.Kind == ast.TypeNamed && len(te.Args) == 0 && te.Pkg == "" && implParams[te.Name] {
-				if prev, dup := bindings[te.Name]; dup && prev != args[i] {
-					ok = false
-				}
-				bindings[te.Name] = args[i]
-				continue
-			}
-			// A concrete argument, as in `impl Vec<i32>`: the impl applies only to that instance.
-			cl := &ast.Cloner{Src: tm.src, Dst: c.file}
-			c.within(instanceEnv{home: tm.home}, func() {
-				if c.resolveType(cl.Type(ta)) != args[i] {
-					ok = false
-				}
-			})
-		}
-		if !ok {
-			continue
-		}
-		bounded := false
-		for _, tp := range impl.TypeParams {
-			bounded = bounded || tp.Bound != ""
-		}
-		add := func() { c.addInstanceImpl(tm, inst, implID, instanceEnv{bindings, tm.home}) }
-		switch {
-		case !bounded:
-			add()
-		case c.boundsReady:
-			c.addBoundedImpl(tm, inst, impl, bindings, add)
-		default:
-			c.boundedImpls = append(c.boundedImpls, func() { c.addBoundedImpl(tm, inst, impl, bindings, add) })
-		}
+// registerGeneric registers the impl blocks of tm, once: their type parameters, targets and generic method signatures.
+func (c *Checker) registerGeneric(tm *Template) {
+	if tm.state != 0 {
+		return
 	}
-	c.syncArenas()
+	tm.state = 1
+	inherent := map[string]bool{}
+	traits := map[*TraitInfo]bool{}
+	drop := false
+	for _, id := range tm.impls {
+		gi := c.registerGenericImpl(tm, id)
+		if gi == nil {
+			continue
+		}
+		if gi.Trait != nil && traits[gi.Trait] || gi.Drop && drop {
+			what := "Drop"
+			if gi.Trait != nil {
+				what = gi.Trait.Name
+			}
+			c.diags.Add(gi.Span, "duplicate impl of %s for %s", what, tm.Name)
+			continue
+		}
+		traits[gi.Trait] = gi.Trait != nil
+		drop = drop || gi.Drop
+		if gi.Trait == nil && !gi.Drop {
+			for _, m := range gi.Methods {
+				if inherent[m.Name] {
+					what := "method " + fmt.Sprintf("%q", m.Name)
+					if m.Borrow {
+						what = "borrow accessor"
+					}
+					c.diags.Add(m.Span, "duplicate %s on type %q", what, tm.Name)
+				}
+				inherent[m.Name] = true
+			}
+		}
+		tm.Impls = append(tm.Impls, gi)
+	}
+	self := make([]*Type, len(tm.params))
+	for i, tp := range tm.params {
+		self[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i}
+	}
+	tm.Self = c.instantiate(tm, self, diag.Span{})
+	tm.state = 2
+	for len(tm.waiting) > 0 {
+		inst := tm.waiting[0]
+		tm.waiting = tm.waiting[1:]
+		c.addInstanceMethods(tm, inst)
+	}
 }
 
-// addBoundedImpl adds an impl such as `impl<T: Eq> Vec<T>` if the type arguments have the traits it asks for.
-// Otherwise the instance does without its methods, and remembers why.
-func (c *Checker) addBoundedImpl(tm *Template, inst *Type, impl ast.Decl, bindings map[string]*Type, add func()) {
-	missing := ""
-	c.within(instanceEnv{home: tm.home}, func() {
-		for _, tp := range impl.TypeParams {
+func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl {
+	d := tm.src.Decls[id]
+	gi := &GenericImpl{Span: d.Span}
+	bindings := map[string]*Type{}
+	ok := true
+	c.inTemplate(tm, nil, func() {
+		for i, tp := range d.TypeParams {
+			var bounds []*TraitInfo
 			for _, b := range tp.Bounds() {
-				tr := c.lookupTrait(b)
-				if tr == nil {
+				if tr := c.lookupTrait(b); tr != nil {
+					bounds = append(bounds, tr)
+				} else {
 					c.diags.Add(tp.Span, "unknown trait bound %q", b)
-					missing = "-"
-				} else if t := bindings[tp.Name]; t != nil && t != Invalid && !c.implements(t, tr) && missing == "" {
-					missing = fmt.Sprintf("%s does not implement %s", t, tr.Name)
 				}
+			}
+			if bindings[tp.Name] != nil {
+				c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
+			}
+			t := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds}
+			bindings[tp.Name] = t
+			gi.Params = append(gi.Params, t)
+		}
+	})
+	if len(d.TargetArgs) != len(tm.params) {
+		c.diags.Add(d.Span, "impl for generic struct %s must name its %d type argument(s)", tm.Name, len(tm.params))
+		return nil
+	}
+	args := make([]*Type, len(d.TargetArgs))
+	c.inTemplate(tm, bindings, func() {
+		for i, ta := range d.TargetArgs {
+			if args[i] = c.resolveType(ta); args[i] == Invalid {
+				ok = false
 			}
 		}
 	})
-	if missing == "" {
-		add()
+	if !ok {
+		return nil
+	}
+	for _, p := range gi.Params {
+		if !mentions(args, p) {
+			c.diags.Add(d.Span, "type parameter %s of this impl does not appear in %s<...>", p.Name, tm.Name)
+			return nil
+		}
+	}
+	if gi.Target = c.instantiate(tm, args, d.Span); gi.Target == Invalid {
+		return nil
+	}
+	c.inTemplate(tm, bindings, func() { c.addMethods(d, gi.Target, gi) })
+	if gi.Drop {
+		for _, p := range gi.Params {
+			if len(p.Bounds) > 0 {
+				c.diags.Add(d.Span, "Drop for a generic struct cannot have bounds: every %s is dropped the same way", tm.Name)
+				break
+			}
+		}
+	}
+	return gi
+}
+
+// mentions reports whether any of ts mentions the type parameter p.
+func mentions(ts []*Type, p *Type) bool {
+	for _, t := range ts {
+		if strings.Contains(typeParamKey(t), fmt.Sprintf("@%p", p)) {
+			return true
+		}
+	}
+	return false
+}
+
+// addInstanceMethods gives inst the methods of every impl block of tm that applies to it.
+func (c *Checker) addInstanceMethods(tm *Template, inst *Type) {
+	c.registerGeneric(tm)
+	if tm.state == 1 {
+		tm.waiting = append(tm.waiting, inst)
 		return
 	}
-	for _, mid := range impl.Methods {
+	for _, gi := range tm.Impls {
+		bindings := make([]*Type, len(gi.Params))
+		if !c.unify(gi.Target, inst, bindings) {
+			continue // an impl for another instance, such as `impl Vec<i32>`
+		}
+		bounded := false
+		for _, p := range gi.Params {
+			bounded = bounded || len(p.Bounds) > 0
+		}
+		switch {
+		case !bounded:
+			c.addInstanceImpl(gi, inst, bindings)
+		case c.boundsReady:
+			c.addBoundedImpl(gi, inst, bindings)
+		default:
+			gi := gi
+			c.boundedImpls = append(c.boundedImpls, func() { c.addBoundedImpl(gi, inst, bindings) })
+		}
+	}
+}
+
+// addBoundedImpl adds an impl such as `impl<T: Eq> Vec<T>` if the arguments have the traits it asks for. Otherwise the
+// instance does without its methods, and remembers why.
+func (c *Checker) addBoundedImpl(gi *GenericImpl, inst *Type, bindings []*Type) {
+	missing := ""
+	for i, p := range gi.Params {
+		for _, tr := range p.Bounds {
+			if t := bindings[i]; missing == "" && t != Invalid && !c.satisfies(t, tr) {
+				missing = fmt.Sprintf("%s does not implement %s", t, tr.Name)
+			}
+		}
+	}
+	if missing == "" {
+		c.addInstanceImpl(gi, inst, bindings)
+		return
+	}
+	for _, m := range gi.Methods {
 		if inst.Unmet == nil {
 			inst.Unmet = make(map[string]string)
 		}
-		inst.Unmet[tm.src.Decls[mid].Name] = missing
+		inst.Unmet[m.Name] = missing
 	}
 }
 
@@ -257,6 +350,46 @@ func (c *Checker) flushBoundedImpls() {
 		c.boundedImpls = c.boundedImpls[1:]
 		f()
 	}
+}
+
+// addInstanceImpl adds the methods of gi to inst, whose arguments bind gi's type parameters as bindings says.
+func (c *Checker) addInstanceImpl(gi *GenericImpl, inst *Type, bindings []*Type) {
+	methods := make(map[string]*FnSig)
+	for _, g := range gi.Methods {
+		s := c.instanceSig(g, inst, bindings)
+		switch {
+		case gi.Drop:
+			inst.HasDrop, inst.DropFn = true, s
+		case gi.Trait != nil:
+			methods[g.Name] = s
+		default:
+			inst.Methods[g.Name] = s
+		}
+	}
+	if gi.Trait == nil {
+		return
+	}
+	key := implKey(gi.Trait, inst)
+	if c.checked.TraitImpls[key] != nil {
+		return
+	}
+	impl := &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span}
+	c.checked.TraitImpls[key] = impl
+	c.checked.TraitImplOrder = append(c.checked.TraitImplOrder, impl)
+}
+
+// instanceSig is generic method g as a method of inst: its signature with the arguments substituted.
+func (c *Checker) instanceSig(g *FnSig, inst *Type, bindings []*Type) *FnSig {
+	s := *g
+	s.OwnerType, s.Generic, s.TypeArgs, s.TypeParams = inst, g, bindings, nil
+	s.Params = make([]ParamInfo, len(g.Params))
+	for i, p := range g.Params {
+		p.Type = c.checked.Substitute(p.Type, bindings)
+		s.Params[i] = p
+	}
+	s.Return = c.checked.Substitute(g.Return, bindings)
+	s.PlaceType = c.checked.Substitute(g.PlaceType, bindings)
+	return &s
 }
 
 // noteDerives records the traits a type derives, so that bounds can be decided before the impls exist.
@@ -285,7 +418,7 @@ func (c *Checker) implements(t *Type, tr *TraitInfo) bool {
 	if t.InstArgs == nil {
 		return false
 	}
-	key := TraitImplKey{Trait: tr.Key(), Target: t.String()}
+	key := implKey(tr, t)
 	if c.provingBounds[key] {
 		return true // a type that holds itself behind a pointer
 	}
@@ -293,31 +426,18 @@ func (c *Checker) implements(t *Type, tr *TraitInfo) bool {
 	defer delete(c.provingBounds, key)
 
 	tm := c.templateOf(t)
-	for _, id := range tm.impls {
-		impl := tm.src.Decls[id]
-		if impl.TraitName == "" || len(impl.TargetArgs) != len(t.InstArgs) {
+	c.registerGeneric(tm)
+	for _, gi := range tm.Impls {
+		bindings := make([]*Type, len(gi.Params))
+		if gi.Trait != tr || !c.unify(gi.Target, t, bindings) {
 			continue
 		}
 		ok := true
-		c.within(instanceEnv{home: tm.home}, func() {
-			if ok = c.lookupTrait(impl.TraitName) == tr; !ok {
-				return
+		for i, p := range gi.Params {
+			for _, need := range p.Bounds {
+				ok = ok && bindings[i] != nil && c.satisfies(bindings[i], need)
 			}
-			bounds := make(map[string][]string)
-			for _, tp := range impl.TypeParams {
-				bounds[tp.Name] = tp.Bounds()
-			}
-			for i, ta := range impl.TargetArgs {
-				bs, isParam := bounds[tm.src.Types[ta].Name]
-				if !isParam {
-					ok = false // a concrete argument: such an impl has no bounds and is registered by now
-				}
-				for _, b := range bs {
-					want := c.lookupTrait(b)
-					ok = ok && want != nil && c.implements(t.InstArgs[i], want)
-				}
-			}
-		})
+		}
 		if ok {
 			return true
 		}
@@ -332,93 +452,67 @@ func (c *Checker) templateOf(t *Type) *Template {
 	return c.byPath[t.OriginPkg].templates[t.BaseName]
 }
 
-// addInstanceImpl clones one impl block for an instance and registers its methods.
-func (c *Checker) addInstanceImpl(tm *Template, inst *Type, implID ast.DeclID, env instanceEnv) {
-	cl := &ast.Cloner{Src: tm.src, Dst: c.file}
-	newID := cl.Decl(implID)
-	c.file.Decls[newID].Name = inst.Name
-	c.file.Decls[newID].TypeParams = nil
-	c.file.Decls[newID].TargetArgs = nil
-	c.file.Top = append(c.file.Top, newID)
-	d := c.file.Decls[newID]
-	for _, mid := range d.Methods {
-		c.declEnv[mid] = env
-	}
-	c.within(env, func() { c.registerMethods(d, inst) })
-	c.pendingBodies = append(c.pendingBodies, d.Methods...)
-	c.syncArenas()
-}
-
-// checkExportable reports what a `pub` generic struct uses that other packages cannot see. Every package
-// compiles the methods of its own instances, so they may use only what is `pub`.
+// checkExportable reports what the fields and method signatures of a `pub` generic struct use that other packages
+// cannot see: they resolve them when they use the struct. Method bodies are compiled here, and may use anything.
 func (c *Checker) checkExportable(tm *Template) {
 	if !tm.Pub {
 		return
 	}
 	report := func(span diag.Span, what, name string) {
-		c.diags.Add(span, "generic struct %s is pub, so it cannot use the private %s %q: packages that use %s compile its methods themselves", tm.Name, what, name, tm.Name)
+		c.diags.Add(span, "generic struct %s is pub, so its fields and method signatures cannot use the private %s %q: other packages see them", tm.Name, what, name)
 	}
-	checkType := func(name string, span diag.Span) {
-		if t := c.checked.NamedTypes[name]; t != nil && t.PkgPath == c.pkgPath && !t.Pub {
-			report(span, "type", name)
-		} else if other := c.templates[name]; other != nil && !other.Pub {
-			report(span, "type", name)
+	var checkType func(tid ast.TypeID, locals map[string]bool)
+	checkType = func(tid ast.TypeID, locals map[string]bool) {
+		if tid == ast.NoType {
+			return
+		}
+		te := tm.src.Types[tid]
+		if te.Kind == ast.TypeNamed && te.Pkg == "" && !locals[te.Name] {
+			if t := c.checked.NamedTypes[te.Name]; t != nil && t.PkgPath == c.pkgPath && !t.Pub {
+				report(te.Span, "type", te.Name)
+			} else if other := c.templates[te.Name]; other != nil && !other.Pub {
+				report(te.Span, "type", te.Name)
+			}
+		}
+		for _, a := range te.Args {
+			checkType(a, locals)
+		}
+		if te.Kind == ast.TypeFn || te.Kind == ast.TypeClosure {
+			checkType(te.ReturnType, locals)
 		}
 	}
-	for i, id := range append([]ast.DeclID{tm.Decl}, tm.impls...) {
-		// A clone in a file of its own holds exactly the nodes this declaration uses.
-		used := &ast.File{}
-		cl := &ast.Cloner{Src: tm.src, Dst: used}
-		d := used.Decls[cl.Decl(id)]
-		locals := make(map[string]bool)
-		checkBounds := func(tps []ast.TypeParam) {
-			for _, tp := range tps {
-				locals[tp.Name] = true
-				for _, b := range tp.Bounds() {
-					if tr := c.checked.Traits[b]; tr != nil && tr.PkgPath == c.pkgPath && !tr.Pub {
-						report(tp.Span, "trait", b)
-					}
+	checkBounds := func(tps []ast.TypeParam, locals map[string]bool) {
+		for _, tp := range tps {
+			locals[tp.Name] = true
+			for _, b := range tp.Bounds() {
+				if tr := c.checked.Traits[b]; tr != nil && tr.PkgPath == c.pkgPath && !tr.Pub {
+					report(tp.Span, "trait", b)
 				}
 			}
 		}
-		checkBounds(d.TypeParams)
-		if tr := c.checked.Traits[d.TraitName]; i > 0 && tr != nil && tr.PkgPath == c.pkgPath && !tr.Pub {
-			report(d.Span, "trait", d.TraitName)
+	}
+	d := tm.src.Decls[tm.decl]
+	locals := map[string]bool{}
+	checkBounds(d.TypeParams, locals)
+	for _, f := range d.Fields {
+		checkType(f.Type, locals)
+	}
+	for _, id := range tm.impls {
+		impl := tm.src.Decls[id]
+		locals := map[string]bool{}
+		checkBounds(impl.TypeParams, locals)
+		if tr := c.checked.Traits[impl.TraitName]; tr != nil && tr.PkgPath == c.pkgPath && !tr.Pub {
+			report(impl.Span, "trait", impl.TraitName)
 		}
-		for _, m := range used.Decls {
+		for _, ta := range impl.TargetArgs {
+			checkType(ta, locals)
+		}
+		for _, mid := range impl.Methods {
+			m := tm.src.Decls[mid]
 			for _, p := range m.Params {
-				locals[p.Name] = true
+				checkType(p.Type, locals)
 			}
-		}
-		for _, s := range used.Stmts {
-			locals[s.Name] = true
-			for _, arm := range s.Arms {
-				locals[arm.Pattern.Binding] = true
-			}
-		}
-		for _, e := range used.Exprs {
-			for _, p := range e.LParams {
-				locals[p.Name] = true
-			}
-		}
-		for _, t := range used.Types {
-			if t.Kind == ast.TypeNamed && t.Pkg == "" && !locals[t.Name] {
-				checkType(t.Name, t.Span)
-			}
-		}
-		for _, e := range used.Exprs {
-			switch {
-			case e.Kind == ast.ExprStructLit && e.Pkg == "":
-				checkType(e.Text, e.Span)
-			case e.Kind == ast.ExprIdent && !locals[e.Text]:
-				if sig := c.checked.Fns[e.Text]; sig != nil && !sig.Pub {
-					report(e.Span, "function", e.Text)
-				} else if k := c.consts[e.Text]; k != nil && !k.decl.Pub {
-					report(e.Span, "constant", e.Text)
-				} else {
-					checkType(e.Text, e.Span)
-				}
-			}
+			checkType(m.ReturnType, locals)
 		}
 	}
 }
@@ -502,16 +596,6 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
-}
-
-// syncArenas extends the per-expression and per-statement tables after the AST grew.
-func (c *Checker) syncArenas() {
-	for len(c.checked.ExprTypes) < len(c.file.Exprs) {
-		c.checked.ExprTypes = append(c.checked.ExprTypes, nil)
-	}
-	for len(c.checked.StmtTypes) < len(c.file.Stmts) {
-		c.checked.StmtTypes = append(c.checked.StmtTypes, nil)
-	}
 }
 
 // genericInstanceFor picks the instance a struct literal of a generic struct builds: the one named by

@@ -31,7 +31,7 @@ func (e *Emitter) renderArgs(args []ast.ExprID) []string {
 
 func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, args []string) string {
 	elem := pt.Elem
-	generic := elem.Kind == types.KindTypeParam
+	generic := opaque(elem)
 	ct := e.cType(elem, false)
 	var size string
 	if generic {

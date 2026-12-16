@@ -42,9 +42,6 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	c.curFn = sig
-	if env, ok := c.declEnv[did]; ok {
-		c.typeParams, c.home = env.bindings, env.home
-	}
 	c.unsafeDepth = 0
 	if d.Unsafe {
 		c.unsafeDepth = 1

@@ -28,12 +28,10 @@ type Checker struct {
 	identFields      map[ast.ExprID][]string // root identifier of a field chain -> the fields accessed through it (inside closures)
 	templates        map[string]*Template    // this package's generic structs by name
 	builtinTraits    map[string]*TraitInfo
-	byPath           map[string]*importedPkg    // every package this one depends on
-	home             *importedPkg               // the package whose generic struct is being instantiated, or nil for this one
-	declEnv          map[ast.DeclID]instanceEnv // instance method decl -> the names its body sees
-	pendingBodies    []ast.DeclID               // instance methods whose bodies still need checking
-	pendingImpls     []func()                   // impl registrations waiting until traits are known
-	boundedImpls     []func()                   // impls with bounds, waiting until every other impl is known
+	byPath           map[string]*importedPkg // every package this one depends on
+	home             *importedPkg            // the package whose generic struct is being instantiated, or nil for this one
+	pendingImpls     []func()                // impl registrations waiting until traits are known
+	boundedImpls     []func()                // impls with bounds, waiting until every other impl is known
 	implsReady       bool
 	boundsReady      bool
 	derives          map[*Type]map[string]bool // traits each type derives
@@ -95,7 +93,6 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 
 		templates:     make(map[string]*Template),
 		builtinTraits: make(map[string]*TraitInfo),
-		declEnv:       make(map[ast.DeclID]instanceEnv),
 		derives:       make(map[*Type]map[string]bool),
 
 		provingBounds: make(map[TraitImplKey]bool),
@@ -121,26 +118,12 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 			}
 		}
 	}
-	// Templates are never checked or emitted themselves, only their instances; take them out of Top
-	// (they stay in the arenas for cloning).
-	top := file.Top[:0:0]
 	for _, did := range file.Top {
-		d := file.Decls[did]
-		if (d.Kind == ast.DeclStruct && c.templates[d.Name] != nil && len(d.TypeParams) > 0) ||
-			(d.Kind == ast.DeclImpl && c.templates[d.Name] != nil) {
-			continue
-		}
-		top = append(top, did)
-	}
-	file.Top = top
-	// Instances add their impl blocks to file.Top as they are created; those are registered and checked
-	// separately, so the passes below go over the declarations that were written.
-	top = append(top[:0:0], top...)
-	for _, did := range top {
 		if d := file.Decls[did]; d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
 			c.noteDerives(d)
 		}
 	}
+	cf.instantiate = func(t *Type, args []*Type) *Type { return c.instantiate(c.templateOf(t), args, diag.Span{}) }
 
 	// Pass 1b: resolve struct fields, enum variant payloads, and trait definitions.
 	for _, did := range file.Top {
@@ -159,9 +142,13 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 
 	c.checkLayouts()
 
-	// Pass 1c: register all top-level function signatures and impl blocks.
+	// Pass 1c: register all top-level function signatures and impl blocks. The impl blocks of a generic struct are
+	// registered once, as generic code.
 	c.flushPendingImpls()
-	for _, did := range top {
+	for _, name := range sortedKeys(c.templates) {
+		c.registerGeneric(c.templates[name])
+	}
+	for _, did := range file.Top {
 		d := file.Decls[did]
 		switch d.Kind {
 		case ast.DeclFn, ast.DeclExternFn:
@@ -197,27 +184,17 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		c.checkExportable(c.templates[name])
 	}
 
-	// Pass 2: type-check function and method bodies.
-	for _, did := range top {
+	// Pass 2: type-check function and method bodies, generic ones once.
+	for _, did := range file.Top {
 		d := file.Decls[did]
 		switch d.Kind {
 		case ast.DeclFn:
 			c.checkFnBody(did, d)
 		case ast.DeclImpl:
-			if c.templates[d.Name] != nil {
-				continue // checked once per instance
-			}
 			for _, mid := range d.Methods {
 				c.checkFnBody(mid, file.Decls[mid])
 			}
 		}
 	}
-	// Bodies of generic struct instances, which may themselves instantiate more types.
-	for len(c.pendingBodies) > 0 {
-		id := c.pendingBodies[0]
-		c.pendingBodies = c.pendingBodies[1:]
-		c.checkFnBody(id, c.file.Decls[id])
-	}
-
 	return cf
 }

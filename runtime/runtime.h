@@ -312,6 +312,12 @@ struct AsterLayout {
     const AsterTypeInfo* const* args;
 };
 
+/* Descriptors of the types whose layout is the same whatever they point at or hold: pointers (and fn values), slices
+   and closures. Generic code uses them to lay out a struct with such a field. */
+static const AsterTypeInfo aster_ti_ptr = { sizeof(void*), _Alignof(void*), NULL, NULL };
+static const AsterTypeInfo aster_ti_slice = { sizeof(aster_Slice_void), _Alignof(aster_Slice_void), NULL, NULL };
+static const AsterTypeInfo aster_ti_closure = { sizeof(AsterClosure), _Alignof(AsterClosure), NULL, NULL };
+
 static inline size_t aster_align_up(size_t n, size_t a) {
     return (n + a - 1) & ~(a - 1);
 }

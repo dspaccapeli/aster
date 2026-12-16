@@ -22,10 +22,10 @@ func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 	args := []string{fmt.Sprintf("(%s).env", fnVar)}
 	args = append(args, e.renderOrdered(ex.Args, func(i int) (string, string) {
 		p, a := ct.FnParams[i], ex.Args[i]
-		if p.Type.Kind == types.KindTypeParam {
+		if opaque(p.Type) {
 			return e.renderGenericValueArg(a, p), ptypes[i+1]
 		} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
-			return e.renderGenericSliceArg(a, p.Mode), ptypes[i+1]
+			return e.renderGenericSliceArg(a, p), ptypes[i+1]
 		}
 		return e.renderCallArg(a, p, false), ptypes[i+1]
 	})...)

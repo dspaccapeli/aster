@@ -452,16 +452,15 @@ fn main() -> i32 { let c = lib.Cell<str>.new("a")
 	}
 }
 
+// Other packages resolve the fields and method signatures of a pub generic struct, so those may use only pub names.
+// Its method bodies are compiled where it is declared (D3), and may use anything.
 func TestPubGenericStructUsesOnlyPubNames(t *testing.T) {
 	cases := []struct{ name, want, src string }{
-		{"function", `private function "help"`, `pub struct C<T> { v: T }
-fn help() {}
-impl<T> C<T> { pub fn f(self) { help() } }`},
-		{"constant", `private constant "K"`, `const K: i32 = 1
-pub struct C<T> { v: T }
-impl<T> C<T> { pub fn f(self) -> i32 { return K } }`},
 		{"type", `private type "P"`, `struct P { n: i32 }
 pub struct C<T> { v: T, p: Ptr<P> }`},
+		{"type in a signature", `private type "P"`, `struct P { n: i32 }
+pub struct C<T> { v: T }
+impl<T> C<T> { fn f(self, p: P) {} }`},
 		{"trait", `private trait "S"`, `trait S { fn s(self) -> i32 }
 pub struct C<T> { v: T }
 impl<T: S> C<T> { pub fn f(self) -> i32 { return 1 } }`},
@@ -475,10 +474,14 @@ impl<T: S> C<T> { pub fn f(self) -> i32 { return 1 } }`},
 			}
 		})
 	}
-	// A local may share a private function's name, and a private generic struct may use anything.
 	root := writeProject(t, map[string]string{"lib/l.aster": `fn help() {}
+const K: i32 = 1
+struct P { n: i32 }
 pub struct C<T> { v: T }
-impl<T> C<T> { pub fn f(self, help: i32) -> i32 { return help } }
+impl<T> C<T> { pub fn f(self, help: i32) -> i32 { return help }
+ pub fn g(self) -> i32 { help()
+ let p = P { n: K }
+ return p.n } }
 struct D<T> { v: T }
 impl<T> D<T> { fn f(self) { help() } }
 `})

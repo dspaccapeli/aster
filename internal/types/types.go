@@ -278,10 +278,14 @@ type FnSig struct {
 	View       bool  // a `borrow name(self) -> V` accessor: returns a view of self, valid for one statement
 	PlaceType  *Type // for a borrow accessor: T, the type of the place `value[i]`
 	ABI        string
-	TypeParams []*Type // non-empty for polymorphic generic functions
-	Params     []ParamInfo
-	Return     *Type
-	Span       diag.Span
+	TypeParams []*Type // non-empty for generic functions, and for methods of a generic struct (its impl's parameters)
+	// For a method of an instance of a generic struct: the generic method, compiled once, and the instance's arguments
+	// for its type parameters.
+	Generic  *FnSig
+	TypeArgs []*Type
+	Params   []ParamInfo
+	Return   *Type
+	Span     diag.Span
 }
 
 // VariantRef records a resolved enum variant constructor (unit or payload).
@@ -325,6 +329,8 @@ type CheckedFile struct {
 	Lambdas          map[ast.ExprID]*LambdaInfo
 	ClosureCalls     map[ast.ExprID]*Type // calls whose callee is a closure-typed local, to that closure type
 	CaptureIdents    map[ast.ExprID]bool  // identifiers that name a variable captured by the innermost enclosing lambda
+
+	instantiate func(inst *Type, args []*Type) *Type // the instance of inst's generic struct for args
 }
 
 // LookupTraitImpl finds target's impl of the trait with the given Key.
@@ -332,7 +338,13 @@ func (cf *CheckedFile) LookupTraitImpl(traitKey string, target *Type) *TraitImpl
 	if target == nil {
 		return nil
 	}
-	return cf.TraitImpls[TraitImplKey{Trait: traitKey, Target: target.String()}]
+	return cf.TraitImpls[TraitImplKey{Trait: traitKey, Target: target.String() + typeParamKey(target)}]
+}
+
+// implKey identifies the impl of trait tr for t. Types that mention different type parameters named alike, such as the
+// Vec<T> of two generic functions, are told apart.
+func implKey(tr *TraitInfo, t *Type) TraitImplKey {
+	return TraitImplKey{Trait: tr.Key(), Target: t.String() + typeParamKey(t)}
 }
 
 func (cf *CheckedFile) InternSlice(elem *Type) *Type {
@@ -454,6 +466,14 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 		}
 		if t.IsResult {
 			return cf.InternResult(cf.Substitute(t.Elem, bindings), cf.Substitute(t.ErrType, bindings))
+		}
+	case KindStruct:
+		if t.InstArgs != nil && cf.instantiate != nil {
+			args := make([]*Type, len(t.InstArgs))
+			for i, a := range t.InstArgs {
+				args[i] = cf.Substitute(a, bindings)
+			}
+			return cf.instantiate(t, args)
 		}
 	case KindClosure, KindFn:
 		ps := make([]ParamInfo, len(t.FnParams))

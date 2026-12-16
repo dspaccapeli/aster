@@ -19,8 +19,8 @@ type Interface struct {
 	Fns     []FnIface     `json:"fns,omitempty"`
 	Consts  []ConstIface  `json:"consts,omitempty"`
 	Impls   []ImplIface   `json:"impls,omitempty"`
-	// Templates are generic structs. Each is exported as the source of the struct and its impl blocks,
-	// because every importer compiles its own instances.
+	// Templates are generic structs. Each is exported as the source of the struct and of its impl blocks without method
+	// bodies, which are compiled once here: importers need the fields and the method signatures.
 	Templates []TemplateIface `json:"templates,omitempty"`
 	// Deps are the interfaces of the packages this one imports, set by the driver. Types from them are
 	// written qualified ("pkg/path.Name") in this interface.

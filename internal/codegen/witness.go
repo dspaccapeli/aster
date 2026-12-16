@@ -22,16 +22,29 @@ func (e *Emitter) hiddenParams(tp *types.Type) []hidden {
 	hs := []hidden{{"const AsterTypeInfo* " + e.typeInfoExpr(tp), e.typeInfoExpr(tp)}}
 	for _, b := range tp.Bounds {
 		w := witnessName(tp, b)
-		hs = append(hs, hidden{fmt.Sprintf("const %s* %s", MangleWitnessType(e.pkgOf(b.PkgPath), b.Name), w), w})
+		hs = append(hs, hidden{fmt.Sprintf("const %s* %s", e.witnessType(b), w), w})
 	}
 	return hs
 }
 
-// emitWitnessDecls emits witness struct typedefs for all traits defined in this package.
+// witnessType names the C struct of tr's witness tables. A built-in trait's belongs to no package, so that every
+// package agrees on it.
+func (e *Emitter) witnessType(tr *types.TraitInfo) string {
+	if tr.PkgPath == "" {
+		return "aster_W_" + sanitizeIdent(tr.Name)
+	}
+	return MangleWitnessType(tr.PkgPath, tr.Name)
+}
+
+// emitWitnessDecls emits witness struct typedefs for all traits defined in this package, and the built-in ones.
 func (e *Emitter) emitWitnessDecls(onlyLocal bool) {
 	for _, tr := range e.checked.TraitOrder {
 		if onlyLocal && tr.PkgPath != "" && tr.PkgPath != e.pkgName {
 			continue
+		}
+		if tr.PkgPath == "" {
+			e.line("#ifndef %s_DEFINED", e.witnessType(tr))
+			e.line("#define %s_DEFINED", e.witnessType(tr))
 		}
 		e.line("typedef struct {")
 		e.indent++
@@ -39,14 +52,18 @@ func (e *Emitter) emitWitnessDecls(onlyLocal bool) {
 			e.line("%s;", e.witnessMethodField(m))
 		}
 		e.indent--
-		e.line("} %s;", MangleWitnessType(e.pkgOf(tr.PkgPath), tr.Name))
+		e.line("} %s;", e.witnessType(tr))
+		if tr.PkgPath == "" {
+			e.line("#endif")
+		}
 		e.sb.WriteByte('\n')
 	}
 }
 
 func (e *Emitter) witnessMethodField(m *types.FnSig) string {
 	retC := e.cType(m.Return, false)
-	var params []string
+	params := []string{"const void*"} // the table itself, for one built at run time
+
 	if m.Return == types.SelfType {
 		retC = "void"
 		params = append(params, "void* out_ret")
@@ -264,31 +281,17 @@ func (e *Emitter) emitSynthDebug(t *types.Type) {
 
 // emitWitnessInstances emits AsterTypeInfo, void* thunks, and static/exported TraitWitness tables.
 func (e *Emitter) emitWitnessInstances(exportPub bool) {
-	// 1. Collect all concrete types needing AsterTypeInfo.
-	emittedTI := make(map[string]bool)
+	// 1. Descriptors: of the types with impls here (an exported type's is exported), and of the type arguments of calls.
 	emitTI := func(t *types.Type) {
-		if t == nil || t.Kind == types.KindVoid || t.Kind == types.KindInvalid || t.Kind == types.KindTypeParam || emittedTI[t.Name] {
-			return
+		if t != nil && !types.ContainsTypeParam(t) && t.Kind != types.KindVoid && t.Kind != types.KindInvalid {
+			e.needTI(t, exportPub)
 		}
-		// Imported user types already define their AsterTypeInfo in their own .o file.
-		if t.PkgPath != "" && t.PkgPath != e.pkgName {
-			return
-		}
-		emittedTI[t.Name] = true
-		ct := e.cType(t, false)
-		dropRef := "NULL"
-		if t.NeedsDrop() {
-			dt := MangleDropThunk(e.pkgName, t.Name)
-			e.line("static void %s(const AsterTypeInfo* ti, void* p) { (void)ti; %s((%s*)p); }", dt, e.dropFn(t), ct)
-			dropRef = dt
-		}
-		linkage := "static "
-		if exportPub && t.Pub && t.PkgPath == e.pkgName {
-			linkage = ""
-		}
-		e.line("%sconst AsterTypeInfo %s = { sizeof(%s), _Alignof(%s), %s, NULL };", linkage, MangleTypeInfo(e.pkgName, t.Name), ct, ct, dropRef)
 	}
-
+	for _, t := range e.checked.TypeOrder {
+		if t.Pub && t.PkgPath == e.pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) {
+			emitTI(t) // its header declares it, for other packages to pass to generic code
+		}
+	}
 	for _, impl := range e.checked.TraitImplOrder {
 		if !impl.Imported {
 			emitTI(impl.Target)
@@ -299,34 +302,12 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 			emitTI(ta)
 		}
 	}
-	// Generic code builds descriptors of types like Result<T, E> from those of their concrete parts.
-	var parts func(t *types.Type)
-	parts = func(t *types.Type) {
-		if !opaque(t) || t.Kind == types.KindTypeParam {
-			return
-		}
-		for _, v := range t.Variants {
-			if v.Payload != nil && v.Payload != types.Void {
-				if opaque(v.Payload) {
-					parts(v.Payload)
-				} else {
-					emitTI(v.Payload)
-				}
-			}
-		}
-	}
-	for _, t := range e.checked.ExprTypes {
-		parts(t)
-	}
-	for _, t := range e.checked.StmtTypes {
-		parts(t)
-	}
 	e.sb.WriteByte('\n')
 
-	// 2. Emit thunks + witness instances for every local TraitImpl.
+	// 2. Emit thunks + witness instances for every local TraitImpl. A thunk takes the table it is called through first.
 	for _, impl := range e.checked.TraitImplOrder {
-		if impl.Imported {
-			continue
+		if impl.Imported || types.ContainsTypeParam(impl.Target) {
+			continue // a witness table for an instance of type parameters is built at run time
 		}
 		t := impl.Target
 		ct := e.cType(t, false)
@@ -334,7 +315,7 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 			sig := impl.Methods[tm.Name]
 			thunkName := MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)
 			retC := e.cType(tm.Return, false)
-			var thunkParams []string
+			thunkParams := []string{"const void* _w"}
 			var callArgs []string
 			if tm.Return == types.SelfType {
 				retC = "void"
@@ -388,7 +369,7 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 		}
 		e.line("%sconst %s %s = { %s };",
 			linkage,
-			MangleWitnessType(e.pkgOf(impl.Trait.PkgPath), impl.Trait.Name),
+			e.witnessType(impl.Trait),
 			MangleWitnessInst(e.pkgName, t.Name, impl.Trait.Name),
 			strings.Join(fields, ", "))
 		e.sb.WriteByte('\n')
@@ -431,4 +412,35 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 	default:
 		e.line("return aster_hash_u64((uint64_t)(%s));", a)
 	}
+}
+
+// needTI emits the descriptor of concrete type t on first use and names it. The descriptor of an exported type of this
+// package is exported; that of an imported type is declared by its package's header.
+func (e *Emitter) needTI(t *types.Type, exportPub bool) string {
+	switch t.Kind {
+	case types.KindPtr, types.KindFn, types.KindRawPtr:
+		return "(&aster_ti_ptr)"
+	case types.KindSlice:
+		return "(&aster_ti_slice)"
+	case types.KindClosure:
+		return "(&aster_ti_closure)"
+	}
+	name := MangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)
+	if t.PkgPath != "" && t.PkgPath != e.pkgName || e.tiDone[name] {
+		return "(&" + name + ")"
+	}
+	e.tiDone[name] = true
+	ct := e.cType(t, false)
+	dropRef := "NULL"
+	if t.NeedsDrop() {
+		dt := MangleDropThunk(e.pkgName, t.Name)
+		fmt.Fprintf(&e.tiDefs, "static void %s(const AsterTypeInfo* ti, void* p) { (void)ti; %s((%s*)p); }\n", dt, e.dropFn(t), ct)
+		dropRef = dt
+	}
+	linkage := "static "
+	if exportPub && t.Pub && t.PkgPath == e.pkgName {
+		linkage = ""
+	}
+	fmt.Fprintf(&e.tiDefs, "%sconst AsterTypeInfo %s = { sizeof(%s), _Alignof(%s), %s, NULL };\n", linkage, name, ct, ct, dropRef)
+	return "(&" + name + ")"
 }

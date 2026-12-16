@@ -191,8 +191,8 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	ret := Void
 	if d.ReturnType != ast.NoType {
 		ret = c.noSlice(c.resolveType(d.ReturnType), c.file.Types[d.ReturnType].Span, "be returned")
-		if ret.Kind != KindTypeParam && !ret.IsOption && !ret.IsResult && ContainsTypeParam(ret) {
-			c.diags.Add(c.file.Types[d.ReturnType].Span, "a generic function can return T, Option<T> or Result<T, E>, but not a type built from it such as %s, yet", ret)
+		if (ret.Kind == KindFn || ret.Kind == KindClosure) && ContainsTypeParam(ret) {
+			c.diags.Add(c.file.Types[d.ReturnType].Span, "a generic function cannot return a function type that mentions its type parameters, such as %s, yet", ret)
 			ret = Invalid
 		}
 	}
@@ -241,6 +241,20 @@ func (c *Checker) registerImpl(d ast.Decl) {
 
 // registerMethods adds the methods of an impl block to its target type.
 func (c *Checker) registerMethods(d ast.Decl, target *Type) {
+	c.addMethods(d, target, nil)
+}
+
+// addMethods checks the method signatures of impl block d for target. Without gi it adds them to target; with gi, the
+// impl block of a generic struct, it collects them there, generic over gi's type parameters.
+func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
+	var tparams []*Type
+	if gi != nil {
+		tparams = gi.Params
+	}
+	inherent := target.Methods
+	if gi != nil {
+		inherent = make(map[string]*FnSig)
+	}
 	var traitInfo *TraitInfo
 	if d.TraitName != "" && d.TraitName != "Drop" {
 		tr := c.lookupTrait(d.TraitName)
@@ -287,18 +301,21 @@ func (c *Checker) registerMethods(d ast.Decl, target *Type) {
 			}
 		}
 		sig := &FnSig{
-			PkgPath:   c.pkgPath,
-			Pub:       md.Pub,
-			Unsafe:    md.Unsafe,
-			Name:      md.Name,
-			OwnerType: target,
-			TraitName: d.TraitName,
-			DeclID:    mid,
-			Params:    params,
-			Return:    ret,
-			Span:      md.Span,
+			PkgPath:    c.sourcePkg(),
+			Pub:        md.Pub,
+			Unsafe:     md.Unsafe,
+			Name:       md.Name,
+			OwnerType:  target,
+			TraitName:  d.TraitName,
+			DeclID:     mid,
+			TypeParams: tparams,
+			Params:     params,
+			Return:     ret,
+			Span:       md.Span,
 		}
-		c.checked.DeclSigs[mid] = sig
+		if c.home == nil {
+			c.checked.DeclSigs[mid] = sig // the body is checked and compiled here
+		}
 
 		if md.Borrow && md.Name != "borrow[]" {
 			if d.TraitName != "" {
@@ -322,11 +339,14 @@ func (c *Checker) registerMethods(d ast.Decl, target *Type) {
 			sig.Borrow = true
 			sig.PlaceType = ret
 			sig.Return = c.checked.InternPtr(ret)
-			if _, exists := target.Methods[md.Name]; exists {
+			if _, exists := inherent[md.Name]; exists {
 				c.diags.Add(md.Span, "duplicate borrow accessor on type %q", target.Name)
 				continue
 			}
-			target.Methods[md.Name] = sig
+			inherent[md.Name] = sig
+			if gi != nil {
+				gi.Methods = append(gi.Methods, sig)
+			}
 			continue
 		}
 
@@ -337,6 +357,11 @@ func (c *Checker) registerMethods(d ast.Decl, target *Type) {
 			}
 			if len(params) != 1 || !params[0].IsSelf || params[0].Mode != ast.ModeInout || ret != Void {
 				c.diags.Add(md.Span, "Drop.drop must have signature fn drop(inout self)")
+				continue
+			}
+			if gi != nil {
+				gi.Drop = true
+				gi.Methods = append(gi.Methods, sig)
 				continue
 			}
 			if target.HasDrop {
@@ -372,12 +397,18 @@ func (c *Checker) registerMethods(d ast.Decl, target *Type) {
 				c.diags.Add(md.Span, "method %q returns %s, trait %s expects %s", md.Name, ret, traitInfo.Name, wantRet)
 			}
 			implMethods[md.Name] = sig
+			if gi != nil {
+				gi.Methods = append(gi.Methods, sig)
+			}
 		} else {
-			if _, exists := target.Methods[md.Name]; exists {
+			if _, exists := inherent[md.Name]; exists {
 				c.diags.Add(md.Span, "duplicate method %q on type %q", md.Name, target.Name)
 				continue
 			}
-			target.Methods[md.Name] = sig
+			inherent[md.Name] = sig
+			if gi != nil {
+				gi.Methods = append(gi.Methods, sig)
+			}
 		}
 	}
 
@@ -387,7 +418,11 @@ func (c *Checker) registerMethods(d ast.Decl, target *Type) {
 				c.diags.Add(d.Span, "missing method %q in impl %s for %s", req.Name, traitInfo.Name, target.Name)
 			}
 		}
-		key := TraitImplKey{Trait: traitInfo.Key(), Target: target.String()}
+		if gi != nil {
+			gi.Trait = traitInfo
+			return
+		}
+		key := implKey(traitInfo, target)
 		if _, exists := c.checked.TraitImpls[key]; exists {
 			c.diags.Add(d.Span, "duplicate impl of trait %q for %q", traitInfo.Name, target.Name)
 			return

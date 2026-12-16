@@ -441,6 +441,13 @@ func hasUnbound(t *Type, bindings []*Type) bool {
 		return t.TypeParamIndex >= len(bindings) || bindings[t.TypeParamIndex] == nil
 	case KindSlice, KindPtr:
 		return hasUnbound(t.Elem, bindings)
+	case KindEnum, KindStruct:
+		for _, a := range append([]*Type{t.Elem, t.ErrType}, t.InstArgs...) {
+			if hasUnbound(a, bindings) {
+				return true
+			}
+		}
+		return false
 	case KindClosure, KindFn:
 		for _, p := range t.FnParams {
 			if hasUnbound(p.Type, bindings) {
@@ -477,6 +484,18 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 		if pt.IsResult {
 			return got.IsResult && c.unify(pt.Elem, got.Elem, bindings) && c.unify(pt.ErrType, got.ErrType, bindings)
 		}
+	case KindStruct:
+		if pt.InstArgs != nil && ContainsTypeParam(pt) {
+			if got.InstArgs == nil || got.BaseName != pt.BaseName || got.OriginPkg != pt.OriginPkg {
+				return false
+			}
+			for i, a := range pt.InstArgs {
+				if !c.unify(a, got.InstArgs[i], bindings) {
+					return false
+				}
+			}
+			return true
+		}
 	case KindClosure:
 		if got.Kind != KindClosure || len(pt.FnParams) != len(got.FnParams) {
 			return false
@@ -506,6 +525,9 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 		c.argOK[a] = true
 		got := c.checkExpr(a, want)
 		argSpan := c.file.Exprs[a].Span
+		if sig.Generic != nil && i+paramOffset < len(sig.Params) {
+			got = c.closureForGeneric(a, got, sig.Generic.Params[i+paramOffset].Type, sig.Name)
+		}
 		if want != nil && want != Invalid && got != Invalid && got != want {
 			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
 		}
@@ -552,4 +574,29 @@ func (c *Checker) satisfies(t *Type, tr *TraitInfo) bool {
 		return t.HasBound(tr)
 	}
 	return c.implements(t, tr)
+}
+
+// closureForGeneric checks closure argument a, of type got, for a parameter of type gp of generic function or method
+// name, which is compiled once: a closure expression is compiled with gp's calling convention, which passes values of
+// type parameters by pointer. A closure of a concrete type that is not an expression has the wrong one.
+func (c *Checker) closureForGeneric(a ast.ExprID, got, gp *Type, name string) *Type {
+	if gp.Kind != KindClosure || !ContainsTypeParam(gp) || got == nil || got.Kind != KindClosure {
+		return got
+	}
+	span := c.file.Exprs[a].Span
+	if _, named := c.checked.FnClosureExprs[a]; named {
+		c.diags.Add(span, "a named function cannot be passed to the generic closure parameter of %q yet; write a closure expression instead", name)
+		return Invalid
+	}
+	if c.file.Exprs[a].Kind == ast.ExprLambda {
+		if info := c.checked.Lambdas[a]; info != nil {
+			info.ABI = gp
+		}
+		return got
+	}
+	if !ContainsTypeParam(got) {
+		c.diags.Add(span, "a closure parameter with a concrete type cannot be forwarded to the generic parameter of %q; write a closure expression instead", name)
+		return Invalid
+	}
+	return got
 }

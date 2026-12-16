@@ -38,7 +38,7 @@ func (e *Emitter) typeInfoExpr(t *types.Type) string {
 	case opaque(t):
 		return e.localDescriptor(t)
 	default:
-		return "(&" + MangleTypeInfo(e.pkgOf(t.PkgPath), t.Name) + ")"
+		return e.needTI(t, true)
 	}
 }
 
@@ -51,6 +51,9 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	key := t.String()
 	if name, ok := e.descs.names[key]; ok {
 		return name
+	}
+	if t.Kind == types.KindStruct {
+		return e.structDescriptor(t)
 	}
 	if t.Kind != types.KindEnum || !(t.IsOption || t.IsResult) {
 		panic(fmt.Sprintf("codegen: values of %s in generic code are not supported yet", t))
@@ -107,8 +110,7 @@ func payloadOffset(ti string) string {
 // copyOutOf declares name, of type t, holding the bytes at src: an opaque value gets storage of its descriptor's size.
 func (e *Emitter) copyOutOf(t *types.Type, name, src string) string {
 	if opaque(t) {
-		ti := e.typeInfoExpr(t)
-		return fmt.Sprintf("uint8_t %s[%s->size]; memcpy(%s, %s, %s->size);", name, ti, name, src, ti)
+		return fmt.Sprintf("%s memcpy(%s, %s, %s->size);", e.opaqueStorage(t, name), name, src, e.typeInfoExpr(t))
 	}
 	ct := e.cType(t, false)
 	return fmt.Sprintf("%s %s; memcpy(&%s, %s, sizeof(%s));", ct, name, name, src, ct)
@@ -149,7 +151,7 @@ func (e *Emitter) renderOpaqueTry(eid ast.ExprID, ex ast.Expr) string {
 	var tag, payload string
 	if opaque(opT) {
 		ti := e.typeInfoExpr(opT)
-		e.preStmts = append(e.preStmts, fmt.Sprintf("uint8_t %s[%s->size];", tmp, ti), fmt.Sprintf("memcpy(%s, %s, %s->size);", tmp, val, ti))
+		e.preStmts = append(e.preStmts, e.opaqueStorage(opT, tmp), fmt.Sprintf("memcpy(%s, %s, %s->size);", tmp, val, ti))
 		tag, payload = fmt.Sprintf("*(uint32_t*)%s", tmp), fmt.Sprintf("%s + %s", tmp, payloadOffset(ti))
 	} else {
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(opT, false), tmp, val))
@@ -184,4 +186,51 @@ func (e *Emitter) renderOpaqueTry(eid ast.ExprID, ex ast.Expr) string {
 	out := e.freshTmp("ok")
 	e.preStmts = append(e.preStmts, e.copyOutOf(okT, out, payload))
 	return out
+}
+
+// structDescriptor computes the descriptor of an instance of a generic struct whose arguments mention type parameters:
+// the descriptors of its arguments and the offsets of its fields, which C gives it if its layout does not depend on
+// them, and which C's rules give it otherwise.
+func (e *Emitter) structDescriptor(t *types.Type) string {
+	args := make([]string, len(t.InstArgs))
+	for i, a := range t.InstArgs {
+		args[i] = e.typeInfoExpr(a)
+	}
+	var fields []string
+	if !fixed(t) {
+		for _, f := range t.Fields {
+			fields = append(fields, e.typeInfoExpr(f.Type))
+		}
+	}
+	n := len(e.descs.names)
+	name := fmt.Sprintf("ti_g%d", n)
+	nf := max(len(t.Fields), 1)
+	drop := "NULL"
+	if t.NeedsDrop() {
+		drop = dropGName(t.OriginPkg, t.BaseName)
+	}
+	c := &e.descs.code
+	fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[%d] = { %s };\n", n, max(len(args), 1), strings.Join(append(args, "NULL")[:max(len(args), 1)], ", "))
+	if fixed(t) {
+		ct := e.cType(t, false)
+		offs := []string{"0"}
+		if len(t.Fields) > 0 {
+			offs = offs[:0]
+			for _, f := range t.Fields {
+				offs = append(offs, fmt.Sprintf("offsetof(%s, %s)", ct, MangleField(f.Name)))
+			}
+		}
+		fmt.Fprintf(c, "size_t _go%d[%d] = { %s };\n", n, nf, strings.Join(offs, ", "))
+		fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d };\n", n, len(t.Fields), n, n)
+		fmt.Fprintf(c, "AsterTypeInfo _gt%d = { sizeof(%s), _Alignof(%s), %s, &_gl%d };\n", n, ct, ct, drop, n)
+	} else {
+		fmt.Fprintf(c, "const AsterTypeInfo* _gf%d[%d] = { %s };\n", n, nf, strings.Join(fields, ", "))
+		fmt.Fprintf(c, "size_t _go%d[%d];\n", n, nf)
+		fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d };\n", n, len(t.Fields), n, n)
+		fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
+		fmt.Fprintf(c, "_gt%d.size = aster_layout_struct(_gf%d, %d, _go%d, &_gt%d.align);\n", n, n, len(t.Fields), n, n)
+	}
+	fmt.Fprintf(c, "const AsterTypeInfo* %s = &_gt%d;\n", name, n)
+	e.descs.names[t.String()] = name
+	return name
 }

@@ -330,15 +330,36 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 func (c *Checker) loadTemplate(t pkg.TemplateIface, ip *importedPkg, fs *diag.FileSet) *Template {
 	src := fs.AddExcerpts(t.Source)
 	file := parser.Parse(src.ID, lexer.Scan(src, c.diags), c.diags)
-	tm := &Template{Name: t.Name, Src: file, Pub: true, Copy: t.IsCopy, src: file, pkgPath: ip.path, home: ip}
+	tm := &Template{Name: t.Name, Pub: true, Copy: t.IsCopy, src: file, pkgPath: ip.path, home: ip}
 	for _, did := range file.Top {
 		if d := file.Decls[did]; d.Kind == ast.DeclStruct {
-			tm.Decl, tm.Params = did, d.TypeParams
+			tm.decl, tm.params = did, d.TypeParams
 		} else {
 			tm.impls = append(tm.impls, did)
 		}
 	}
 	return tm
+}
+
+// signatureExcerpt is the source of declaration id without its method bodies, which are compiled where they are
+// declared (D3). Its line is not recorded: an edit above it must not change the interface.
+func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Excerpt {
+	d := file.Decls[id]
+	x := fs.Excerpt(d.Span)
+	pad := len(x.Text) - (d.Span.End - d.Span.Start)
+	var sb strings.Builder
+	at := d.Span.Start
+	sb.WriteString(x.Text[:pad])
+	for _, mid := range d.Methods {
+		if body := file.Decls[mid].Body; body != ast.NoStmt {
+			sp := file.Stmts[body].Span
+			sb.WriteString(x.Text[pad+at-d.Span.Start : pad+sp.Start-d.Span.Start])
+			sb.WriteString("{}")
+			at = sp.End
+		}
+	}
+	sb.WriteString(x.Text[pad+at-d.Span.Start:])
+	return diag.Excerpt{File: x.File, Line: 1, Text: sb.String()}
 }
 
 // BuildInterface extracts the `.iface` summary of all `pub` items from a checked package.
@@ -350,8 +371,8 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			continue
 		}
 		ti := pkg.TemplateIface{Name: tm.Name, IsCopy: tm.Copy}
-		for _, id := range append([]ast.DeclID{tm.Decl}, tm.impls...) {
-			ti.Source = append(ti.Source, fs.Excerpt(tm.src.Decls[id].Span))
+		for _, id := range append([]ast.DeclID{tm.decl}, tm.impls...) {
+			ti.Source = append(ti.Source, signatureExcerpt(fs, tm.src, id))
 		}
 		iface.Templates = append(iface.Templates, ti)
 	}

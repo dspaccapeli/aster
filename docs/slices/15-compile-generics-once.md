@@ -1,8 +1,8 @@
 # Slice 15 (proposed): Compile Generic Code Once
 
 **Status: in progress.** Step 0's measurements are within the agreed limits (see "Step 0: results"). Built so far: work
-items 2 to 4 (descriptors with a layout, a witness per bound and several bounds on functions, run-time layouts, and
-`Option<T>`/`Result<T, E>` values in generic functions).
+items 2 to 5 and 7, and `fn f<T>(v: Vec<T>)` from item 6. Limits 1, 2, 4, 5 and 7 are gone. Left: generic enums and
+`@derive` on generic structs (item 6).
 
 ## Decision
 
@@ -178,9 +178,34 @@ header as `static inline` functions, independently of this slice.
 2. ~~Descriptor changes (`drop` with its descriptor, `layout`), one witness per bound, multiple bounds on functions.~~ Done.
 3. ~~Layout computation in the runtime, with a test that compares computed offsets with `offsetof` for many field mixes.~~ Done.
 4. ~~Values of `Option<T>`, `Result<T, E>` and generic enums in generic functions (fixes limit 2).~~ Done; user generic enums wait for item 6.
-5. Methods of generic structs compiled once; remove per-instance checking; `.iface` without bodies.
-6. `fn f<T>(v: Vec<T>)` and generic enums in the parser and checker; `@derive` on generic structs.
-7. Port `std/vec` and `std/map`; all existing tests pass; SPEC sections 6.2 and 7 updated.
+5. ~~Methods of generic structs compiled once; remove per-instance checking; `.iface` without bodies.~~ Done.
+6. ~~`fn f<T>(v: Vec<T>)`~~ (done with item 5) and generic enums in the parser and checker; `@derive` on generic structs.
+7. ~~Port `std/vec` and `std/map`; all existing tests pass; SPEC sections 6.2 and 7 updated.~~ Done: both compile
+   unchanged.
+
+## How item 5 is built
+
+- **Checking.** Each impl block of a generic struct is registered once, with its own type parameters and bounds, and
+  its bodies are checked once against them. An instance (`Vec<i32>`, or `Vec<T>` inside a generic function) gets the
+  methods whose impl applies to its arguments, with the arguments substituted into their signatures; each keeps the
+  generic method and the arguments. `implements` decides a bound on an instance from the impl blocks' bounds.
+- **Generic code.** An instance of type parameters is a pointer to its bytes. If its layout does not depend on them
+  (`Vec<T>`, `Map<K, V>`), its fields are read through a C struct with the type parameters erased (`void*` for `Ptr<T>`),
+  whose layout every concrete instance shares; otherwise through the offsets in its descriptor (`Entry<K, V>`).
+- **Concrete code** calls a method of a concrete instance through a static wrapper with the instance's C types, which
+  passes the descriptors and witness tables to the compiled body. One wrapper per method used, per package.
+- **Dropping.** Each generic struct has a drop function, compiled with it, that reads the type arguments and offsets
+  from the instance's descriptor; generic code puts it in the descriptors it computes.
+- **Run-time witness tables.** When generic code passes a witness for an instance of its type parameters (`Clone` for
+  `Entry<K, V>` in `Map.clone`, `Eq` for `Vec<T>` in `Vec<Vec<T>>.contains`), it builds the table on entry, followed by
+  the descriptors and tables the impl needs. Every witness method therefore takes its table first; the impl's adapter
+  reads them back and calls the generic method.
+- **Interfaces** hold the struct's source and its impl blocks' signatures, without bodies or line numbers, so editing a
+  body (even adding lines) rebuilds only the declaring package. Comments between methods are still in the interface.
+- **Measured** on [bench.aster](15-prototype/bench.aster), whole program including building the keys, best of 3,
+  against the compiler before item 5: cold build 1.06 s → 0.35 s; debug run 2.45 s → 3.72 s (1.5×, limit 3×); release
+  run 0.82 s → 0.95 s (1.15×, limit 1.5×). Debug is slower than the prototype predicted (1.1× to 1.3× per loop): the
+  generated code reads every field through a pointer and calls `Vec` methods through wrappers, which `-O0` keeps.
 
 ## Open questions
 

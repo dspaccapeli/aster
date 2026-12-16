@@ -489,12 +489,19 @@ generic function receives, for each type parameter, its descriptor and one witne
 the type parameter must belong to exactly one of its bounds.
 
 ### 6.2 Witness-Table Polymorphism
-- **Generic functions** are compiled **once** per package using witness tables (never monomorphized in dev builds).
-- **Generic structs/enums** emit lightweight concrete C `typedef struct` layout declarations per instantiation, while their methods remain polymorphic.
+Generic code is checked once against its bounds and compiled once, in the package that declares it (D3 in
+[PRINCIPLES.md](docs/PRINCIPLES.md)); nothing is copied per type argument.
+- **Generic functions** receive, for each type parameter, its descriptor and one witness table per bound.
+- **Generic structs** are types like any other once applied: `Vec<i32>` is a concrete C `struct` in every package that
+  names it. Their methods are generic functions over the impl block's type parameters, so `impl<T: Eq> Vec<T>` is
+  checked once, and `Vec<R>.contains` exists only where `R: Eq` (the call site checks the bound, never the body). An error
+  in a generic method is reported when its package is checked, whether or not anything uses it.
+- **Generic code** may use instances of its type parameters: `fn f<T: Clone>(v: Vec<T>) -> Vec<T>`, `Option<T>`, or
+  `G<Option<T>>` inside `G<T>`'s own method, which needs no copy per level.
+- `Drop` for a generic struct cannot have bounds: every instance is dropped the same way.
 
-> **Implementation note:** as built, the methods of a generic struct are checked and compiled again for each type argument,
-> in each package that uses it, and generic enums are not supported. [Slice 15](docs/slices/15-compile-generics-once.md)
-> proposes returning to the model above.
+> **Implementation note:** generic enums and `@derive` on generic structs are not supported yet
+> ([slice 15](docs/slices/15-compile-generics-once.md), item 6).
 - **Built-in derives:** `@derive(Debug, Eq, Clone, Hash)` directly synthesizes `impl` methods during type-checking.
 
 ---
@@ -505,10 +512,12 @@ the type parameter must belong to exactly one of its bounds.
 - Imports form a **strictly acyclic DAG** (`import "std/io"`). Cyclic imports are a compile error.
 - Items are package-private by default; `pub` exports them.
 - Compiling a package produces three artifacts in the build cache:
-  1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures. The only function bodies in it are those of `pub` generic structs, as source.
+  1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures. A `pub` generic struct is
+     written as the source of its declaration and the signatures of its impl blocks, without method bodies.
   2. **`pkg.h`** — generated C11 header declaring the package's exported types, witness tables, and function prototypes.
   3. **`pkg.c` → `pkg.o`** — compiled object file.
-- Modifying a function body only recompiles that package's `.c` → `.o` and re-links; dependent packages are not re-parsed or re-typechecked. A `pub` generic struct is the exception: its users compile its methods, so they are rebuilt too.
+- Modifying a function body only recompiles that package's `.c` → `.o` and re-links; dependent packages are not re-parsed
+  or re-typechecked. This holds for the methods of generic structs too, which are compiled only where they are declared.
 
 **Type identity.** A type is identified by its declaring package and name: `a.Pt` and `b.Pt` are unrelated, and so are
 `Slice<a.Pt>` and `Slice<b.Pt>`. The same holds for traits. A `.iface` file writes its own package's types bare and every
@@ -533,25 +542,33 @@ need to import those packages unless they name the types, but are rebuilt when a
 | `sink x: T` param | `T x` (or `T* x` moved into callee) |
 
 ### 8.2 Witness-Table ABI
-Every type `T` emits a static `AsterTypeInfo`:
+Every type has a descriptor:
 ```c
-typedef struct {
+struct AsterTypeInfo {
     size_t size;
     size_t align;
-    void (*drop)(void* self); // NULL if trivial / no Drop
-} AsterTypeInfo;
+    void (*drop)(const AsterTypeInfo* self, void* value); // NULL: nothing to drop
+    const AsterLayout* layout;  // a generic struct or enum instance: its type arguments and the offsets of its parts
+};
 ```
-Every trait `Ord` emits a witness struct:
+Descriptors of concrete types are `static const`. Generic code computes those of the instances it uses, such as
+`Option<T>` or `Entry<K, V>`, when the function starts, from its type parameters' descriptors and C's layout rules.
+
+Every trait emits a witness struct; each method takes the table it is called through first, so that a table built at run
+time (`Clone` for `Entry<K, V>` inside generic code) can carry the descriptors and tables its impl needs:
 ```c
 typedef struct {
-    const AsterTypeInfo* type;
-    int32_t (*cmp)(const void* self, const void* other);
+    int32_t (*m_cmp)(const void* w, const void* self, const void* other);
 } Ord_Witness;
 ```
-A polymorphic function `fn min<T: Ord>(a: T, b: T) -> T` lowers using **destination-passing style** (caller allocates stack buffer `out_ret` sized `w->type->size`):
+A generic function `fn min<T: Ord>(a: T, b: T) -> T` receives a descriptor and a witness table per type parameter, and
+returns an opaque value through a buffer its caller provides (`out_ret`, of the descriptor's size):
 ```c
-void pkg_min(const Ord_Witness* w, void* out_ret, const void* a, const void* b);
+void pkg_min(const AsterTypeInfo* ti_T, const Ord_Witness* w_T_Ord, void* out_ret, const void* a, const void* b);
 ```
+Inside generic code, a value whose layout depends on a type parameter is a pointer to its bytes. A method of a concrete
+instance, such as `Vec<i32>.push`, is called through a small wrapper with the instance's C types, which passes the
+descriptors to the one compiled body.
 
 ### 8.3 Minimal Runtime (`runtime.h`, ~330 LOC)
 Included by generated `.c` files:

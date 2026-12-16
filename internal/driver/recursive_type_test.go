@@ -23,9 +23,6 @@ func TestTypesThatContainThemselvesAreRejected(t *testing.T) {
 		{"a generic struct", "struct G<T> { v: Option<G<T>> }\nfn f(g: G<i32>) {}", "type G<i32> contains itself"},
 		{"a generic struct first used in a body", "struct G<T> { v: Option<G<T>> }\nfn f() { let g: Option<G<i32>> = Option.None }", "type G<i32> contains itself"},
 		{"ever larger instances", "struct G<T> { v: Ptr<G<Option<T>>> }\nfn f(g: G<i32>) {}", "larger instances of itself"},
-		{"ever larger instances in a method", `struct G<T> { v: i32 }
-impl<T> G<T> { fn f(self) { let g = G<Option<T>> { v: 1 } } }
-fn f(g: G<i32>) {}`, "larger instances of itself"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
