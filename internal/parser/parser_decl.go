@@ -328,6 +328,11 @@ func (p *Parser) parseEnumDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	if !ok {
 		return ast.NoDecl
 	}
+	enumParams, ok := p.parseTypeParams()
+	if !ok {
+		return ast.NoDecl
+	}
+	p.oneBoundEach(enumParams)
 	if _, ok := p.expect(lexer.LBrace); !ok {
 		return ast.NoDecl
 	}
@@ -358,12 +363,13 @@ func (p *Parser) parseEnumDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	}
 	rb, _ := p.expect(lexer.RBrace)
 	return p.file.AddDecl(ast.Decl{
-		Kind:     ast.DeclEnum,
-		Pub:      pub,
-		Attrs:    attrs,
-		Span:     diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
-		Name:     nameTok.Text,
-		Variants: variants,
+		Kind:       ast.DeclEnum,
+		Pub:        pub,
+		Attrs:      attrs,
+		Span:       diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Name:       nameTok.Text,
+		TypeParams: enumParams,
+		Variants:   variants,
 	})
 }
 

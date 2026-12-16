@@ -7,10 +7,7 @@ import (
 )
 
 func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) *Type {
-	if e.Kind != ast.ExprIdent {
-		return nil
-	}
-	if e.Text == "Option" {
+	if e.Kind == ast.ExprIdent && e.Text == "Option" {
 		if len(e.TypeArgs) == 1 {
 			elem := c.noSlice(c.resolveType(e.TypeArgs[0]), e.Span, "be stored in an Option")
 			if elem == Invalid {
@@ -23,7 +20,7 @@ func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) *Type {
 		}
 		return nil
 	}
-	if e.Text == "Result" {
+	if e.Kind == ast.ExprIdent && e.Text == "Result" {
 		if len(e.TypeArgs) == 2 {
 			okT := c.noSlice(c.resolveType(e.TypeArgs[0]), e.Span, "be stored in a Result")
 			errT := c.noSlice(c.resolveType(e.TypeArgs[1]), e.Span, "be stored in a Result")
@@ -37,10 +34,97 @@ func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) *Type {
 		}
 		return nil
 	}
-	if t, ok := c.lookupNamedType(e.Text); ok && t.Kind == KindEnum {
-		return t
+	tm, t := c.enumNamed(e)
+	if tm != nil {
+		return c.enumInstanceFor(tm, e, expected)
 	}
-	return nil
+	return t
+}
+
+// enumNamed resolves e, a qualifier such as `Tree` or `lib.Tree`, to the generic enum or the enum it names. Neither,
+// if it names something else.
+func (c *Checker) enumNamed(e ast.Expr) (*Template, *Type) {
+	var tm *Template
+	var t *Type
+	switch {
+	case e.Kind == ast.ExprIdent:
+		if _, _, isLocal := c.resolveLocal(e.Text); isLocal {
+			return nil, nil
+		}
+		tm = c.lookupTemplate(e.Text)
+		t, _ = c.lookupNamedType(e.Text)
+	case e.Kind == ast.ExprField && c.file.Exprs[e.LHS].Kind == ast.ExprIdent:
+		alias := c.file.Exprs[e.LHS].Text
+		if _, _, isLocal := c.resolveLocal(alias); isLocal {
+			return nil, nil
+		}
+		ip, ok := c.lookupImport(alias)
+		if !ok {
+			return nil, nil
+		}
+		tm, t = ip.templates[e.Text], ip.types[e.Text]
+	default:
+		return nil, nil
+	}
+	if tm != nil && tm.Enum {
+		return tm, nil
+	}
+	if t != nil && t.Kind == KindEnum {
+		return nil, t
+	}
+	return nil, nil
+}
+
+// inferEnum is what enumInstanceFor returns when the arguments of a generic enum are to be found from a payload.
+var inferEnum = &Type{Kind: KindInvalid, Name: "<infer>"}
+
+// enumInstanceFor picks the instance of generic enum tm that a variant expression builds: the one its arguments name
+// (`Tree<i32>.Leaf`), the one expected, or inferEnum, for the payload to decide.
+func (c *Checker) enumInstanceFor(tm *Template, e ast.Expr, expected *Type) *Type {
+	if len(e.TypeArgs) > 0 {
+		args := make([]*Type, len(e.TypeArgs))
+		for i, a := range e.TypeArgs {
+			if args[i] = c.resolveType(a); args[i] == Invalid {
+				return Invalid
+			}
+		}
+		return c.instantiate(tm, args, e.Span)
+	}
+	if expected != nil && expected.Kind == KindEnum && expected.InstArgs != nil && c.templateOf(expected) == tm {
+		return expected
+	}
+	return inferEnum
+}
+
+// inferVariant checks payload arg of variant name of generic enum tm, whose arguments are not known otherwise, and
+// returns the instance whose payload has the argument's type.
+func (c *Checker) inferVariant(tm *Template, name string, arg ast.ExprID, span diag.Span) *Type {
+	c.registerGeneric(tm)
+	v, _ := tm.Self.VariantByName(name)
+	if v == nil {
+		c.diags.Add(span, "enum %s has no variant %q", tm.Name, name)
+		return Invalid
+	}
+	if v.Payload == nil || arg == ast.NoExpr {
+		c.diags.Add(span, "cannot tell which %s<...> this builds: write %s<Type>.%s or use it where the type is known (a typed let, a return, an argument)", tm.Name, tm.Name, name)
+		return Invalid
+	}
+	got := c.checkExpr(arg, nil)
+	if got == Invalid {
+		return Invalid
+	}
+	bindings := make([]*Type, len(tm.params))
+	if !c.unify(v.Payload, got, bindings) {
+		c.diags.Add(c.file.Exprs[arg].Span, "variant %s.%s payload expects %s, got %s", tm.Name, name, v.Payload, got)
+		return Invalid
+	}
+	for _, b := range bindings {
+		if b == nil {
+			c.diags.Add(span, "cannot tell which %s<...> this builds: write %s<Type>.%s(...)", tm.Name, tm.Name, name)
+			return Invalid
+		}
+	}
+	return c.instantiate(tm, bindings, span)
 }
 
 func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
@@ -178,6 +262,10 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		c.noteFieldChain(eid)
 		// Check if LHS is an enum type qualifier (unit variant: Enum.Variant).
 		if enumT := c.resolveEnumQualifier(c.file.Exprs[e.LHS], expected); enumT != nil {
+			if enumT == inferEnum {
+				tm, _ := c.enumNamed(c.file.Exprs[e.LHS])
+				enumT = c.inferVariant(tm, e.Text, ast.NoExpr, e.Span)
+			}
 			if enumT == Invalid {
 				t = Invalid
 				break

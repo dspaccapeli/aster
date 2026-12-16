@@ -15,11 +15,12 @@ import (
 // methods are the generic ones with the arguments substituted into their signatures; they keep the generic method and
 // the arguments, so that code generation can call the one compiled body with the arguments' descriptors and witnesses.
 
-// Template is a generic struct declaration together with its impl blocks.
+// Template is a generic struct or enum declaration together with its impl blocks.
 type Template struct {
 	Name string
 	Pub  bool
-	Copy bool
+	Copy bool // an instance is @copy if all its fields or payloads are
+	Enum bool
 	// Self is the struct applied to its own type parameters, as the code that drops any instance sees it.
 	Self *Type
 	// Impls are its impl blocks, in source order.
@@ -43,6 +44,9 @@ type GenericImpl struct {
 	Drop    bool
 	Methods []*FnSig // generic over Params, in source order
 	Span    diag.Span
+	// Derived is an impl written by @derive, such as `impl<T: Eq> Eq for Pair<T>`: its methods have no declaration, and
+	// code generation writes their bodies.
+	Derived bool
 }
 
 // inTemplate runs f with names resolved as in the declaration of tm: bindings give its type parameters (or an
@@ -63,9 +67,6 @@ func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
 		c.diags.Add(d.Span, "duplicate type %q", d.Name)
 		return
 	}
-	if len(d.Attrs) > 0 && !hasAttr(d.Attrs, "copy") {
-		c.diags.Add(d.Span, "attributes other than @copy are not supported on generic structs yet")
-	}
 	seen := map[string]bool{}
 	for _, tp := range d.TypeParams {
 		if seen[tp.Name] {
@@ -74,18 +75,26 @@ func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
 		seen[tp.Name] = true
 	}
 	tm := &Template{
-		Name: d.Name, Pub: d.Pub, Copy: hasAttr(d.Attrs, "copy"),
+		Name: d.Name, Pub: d.Pub, Copy: hasAttr(d.Attrs, "copy"), Enum: d.Kind == ast.DeclEnum,
 		src: c.file, decl: did, params: d.TypeParams, pkgPath: c.pkgPath,
 	}
 	c.templates[d.Name] = tm
 	c.checked.Templates = append(c.checked.Templates, tm)
 }
 
-// instantiate returns the struct type for tm applied to args, creating it on first use. The arguments may mention type
+// what names the kind of generic type tm declares, for messages.
+func (tm *Template) what() string {
+	if tm.Enum {
+		return "generic enum"
+	}
+	return "generic struct"
+}
+
+// instantiate returns the struct or enum type for tm applied to args, creating it on first use. The arguments may mention type
 // parameters, as `Vec<T>` does inside a generic function.
 func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type {
 	if len(args) != len(tm.params) {
-		c.diags.Add(span, "generic struct %s expects %d type argument(s), got %d", tm.Name, len(tm.params), len(args))
+		c.diags.Add(span, "%s %s expects %d type argument(s), got %d", tm.what(), tm.Name, len(tm.params), len(args))
 		return Invalid
 	}
 	names := make([]string, len(args))
@@ -110,14 +119,18 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		return t
 	}
 	if len(name) > maxInstanceName {
-		c.diags.Add(span, "generic struct %s keeps mentioning larger instances of itself", tm.Name)
+		c.diags.Add(span, "%s %s keeps mentioning larger instances of itself", tm.what(), tm.Name)
 		return Invalid
 	}
 	// Like Option and Result, an instance belongs to no package: every package that mentions Vec<i32> means the same
 	// type. One whose arguments mention type parameters is in TypeOrder too, for its C struct when its layout does not
 	// depend on them.
+	kind := KindStruct
+	if tm.Enum {
+		kind = KindEnum
+	}
 	inst := &Type{
-		Kind:      KindStruct,
+		Kind:      kind,
 		OriginPkg: tm.pkgPath,
 		Pub:       tm.Pub,
 		Name:      name,
@@ -135,6 +148,21 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	}
 	seen := map[string]bool{}
 	c.inTemplate(tm, bindings, func() {
+		for _, v := range c.file.Decls[tm.decl].Variants {
+			if seen[v.Name] {
+				c.diags.Add(v.Span, "duplicate variant %q in enum %q", v.Name, tm.Name)
+				continue
+			}
+			seen[v.Name] = true
+			var payload *Type
+			if v.Payload != ast.NoType {
+				payload = c.noSlice(c.resolveType(v.Payload), v.Span, "be stored in an enum")
+				if !payload.IsCopy {
+					inst.IsCopy = false
+				}
+			}
+			inst.Variants = append(inst.Variants, VariantInfo{Name: v.Name, Payload: payload, Span: v.Span})
+		}
 		for _, f := range c.file.Decls[tm.decl].Fields {
 			if seen[f.Name] {
 				c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, tm.Name)
@@ -145,8 +173,8 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 			if ft.Kind == KindSlice {
 				c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, tm.Name)
 			}
-			if inst.IsCopy && ft != Invalid && !ft.IsCopy {
-				c.diags.Add(span, "%s cannot be @copy because field %q of type %s is not @copy", name, f.Name, ft)
+			if !ft.IsCopy {
+				inst.IsCopy = false // like Rust's derive(Copy): Pair<i32> is @copy, Pair<str> is not
 			}
 			inst.Fields = append(inst.Fields, FieldInfo{Pub: f.Pub, Name: f.Name, Type: ft, Span: f.Span})
 		}
@@ -210,6 +238,26 @@ func (c *Checker) registerGeneric(tm *Template) {
 		}
 		tm.Impls = append(tm.Impls, gi)
 	}
+	for _, attr := range tm.src.Decls[tm.decl].Attrs {
+		if attr.Name != "derive" {
+			continue
+		}
+		for _, name := range attr.Args {
+			tr := c.builtinTraits[name]
+			if name == "Eq" || name == "Clone" || name == "Debug" || name == "Hash" {
+				if traits[tr] {
+					c.diags.Add(attr.Span, "duplicate impl of %s for %s", name, tm.Name)
+					continue
+				}
+				traits[tr] = true
+				if gi := c.deriveGeneric(tm, tr, attr.Span); gi != nil {
+					tm.Impls = append(tm.Impls, gi)
+				}
+			} else if tm.home == nil {
+				c.diags.Add(attr.Span, "unsupported @derive(%s); supported: Debug, Eq, Clone, Hash", name)
+			}
+		}
+	}
 	self := make([]*Type, len(tm.params))
 	for i, tp := range tm.params {
 		self[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i}
@@ -247,7 +295,7 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 		}
 	})
 	if len(d.TargetArgs) != len(tm.params) {
-		c.diags.Add(d.Span, "impl for generic struct %s must name its %d type argument(s)", tm.Name, len(tm.params))
+		c.diags.Add(d.Span, "impl for %s %s must name its %d type argument(s)", tm.what(), tm.Name, len(tm.params))
 		return nil
 	}
 	args := make([]*Type, len(d.TargetArgs))
@@ -271,6 +319,10 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 		return nil
 	}
 	c.inTemplate(tm, bindings, func() { c.addMethods(d, gi.Target, gi) })
+	if gi.Drop && tm.Enum {
+		c.diags.Add(d.Span, "a generic enum cannot implement Drop yet")
+		return nil
+	}
 	if gi.Drop {
 		for _, p := range gi.Params {
 			if len(p.Bounds) > 0 {
@@ -280,6 +332,64 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 		}
 	}
 	return gi
+}
+
+// deriveGeneric is the impl that @derive(tr) writes for tm: tr for every instance whose arguments have tr, as in
+// `impl<A: Eq, B: Eq> Eq for Pair<A, B>`. Whether the fields have tr too is checked by checkDerived.
+func (c *Checker) deriveGeneric(tm *Template, tr *TraitInfo, span diag.Span) *GenericImpl {
+	gi := &GenericImpl{Trait: tr, Span: span, Derived: true}
+	for i, tp := range tm.params {
+		gi.Params = append(gi.Params, &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: []*TraitInfo{tr}})
+	}
+	if gi.Target = c.instantiate(tm, gi.Params, span); gi.Target == Invalid {
+		return nil
+	}
+	for _, m := range tr.Methods {
+		sig := &FnSig{
+			PkgPath:    tm.pkgPath,
+			Pub:        true,
+			Name:       m.Name,
+			OwnerType:  gi.Target,
+			TraitName:  tr.Name,
+			DeclID:     ast.NoDecl,
+			TypeParams: gi.Params,
+			Return:     m.Return,
+			Span:       span,
+		}
+		if sig.Return == SelfType {
+			sig.Return = gi.Target
+		}
+		for _, p := range m.Params {
+			if p.Type == SelfType {
+				p.Type = gi.Target
+			}
+			p.Span = span
+			sig.Params = append(sig.Params, p)
+		}
+		gi.Methods = append(gi.Methods, sig)
+	}
+	return gi
+}
+
+// checkDerived reports the fields and payloads of a generic type declared here that lack a trait it derives, given
+// that its type arguments have it.
+func (c *Checker) checkDerived(tm *Template) {
+	for _, gi := range tm.Impls {
+		if !gi.Derived {
+			continue
+		}
+		check := func(name string, t *Type) {
+			if t != nil && t != Invalid && !c.satisfies(t, gi.Trait) {
+				c.diags.Add(gi.Span, "cannot @derive(%s) for %q: %q of type %s does not implement %s", gi.Trait.Name, tm.Name, name, t, gi.Trait.Name)
+			}
+		}
+		for _, f := range gi.Target.Fields {
+			check(f.Name, f.Type)
+		}
+		for _, v := range gi.Target.Variants {
+			check(v.Name, v.Payload)
+		}
+	}
 }
 
 // mentions reports whether any of ts mentions the type parameter p.
@@ -459,7 +569,7 @@ func (c *Checker) checkExportable(tm *Template) {
 		return
 	}
 	report := func(span diag.Span, what, name string) {
-		c.diags.Add(span, "generic struct %s is pub, so its fields and method signatures cannot use the private %s %q: other packages see them", tm.Name, what, name)
+		c.diags.Add(span, "%s %s is pub, so its fields, payloads and method signatures cannot use the private %s %q: other packages see them", tm.what(), tm.Name, what, name)
 	}
 	var checkType func(tid ast.TypeID, locals map[string]bool)
 	checkType = func(tid ast.TypeID, locals map[string]bool) {
@@ -496,6 +606,9 @@ func (c *Checker) checkExportable(tm *Template) {
 	checkBounds(d.TypeParams, locals)
 	for _, f := range d.Fields {
 		checkType(f.Type, locals)
+	}
+	for _, v := range d.Variants {
+		checkType(v.Payload, locals)
 	}
 	for _, id := range tm.impls {
 		impl := tm.src.Decls[id]
@@ -620,7 +733,7 @@ func (c *Checker) genericInstanceFor(tm *Template, e ast.Expr, expected *Type) *
 // staticCallTarget returns the type named by the receiver of `Receiver.f(...)` when that is a type
 // rather than a value: a plain struct, or a generic struct with explicit or expected arguments, of this
 // package or (as in `vec.Vec<i32>`) another one. It returns nil when the receiver is not a type name.
-func (c *Checker) staticCallTarget(recv ast.Expr, expected *Type) *Type {
+func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *Type {
 	root := recv
 	if recv.Kind == ast.ExprField {
 		root = c.file.Exprs[recv.LHS]
@@ -642,6 +755,12 @@ func (c *Checker) staticCallTarget(recv ast.Expr, expected *Type) *Type {
 	} else {
 		tm = c.lookupTemplate(recv.Text)
 		t, _ = c.lookupNamedType(recv.Text)
+	}
+	if tm != nil && tm.Enum {
+		c.registerGeneric(tm)
+		if v, _ := tm.Self.VariantByName(name); v != nil {
+			return nil // a variant, as in Either<i32, str>.Left(4)
+		}
 	}
 	if tm != nil {
 		return c.genericInstanceFor(tm, recv, expected)

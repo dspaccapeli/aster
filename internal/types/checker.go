@@ -105,7 +105,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	// template, instantiated on use.
 	for _, did := range file.Top {
 		d := file.Decls[did]
-		if d.Kind == ast.DeclStruct && len(d.TypeParams) > 0 {
+		if (d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum) && len(d.TypeParams) > 0 {
 			c.registerTemplate(did, d)
 		} else if d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
 			c.registerTypeName(d)
@@ -134,7 +134,9 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 				c.resolveStructFields(d)
 			}
 		case ast.DeclEnum:
-			c.resolveEnumVariants(d)
+			if len(d.TypeParams) == 0 {
+				c.resolveEnumVariants(d)
+			}
 		case ast.DeclTrait:
 			c.registerTrait(d)
 		}
@@ -182,6 +184,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	c.flushBoundedImpls()
 	for _, name := range sortedKeys(c.templates) {
 		c.checkExportable(c.templates[name])
+		c.checkDerived(c.templates[name])
 	}
 
 	// Pass 2: type-check function and method bodies, generic ones once.

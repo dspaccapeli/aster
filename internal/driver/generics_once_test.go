@@ -340,3 +340,219 @@ fn main() -> i32 {
 		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
 	}
 }
+
+// Generic enums work like generic structs: checked and compiled once, their methods called through wrappers, built in
+// generic code through descriptors, and their arguments inferred from a payload. @derive on a generic type writes an
+// impl bounded by the derived trait (`impl<T: Eq> Eq for Shape<T>`), compiled once too.
+const genericEnumsProgram = `import "std/io"
+import "std/string"
+import "std/vec"
+
+fn text(s: str) -> str { var b = string.Builder.new()
+ b.push(s)
+ return b.to_str() }
+
+enum Either<L, R> { Left(L), Right(R) }
+
+impl<L, R> Either<L, R> {
+    fn is_left(self) -> bool {
+        match self {
+            Either.Left(x) => { return true },
+            Either.Right(y) => { return false },
+        }
+    }
+}
+impl<L: Clone, R: Clone> Either<L, R> {
+    fn swap(self) -> Either<R, L> {
+        match self {
+            Either.Left(x) => { return Either<R, L>.Right(x.clone()) },
+            Either.Right(y) => { return Either<R, L>.Left(y.clone()) },
+        }
+    }
+    fn left_or(self, d: L) -> L {
+        match self {
+            Either.Left(x) => { return x.clone() },
+            Either.Right(y) => { return d.clone() },
+        }
+    }
+}
+
+@derive(Eq, Clone, Hash, Debug)
+enum Shape<T> { Dot, Circle(T), Pair(Duo<T>) }
+
+@derive(Eq, Clone, Hash, Debug)
+struct Duo<T> { a: T, b: T, n: i32 }
+
+fn count_left<L, R>(xs: vec.Vec<Either<L, R>>) -> i32 {
+    var n = 0
+    for x in xs { if x.is_left() { n += 1 } }
+    return n
+}
+
+fn same<T: Eq>(a: Shape<T>, b: Shape<T>) -> bool { return a.eq(b) }
+
+fn main() -> i32 {
+    let e = Either<i32, str>.Left(4)
+    let f: Either<i32, str> = Either.Right(text("r"))
+    if !e.is_left() || f.is_left() { return 1 }
+    let g = f.swap()
+    io.println_i32(g.left_or(text("d")).len() as i32)
+    var xs = vec.Vec<Either<str, i32>>.new()
+    xs.push(Either.Left(text("a")))
+    xs.push(Either.Right(3))
+    xs.push(Either.Left(text("b")))
+    io.println_i32(count_left(xs))
+
+    let s1 = Shape.Circle(text("x"))
+    let s2 = s1.clone()
+    if !s1.eq(s2) { return 2 }
+    if s1.hash() != s2.hash() { return 3 }
+    let d1 = Shape<str>.Pair(Duo<str> { a: text("p"), b: text("q"), n: 1 })
+    if same(d1, s1) { return 4 }
+    if !same(d1, d1.clone()) { return 5 }
+    d1.debug_print()
+    io.println("")
+    let dot: Shape<i32> = Shape.Dot
+    dot.debug_print()
+    io.println("")
+    return 0
+}
+`
+
+func TestGenericEnumsAndDerive(t *testing.T) {
+	code, out, errOut := buildProjectAndRun(t, genericEnumsProgram)
+	want := "1\n2\nShape.Pair(Duo { a: \"p\", b: \"q\", n: 1 })\nShape.Dot\n"
+	if code != 0 || out != want {
+		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestGenericEnumsAndDeriveUnderSanitizers(t *testing.T) {
+	for _, san := range requireSanitizers(t) {
+		code, out := runSanitized(t, sanitizedProgram(t, genericEnumsProgram, san))
+		if code != 0 || !strings.HasPrefix(out, "1\n2\nShape.Pair(") {
+			t.Fatalf("%s: exit %d, output %q", san, code, out)
+		}
+	}
+}
+
+// Another package names a generic enum's variants through its own name, and uses a derived generic struct as a Map key:
+// the interface carries what each derives.
+func TestGenericEnumsAndDeriveAcrossPackages(t *testing.T) {
+	root := writeProject(t, map[string]string{
+		"lib/lib.aster": `@derive(Eq, Hash, Clone, Debug)
+pub struct Pair<A, B> { pub a: A, pub b: B }
+
+@derive(Eq, Clone)
+pub enum Tree<T> { Leaf, Node(T) }
+
+impl<T> Tree<T> {
+    pub fn is_leaf(self) -> bool {
+        match self {
+            Tree.Leaf => { return true },
+            Tree.Node(v) => { return false },
+        }
+    }
+}
+impl<T: Clone> Tree<T> {
+    pub fn get_or(self, d: T) -> T {
+        match self {
+            Tree.Node(v) => { return v.clone() },
+            Tree.Leaf => { return d.clone() },
+        }
+    }
+}
+`,
+		"app/main.aster": `import "lib"
+import "std/map"
+import "std/io"
+fn main() -> i32 {
+    var m = map.Map<lib.Pair<str, i32>, i32>.new()
+    m.insert(lib.Pair<str, i32> { a: "x", b: 1 }, 10)
+    m.insert(lib.Pair<str, i32> { a: "y", b: 2 }, 20)
+    let k = lib.Pair<str, i32> { a: "y", b: 2 }
+    k.debug_print()
+    io.println("")
+    let t: lib.Tree<str> = lib.Tree.Node("n")
+    let u = t.clone()
+    if !t.eq(u) || t.is_leaf() { return 1 }
+    io.println(u.get_or("d"))
+    return m[k]
+}
+`,
+	})
+	out := filepath.Join(root, "bin")
+	opts := packageOptions(t)
+	opts.Output = out
+	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		t.Fatal(err)
+	}
+	if code := runBin(t, out); code != 20 {
+		t.Fatalf("exit %d, want 20", code)
+	}
+}
+
+func TestGenericEnumErrors(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"a unit variant of unknown arguments", `enum E<T> { A, B(T) }
+fn main() -> i32 { let e = E.A
+ return 0 }`, "cannot tell which E<...> this builds"},
+		{"a payload of the wrong type", `enum E<T> { A, B(T) }
+fn main() -> i32 { let e: E<i32> = E.B(true)
+ return 0 }`, "payload expects i32, got bool"},
+		{"Drop", `enum E<T> { A, B(T) }
+impl<T> Drop for E<T> { fn drop(inout self) {} }`, "a generic enum cannot implement Drop yet"},
+		{"a derived trait a field lacks", `@derive(Hash)
+struct P<T> { v: T, f: f64 }`, `cannot @derive(Hash) for "P": "f" of type f64 does not implement Hash`},
+		{"a derived trait an argument lacks", `@derive(Hash)
+struct P<T> { v: T }
+fn main() -> i32 { let p = P<f64> { v: 1.5 }
+ let h = p.hash()
+ return 0 }`, `has no method "hash" because f64 does not implement Hash`},
+		{"an unknown derive", `@derive(Ord)
+enum E<T> { A(T) }`, "unsupported @derive(Ord)"},
+		{"derive next to an impl of the same trait", `@derive(Eq)
+struct P<T> { v: T }
+impl<T: Eq> Eq for P<T> { fn eq(self, other: P<T>) -> bool { return true } }`, "duplicate impl of Eq for P"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := tc.src
+			if !strings.Contains(src, "fn main") {
+				src += "\nfn main() -> i32 { return 0 }"
+			}
+			root := writeProject(t, map[string]string{"app/main.aster": src + "\n"})
+			err := driver.CheckProject(root, "app", packageOptions(t))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// @copy on a generic type makes an instance @copy when all its fields or payloads are, as Rust's derive(Copy) does.
+func TestCopyGenericTypes(t *testing.T) {
+	code, _, errOut := buildProjectAndRun(t, `@copy
+struct P<T> { v: T }
+@copy
+enum E<T> { A, B(T) }
+fn get(e: E<i32>) -> i32 {
+    match e {
+        E.B(v) => { return v },
+        E.A => { return 0 },
+    }
+}
+fn main() -> i32 {
+    let p = P<i32> { v: 2 }
+    let q = p
+    let e = E.B(3)
+    let f = e
+    let s = P<str> { v: "moved" }
+    let t = s
+    return p.v + q.v + get(e) + get(f)
+}
+`)
+	if code != 10 {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+}

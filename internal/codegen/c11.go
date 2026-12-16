@@ -111,7 +111,8 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 		}
 	}
 	h.emitTemplateDrops(true)
-	h.emitAdapters(true)
+	h.emitDerivedGeneric(true, false)
+	h.emitAdapters(true, false)
 	for _, t := range h.checked.TypeOrder {
 		if t.Pub && t.PkgPath == pkgName && t.NeedsDrop() {
 			h.line("void %s(%s* self);", MangleDrop(pkgName, t.Name), h.cType(t, false))
@@ -183,13 +184,16 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 			c.line("static void %s(%s* self);", MangleDrop(pkgName, t.Name), c.cType(t, false))
 		}
 	}
+	c.emitDerivedGeneric(false, true)
+	c.emitAdapters(false, true)
 	c.sb.WriteByte('\n')
 	mark := c.sb.Len()
 	c.emitDropHelpers(true)
 	c.emitSynthesizedImpls()
 	c.emitWitnessInstances(true)
 	c.emitTemplateDrops(false)
-	c.emitAdapters(false)
+	c.emitDerivedGeneric(false, false)
+	c.emitAdapters(false, false)
 
 	// Emit function bodies into a temporary buffer first so any fn-ptr thunks appear before them.
 	bodyBuf := &strings.Builder{}
@@ -509,7 +513,10 @@ func (e *Emitter) emitFile() {
 		}
 	}
 	e.emitTemplateDrops(true)
-	e.emitAdapters(true)
+	for _, header := range []bool{true, false} {
+		e.emitDerivedGeneric(header, !header)
+		e.emitAdapters(header, !header)
+	}
 	e.sb.WriteByte('\n')
 	mark := e.sb.Len()
 
@@ -518,7 +525,8 @@ func (e *Emitter) emitFile() {
 	e.emitSynthesizedImpls()
 	e.emitWitnessInstances(false)
 	e.emitTemplateDrops(false)
-	e.emitAdapters(false)
+	e.emitDerivedGeneric(false, false)
+	e.emitAdapters(false, false)
 
 	// 4. Emit function and method definitions. Lifted closure bodies must precede the functions that
 	// create them, so the definitions go to a buffer first.
@@ -716,7 +724,7 @@ func (e *Emitter) emitTypes() {
 					emitOne(v.Payload)
 				}
 			}
-			guarded := t.PkgPath == "" && (t.IsOption || t.IsResult)
+			guarded := t.PkgPath == "" && (t.IsOption || t.IsResult) || t.InstArgs != nil
 			if guarded {
 				e.line("#ifndef %s_DEFINED", e.cType(t, false))
 				e.line("#define %s_DEFINED", e.cType(t, false))

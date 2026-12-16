@@ -332,8 +332,8 @@ func (c *Checker) loadTemplate(t pkg.TemplateIface, ip *importedPkg, fs *diag.Fi
 	file := parser.Parse(src.ID, lexer.Scan(src, c.diags), c.diags)
 	tm := &Template{Name: t.Name, Pub: true, Copy: t.IsCopy, src: file, pkgPath: ip.path, home: ip}
 	for _, did := range file.Top {
-		if d := file.Decls[did]; d.Kind == ast.DeclStruct {
-			tm.decl, tm.params = did, d.TypeParams
+		if d := file.Decls[did]; d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
+			tm.decl, tm.params, tm.Enum = did, d.TypeParams, d.Kind == ast.DeclEnum
 		} else {
 			tm.impls = append(tm.impls, did)
 		}
@@ -345,6 +345,9 @@ func (c *Checker) loadTemplate(t pkg.TemplateIface, ip *importedPkg, fs *diag.Fi
 // declared (D3). Its line is not recorded: an edit above it must not change the interface.
 func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Excerpt {
 	d := file.Decls[id]
+	if len(d.Attrs) > 0 && d.Attrs[0].Span.Start < d.Span.Start {
+		d.Span.Start = d.Attrs[0].Span.Start // what it derives is part of its interface
+	}
 	x := fs.Excerpt(d.Span)
 	pad := len(x.Text) - (d.Span.End - d.Span.Start)
 	var sb strings.Builder

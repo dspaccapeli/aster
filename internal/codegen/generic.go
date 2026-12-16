@@ -42,7 +42,7 @@ func (e *Emitter) typeInfoExpr(t *types.Type) string {
 	}
 }
 
-// localDescriptor computes the descriptor of t, an enum whose payloads depend on a type parameter, on entry to the
+// localDescriptor computes the descriptor of t, a struct or enum whose parts depend on a type parameter, on entry to the
 // function being emitted, and names it.
 func (e *Emitter) localDescriptor(t *types.Type) string {
 	if e.descs == nil {
@@ -55,7 +55,7 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	if t.Kind == types.KindStruct {
 		return e.structDescriptor(t)
 	}
-	if t.Kind != types.KindEnum || !(t.IsOption || t.IsResult) {
+	if t.Kind != types.KindEnum {
 		panic(fmt.Sprintf("codegen: values of %s in generic code are not supported yet", t))
 	}
 	parts := make([]string, len(t.Variants))

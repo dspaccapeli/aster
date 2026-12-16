@@ -294,8 +294,9 @@ func adapterName(g *types.FnSig) string {
 }
 
 // emitAdapters emits, for each trait method of a generic struct declared here, the function that a witness table built
-// at run time calls: it takes the table and reads back the descriptors and witnesses that the method needs.
-func (e *Emitter) emitAdapters(header bool) {
+// at run time calls: it takes the table and reads back the descriptors and witnesses that the method needs. The header
+// declares those of pub types; with protos, the .c file declares the others.
+func (e *Emitter) emitAdapters(header, protos bool) {
 	for _, tm := range e.checked.Templates {
 		for _, gi := range tm.Impls {
 			if gi.Trait == nil {
@@ -316,8 +317,8 @@ func (e *Emitter) emitAdapters(header bool) {
 					linkage = ""
 				}
 				proto := fmt.Sprintf("%s%s", linkage, e.witnessFnProto(tmeth, adapterName(g)))
-				if header {
-					if tm.Pub {
+				if header || protos {
+					if tm.Pub == header {
 						e.line("%s;", proto)
 					}
 					continue
@@ -388,8 +389,8 @@ func dropGName(pkg, base string) string {
 func (e *Emitter) emitTemplateDrops(header bool) {
 	for _, tm := range e.checked.Templates {
 		self := tm.Self
-		if self == nil || self == types.Invalid {
-			continue
+		if self == nil || self == types.Invalid || tm.Enum {
+			continue // a generic enum's descriptor drops it through aster_drop_enum: it has no Drop of its own
 		}
 		linkage := "static "
 		if tm.Pub {
@@ -431,5 +432,156 @@ func (e *Emitter) emitTemplateDrops(header bool) {
 		e.indent--
 		e.line("}")
 		e.sb.WriteByte('\n')
+	}
+}
+
+// emitDerivedGeneric emits the methods that @derive writes for each generic struct or enum declared here, compiled once
+// like the others: a part whose type mentions a type parameter is reached through the descriptor, and every part's
+// method is called through its witness table. In the header it declares those of pub types; with protos, those of the
+// others; otherwise it defines them all.
+func (e *Emitter) emitDerivedGeneric(header, protos bool) {
+	for _, tm := range e.checked.Templates {
+		for _, gi := range tm.Impls {
+			if !gi.Derived {
+				continue
+			}
+			for _, g := range gi.Methods {
+				linkage := "static "
+				if tm.Pub {
+					linkage = ""
+				}
+				proto := linkage + e.fnProtoString(g, e.fnCSymbol(g), false)
+				if header || protos {
+					if tm.Pub == header {
+						e.line("%s;", proto)
+					}
+					continue
+				}
+				e.line("%s {", proto)
+				e.indent++
+				e.tparams = gi.Params
+				e.withDescriptors(e.sb.Len(), func() { e.derivedBody(tm, gi, g) })
+				e.tparams = nil
+				e.indent--
+				e.line("}")
+				e.sb.WriteByte('\n')
+			}
+		}
+	}
+}
+
+// derivedBody writes the body of derived method g of gi.
+func (e *Emitter) derivedBody(tm *types.Template, gi *types.GenericImpl, g *types.FnSig) {
+	t := gi.Target
+	tr := gi.Trait
+	call := func(pt *types.Type, args ...string) string {
+		w := e.witnessExpr(pt, tr)
+		return fmt.Sprintf("%s->m_%s(%s)", w, g.Name, strings.Join(append([]string{w}, args...), ", "))
+	}
+	// field is a pointer to field f of the value at base.
+	field := func(base string, f types.FieldInfo) string {
+		at := e.fieldPlace(t, base, f.Name)
+		if opaque(f.Type) {
+			return at
+		}
+		return "&" + at
+	}
+	payload := func(base string) string {
+		return fmt.Sprintf("((uint8_t*)%s + %s)", base, payloadOffset(e.typeInfoExpr(t)))
+	}
+	tag := func(base string) string { return fmt.Sprintf("(*(const uint32_t*)%s)", base) }
+	self, other := MangleLocal("self"), MangleLocal("other")
+	parts := func(each func(i int, pt *types.Type, at func(base string) string, name string)) {
+		if t.Kind == types.KindStruct {
+			for i, f := range t.Fields {
+				f := f
+				each(i, f.Type, func(base string) string { return field(base, f) }, f.Name)
+			}
+			return
+		}
+		for i, v := range t.Variants {
+			if v.Payload != nil && v.Payload != types.Void {
+				each(i, v.Payload, payload, v.Name)
+			}
+		}
+	}
+	isEnum := t.Kind == types.KindEnum
+	switch tr.Name {
+	case "Eq":
+		if !isEnum {
+			conds := []string{"true"}
+			parts(func(_ int, pt *types.Type, at func(string) string, _ string) {
+				conds = append(conds, call(pt, at(self), at(other)))
+			})
+			e.line("return %s;", strings.Join(conds, " && "))
+			return
+		}
+		e.line("if (%s != %s) return false;", tag(self), tag(other))
+		e.line("switch (%s) {", tag(self))
+		parts(func(i int, pt *types.Type, at func(string) string, _ string) {
+			e.line("case %d: return %s;", i, call(pt, at(self), at(other)))
+		})
+		e.line("default: return true;")
+		e.line("}")
+	case "Clone":
+		if !isEnum {
+			parts(func(_ int, pt *types.Type, at func(string) string, _ string) {
+				e.line("%s;", call(pt, at("out_ret"), at(self)))
+			})
+			if len(t.Fields) == 0 {
+				e.line("(void)out_ret; (void)%s;", self)
+			}
+			return
+		}
+		e.line("*(uint32_t*)out_ret = %s;", tag(self))
+		e.line("switch (%s) {", tag(self))
+		parts(func(i int, pt *types.Type, at func(string) string, _ string) {
+			e.line("case %d: %s; break;", i, call(pt, at("out_ret"), at(self)))
+		})
+		e.line("default: break;")
+		e.line("}")
+	case "Hash":
+		if !isEnum {
+			e.line("uint64_t h = aster_hash_u64(%d);", len(t.Fields))
+			parts(func(_ int, pt *types.Type, at func(string) string, _ string) {
+				e.line("h = aster_hash_mix(h, %s);", call(pt, at(self)))
+			})
+			e.line("return h;")
+			return
+		}
+		e.line("uint64_t h = aster_hash_u64((uint64_t)%s);", tag(self))
+		e.line("switch (%s) {", tag(self))
+		parts(func(i int, pt *types.Type, at func(string) string, _ string) {
+			e.line("case %d: h = aster_hash_mix(h, %s); break;", i, call(pt, at(self)))
+		})
+		e.line("default: break;")
+		e.line("}")
+		e.line("return h;")
+	case "Debug":
+		if !isEnum {
+			e.line("printf(\"%s { \");", tm.Name)
+			parts(func(i int, pt *types.Type, at func(string) string, name string) {
+				if i > 0 {
+					e.line("printf(\", \");")
+				}
+				e.line("printf(\"%s: \");", name)
+				e.line("%s;", call(pt, at(self)))
+			})
+			e.line("printf(\" }\");")
+			return
+		}
+		e.line("switch (%s) {", tag(self))
+		for i, v := range t.Variants {
+			if v.Payload == nil || v.Payload == types.Void {
+				e.line("case %d: printf(\"%s.%s\"); break;", i, tm.Name, v.Name)
+				continue
+			}
+			e.line("case %d: printf(\"%s.%s(\"); %s; printf(\")\"); break;", i, tm.Name, v.Name, call(v.Payload, payload(self)))
+		}
+		e.line("default: break;")
+		e.line("}")
+	}
+	for _, p := range gi.Params {
+		e.line("(void)%s;", e.typeInfoExpr(p))
 	}
 }

@@ -33,7 +33,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 
 	// Static method call: Type.f(...) or Generic<Args>.f(...), a method declared without `self`.
 	if callee.Kind == ast.ExprField {
-		if t := c.staticCallTarget(c.file.Exprs[callee.LHS], expected); t != nil {
+		if t := c.staticCallTarget(c.file.Exprs[callee.LHS], callee.Text, expected); t != nil {
 			if t == Invalid {
 				for _, a := range e.Args {
 					c.checkExpr(a, nil)
@@ -76,6 +76,14 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			}
 		}
 		if enumT := c.resolveEnumQualifier(c.file.Exprs[callee.LHS], expected); enumT != nil {
+			var checked ast.ExprID = ast.NoExpr // a payload already checked, to infer the enum's arguments
+			if enumT == inferEnum {
+				if len(e.Args) == 1 {
+					checked = e.Args[0]
+				}
+				tm, _ := c.enumNamed(c.file.Exprs[callee.LHS])
+				enumT = c.inferVariant(tm, callee.Text, checked, e.Span)
+			}
 			if enumT == Invalid {
 				return Invalid
 			}
@@ -92,7 +100,10 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				c.diags.Add(e.Span, "variant %s.%s expects 1 payload argument, got %d", enumT, v.Name, len(e.Args))
 				return Invalid
 			}
-			pt := c.checkExpr(e.Args[0], v.Payload)
+			pt := v.Payload
+			if checked == ast.NoExpr {
+				pt = c.checkExpr(e.Args[0], v.Payload)
+			}
 			if pt != Invalid && pt != v.Payload {
 				c.diags.Add(c.file.Exprs[e.Args[0]].Span, "variant %s.%s payload expects %s, got %s", enumT, v.Name, v.Payload, pt)
 			}
@@ -484,6 +495,7 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 		if pt.IsResult {
 			return got.IsResult && c.unify(pt.Elem, got.Elem, bindings) && c.unify(pt.ErrType, got.ErrType, bindings)
 		}
+		fallthrough
 	case KindStruct:
 		if pt.InstArgs != nil && ContainsTypeParam(pt) {
 			if got.InstArgs == nil || got.BaseName != pt.BaseName || got.OriginPkg != pt.OriginPkg {

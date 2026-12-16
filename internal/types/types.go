@@ -467,7 +467,9 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 		if t.IsResult {
 			return cf.InternResult(cf.Substitute(t.Elem, bindings), cf.Substitute(t.ErrType, bindings))
 		}
-	case KindStruct:
+	}
+	switch t.Kind {
+	case KindStruct, KindEnum:
 		if t.InstArgs != nil && cf.instantiate != nil {
 			args := make([]*Type, len(t.InstArgs))
 			for i, a := range t.InstArgs {
