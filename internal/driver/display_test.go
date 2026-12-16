@@ -92,10 +92,10 @@ struct P {}
 impl core.Display for P {
     fn write<T>(self, inout b: core.Builder) {}
 }`, "a method of a trait impl cannot have type parameters of its own"},
-		{"a method of a generic type with type parameters", `struct Box<T> { v: T }
+		{"a method type parameter named like its type's", `struct Box<T> { v: T }
 impl<T> Box<T> {
-    fn put<U>(self, u: U) {}
-}`, "a method of a generic type cannot have type parameters of its own yet"},
+    fn put<T>(self, u: T) {}
+}`, `duplicate type parameter "T"`},
 		{"printing a type without Display", `import "std/io"
 struct P {}
 fn show() { io.println(P {}) }`, `type P does not implement trait "Display"`},

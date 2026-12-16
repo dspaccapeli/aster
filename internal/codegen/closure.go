@@ -23,19 +23,32 @@ const (
 func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 	fnVar := e.renderExpr(ex.LHS)
 	ptypes := []string{"void*"}
+	args := []string{fmt.Sprintf("(%s).env", fnVar)}
+	retTmp := ""
+	if opaque(ct.FnReturn) {
+		// The result is written to storage the caller provides, as for a generic function.
+		retTmp = e.freshTmp("cret")
+		e.preStmts = append(e.preStmts, e.opaqueStorage(ct.FnReturn, retTmp))
+		ptypes = append(ptypes, "void*")
+		args = append(args, retTmp)
+	}
+	first := len(ptypes) // where the parameters' C types start
 	for _, p := range ct.FnParams {
 		ptypes = append(ptypes, e.cParamType(p, false))
 	}
-	args := []string{fmt.Sprintf("(%s).env", fnVar)}
 	args = append(args, e.renderOrdered(ex.Args, func(i int) (string, string) {
 		p, a := ct.FnParams[i], ex.Args[i]
 		if opaque(p.Type) {
-			return e.renderGenericValueArg(a, p), ptypes[i+1]
+			return e.renderGenericValueArg(a, p), ptypes[first+i]
 		} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
-			return e.renderGenericSliceArg(a, p), ptypes[i+1]
+			return e.renderGenericSliceArg(a, p), ptypes[first+i]
 		}
-		return e.renderCallArg(a, p, false), ptypes[i+1]
+		return e.renderCallArg(a, p, false), ptypes[first+i]
 	})...)
+	if retTmp != "" {
+		e.preStmts = append(e.preStmts, fmt.Sprintf("((void (*)(%s))(%s).fn)(%s);", strings.Join(ptypes, ", "), fnVar, strings.Join(args, ", ")))
+		return retTmp
+	}
 	return fmt.Sprintf("((%s (*)(%s))(%s).fn)(%s)", e.cType(ct.FnReturn, false), strings.Join(ptypes, ", "), fnVar, strings.Join(args, ", "))
 }
 
@@ -82,7 +95,8 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	ret := info.Type.FnReturn
 
 	// Emit the lifted function into its own buffer, with the enclosing function's state set aside.
-	savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode := e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode
+	savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode, savedRetOut := e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode, e.lamRetOut
+	e.lamRetOut = false
 	e.sb = &strings.Builder{}
 	e.indent, e.preStmts, e.lastLine, e.lamMode = 0, nil, 0, lamScoped
 	e.curFn = &types.FnSig{Name: "<closure>", Params: info.Params, Return: ret}
@@ -121,6 +135,10 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		abi = info.ABI
 	}
 	params := []string{"void* _envp"}
+	retOut := opaque(abi.FnReturn) // the convention returns a type parameter: through out_ret
+	if retOut {
+		params = append(params, "void* out_ret")
+	}
 	var prologue []string
 	for i, p := range info.Params {
 		ap := abi.FnParams[i]
@@ -148,7 +166,11 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 			params = append(params, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
 		}
 	}
-	e.line("static %s %s(%s) {", e.cType(ret, false), fnName, strings.Join(params, ", "))
+	cret := e.cType(ret, false)
+	if retOut {
+		cret = "void"
+	}
+	e.line("static %s %s(%s) {", cret, fnName, strings.Join(params, ", "))
 	e.indent++
 	if hasEnv {
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
@@ -163,6 +185,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	for _, l := range prologue {
 		e.line("%s", l)
 	}
+	e.lamRetOut = retOut && !opaque(ret)
 	e.indent--
 	e.withDescriptors(e.sb.Len(), func() {
 		e.indent++
@@ -178,6 +201,12 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 			if ret == types.Void {
 				e.line("(void)(%s);", val)
 				e.emitDropOps(e.drops.LambdaDrops[eid])
+			} else if retOut && opaque(ret) {
+				e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(ret))
+				e.emitDropOps(e.drops.LambdaDrops[eid])
+			} else if retOut {
+				e.line("*(%s*)out_ret = %s;", e.cType(ret, false), val)
+				e.emitDropOps(e.drops.LambdaDrops[eid])
 			} else if drops := e.drops.LambdaDrops[eid]; len(drops) > 0 {
 				tmp := e.freshTmp("ret")
 				e.line("%s %s = %s;", e.cType(ret, false), tmp, val)
@@ -192,7 +221,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	e.line("}")
 	e.line("")
 	text := e.sb.String()
-	e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode = savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode
+	e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode, e.lamRetOut = savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode, savedRetOut
 	e.lifted.WriteString(text)
 
 	// At the creation site: a stack environment pointing at the captured variables.
@@ -246,7 +275,8 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	once := info.Type.Once
 	hasEnv := len(info.List) > 0
 
-	savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode := e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode
+	savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode, savedRetOut := e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode, e.lamRetOut
+	e.lamRetOut = false
 	e.sb = &strings.Builder{}
 	e.indent, e.preStmts, e.lastLine = 0, nil, 0
 	e.lamMode = lamOwned
@@ -328,7 +358,7 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	e.line("}")
 	e.line("")
 	text := e.sb.String()
-	e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode = savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode
+	e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode, e.lamRetOut = savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode, savedRetOut
 	e.lifted.WriteString(text)
 
 	if !hasEnv {

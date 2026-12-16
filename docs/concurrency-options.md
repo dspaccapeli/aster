@@ -8,8 +8,8 @@ writes the same server and parallel sort in each option.
 ## What exists
 
 - `thread.spawn(f: once fn() -> i32)` starts an OS thread; what the closure captures with `sink` moves to it (slice 09).
-- `MutexI32`, `ChannelI32` and `AtomicI64` exist only for those types, and threads share them through a raw handle in
-  `unsafe` code. Nothing stops one from being freed while another thread uses it (SPEC §10.1).
+- Before slice 16, `MutexI32`, `ChannelI32` and `AtomicI64` existed only for those types, and threads shared them through
+  a raw handle in `unsafe` code. Slice 16 replaced them with `std/sync` (SPEC §10.1).
 
 ## One rule that every option below shares
 

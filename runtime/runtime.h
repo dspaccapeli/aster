@@ -325,6 +325,8 @@ struct AsterLayout {
    and closures. Generic code uses them to lay out a struct with such a field. */
 static const AsterTypeInfo aster_ti_ptr = { sizeof(void*), _Alignof(void*), NULL, NULL };
 static const AsterTypeInfo aster_ti_slice = { sizeof(aster_Slice_void), _Alignof(aster_Slice_void), NULL, NULL };
+/* What a closure that returns nothing gives for a type parameter, as in `m.lock(|c| { c.n += 1 })`: one unused byte. */
+static const AsterTypeInfo aster_ti_void = { 1, 1, NULL, NULL };
 static const AsterTypeInfo aster_ti_closure = { sizeof(AsterClosure), _Alignof(AsterClosure), NULL, NULL };
 
 static inline void aster_owned_fn_drop(AsterOwnedClosure* c) {
@@ -447,130 +449,220 @@ static inline int32_t aster_thread_join_raw(void* raw) {
     return res;
 }
 
-// --- Mutex<i32> ---
+// --- std/sync: shared blocks behind Mutex<T>, Shared<T>, Atomic and channel handles ---
+//
+// Each block starts with the count of handles that reach it. A handle's clone adds one; dropping a handle takes one
+// away, and the Aster code frees what the block holds when aster_handle_release says it was the last.
 
 typedef struct {
+    atomic_size_t handles;
+} AsterHandleBlock;
+
+static inline void* aster_handle_new(size_t size) {
+    AsterHandleBlock* b = (AsterHandleBlock*)aster_alloc(size);
+    memset(b, 0, size);
+    atomic_init(&b->handles, 1);
+    return b;
+}
+
+static inline void aster_handle_retain(void* raw) {
+    atomic_fetch_add_explicit(&((AsterHandleBlock*)raw)->handles, 1, memory_order_relaxed);
+}
+
+/* True when the last handle is gone: the caller frees what the block holds, then the block. */
+static inline bool aster_handle_release(void* raw) {
+    if (atomic_fetch_sub_explicit(&((AsterHandleBlock*)raw)->handles, 1, memory_order_release) == 1) {
+        atomic_thread_fence(memory_order_acquire);
+        return true;
+    }
+    return false;
+}
+
+static inline void* aster_shared_new(void) {
+    return aster_handle_new(sizeof(AsterHandleBlock));
+}
+
+static inline void aster_shared_free(void* raw) {
+    free(raw);
+}
+
+typedef struct {
+    atomic_size_t handles;
     pthread_mutex_t mu;
-    int32_t val;
-} AsterMutexI32;
+    _Atomic(uintptr_t) owner; /* the thread holding the lock, or 0 */
+} AsterMutexBlock;
 
-static inline void* aster_mutex_i32_new(int32_t init) {
-    AsterMutexI32* m = (AsterMutexI32*)aster_alloc(sizeof(AsterMutexI32));
+static inline void* aster_mutex_new(void) {
+    AsterMutexBlock* m = (AsterMutexBlock*)aster_handle_new(sizeof(AsterMutexBlock));
     pthread_mutex_init(&m->mu, NULL);
-    m->val = init;
-    return (void*)m;
+    return m;
 }
 
-static inline int32_t aster_mutex_i32_add(void* raw, int32_t delta) {
-    AsterMutexI32* m = (AsterMutexI32*)raw;
+static inline uintptr_t aster_thread_self_id(void) {
+    return (uintptr_t)pthread_self();
+}
+
+static inline void aster_mutex_lock(void* raw) {
+    AsterMutexBlock* m = (AsterMutexBlock*)raw;
+    if (atomic_load_explicit(&m->owner, memory_order_relaxed) == aster_thread_self_id()) {
+        aster_panic("Mutex locked again by the thread that holds it, inside its own lock call", __FILE__, __LINE__);
+    }
     pthread_mutex_lock(&m->mu);
-    m->val += delta;
-    int32_t v = m->val;
-    pthread_mutex_unlock(&m->mu);
-    return v;
+    atomic_store_explicit(&m->owner, aster_thread_self_id(), memory_order_relaxed);
 }
 
-static inline int32_t aster_mutex_i32_get(void* raw) {
-    AsterMutexI32* m = (AsterMutexI32*)raw;
-    pthread_mutex_lock(&m->mu);
-    int32_t v = m->val;
+static inline void aster_mutex_unlock(void* raw) {
+    AsterMutexBlock* m = (AsterMutexBlock*)raw;
+    atomic_store_explicit(&m->owner, 0, memory_order_relaxed);
     pthread_mutex_unlock(&m->mu);
-    return v;
 }
 
-static inline void aster_mutex_i32_free(void* raw) {
-    AsterMutexI32* m = (AsterMutexI32*)raw;
+static inline void aster_mutex_free(void* raw) {
+    AsterMutexBlock* m = (AsterMutexBlock*)raw;
     pthread_mutex_destroy(&m->mu);
     free(m);
 }
 
-// --- Bounded MPMC Channel<i32> ---
-
 typedef struct {
+    atomic_size_t handles;
+    _Atomic(int64_t) value;
+} AsterAtomicBlock;
+
+static inline void* aster_atomic_new(int64_t init) {
+    AsterAtomicBlock* a = (AsterAtomicBlock*)aster_handle_new(sizeof(AsterAtomicBlock));
+    atomic_init(&a->value, init);
+    return a;
+}
+
+static inline int64_t aster_atomic_load(void* raw) {
+    return atomic_load(&((AsterAtomicBlock*)raw)->value);
+}
+
+static inline void aster_atomic_store(void* raw, int64_t v) {
+    atomic_store(&((AsterAtomicBlock*)raw)->value, v);
+}
+
+/* Returns the new value, as Go's atomic Add does. */
+static inline int64_t aster_atomic_add(void* raw, int64_t delta) {
+    return atomic_fetch_add(&((AsterAtomicBlock*)raw)->value, delta) + delta;
+}
+
+static inline bool aster_atomic_compare_exchange(void* raw, int64_t expected, int64_t desired) {
+    return atomic_compare_exchange_strong(&((AsterAtomicBlock*)raw)->value, &expected, desired);
+}
+
+static inline void aster_atomic_free(void* raw) {
+    free(raw);
+}
+
+/* A channel's lock, waiting places and counts. Its queue is Aster code over Ptr<T>, changed only under the lock. */
+typedef struct {
+    atomic_size_t handles;
     pthread_mutex_t mu;
     pthread_cond_t not_empty;
     pthread_cond_t not_full;
-    int32_t* buf;
-    size_t cap;
-    size_t head;
-    size_t tail;
-    size_t count;
-} AsterChanI32;
+    size_t senders;
+    size_t receivers;
+    bool had_sender; /* the stream ends once it has had a sender and none is left */
+    size_t head, len, cap; /* the queue: slots of the Aster side's buffer */
+} AsterChanBlock;
 
-static inline void* aster_chan_i32_new(size_t cap) {
-    if (cap == 0) cap = 1;
-    AsterChanI32* c = (AsterChanI32*)aster_alloc(sizeof(AsterChanI32));
+static inline void* aster_chan_new(size_t cap) {
+    AsterChanBlock* c = (AsterChanBlock*)aster_handle_new(sizeof(AsterChanBlock));
+    c->cap = cap;
     pthread_mutex_init(&c->mu, NULL);
     pthread_cond_init(&c->not_empty, NULL);
     pthread_cond_init(&c->not_full, NULL);
-    c->buf = (int32_t*)aster_alloc(sizeof(int32_t) * cap);
-    c->cap = cap;
-    c->head = 0;
-    c->tail = 0;
-    c->count = 0;
-    return (void*)c;
+    c->receivers = 1;
+    return c;
 }
 
-static inline void aster_chan_i32_send(void* raw, int32_t val) {
-    AsterChanI32* c = (AsterChanI32*)raw;
+static inline void aster_chan_lock(void* raw) {
+    pthread_mutex_lock(&((AsterChanBlock*)raw)->mu);
+}
+
+static inline void aster_chan_unlock(void* raw) {
+    pthread_mutex_unlock(&((AsterChanBlock*)raw)->mu);
+}
+
+static inline void aster_chan_add(void* raw, bool sender) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
+    aster_handle_retain(c);
     pthread_mutex_lock(&c->mu);
-    while (c->count == c->cap) {
-        pthread_cond_wait(&c->not_full, &c->mu);
+    if (sender) {
+        c->senders++;
+        c->had_sender = true;
+    } else {
+        c->receivers++;
     }
-    c->buf[c->tail] = val;
-    c->tail = (c->tail + 1) % c->cap;
-    c->count++;
-    pthread_cond_signal(&c->not_empty);
     pthread_mutex_unlock(&c->mu);
 }
 
-static inline int32_t aster_chan_i32_recv(void* raw) {
-    AsterChanI32* c = (AsterChanI32*)raw;
+/* Takes away one end. When the last sender or receiver goes, those waiting on the other side wake up. */
+static inline bool aster_chan_remove(void* raw, bool sender) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
     pthread_mutex_lock(&c->mu);
-    while (c->count == 0) {
-        pthread_cond_wait(&c->not_empty, &c->mu);
+    if (sender && --c->senders == 0) {
+        pthread_cond_broadcast(&c->not_empty);
+    } else if (!sender && --c->receivers == 0) {
+        pthread_cond_broadcast(&c->not_full);
     }
-    int32_t val = c->buf[c->head];
+    pthread_mutex_unlock(&c->mu);
+    return aster_handle_release(c);
+}
+
+/* With the lock held: whether a value may still come, and whether anyone may still take one. */
+static inline bool aster_chan_open_for_recv(void* raw) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
+    return c->senders > 0 || !c->had_sender;
+}
+
+static inline size_t aster_chan_len(void* raw) {
+    return ((AsterChanBlock*)raw)->len;
+}
+
+static inline bool aster_chan_full(void* raw) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
+    return c->len == c->cap;
+}
+
+/* With the lock held: the slot to fill next, now counted as queued. */
+static inline size_t aster_chan_push_slot(void* raw) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
+    size_t i = (c->head + c->len) % c->cap;
+    c->len++;
+    return i;
+}
+
+/* With the lock held: the slot to take next, no longer counted as queued. */
+static inline size_t aster_chan_pop_slot(void* raw) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
+    size_t i = c->head;
     c->head = (c->head + 1) % c->cap;
-    c->count--;
-    pthread_cond_signal(&c->not_full);
-    pthread_mutex_unlock(&c->mu);
-    return val;
+    c->len--;
+    return i;
 }
 
-static inline void aster_chan_i32_free(void* raw) {
-    AsterChanI32* c = (AsterChanI32*)raw;
+static inline bool aster_chan_has_receivers(void* raw) {
+    return ((AsterChanBlock*)raw)->receivers > 0;
+}
+
+static inline void aster_chan_wait(void* raw, bool for_room) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
+    pthread_cond_wait(for_room ? &c->not_full : &c->not_empty, &c->mu);
+}
+
+static inline void aster_chan_signal(void* raw, bool room) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
+    pthread_cond_signal(room ? &c->not_full : &c->not_empty);
+}
+
+static inline void aster_chan_free(void* raw) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
     pthread_mutex_destroy(&c->mu);
     pthread_cond_destroy(&c->not_empty);
     pthread_cond_destroy(&c->not_full);
-    free(c->buf);
     free(c);
-}
-
-// --- Atomic<i64> (C11 stdatomic) ---
-
-typedef struct {
-    _Atomic int64_t val;
-} AsterAtomicI64;
-
-static inline void* aster_atomic_i64_new(int64_t init) {
-    AsterAtomicI64* a = (AsterAtomicI64*)aster_alloc(sizeof(AsterAtomicI64));
-    atomic_init(&a->val, init);
-    return (void*)a;
-}
-
-static inline int64_t aster_atomic_i64_add(void* raw, int64_t delta) {
-    AsterAtomicI64* a = (AsterAtomicI64*)raw;
-    return atomic_fetch_add(&a->val, delta);
-}
-
-static inline int64_t aster_atomic_i64_load(void* raw) {
-    AsterAtomicI64* a = (AsterAtomicI64*)raw;
-    return atomic_load(&a->val);
-}
-
-static inline void aster_atomic_i64_free(void* raw) {
-    free(raw);
 }
 
 // --- std/io: length-aware output (fd 1 = stdout, fd 2 = stderr) ---

@@ -42,6 +42,7 @@ type Emitter struct {
 	wrapProtos strings.Builder
 	wrapDefs   strings.Builder
 	lamMode    int             // how captures are reached in the closure body being emitted: lamScoped, lamOwned or lamOnce
+	lamRetOut  bool            // the closure being emitted returns through out_ret, its convention's return being a type parameter
 	witDefs    strings.Builder // witness tables of concrete instances, emitted on first use
 }
 
@@ -886,6 +887,16 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(e.curFn.Return))
 			e.emitDropOps(earlyDrops)
 			e.line("return;")
+		} else if e.lamRetOut {
+			val := e.renderExpr(s.Expr)
+			e.flushPreStmts()
+			if e.curFn.Return == types.Void {
+				e.line("(void)(%s);", val)
+			} else {
+				e.line("*(%s*)out_ret = %s;", e.cType(e.curFn.Return, false), val)
+			}
+			e.emitDropOps(earlyDrops)
+			e.line("return;")
 		} else {
 			val := e.renderExpr(s.Expr)
 			if e.checked.PlaceReturns[sid] && opaque(e.curFn.PlaceType) {
@@ -1546,7 +1557,11 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return call
 		}
 		if mSig, ok := e.checked.MethodCalls[eid]; ok && e.checked.GenericCalls[eid] != nil {
-			return e.genericCall(mSig, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...))
+			g := mSig // a method with type parameters of its own: called with all of them, its type's first
+			if mSig.Generic != nil {
+				g = mSig.Generic
+			}
+			return e.genericCall(g, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...))
 		}
 		if mSig, ok := e.checked.MethodCalls[eid]; ok && callsGeneric(mSig) {
 			return e.genericCall(mSig.Generic, mSig.TypeArgs, append([]ast.ExprID{callee.LHS}, ex.Args...))

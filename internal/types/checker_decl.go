@@ -228,9 +228,16 @@ func (c *Checker) declareTypeParams(tps []ast.TypeParam) []*Type {
 	if len(tps) == 0 {
 		return nil
 	}
-	var tparams []*Type
 	c.typeParams = make(map[string]*Type, len(tps))
-	for i, tp := range tps {
+	return c.addTypeParams(tps, 0)
+}
+
+// addTypeParams adds type parameters to those in scope, numbered from first on: a method's own come after those of
+// its generic type.
+func (c *Checker) addTypeParams(tps []ast.TypeParam, first int) []*Type {
+	var tparams []*Type
+	for j, tp := range tps {
+		i := first + j
 		var bounds []*TraitInfo
 		for _, b := range tp.Bounds() {
 			if tr := c.lookupTrait(b); tr != nil {
@@ -280,18 +287,25 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 	for _, mid := range d.Methods {
 		md := c.file.Decls[mid]
 		// A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl,
-		// whose methods take the trait's signatures, and on a generic type, whose methods are generic over its parameters.
+		// whose methods take the trait's signatures. On a generic type they come after the type's own: Mutex<T>.lock<R>
+		// has T at 0 and R at 1.
 		mtparams := tparams
+		var outer map[string]*Type // the scope to restore after the signature: the generic type's, or nil
 		if len(md.TypeParams) > 0 {
-			switch {
-			case d.TraitName != "":
+			if d.TraitName != "" {
 				c.diags.Add(md.Span, "a method of a trait impl cannot have type parameters of its own")
 				continue
-			case gi != nil:
-				c.diags.Add(md.Span, "a method of a generic type cannot have type parameters of its own yet")
-				continue
 			}
-			mtparams = c.declareTypeParams(md.TypeParams)
+			if gi == nil {
+				mtparams = c.declareTypeParams(md.TypeParams)
+			} else {
+				outer = c.typeParams
+				c.typeParams = make(map[string]*Type, len(outer)+len(md.TypeParams))
+				for k, v := range outer {
+					c.typeParams[k] = v
+				}
+				mtparams = append(append([]*Type(nil), tparams...), c.addTypeParams(md.TypeParams, len(tparams))...)
+			}
 		}
 		params := make([]ParamInfo, 0, len(md.Params))
 		for _, p := range md.Params {
@@ -338,8 +352,8 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			Return:     ret,
 			Span:       md.Span,
 		}
-		if gi == nil && len(md.TypeParams) > 0 {
-			c.typeParams = nil
+		if len(md.TypeParams) > 0 {
+			c.typeParams = outer
 		}
 		if c.home == nil {
 			c.checked.DeclSigs[mid] = sig // the body is checked and compiled here
@@ -498,8 +512,8 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		ret := Void
 		if te.ReturnType != ast.NoType {
 			ret = c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
-			if ContainsTypeParam(ret) || ret.Kind == KindClosure {
-				c.diags.Add(te.Span, "closure return types cannot mention type parameters or other closures yet")
+			if ret.Kind == KindClosure || ContainsTypeParam(ret) && ret.Kind != KindTypeParam {
+				c.diags.Add(te.Span, "a closure's return type can be a type parameter, but not a closure or a type built from one, such as Option<T>, yet")
 				return Invalid
 			}
 		}

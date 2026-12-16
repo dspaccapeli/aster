@@ -1,0 +1,333 @@
+// std/sync: sharing state and passing values between threads.
+//
+//     let counts = sync.Mutex<i64>.new(0)
+//     let c = counts.clone()                       // another handle to the same mutex
+//     let t = thread.spawn([sink c] || {
+//         c.lock(|n| { n += 1 })
+//         return 0
+//     })
+//     let total = counts.lock(|n| n)               // the closure's result is lock's result
+//
+//     let rx = sync.Receiver<Job>.new(64)          // a bounded channel: send waits while 64 are queued
+//     let tx = rx.sender()
+//     thread.spawn([sink rx] || {
+//         rx.each(|job| run(sink job))             // until every sender is gone
+//         return 0
+//     })
+//     tx.send(sink job)
+//
+// Every type here is a handle: clone() gives another handle to the same mutex, value or channel, and what they share
+// is freed with the last one. Handles move to other threads with `sink`, like any value. The value in a Mutex is
+// reached only inside lock's closure, which cannot keep it.
+
+extern "C" fn aster_handle_retain(raw: rawptr)
+extern "C" fn aster_handle_release(raw: rawptr) -> bool
+extern "C" fn aster_shared_new() -> rawptr
+extern "C" fn aster_shared_free(raw: rawptr)
+extern "C" fn aster_mutex_new() -> rawptr
+extern "C" fn aster_mutex_lock(raw: rawptr)
+extern "C" fn aster_mutex_unlock(raw: rawptr)
+extern "C" fn aster_mutex_free(raw: rawptr)
+extern "C" fn aster_atomic_new(init: i64) -> rawptr
+extern "C" fn aster_atomic_load(raw: rawptr) -> i64
+extern "C" fn aster_atomic_store(raw: rawptr, v: i64)
+extern "C" fn aster_atomic_add(raw: rawptr, delta: i64) -> i64
+extern "C" fn aster_atomic_compare_exchange(raw: rawptr, expected: i64, desired: i64) -> bool
+extern "C" fn aster_atomic_free(raw: rawptr)
+extern "C" fn aster_chan_new(cap: usize) -> rawptr
+extern "C" fn aster_chan_len(raw: rawptr) -> usize
+extern "C" fn aster_chan_full(raw: rawptr) -> bool
+extern "C" fn aster_chan_push_slot(raw: rawptr) -> usize
+extern "C" fn aster_chan_pop_slot(raw: rawptr) -> usize
+extern "C" fn aster_chan_lock(raw: rawptr)
+extern "C" fn aster_chan_unlock(raw: rawptr)
+extern "C" fn aster_chan_add(raw: rawptr, sender: bool)
+extern "C" fn aster_chan_remove(raw: rawptr, sender: bool) -> bool
+extern "C" fn aster_chan_open_for_recv(raw: rawptr) -> bool
+extern "C" fn aster_chan_has_receivers(raw: rawptr) -> bool
+extern "C" fn aster_chan_wait(raw: rawptr, for_room: bool)
+extern "C" fn aster_chan_signal(raw: rawptr, room: bool)
+extern "C" fn aster_chan_free(raw: rawptr)
+
+// The value a Ptr<T> points at, as a place: `s[0]` can be passed `inout`.
+struct Slot<T> {
+    p: Ptr<T>,
+}
+
+impl<T> Slot<T> {
+    borrow [i: usize](self) -> T {
+        return self.p
+    }
+}
+
+unsafe fn boxed<T>(sink v: T) -> Ptr<T> {
+    let p: Ptr<T> = ptr_alloc(1)
+    p.write(sink v)
+    return p
+}
+
+// --- Mutex ---
+
+// A value that threads change one at a time, inside lock.
+pub struct Mutex<T> {
+    raw: rawptr,
+    value: Ptr<T>,
+}
+
+impl<T> Drop for Mutex<T> {
+    fn drop(inout self) {
+        unsafe {
+            if aster_handle_release(self.raw) {
+                self.value.drop_in_place()
+                self.value.free()
+                aster_mutex_free(self.raw)
+            }
+        }
+    }
+}
+
+impl<T> Clone for Mutex<T> {
+    // Another handle to the same mutex.
+    fn clone(self) -> Mutex<T> {
+        unsafe {
+            aster_handle_retain(self.raw)
+            return Mutex<T> { raw: self.raw, value: self.value }
+        }
+    }
+}
+
+impl<T> Mutex<T> {
+    pub fn new(sink v: T) -> Mutex<T> {
+        unsafe { return Mutex<T> { raw: aster_mutex_new(), value: boxed(sink v) } }
+    }
+
+    // Runs f with the lock held and gives back its result. Other threads wait meanwhile. Locking the same mutex again
+    // inside f panics.
+    pub fn lock<R>(self, f: scoped fn(inout T) -> R) -> R {
+        unsafe { aster_mutex_lock(self.raw) }
+        var s = Slot<T> { p: self.value }
+        let r = f(inout s[0])
+        unsafe { aster_mutex_unlock(self.raw) }
+        return r
+    }
+}
+
+// --- Shared ---
+
+// A value that threads read and nobody changes.
+pub struct Shared<T> {
+    raw: rawptr,
+    value: Ptr<T>,
+}
+
+impl<T> Drop for Shared<T> {
+    fn drop(inout self) {
+        unsafe {
+            if aster_handle_release(self.raw) {
+                self.value.drop_in_place()
+                self.value.free()
+                aster_shared_free(self.raw)
+            }
+        }
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(self) -> Shared<T> {
+        unsafe {
+            aster_handle_retain(self.raw)
+            return Shared<T> { raw: self.raw, value: self.value }
+        }
+    }
+}
+
+impl<T> Shared<T> {
+    pub fn new(sink v: T) -> Shared<T> {
+        unsafe { return Shared<T> { raw: aster_shared_new(), value: boxed(sink v) } }
+    }
+
+    // Runs f with the value and gives back its result.
+    pub fn read<R>(self, f: scoped fn(T) -> R) -> R {
+        let s = Slot<T> { p: self.value }
+        return f(s[0])
+    }
+}
+
+// --- Atomic ---
+
+// A 64-bit integer that threads change without a lock. Every operation is sequentially consistent.
+pub struct Atomic {
+    raw: rawptr,
+}
+
+impl Drop for Atomic {
+    fn drop(inout self) {
+        unsafe {
+            if aster_handle_release(self.raw) {
+                aster_atomic_free(self.raw)
+            }
+        }
+    }
+}
+
+impl Clone for Atomic {
+    fn clone(self) -> Atomic {
+        unsafe {
+            aster_handle_retain(self.raw)
+            return Atomic { raw: self.raw }
+        }
+    }
+}
+
+impl Atomic {
+    pub fn new(v: i64) -> Atomic {
+        unsafe { return Atomic { raw: aster_atomic_new(v) } }
+    }
+
+    pub fn load(self) -> i64 {
+        unsafe { return aster_atomic_load(self.raw) }
+    }
+
+    pub fn store(self, v: i64) {
+        unsafe { aster_atomic_store(self.raw, v) }
+    }
+
+    // Adds delta and returns the new value.
+    pub fn add(self, delta: i64) -> i64 {
+        unsafe { return aster_atomic_add(self.raw, delta) }
+    }
+
+    // Sets the value to desired if it is expected, and says whether it did.
+    pub fn compare_exchange(self, expected: i64, desired: i64) -> bool {
+        unsafe { return aster_atomic_compare_exchange(self.raw, expected, desired) }
+    }
+}
+
+// --- Channels ---
+
+// The receiving end of a channel. Several receivers, made with clone(), share the values: each goes to one of them.
+pub struct Receiver<T> {
+    raw: rawptr, // the lock, the counts and the queue's positions
+    buf: Ptr<T>, // the queued values
+}
+
+// The sending end. The stream ends, after the values already sent, once the channel has had a sender and every one
+// of them is gone.
+pub struct Sender<T> {
+    raw: rawptr,
+    buf: Ptr<T>,
+}
+
+// What the last handle of a channel does: drop the values nobody received, and free the buffer and the block.
+unsafe fn free_channel<T>(raw: rawptr, buf: Ptr<T>) {
+    while aster_chan_len(raw) > 0 {
+        buf.add(aster_chan_pop_slot(raw)).drop_in_place()
+    }
+    buf.free()
+    aster_chan_free(raw)
+}
+
+impl<T> Drop for Receiver<T> {
+    fn drop(inout self) {
+        unsafe {
+            if aster_chan_remove(self.raw, false) {
+                free_channel(self.raw, self.buf)
+            }
+        }
+    }
+}
+
+impl<T> Drop for Sender<T> {
+    fn drop(inout self) {
+        unsafe {
+            if aster_chan_remove(self.raw, true) {
+                free_channel(self.raw, self.buf)
+            }
+        }
+    }
+}
+
+impl<T> Clone for Receiver<T> {
+    fn clone(self) -> Receiver<T> {
+        unsafe {
+            aster_chan_add(self.raw, false)
+            return Receiver<T> { raw: self.raw, buf: self.buf }
+        }
+    }
+}
+
+impl<T> Clone for Sender<T> {
+    fn clone(self) -> Sender<T> {
+        unsafe {
+            aster_chan_add(self.raw, true)
+            return Sender<T> { raw: self.raw, buf: self.buf }
+        }
+    }
+}
+
+impl<T> Receiver<T> {
+    // A channel that holds up to capacity values that were sent and not yet received.
+    pub fn new(capacity: usize) -> Receiver<T> {
+        if capacity == 0 {
+            panic("a channel needs a capacity of at least 1")
+        }
+        unsafe { return Receiver<T> { raw: aster_chan_new(capacity), buf: ptr_alloc(capacity) } }
+    }
+
+    // A sender for this channel.
+    pub fn sender(self) -> Sender<T> {
+        unsafe {
+            aster_chan_add(self.raw, true)
+            return Sender<T> { raw: self.raw, buf: self.buf }
+        }
+    }
+
+    // The next value, waiting for one if none is queued, or None once the stream has ended.
+    pub fn recv(self) -> Option<T> {
+        unsafe {
+            aster_chan_lock(self.raw)
+            while aster_chan_len(self.raw) == 0 && aster_chan_open_for_recv(self.raw) {
+                aster_chan_wait(self.raw, false)
+            }
+            if aster_chan_len(self.raw) == 0 {
+                aster_chan_unlock(self.raw)
+                return Option.None
+            }
+            let v = self.buf.add(aster_chan_pop_slot(self.raw)).take()
+            aster_chan_signal(self.raw, true)
+            aster_chan_unlock(self.raw)
+            return Option.Some(v)
+        }
+    }
+
+    // Runs f on each value as it arrives, until the stream ends.
+    pub fn each(self, f: scoped fn(sink T)) {
+        while true {
+            match self.recv() {
+                Option.Some(v) => f(sink v)
+                Option.None => return
+            }
+        }
+    }
+}
+
+impl<T> Sender<T> {
+    // Queues v, waiting while the channel is full. Returns None once v is queued, or Some(v), giving it back, if no
+    // receiver is left to take it.
+    pub fn send(self, sink v: T) -> Option<T> {
+        unsafe {
+            aster_chan_lock(self.raw)
+            while aster_chan_full(self.raw) && aster_chan_has_receivers(self.raw) {
+                aster_chan_wait(self.raw, true)
+            }
+            if !aster_chan_has_receivers(self.raw) {
+                aster_chan_unlock(self.raw)
+                return Option.Some(v)
+            }
+            self.buf.add(aster_chan_push_slot(self.raw)).write(sink v)
+            aster_chan_signal(self.raw, false)
+            aster_chan_unlock(self.raw)
+            return Option.None
+        }
+    }
+}

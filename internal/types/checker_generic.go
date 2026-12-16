@@ -504,7 +504,8 @@ func (c *Checker) addInstanceImpl(gi *GenericImpl, inst *Type, bindings []*Type)
 // instanceSig is generic method g as a method of inst: its signature with the arguments substituted.
 func (c *Checker) instanceSig(g *FnSig, inst *Type, bindings []*Type) *FnSig {
 	s := *g
-	s.OwnerType, s.Generic, s.TypeArgs, s.TypeParams = inst, g, bindings, nil
+	// A method's own type parameters, after the type's, stay to be inferred at each call.
+	s.OwnerType, s.Generic, s.TypeArgs, s.TypeParams = inst, g, bindings, g.TypeParams[len(bindings):]
 	s.Params = make([]ParamInfo, len(g.Params))
 	for i, p := range g.Params {
 		p.Type = c.checked.Substitute(p.Type, bindings)

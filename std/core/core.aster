@@ -21,3 +21,6 @@ pub fn max_i32(a: i32, b: i32) -> i32 {
     }
     return b
 }
+
+// Drops x now instead of at the end of its scope, as in `core.drop(sink tx)` to end a channel's stream.
+pub fn drop<T>(sink x: T) {}

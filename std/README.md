@@ -25,6 +25,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `max<T: Ord>(sink a: T, sink b: T) -> T` | Larger of two values |
 | `max_i32(a, b)` | Monomorphic convenience |
 | `swap_i32(inout a, inout b)` | Swap two `i32` places |
+| `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`); your own type implements `core.Display` |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
 
@@ -106,27 +107,30 @@ them in that order on every run.
 
 ## `std/thread`
 
-OS-thread parallelism on top of `pthread` and `<stdatomic.h>`.
+OS threads on top of `pthread`.
 
 | Item | Description |
 | :--- | :--- |
 | `spawn(sink f: once fn() -> i32) -> JoinHandle` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
 | `JoinHandle.join(sink self) -> i32` | Waits and returns the thread function's result |
-| `MutexI32`, `new_mutex_i32` | A mutex-protected `i32`: `add`, `get` |
-| `ChannelI32`, `new_channel_i32(cap)` | Bounded blocking channel of `i32`: `send`, `recv` |
-| `AtomicI64`, `new_atomic_i64` | `fetch_add`, `load` |
 
-### Differences from the spec
+`JoinHandle` is not generic yet: thread functions return `i32`.
 
-[SPEC.md](../SPEC.md) describes generic `Mutex<T>`, `Channel<T>` and `JoinHandle<T>`. The shipped
-library is narrower:
+## `std/sync`
 
-- **Monomorphic primitives.** Only `i32` mutexes and channels and `i64` atomics exist. Generic versions
-  need a way to pass a type's layout to the runtime, through its `AsterTypeInfo`.
-- **`JoinHandle` is not generic.** Thread functions return `i32`.
-- **Shared handles are `rawptr`.** To share a primitive with another thread, you pass `raw_handle()`
-  inside the moved argument and call the `mutex_i32_add`, `chan_i32_send` and similar free functions, which are
-  `unsafe fn`s.
-  The owner must outlive the threads. The compiler does not check this, so it is the one place where
-  threads can break the memory-safety story. Fixing it properly needs shared ownership (an `Arc`-like type)
-  or scoped threads, both of which are v0.2 design questions.
+What threads share. Every type is a handle: `clone()` gives another handle to the same mutex, value or channel, handles
+move to threads with `sink`, and what they share is freed with the last one. See SPEC §10.1.
+
+| Item | Description |
+| :--- | :--- |
+| `Mutex<T>.new(sink v)` | A value threads change one at a time |
+| `m.lock<R>(f: scoped fn(inout T) -> R) -> R` | Runs `f` with the lock held and returns its result: `m.lock(\|n\| { n += 1 })`, `let v = m.lock(\|n\| n)`. Locking it again inside `f` panics. |
+| `Shared<T>.new(sink v)`, `s.read<R>(f: scoped fn(T) -> R) -> R` | A value threads read and nobody changes |
+| `Atomic.new(v: i64)` | `load`, `store`, `add` (returns the new value), `compare_exchange(expected, desired) -> bool` |
+| `Receiver<T>.new(capacity)` | A bounded channel, seen from its receiving end |
+| `rx.sender() -> Sender<T>` | A sender for it; clone either end for more |
+| `tx.send(sink v) -> Option<T>` | Queues `v`, waiting while the channel is full; `Some(v)` gives it back if no receiver is left |
+| `rx.recv() -> Option<T>` | The next value, waiting for one; `None` once every sender is gone and the queue is empty |
+| `rx.each(f: scoped fn(sink T))` | Runs `f` on each value until the stream ends |
+
+`core.drop(sink x)` drops a handle early, as in `core.drop(sink tx)` to end a stream.

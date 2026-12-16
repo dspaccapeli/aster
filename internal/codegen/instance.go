@@ -201,6 +201,9 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 		if opaque(retT) {
 			e.preStmts = append(e.preStmts, e.opaqueStorage(retT, retTmp))
 			cargs = append(cargs, retTmp)
+		} else if retT == types.Void {
+			e.preStmts = append(e.preStmts, fmt.Sprintf("uint8_t %s[1];", retTmp)) // a closure that returns nothing
+			cargs = append(cargs, retTmp)
 		} else {
 			e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s;", e.cType(retT, false), retTmp))
 			cargs = append(cargs, "&"+retTmp)

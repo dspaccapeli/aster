@@ -1,60 +1,59 @@
 // Multi-package + OS-thread parallelism example:
-// Spawns worker threads, sends results over a bounded ChannelI32,
-// updates a MutexI32 and AtomicI64, and uses `geometry` + `std/core`.
+// spawns worker threads that send results over a bounded channel, add them to a Mutex and count themselves with an
+// Atomic, and uses `geometry` + `std/core`. Each worker owns its own handles to what they share.
 
 import "std/core"
 import "std/io"
+import "std/sync"
 import "std/thread"
 import "geometry"
 
 struct Task {
     a: geometry.Vec2,
     b: geometry.Vec2,
-    ch: rawptr,
-    mu: rawptr,
-    done: rawptr,
+    results: sync.Sender<i32>,
+    sum: sync.Mutex<i32>,
+    done: sync.Atomic,
 }
 
 fn worker(sink t: Task) -> i32 {
     let res = geometry.dot(t.a, t.b)
-    unsafe { thread.chan_i32_send(t.ch, res) }
-    unsafe { let _ = thread.mutex_i32_add(t.mu, res) }
-    unsafe { let _ = thread.atomic_i64_add(t.done, 1) }
+    t.results.send(res)
+    t.sum.lock(|s| { s += res })
+    t.done.add(1)
     return res
 }
 
 fn main() -> i32 {
-    let ch = thread.new_channel_i32(4)
-    let mu = thread.new_mutex_i32(0)
-    let done = thread.new_atomic_i64(0)
+    let results = sync.Receiver<i32>.new(4)
+    let sum = sync.Mutex<i32>.new(0)
+    let done = sync.Atomic.new(0)
 
     let t1 = Task {
         a: geometry.Vec2 { x: 3, y: 4 },
         b: geometry.Vec2 { x: 2, y: 5 }, // 6 + 20 = 26
-        ch: ch.raw_handle(),
-        mu: mu.raw_handle(),
-        done: done.raw_handle(),
+        results: results.sender(),
+        sum: sum.clone(),
+        done: done.clone(),
     }
-
     let h1 = thread.spawn([sink t1] || worker(sink t1))
 
     let t2 = Task {
         a: geometry.Vec2 { x: 2, y: 2 },
         b: geometry.Vec2 { x: 4, y: 4 }, // 8 + 8 = 16
-        ch: ch.raw_handle(),
-        mu: mu.raw_handle(),
-        done: done.raw_handle(),
+        results: results.sender(),
+        sum: sum.clone(),
+        done: done.clone(),
     }
-
     let h2 = thread.spawn([sink t2] || worker(sink t2))
 
-    let r1 = ch.recv()
-    let r2 = ch.recv()
+    var r = 0
+    results.each(|v| { r += v }) // ends when both workers, and their senders, are gone
     let j1 = h1.join()
     let j2 = h2.join()
 
-    let total = core.max_i32(r1 + r2, j1 + j2)
-    if total == 42 && mu.get() == 42 && done.load() == 2 {
+    let total = core.max_i32(r, j1 + j2)
+    if total == 42 && sum.lock(|s| s) == 42 && done.load() == 2 {
         io.println("Parallel workers finished with 42!")
         return 0
     }

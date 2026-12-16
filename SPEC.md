@@ -340,8 +340,11 @@ closure, `break`/`continue` cannot cross its boundary, and `?` returns from the 
 **Generic code.** A `scoped fn` type may mention the enclosing function's type parameters in its parameters
 (`fn for_each<T>(xs: Slice<T>, f: scoped fn(T))`), and closures may be written inside generic functions. At a call
 the closure's parameter types are taken from the type parameters already bound by the arguments before it,
-so the slice goes first: `for_each(xs, |x| ...)`. A `scoped fn` return type may not mention a type parameter, a
-generic function may return `T` but not a type built from it (`Slice<T>`), a concrete `scoped fn` parameter cannot
+so the slice goes first: `for_each(xs, |x| ...)`. A `scoped fn` may return a type parameter
+(`fn lock<R>(self, f: scoped fn(inout T) -> R) -> R`): when no argument binds it, the closure's body does, from its
+expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `void`. It may not
+return a type built from one (`Option<T>`) or a closure. A generic function may return `T` but not a type built from it
+(`Slice<T>`), a concrete `scoped fn` parameter cannot
 be forwarded to a generic `scoped fn(T)` parameter, and named functions cannot be passed to one.
 
 **Lowering.** The body becomes a `static` C function whose first parameter is an environment pointer. The
@@ -515,8 +518,8 @@ trait Drop {
   `Trait` (Rust's rule). A built-in type such as `i64` or `str` belongs to no package, so only the trait's package can
   implement a trait for it. Imports have no cycles, so two packages can never both implement one trait for one type.
 - A trait of another package is named with its package: `impl core.Display for Point`, `fn f<T: core.Ord>`.
-- A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl and,
-  for now, on a generic type.
+- A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl. On a
+  generic type they come after the type's, and their names must differ from its: `impl<T> Mutex<T> { fn lock<R>(...) }`.
 
 **`Display`** (`fn write(self, inout b: Builder)`, in `std/core`) is how a value writes itself as text for people to read.
 `std/core` implements it, in Aster, for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`,
@@ -626,14 +629,11 @@ Included by generated `.c` files:
 - `aster_io_*`: length-aware writes to stdout/stderr used by `std/io`
 - **OS-Thread Parallelism (v0.1):**
   - `aster_thread_spawn_once` / `aster_thread_join_raw` (`pthread`). `thread.spawn` takes a `once fn() -> i32` (§3.5): the new thread calls it, which hands it everything the closure captured.
-  - `AsterMutexI32` (`pthread_mutex_t` around an `int32_t`)
-  - `AsterChanI32` (bounded blocking ring buffer of `int32_t` via `pthread_mutex_t` + `pthread_cond_t`)
-  - `AsterAtomicI64` (`<stdatomic.h>`)
+  - The blocks behind `std/sync`'s handles: each starts with an atomic count of handles (`aster_handle_retain`,
+    `aster_handle_release`). A mutex block adds a `pthread_mutex_t` and the thread holding it; a channel block its lock,
+    two `pthread_cond_t`, the counts of senders and receivers, and the queue's positions. The values themselves live in
+    memory the Aster code allocates with `Ptr<T>`, so one compiled body serves every `T` (D3).
   *(Because structs cannot store references and a closure's `sink` captures transfer full ownership, a value moved into `thread.spawn` is data-race free with zero compiler extensions.)*
-
-> **Implementation note:** the mutex, channel and atomic are monomorphic (`i32`, `i32`, `i64`). The generic `Mutex<T>` and
-> `Channel<T>` that the design calls for need a way to hand a type's layout to the runtime for each instantiation, through
-> its `AsterTypeInfo`. See the "Standard Library" section below.
 
 ### 8.4 C11 Compiler Invocations
 - **Dev build (default):**
@@ -682,16 +682,42 @@ design promises versus what ships.
 
 | Package | Design | Shipped |
 | :--- | :--- | :--- |
-| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
+| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`, `drop`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
 | `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line` |
 | `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
-| `std/thread` | `JoinHandle<T>`, `spawn`, `Mutex<T>`, `Channel<T>`, `AtomicI64` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`), `MutexI32`, `ChannelI32`, `AtomicI64` |
+| `std/thread` | `JoinHandle<T>`, `spawn` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`) |
+| `std/sync` | `Mutex<T>`, `Channel<T>`, `AtomicI64` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), and channels as `Receiver<T>` and `Sender<T>` (§10.1) |
 
 ### 10.1 Sharing state across threads
 
-Moving a value into `thread.spawn` is checked: the closure's `sink` captures leave the spawner. Sharing a *mutex, channel
-or atomic* between threads is currently **not** checked. The shared primitive is created in the parent, its `raw_handle()`
-(a `rawptr`, which a closure copies like any `@copy` value) is captured by each thread's closure, and the thread uses the free functions `mutex_i32_add`, `chan_i32_send`, and so on.
-Nothing stops the parent from dropping the primitive while a thread still holds its handle. A sound design needs shared ownership
-(an `Arc`-like type) or scoped threads, and is deferred to v0.2.
+A value moved into `thread.spawn` belongs to that thread alone. What threads share goes through `std/sync`, whose types
+are *handles*: `clone()` gives another handle to the same mutex, value or channel, each handle is moved to its thread
+with `sink` like any value, and what they share is freed with the last handle. Nothing else is shared, so no `Send` or
+`Sync` marker is needed (D12).
+
+```rust
+let total = sync.Mutex<i64>.new(0)
+let t = total.clone()
+let h = thread.spawn([sink t] || {
+    t.lock(|n| { n += 1 })                 // the value is reached only inside lock's closure
+    return 0
+})
+let jobs = sync.Receiver<Job>.new(64)      // a bounded channel
+let tx = jobs.sender()
+tx.send(sink job)                          // waits while 64 are queued
+jobs.each(|job| run(sink job))             // until every sender is gone
+```
+
+- `Mutex<T>.lock<R>(self, f: scoped fn(inout T) -> R) -> R` runs `f` with the lock held. `f` cannot keep the value
+  (it is `inout`, §3.2), so no guard outlives the lock. Locking the same mutex again inside `f` panics rather than
+  deadlocks. A panic aborts (D2), so there is no poisoning.
+- `Shared<T>.read<R>(self, f: scoped fn(T) -> R) -> R` reads a value nobody changes.
+- `Atomic` holds an `i64`: `load`, `store`, `add` (returns the new value), `compare_exchange`.
+- `Receiver<T>.new(capacity)` makes a channel; `sender()` adds a sender. `send(sink v) -> Option<T>` waits while the
+  channel is full and gives `v` back, as `Some(v)`, if no receiver is left. `recv() -> Option<T>` waits for a value and
+  is `None` once the channel has had a sender and all of them are gone; `each(f)` loops until then. Several receivers
+  share one stream, each value going to one of them. There is no `close`: dropping the senders ends the stream.
+- Values still queued when the last handle goes are dropped.
+
+> **Implementation note:** `for v in rx` is not supported; use `rx.each(...)`. There is no `select` yet.

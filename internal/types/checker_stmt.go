@@ -144,6 +144,10 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		}
 
 	case ast.StmtReturn:
+		if c.curFn.Return == inferReturn {
+			c.inferReturn(s)
+			return
+		}
 		if s.Expr == ast.NoExpr {
 			if c.curFn.Return != Void && c.curFn.Return != Invalid {
 				c.diags.Add(s.Span, "missing return value of type %s", c.curFn.Return)

@@ -447,6 +447,8 @@ func (e *Emitter) needTI(t *types.Type, exportPub bool) string {
 		return "(&aster_ti_closure)"
 	case types.KindOwnedFn:
 		return "(&aster_ti_owned_fn)"
+	case types.KindVoid:
+		return "(&aster_ti_void)"
 	}
 	name := MangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)
 	if t.PkgPath != "" && t.PkgPath != e.pkgName || e.tiDone[name] {

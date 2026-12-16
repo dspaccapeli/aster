@@ -11,10 +11,15 @@ import (
 // or copied, and no lifetimes are needed.
 
 type lambdaCtx struct {
-	base   int // scopes[:base] are outside this lambda
-	info   *LambdaInfo
-	byName map[string]*Capture
+	base     int // scopes[:base] are outside this lambda
+	info     *LambdaInfo
+	byName   map[string]*Capture
+	returned *Type // with an inferred return type: what the first `return` gave
 }
+
+// inferReturn stands for the return type of a closure that a call infers from the closure's body, as in
+// `m.lock(|c| c.len())` for `lock<R>(self, f: scoped fn(inout T) -> R) -> R`.
+var inferReturn = &Type{Kind: KindInvalid, Name: "<inferred>"}
 
 func (c *Checker) resolveLocal(name string) (localVar, int, bool) {
 	for i := len(c.scopes) - 1; i >= 0; i-- {
@@ -73,10 +78,11 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		c.diags.Add(e.Span, "a closure can only be passed where a parameter has a scoped fn(...) type")
 		return Invalid
 	}
-	if c.checkLambdaBody(eid, e, expected) == nil {
+	info := c.checkLambdaBody(eid, e, expected)
+	if info == nil {
 		return Invalid
 	}
-	return expected
+	return info.Type
 }
 
 // checkLambdaBody checks a closure's parameters and body against its expected type, recording its captures.
@@ -111,14 +117,32 @@ func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *L
 
 	if e.IsBlock {
 		c.checkStmt(e.Body)
+		if ret == inferReturn {
+			ret = ctx.returned
+			if ret == nil {
+				ret = Void
+			}
+			c.curFn.Return = ret
+		}
 		if ret != Void && ret != Invalid && !c.cannotFallThrough(e.Body) {
 			c.diags.Add(e.Span, "closure returns %s, but it can reach its end without returning: add a `return` or `panic`", ret)
 		}
+	} else if ret == inferReturn {
+		ret = c.checkExpr(e.RHS, nil)
 	} else {
 		bt := c.checkExpr(e.RHS, ret)
 		if ret != Void && ret != Invalid && bt != Invalid && bt != ret {
 			c.diags.Add(c.file.Exprs[e.RHS].Span, "closure body has type %s, but the expected type %s returns %s", bt, expected, ret)
 		}
+	}
+	if expected.FnReturn == inferReturn {
+		if ret == Invalid {
+			c.popScope()
+			c.curFn, c.loopDepth = savedFn, savedLoop
+			c.lambdas = c.lambdas[:len(c.lambdas)-1]
+			return nil
+		}
+		info.Type = c.checked.InternClosure(expected.FnParams, ret)
 	}
 
 	c.popScope()
@@ -291,5 +315,22 @@ func (c *Checker) noteFieldChain(eid ast.ExprID) {
 			}
 		}
 		return
+	}
+}
+
+// inferReturn checks a `return` in a closure whose return type comes from its body: the first `return` decides it, and
+// the others must agree.
+func (c *Checker) inferReturn(s ast.Stmt) {
+	got := Void
+	if s.Expr != ast.NoExpr {
+		got = c.checkExpr(s.Expr, nil)
+	}
+	ctx := c.lambdas[len(c.lambdas)-1]
+	switch {
+	case got == Invalid:
+	case ctx.returned == nil:
+		ctx.returned = got
+	case ctx.returned != got && ctx.returned != Invalid:
+		c.diags.Add(s.Span, "this return gives %s, but an earlier one in the closure gives %s", got, ctx.returned)
 	}
 }

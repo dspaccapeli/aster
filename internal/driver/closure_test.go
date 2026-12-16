@@ -206,8 +206,8 @@ fn main() -> i32 {
     each([1, 2], |x| { total += x })
     return total
 }`, "cannot assign to immutable variable"},
-		{"closure return type cannot mention a type parameter", `fn g<T>(x: T, f: scoped fn(T) -> T) {}
-fn main() -> i32 { return 0 }`, "closure return types cannot mention type parameters"},
+		{"closure return type built from a type parameter", `fn g<T>(x: T, f: scoped fn(T) -> Option<T>) {}
+fn main() -> i32 { return 0 }`, "a closure's return type can be a type parameter, but not"},
 		{"closure parameter types must be inferable before the closure", closureHeader + `fn g<T>(f: scoped fn(T), xs: Slice<T>) {}
 fn main() -> i32 {
     g(|x| { }, [1, 2])

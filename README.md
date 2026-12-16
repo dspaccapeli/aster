@@ -146,8 +146,7 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
   Taking part of a slice (`s[a..b]`) is not supported.
 - There is no generic function over a generic struct (`fn f<T>(v: Vec<T>)`), and a `for` loop cannot change the
   elements it goes over (loop over the indexes instead).
-- The thread library is monomorphic (`MutexI32`, `ChannelI32`, `AtomicI64`) and passes shared handles as
-  `rawptr`. See [std/README.md](std/README.md).
+- Threads share state through `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, channels); there is no `select` yet, and a
+  thread function returns `i32`. See [std/README.md](std/README.md).
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
   is correct. The compiler now makes that code visible: every such operation needs an `unsafe` block or `unsafe fn`.
-  The thread library still hands shared handles around as `rawptr`, through `unsafe fn`s.

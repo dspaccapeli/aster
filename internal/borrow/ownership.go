@@ -311,7 +311,9 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		// A match owns what it matches when it is given a variable (`match sink x`) or a value nothing else owns
 		// (`match make()`). Then each arm owns its payload, or the whole value if it binds none, and drops it, so
 		// whichever arm runs, the value is gone afterwards and no drop flag is needed.
-		owning := scrutT != nil && scrutT.NeedsDrop() && (s.Sink || c.isOwnedRvalue(s.Expr))
+		// A move-only value without a drop, such as Option<JoinHandle>, is owned the same way, with nothing to drop.
+		k := c.file.Exprs[s.Expr].Kind
+		owning := scrutT != nil && !scrutT.IsCopy && (s.Sink || k == ast.ExprCall || k == ast.ExprStructLit)
 		c.holdsScope(func() {
 			switch {
 			case s.Sink:

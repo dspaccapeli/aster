@@ -175,7 +175,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				if mSig.Params[0].Mode == ast.ModeInout {
 					c.checkAssignable(callee.LHS)
 				}
-				if len(mSig.TypeParams) > 0 && mSig.Generic == nil && !ContainsTypeParam(recvT) {
+				if len(mSig.TypeParams) > 0 && (mSig.Generic == nil || len(mSig.Generic.TypeParams) > len(mSig.TypeArgs)) {
 					return c.checkGenericCall(eid, e, mSig, 1) // a method with type parameters of its own
 				}
 				c.checkCallArgs(e, mSig, 1)
@@ -337,13 +337,23 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params)-paramOffset, len(e.Args))
 		return Invalid
 	}
-	bindings := make([]*Type, len(sig.TypeParams))
+	// A method of a generic type's instance has the type's arguments already; its own parameters follow them.
+	bindings := make([]*Type, len(sig.TypeArgs)+len(sig.TypeParams))
+	copy(bindings, sig.TypeArgs)
 	for i, a := range e.Args {
 		p := sig.Params[i+paramOffset]
 		isLambda := c.file.Exprs[a].Kind == ast.ExprLambda
 		var want *Type
 		if !hasUnbound(p.Type, bindings) {
 			want = c.checked.Substitute(p.Type, bindings)
+		} else if isLambda && p.Type.Kind == KindClosure && onlyReturnUnbound(p.Type, bindings) {
+			// The closure's body gives its return type, and with it the type parameter: `m.lock(|c| c.len())`.
+			params := make([]ParamInfo, len(p.Type.FnParams))
+			for j, fp := range p.Type.FnParams {
+				fp.Type = c.checked.Substitute(fp.Type, bindings)
+				params[j] = fp
+			}
+			want = &Type{Kind: KindClosure, FnParams: params, FnReturn: inferReturn}
 		} else if isLambda {
 			c.diags.Add(c.file.Exprs[a].Span, "cannot infer the closure's parameter types in call to %q: pass the argument that fixes the type parameter before the closure", sig.Name)
 			c.checkExpr(a, nil)
@@ -367,6 +377,9 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		if isLambda && p.Type.Kind == KindClosure && ContainsTypeParam(p.Type) {
 			if info := c.checked.Lambdas[a]; info != nil {
 				info.ABI = p.Type
+				if sig.Generic != nil {
+					info.ABI = sig.Generic.Params[i+paramOffset].Type // the generic method's convention, as compiled
+				}
 			}
 		}
 		if got != nil && got.Kind == KindClosure && !isLambda && ContainsTypeParam(p.Type) && !ContainsTypeParam(got) {
@@ -436,8 +449,8 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 	}
 
 	// Verify all type params were inferred and satisfy their trait bounds.
-	for i, tp := range sig.TypeParams {
-		concrete := bindings[i]
+	for _, tp := range sig.TypeParams {
+		concrete := bindings[tp.TypeParamIndex]
 		if concrete == nil || concrete == Invalid {
 			c.diags.Add(e.Span, "cannot infer type parameter %s in call to %q", tp.Name, sig.Name)
 			return Invalid
@@ -620,4 +633,15 @@ func (c *Checker) closureForGeneric(a ast.ExprID, got, gp *Type, name string) *T
 		return Invalid
 	}
 	return got
+}
+
+// onlyReturnUnbound reports whether closure type t has every parameter type bound, so that a closure expression can be
+// checked against it, with only its return type left for the closure's body to give.
+func onlyReturnUnbound(t *Type, bindings []*Type) bool {
+	for _, p := range t.FnParams {
+		if hasUnbound(p.Type, bindings) {
+			return false
+		}
+	}
+	return true
 }

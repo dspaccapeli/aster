@@ -33,7 +33,8 @@ Items 1-4 of the previous list are done: `Slice<T>`, `Option<T>` and `Result<T, 
 2. ~~Slice literals that outlive their block.~~ Done: slices can only be used or passed to a call (SPEC section 3.2). Returning a slice derived from a parameter, and `s[a..b]`, could be allowed later.
 3. **Swapping elements in generic code.** Moving an element out of a `Slice<T>` index is rejected, so `sort_by<T>` cannot be written. A `swap(inout a, inout b)` intrinsic or `Ptr<T>`-based helper in `std/core` would unblock it (and a generic `swap<T>`).
 4. ~~Owned closures (slice 09).~~ Done: `owned fn` and `once fn`, and `thread.spawn` takes a closure ([09-owned-closures.md](docs/slices/09-owned-closures.md)).
-5. **Concurrency, option A (D12)**: `Shared<T>`, a generic closure-locked `Mutex<T>`, bounded channels and `Atomic<T>`, replacing the `rawptr` handle-sharing APIs of `std/thread`; then fork-join `thread.join`/`thread.each` on a work-stealing pool ([concurrency-options.md](docs/concurrency-options.md)).
+5. **Concurrency, option A (D12)**: `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, bounded channels) is done
+   ([slice 16](docs/slices/16-sync.md)). Next: `select` over channels, and fork-join `thread.join`/`thread.each` on a work-stealing pool ([concurrency-options.md](docs/concurrency-options.md)).
 6. **Concurrency, option B (D12)**: Go-style stackful tasks over the same types, with a scheduler, timers and a network poller.
 7. **Run the `tcc` dev backend over the closure and pointer programs.** `TestClosureProgramsBuildWithTCC` exists and skips when `tcc` is not on `PATH`.
 

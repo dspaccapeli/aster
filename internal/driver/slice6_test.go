@@ -52,43 +52,42 @@ fn main() -> i32 {
 
 func TestSlice06ChannelMutexAtomicSanitizers(t *testing.T) {
 	appSrc := `
+import "std/sync"
 import "std/thread"
 
 struct Work {
-    ch: rawptr,
-    mu: rawptr,
-    atom: rawptr,
+    ch: sync.Sender<i32>,
+    mu: sync.Mutex<i32>,
+    atom: sync.Atomic,
     count: i32,
 }
 
 fn producer(sink w: Work) -> i32 {
     for i in 0..w.count {
-        unsafe { thread.chan_i32_send(w.ch, 1) }
-        unsafe { thread.mutex_i32_add(w.mu, 1) }
-        unsafe { thread.atomic_i64_add(w.atom, 1) }
+        w.ch.send(1)
+        w.mu.lock(|n| { n += 1 })
+        w.atom.add(1)
     }
     return 0
 }
 
 fn main() -> i32 {
-    let ch = thread.new_channel_i32(8)
-    let mu = thread.new_mutex_i32(0)
-    let atom = thread.new_atomic_i64(0)
+    let ch = sync.Receiver<i32>.new(8)
+    let mu = sync.Mutex<i32>.new(0)
+    let atom = sync.Atomic.new(0)
 
-    let w1 = Work { ch: ch.raw_handle(), mu: mu.raw_handle(), atom: atom.raw_handle(), count: 10 }
-    let w2 = Work { ch: ch.raw_handle(), mu: mu.raw_handle(), atom: atom.raw_handle(), count: 11 }
+    let w1 = Work { ch: ch.sender(), mu: mu.clone(), atom: atom.clone(), count: 10 }
+    let w2 = Work { ch: ch.sender(), mu: mu.clone(), atom: atom.clone(), count: 11 }
     let h1 = thread.spawn([sink w1] || producer(sink w1))
     let h2 = thread.spawn([sink w2] || producer(sink w2))
 
     var recv_sum = 0
-    for i in 0..21 {
-        recv_sum += ch.recv()
-    }
+    ch.each(|v| { recv_sum += v }) // until both producers are done
 
     let _ = h1.join()
     let _ = h2.join()
 
-    let mu_val = mu.get()
+    let mu_val = mu.lock(|n| n)
     let atom_val = atom.load() as i32
     // recv_sum == 21, mu_val == 21, atom_val == 21 -> 21 + 21 = 42
     if recv_sum == 21 && mu_val == 21 && atom_val == 21 {
