@@ -182,6 +182,7 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
   - A slice variable is therefore always a parameter or a literal, no slice outlives its elements, and only read-only parameters can share elements.
   - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. A literal whose elements need dropping must initialize a variable.
   - Assigning to an element, or to a struct field, drops the old value.
+  - `s.as_ptr()` is the pointer to its first element, a `Ptr<T>`; like every pointer operation it is unsafe (§3.6).
 - **`str`**: UTF-8 text that never changes, as a pointer, a length in bytes and the block that holds it. String literals have
   type `str`. A `str` can be stored, returned, put in containers and sent to threads, like a number:
   - Copying is implicit: `let b = a` and storing `a` in a struct make a copy and leave `a` usable. A copy does not copy the
@@ -254,7 +255,7 @@ For a value `p: Ptr<T>`:
 | `p.drop_in_place()` | run `T`'s drop glue on the slot |
 | `p.realloc(n)`, `p.free()` | `realloc`/`free` of the whole block |
 | `p.copy_from(src, n)` | `memmove` of `n` elements |
-| `p.as_slice(n)` | the `n` elements at `p` as a `Slice<T>`, to pass to a call or return from a `borrow` accessor |
+| `p.as_slice(n)` | the `n` elements at `p` as a `Slice<T>`, to pass to a call (also `inout`) or return from a `borrow` accessor |
 | `p.as_str(n)` | for a `Ptr<u8>`: `n` bytes as a `str` with no count. They must be UTF-8, followed by a zero byte (C functions take a `str` as a C string), and last as long as the `str` and its copies |
 | `p.is_null()` | safe; compare with null |
 
@@ -312,7 +313,8 @@ carry a mode, and the return type may be omitted for `void`.
   type. It cannot be bound to a variable, stored in a field or payload, returned, or placed in a literal.
 - A `scoped fn` type may only be the type of a parameter of a function or inherent method, and that parameter
   must be a plain `let` parameter. It is not allowed in struct fields, enum payloads, return types,
-  `let` annotations, `extern "C"` functions, trait methods, or as a type argument.
+  `let` annotations, trait methods, or as a type argument. An `extern "C"` function may take one: calling it is unsafe
+  (§4.7), and the C side must not keep the closure past the call.
 - A closure-typed parameter may be **called** (`f(x)`) or passed straight on as an argument to another
   call. It may not be copied into a variable, returned, or bound to a generic type parameter.
 
@@ -420,6 +422,8 @@ pub borrow as_slice(self) -> Slice<T> { ... }     // v.as_slice()
 - **`borrow name`** is called like a method and returns a *view*, a `Slice<T>`, of something `self` holds. The caller may use the
   view or pass it to a call, but not keep it (§3.2). Its body must return a view of `self`: another accessor's result on `self` or a
   part of it, or `p.as_slice(n)`. A method that gives text returns a `str`, which is shared rather than borrowed.
+- As with `value[i]`, a view's elements can be changed where what it came from can: `sort(inout v.as_slice())` and
+  `v.as_slice()[0] = x` need a mutable `v`, and borrow it as `inout` for that call (§4.4).
 - While a view is in use, until the end of the statement, the value it came from cannot be changed or moved:
   `f(v.as_slice(), grow(inout v))` is an error. In one call the exclusivity rule applies to it (`v.extend(v.as_slice())`).
 
@@ -682,11 +686,11 @@ design promises versus what ships.
 
 | Package | Design | Shipped |
 | :--- | :--- | :--- |
-| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`, `drop`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
+| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`, `drop`, `split_at`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
 | `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line` |
 | `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
-| `std/thread` | `JoinHandle<T>`, `spawn` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`) |
+| `std/thread` | `JoinHandle<T>`, `spawn` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`), and `join(f, g)` (§10.2) |
 | `std/sync` | `Mutex<T>`, `Channel<T>`, `AtomicI64` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), and channels as `Receiver<T>` and `Sender<T>` (§10.1) |
 
 ### 10.1 Sharing state across threads
@@ -721,3 +725,33 @@ jobs.each(|job| run(sink job))             // until every sender is gone
 - Values still queued when the last handle goes are dropped.
 
 > **Implementation note:** `for v in rx` is not supported; use `rx.each(...)`. There is no `select` yet.
+
+### 10.2 Fork-join
+
+`thread.join(f, g)` runs two `scoped fn()` closures at the same time, `f` on the calling thread and `g` on another, and
+returns when both are done. Because neither outlives the call, they may borrow the caller's variables, which `spawn`'s
+closures cannot. The rule for two closures in one call (§3.5) is what makes this safe: if either closure changes a
+variable, the other cannot use it. Results come back through captured variables.
+
+```rust
+fn scale(inout s: Slice<f64>, k: f64) {
+    if s.len() <= 4096 {
+        for i in 0..s.len() { s[i] *= k }
+        return
+    }
+    core.split_at(inout s, s.len() / 2, |lo, hi| {  // two halves that can be changed at the same time
+        thread.join(|| scale(inout lo, k), || scale(inout hi, k))
+    })
+}
+scale(inout v.as_slice(), 2.0)
+```
+
+- `core.split_at(inout s, mid, f)` runs `f` with `s[0..mid]` and `s[mid..]` as two `inout` slices. It is ordinary
+  Aster over `s.as_ptr()`, and panics if `mid` is past the end.
+- While as many `join` threads run as there are CPUs, `g` runs on the calling thread after `f` instead, so nested joins
+  never start more threads than can run.
+- Two threads may read the same variable at once. That is safe because a value changes only through `inout` or
+  `sink`, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
+  through `Ptr`, as `std/sync`'s do, must make those changes thread-safe itself.
+
+> **Implementation note:** there is no work-stealing pool yet: each `join` below the CPU limit starts an OS thread.

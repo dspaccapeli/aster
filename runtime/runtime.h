@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 /* Text made while the program runs lives in a block that counts the str values pointing at it, and is
    freed when the count reaches zero. Text never changes, so a block can be shared, also between threads.
@@ -447,6 +448,47 @@ static inline int32_t aster_thread_join_raw(void* raw) {
     int32_t res = t->result;
     free(t);
     return res;
+}
+
+/* thread.join: runs f here and g on another thread, and returns when both are done. Both may borrow the caller's
+   variables, since neither outlives the call. While as many join threads run as there are CPUs, g runs here after f
+   instead, so nested joins do not start more threads than can run. */
+static atomic_int aster_join_threads;
+
+static inline void aster_call_scoped(AsterClosure c) {
+    ((void (*)(void*))c.fn)(c.env);
+}
+
+static inline void* aster_join_entry(void* p) {
+    aster_call_scoped(*(AsterClosure*)p);
+    return NULL;
+}
+
+static inline int aster_cpu_count(void) {
+    static atomic_int n;
+    int v = atomic_load_explicit(&n, memory_order_relaxed);
+    if (v == 0) {
+        long c = sysconf(_SC_NPROCESSORS_ONLN);
+        v = c > 0 ? (int)c : 1;
+        atomic_store_explicit(&n, v, memory_order_relaxed);
+    }
+    return v;
+}
+
+static inline void aster_thread_join_both(AsterClosure f, AsterClosure g) {
+    pthread_t tid;
+    if (atomic_fetch_add(&aster_join_threads, 1) >= aster_cpu_count() ||
+        pthread_create(&tid, NULL, aster_join_entry, &g) != 0) {
+        atomic_fetch_sub(&aster_join_threads, 1);
+        aster_call_scoped(f);
+        aster_call_scoped(g);
+        return;
+    }
+    aster_call_scoped(f);
+    if (pthread_join(tid, NULL) != 0) {
+        aster_panic("pthread_join failed", __FILE__, __LINE__);
+    }
+    atomic_fetch_sub(&aster_join_threads, 1);
 }
 
 // --- std/sync: shared blocks behind Mutex<T>, Shared<T>, Atomic and channel handles ---

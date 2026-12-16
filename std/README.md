@@ -26,6 +26,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `max_i32(a, b)` | Monomorphic convenience |
 | `swap_i32(inout a, inout b)` | Swap two `i32` places |
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
+| `split_at<T>(inout s: Slice<T>, mid: usize, f: scoped fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`); your own type implements `core.Display` |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
 
@@ -113,8 +114,9 @@ OS threads on top of `pthread`.
 | :--- | :--- |
 | `spawn(sink f: once fn() -> i32) -> JoinHandle` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
 | `JoinHandle.join(sink self) -> i32` | Waits and returns the thread function's result |
+| `join(f: scoped fn(), g: scoped fn())` | Runs `f` here and `g` on another thread, and returns when both are done. They may borrow the caller's variables, but not both change the same one. With every CPU busy, `g` runs here after `f`. |
 
-`JoinHandle` is not generic yet: thread functions return `i32`.
+`JoinHandle` is not generic yet: thread functions return `i32`. See SPEC §10.2 for fork-join.
 
 ## `std/sync`
 

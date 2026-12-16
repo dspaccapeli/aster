@@ -2,9 +2,12 @@
 //
 //     let t = thread.spawn([sink job] || work(sink job))
 //     let result = t.join()
+//
+//     thread.join(|| sort(inout a), || sort(inout b))  // both at once, borrowing the caller's variables
 
 extern "C" fn aster_thread_spawn_once(sink f: once fn() -> i32) -> rawptr
 extern "C" fn aster_thread_join_raw(h: rawptr) -> i32
+extern "C" fn aster_thread_join_both(f: scoped fn(), g: scoped fn())
 
 pub struct JoinHandle {
     raw: rawptr,
@@ -22,4 +25,11 @@ pub fn spawn(sink f: once fn() -> i32) -> JoinHandle {
         let raw = aster_thread_spawn_once(sink f)
         return JoinHandle { raw: raw }
     }
+}
+
+// Runs f and g at the same time, f on this thread and g on another, and returns when both are done. Unlike spawn, they
+// may borrow this function's variables, since neither outlives the call; the usual rule for two closures in one call
+// keeps them from changing the same variable. With every CPU busy, g runs here after f instead of on a new thread.
+pub fn join(f: scoped fn(), g: scoped fn()) {
+    unsafe { aster_thread_join_both(f, g) }
 }

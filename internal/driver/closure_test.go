@@ -177,8 +177,11 @@ fn main() -> i32 { return 0 }`, "can only be called or passed directly"},
 fn main() -> i32 { return 0 }`, "can only be called or passed directly"},
 		{"closure parameter must be let", `fn keep(sink f: scoped fn(i32)) {}
 fn main() -> i32 { return 0 }`, "must be a plain 'let' parameter"},
-		{"closure cannot be an extern parameter", `extern "C" fn cb(f: scoped fn(i32))
-fn main() -> i32 { return 0 }`, "only allowed as parameter types"},
+		{"an extern taking a closure called in safe code", `extern "C" fn cb(f: scoped fn(i32))
+fn main() -> i32 {
+    cb(|x| {})
+    return 0
+}`, "unsafe"},
 		{"closure in a struct literal", closureHeader + `struct H { n: i32 }
 fn main() -> i32 {
     let h = H { n: |x: i32| x }

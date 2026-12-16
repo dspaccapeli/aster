@@ -161,7 +161,12 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 			g := fmt.Sprintf("_g%d", i)
 			params = append(params, fmt.Sprintf("%s %s", e.cParamType(ap, false), g))
 			ct := e.cType(p.Type, false)
-			prologue = append(prologue, fmt.Sprintf("%s %s = { .ptr = %s.ptr, .len = %s.len };", ct, MangleLocal(p.Name), g, g))
+			if p.Mode == ast.ModeInout {
+				// The same layout with a typed pointer: changes to its elements reach the caller's slice.
+				prologue = append(prologue, fmt.Sprintf("%s* %s = (%s*)%s;", ct, MangleLocal(p.Name), ct, g))
+			} else {
+				prologue = append(prologue, fmt.Sprintf("%s %s = { .ptr = %s.ptr, .len = %s.len };", ct, MangleLocal(p.Name), g, g))
+			}
 		} else {
 			params = append(params, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
 		}

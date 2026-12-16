@@ -120,6 +120,15 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			c.checked.BuiltinMethods[eid] = "len"
 			return Usize
 		}
+		// `s.as_ptr()`: the pointer to a slice's first element, for library code such as core.split_at.
+		if recvT.Kind == KindSlice && callee.Text == "as_ptr" {
+			if len(e.Args) != 0 {
+				c.diags.Add(e.Span, "as_ptr() takes no arguments, got %d", len(e.Args))
+			}
+			c.requireUnsafeOp(recvT.String()+".as_ptr()", callee.Span)
+			c.checked.BuiltinMethods[eid] = "slice.as_ptr"
+			return c.checked.InternPtr(recvT.Elem)
+		}
 		// Operations on a typed pointer.
 		if recvT != nil && recvT.Kind == KindPtr {
 			return c.checkPtrMethod(eid, e, callee, recvT)

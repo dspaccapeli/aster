@@ -24,3 +24,17 @@ pub fn max_i32(a: i32, b: i32) -> i32 {
 
 // Drops x now instead of at the end of its scope, as in `core.drop(sink tx)` to end a channel's stream.
 pub fn drop<T>(sink x: T) {}
+
+// Runs f with the two halves of s, s[0..mid] and s[mid..], which f may change at the same time, as when sorting them
+// on two threads: `core.split_at(inout v.as_slice(), mid, |a, b| thread.join(|| sort(inout a), || sort(inout b)))`.
+// Panics if mid is past the end.
+pub fn split_at<T>(inout s: Slice<T>, mid: usize, f: scoped fn(inout Slice<T>, inout Slice<T>)) {
+    let n = s.len()
+    if mid > n {
+        panic("split_at: mid is past the end of the slice")
+    }
+    unsafe {
+        let p = s.as_ptr()
+        f(inout p.as_slice(mid), inout p.add(mid).as_slice(n - mid))
+    }
+}

@@ -261,6 +261,17 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string) {
 			return
 		}
 		c.checkAssignableAt(e.LHS, fields)
+	case ast.ExprCall:
+		// A view's elements can be changed where what it was taken from can be, as with a `borrow [i]` accessor:
+		// `sort(inout v.as_slice())` needs a mutable v. A Ptr's view is unchecked, like every Ptr operation.
+		if sig := c.checked.MethodCalls[target]; sig != nil && sig.View {
+			c.checkAssignableAt(c.file.Exprs[e.LHS].LHS, nil)
+			return
+		}
+		if c.checked.BuiltinMethods[target] == "ptr.as_slice" {
+			return
+		}
+		c.diags.Add(e.Span, "invalid assignment target")
 	default:
 		c.diags.Add(e.Span, "invalid assignment target")
 	}

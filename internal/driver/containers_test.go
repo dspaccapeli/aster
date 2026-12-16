@@ -312,7 +312,7 @@ func TestViewsCannotBeKept(t *testing.T) {
  both(v.as_slice(), grow(inout v))`, `fn both(s: Slice<i32>, n: i32) {}
 fn grow(inout v: vec.Vec<i32>) -> i32 { v.push(1)
  return 0 }`},
-		{"write through a view", "invalid assignment target", `var v = nums(1)
+		{"write through a view of a let", "cannot assign to immutable variable \"v\"", `let v = nums(1)
  v.as_slice()[0] = 1`, ""},
 		{"accessor returning a local's view", "must return a view of self", ``, `struct A { v: vec.Vec<i32> }
 impl A { borrow t(self) -> Slice<i32> { let x = nums(1)

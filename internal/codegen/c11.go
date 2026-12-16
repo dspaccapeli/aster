@@ -1251,6 +1251,12 @@ func (e *Emitter) renderGenericSliceArg(arg ast.ExprID, p types.ParamInfo) strin
 	}
 	aStr := e.renderExpr(arg)
 	if p.Mode == ast.ModeInout {
+		if !e.isPlace(arg) {
+			// A view such as `inout v.as_slice()`: its elements are the caller's, the slice itself a temporary.
+			tmp := e.freshTmp("gsl")
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(at, false), tmp, aStr))
+			aStr = tmp
+		}
 		return fmt.Sprintf("((%s*)&(%s))", want, aStr)
 	}
 	tmp := e.freshTmp("gsl")
@@ -1529,6 +1535,8 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		}
 		if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
 			return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
+		} else if ok && method == "slice.as_ptr" {
+			return fmt.Sprintf("(%s).ptr", e.renderExpr(callee.LHS))
 		} else if ok {
 			return e.renderPtrOp(eid, ex, callee, method)
 		}

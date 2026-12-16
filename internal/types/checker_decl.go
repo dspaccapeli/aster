@@ -161,7 +161,8 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.diags.Add(p.Span, "'self' parameter is only allowed in impl methods")
 			continue
 		}
-		c.allowClosureType = d.Kind != ast.DeclExternFn
+		// An extern "C" function may take a scoped fn too: calling it is unsafe, and the C side must not keep it.
+		c.allowClosureType = true
 		pt := c.resolveType(p.Type)
 		c.allowClosureType = false
 		c.checkClosureParamMode(p, pt)
