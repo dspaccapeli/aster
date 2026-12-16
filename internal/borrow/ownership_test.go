@@ -1,14 +1,17 @@
 package borrow_test
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/borrow"
 	"aster-lang/internal/diag"
+	"aster-lang/internal/driver"
 	"aster-lang/internal/lexer"
 	"aster-lang/internal/parser"
+	"aster-lang/internal/pkg"
 	"aster-lang/internal/types"
 )
 
@@ -25,6 +28,16 @@ fn bump(inout r: R) { r.id += 1 }
 
 enum E { A, B }
 `
+
+// stdDir is the repository's std, whose std/core declares Option and Result.
+func stdDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.Abs("../../std")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
 
 type analysis struct {
 	file *ast.File
@@ -44,7 +57,11 @@ func analyze(t *testing.T, src string) analysis {
 	if diags.HasErrors() {
 		return analysis{file: file, errs: diags.Format(fs)}
 	}
-	checked := types.Check(file, diags)
+	core, err := driver.PreludeInterface(stdDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := types.CheckWithImports("main", file, map[string]*pkg.Interface{types.PreludeAlias: core}, fs, diags)
 	if diags.HasErrors() {
 		return analysis{file: file, errs: diags.Format(fs)}
 	}

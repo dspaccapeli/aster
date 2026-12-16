@@ -1,0 +1,18 @@
+// Option and Result are ordinary generic enums. Every package sees them by name, without importing std/core:
+// they are its prelude. The compiler knows them only for `?`, which returns None or the same Err early.
+
+// A value that may be missing.
+@copy
+@derive(Eq, Clone, Hash, Debug)
+pub enum Option<T> {
+    Some(T),
+    None,
+}
+
+// The result of something that can fail: a value, or an error of type E.
+@copy
+@derive(Eq, Clone, Hash, Debug)
+pub enum Result<T, E> {
+    Ok(T),
+    Err(E),
+}

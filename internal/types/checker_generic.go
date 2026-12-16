@@ -7,6 +7,7 @@ import (
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
+	"aster-lang/internal/pkg"
 )
 
 // Generic structs are compiled once (slice 15, D3). The impl blocks of a generic struct are checked once, in the package
@@ -111,7 +112,7 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		generic = generic || ContainsTypeParam(a)
 	}
 	name := tm.Name + "<" + strings.Join(names, ", ") + ">"
-	if tm.home != nil {
+	if tm.home != nil && !tm.isPrelude() {
 		name = tm.pkgPath + "." + name
 	}
 	key := name + typeParamKey(args...)
@@ -141,12 +142,20 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	}
 	c.checked.NamedTypes[key] = inst
 	c.checked.TypeOrder = append(c.checked.TypeOrder, inst)
+	if tm.isPrelude() {
+		// `?` needs to know them: it returns None, or the same Err, early.
+		inst.IsOption, inst.IsResult, inst.Elem = tm.Name == "Option", tm.Name == "Result", args[0]
+		if inst.IsResult {
+			inst.ErrType = args[1]
+		}
+	}
 
 	bindings := make(map[string]*Type, len(args))
 	for i, tp := range tm.params {
 		bindings[tp.Name] = args[i]
 	}
 	seen := map[string]bool{}
+	c.resolvingInst++
 	c.inTemplate(tm, bindings, func() {
 		for _, v := range c.file.Decls[tm.decl].Variants {
 			if seen[v.Name] {
@@ -179,8 +188,16 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 			inst.Fields = append(inst.Fields, FieldInfo{Pub: f.Pub, Name: f.Name, Type: ft, Span: f.Span})
 		}
 	})
-	if c.fieldsReady {
-		c.checkLayout(inst)
+	c.resolvingInst--
+	// An instance created while another's parts are resolved, such as Option<G<T>> inside G<T>, is checked once the
+	// outermost one is complete: until then the cycle through it cannot be seen.
+	c.unchecked = append(c.unchecked, inst)
+	if c.fieldsReady && c.resolvingInst == 0 {
+		for len(c.unchecked) > 0 {
+			t := c.unchecked[len(c.unchecked)-1]
+			c.unchecked = c.unchecked[:len(c.unchecked)-1]
+			c.checkLayout(t)
+		}
 	}
 	// Methods wait until traits are registered, if that has not happened yet.
 	if c.implsReady {
@@ -634,10 +651,29 @@ func (c *Checker) checkExportable(tm *Template) {
 // checked: this one, or the one that declares the generic struct being instantiated.
 
 func (c *Checker) lookupTemplate(name string) *Template {
+	var tm *Template
 	if c.home != nil {
-		return c.home.templates[name]
+		tm = c.home.templates[name]
+	} else {
+		tm = c.templates[name]
 	}
-	return c.templates[name]
+	if tm == nil && preludeNames[name] && c.prelude != nil {
+		if _, shadowed := c.lookupNamedType(name); !shadowed {
+			tm = c.prelude.templates[name]
+		}
+	}
+	return tm
+}
+
+// PreludeAlias is the alias under which CheckWithImports receives the prelude's interface.
+const PreludeAlias = ""
+
+// preludeNames are the names of the prelude that every package sees without importing it.
+var preludeNames = map[string]bool{"Option": true, "Result": true}
+
+// isPrelude reports whether tm is Option or Result, which belong to every package.
+func (tm *Template) isPrelude() bool {
+	return tm.pkgPath == pkg.Prelude && preludeNames[tm.Name]
 }
 
 func (c *Checker) lookupNamedType(name string) (*Type, bool) {

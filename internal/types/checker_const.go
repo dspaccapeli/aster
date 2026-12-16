@@ -30,7 +30,7 @@ func (c *Checker) registerConst(d ast.Decl) {
 	case c.consts[d.Name] != nil:
 		c.diags.Add(d.Span, "duplicate constant %q", d.Name)
 		return
-	case isFn || isType || c.templates[d.Name] != nil || c.imported[d.Name] != nil || d.Name == "Option" || d.Name == "Result":
+	case isFn || isType || c.templates[d.Name] != nil || c.imported[d.Name] != nil || preludeNames[d.Name]:
 		c.diags.Add(d.Span, "constant %q has the same name as a function, type or import", d.Name)
 		return
 	}

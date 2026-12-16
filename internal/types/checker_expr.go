@@ -7,33 +7,6 @@ import (
 )
 
 func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) *Type {
-	if e.Kind == ast.ExprIdent && e.Text == "Option" {
-		if len(e.TypeArgs) == 1 {
-			elem := c.noSlice(c.resolveType(e.TypeArgs[0]), e.Span, "be stored in an Option")
-			if elem == Invalid {
-				return Invalid
-			}
-			return c.checked.InternOption(elem)
-		}
-		if expected != nil && expected.IsOption {
-			return expected
-		}
-		return nil
-	}
-	if e.Kind == ast.ExprIdent && e.Text == "Result" {
-		if len(e.TypeArgs) == 2 {
-			okT := c.noSlice(c.resolveType(e.TypeArgs[0]), e.Span, "be stored in a Result")
-			errT := c.noSlice(c.resolveType(e.TypeArgs[1]), e.Span, "be stored in a Result")
-			if okT == Invalid || errT == Invalid {
-				return Invalid
-			}
-			return c.checked.InternResult(okT, errT)
-		}
-		if expected != nil && expected.IsResult {
-			return expected
-		}
-		return nil
-	}
 	tm, t := c.enumNamed(e)
 	if tm != nil {
 		return c.enumInstanceFor(tm, e, expected)

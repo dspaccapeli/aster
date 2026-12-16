@@ -7,7 +7,6 @@ Some names you might expect to find here are built into the compiler instead:
 
 | Name | Where it lives |
 | :--- | :--- |
-| `Option<T>`, `Result<T, E>` | Built into the type checker; usable without an import |
 | `Slice<T>`, `str`, `rawptr`, `Ptr<T>`, primitives | Built-in types. `Ptr<T>` and its operations (`ptr_alloc`, `.add`, `.take`, ...) need `unsafe`, see SPEC §3.6 |
 | `panic(msg)` | Compiler intrinsic, lowers to `aster_panic` |
 | `Drop` | Special-cased trait; `impl Drop for T` schedules `drop` at scope exit |
@@ -15,8 +14,13 @@ Some names you might expect to find here are built into the compiler instead:
 
 ## `std/core`
 
+`Option` and `Result` are std/core's prelude: every package sees them by name without importing it. Its other names need
+`import "std/core"`.
+
 | Item | Description |
 | :--- | :--- |
+| `enum Option<T> { Some(T), None }` | A value that may be missing; `@copy` when `T` is, and derives `Eq`, `Clone`, `Hash`, `Debug` |
+| `enum Result<T, E> { Ok(T), Err(E) }` | A value or an error; likewise | 
 | `trait Ord { fn cmp(self, other: Self) -> i32 }` | Three-way comparison |
 | `max<T: Ord>(sink a: T, sink b: T) -> T` | Larger of two values |
 | `max_i32(a, b)` | Monomorphic convenience |

@@ -390,9 +390,6 @@ func ContainsTypeParam(t *Type) bool {
 	case KindSlice, KindPtr:
 		return ContainsTypeParam(t.Elem)
 	case KindEnum, KindStruct:
-		if t.IsOption || t.IsResult {
-			return ContainsTypeParam(t.Elem) || ContainsTypeParam(t.ErrType)
-		}
 		for _, a := range t.InstArgs {
 			if ContainsTypeParam(a) {
 				return true
@@ -424,10 +421,6 @@ func typeParamKey(ts ...*Type) string {
 		case KindSlice, KindPtr:
 			walk(t.Elem)
 		case KindEnum, KindStruct:
-			if t.IsOption || t.IsResult {
-				walk(t.Elem)
-				walk(t.ErrType)
-			}
 			for _, a := range t.InstArgs {
 				walk(a)
 			}
@@ -460,15 +453,6 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 		return cf.InternSlice(cf.Substitute(t.Elem, bindings))
 	case KindPtr:
 		return cf.InternPtr(cf.Substitute(t.Elem, bindings))
-	case KindEnum:
-		if t.IsOption {
-			return cf.InternOption(cf.Substitute(t.Elem, bindings))
-		}
-		if t.IsResult {
-			return cf.InternResult(cf.Substitute(t.Elem, bindings), cf.Substitute(t.ErrType, bindings))
-		}
-	}
-	switch t.Kind {
 	case KindStruct, KindEnum:
 		if t.InstArgs != nil && cf.instantiate != nil {
 			args := make([]*Type, len(t.InstArgs))
@@ -486,58 +470,6 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 			return cf.InternFn(ps, cf.Substitute(t.FnReturn, bindings))
 		}
 		return cf.InternClosure(ps, cf.Substitute(t.FnReturn, bindings))
-	}
-	return t
-}
-
-func (cf *CheckedFile) InternOption(elem *Type) *Type {
-	name := fmt.Sprintf("Option<%s>", elem)
-	// Option<T> of two generic functions are two types: their T differ.
-	key := name + typeParamKey(elem)
-	if existing, ok := cf.NamedTypes[key]; ok {
-		return existing
-	}
-	t := &Type{
-		Kind:     KindEnum,
-		Name:     name,
-		BaseName: "Option",
-		Elem:     elem,
-		IsOption: true,
-		IsCopy:   elem.IsCopy,
-		Variants: []VariantInfo{
-			{Name: "Some", Payload: elem},
-			{Name: "None", Payload: nil},
-		},
-	}
-	cf.NamedTypes[key] = t
-	if !ContainsTypeParam(t) {
-		cf.TypeOrder = append(cf.TypeOrder, t)
-	}
-	return t
-}
-
-func (cf *CheckedFile) InternResult(okType, errType *Type) *Type {
-	name := fmt.Sprintf("Result<%s, %s>", okType, errType)
-	key := name + typeParamKey(okType, errType)
-	if existing, ok := cf.NamedTypes[key]; ok {
-		return existing
-	}
-	t := &Type{
-		Kind:     KindEnum,
-		Name:     name,
-		BaseName: "Result",
-		Elem:     okType,
-		ErrType:  errType,
-		IsResult: true,
-		IsCopy:   okType.IsCopy && errType.IsCopy,
-		Variants: []VariantInfo{
-			{Name: "Ok", Payload: okType},
-			{Name: "Err", Payload: errType},
-		},
-	}
-	cf.NamedTypes[key] = t
-	if !ContainsTypeParam(t) {
-		cf.TypeOrder = append(cf.TypeOrder, t)
 	}
 	return t
 }

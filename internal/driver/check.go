@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"aster-lang/internal/borrow"
 	"aster-lang/internal/diag"
@@ -34,7 +35,7 @@ func CheckFile(srcPath string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if len(pkg.ScanImports(srcPath, src)) == 0 {
+	if _, err := os.Stat(filepath.Join(stdDirFor(opts, srcPath), "core")); err != nil && len(pkg.ScanImports(srcPath, src)) == 0 {
 		if _, diagText, err := CheckSource(srcPath, src); err != nil {
 			return withSiblingHint(srcPath, errors.New(diagText))
 		}
@@ -141,6 +142,13 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	imports := make(map[string]*pkg.Interface, len(p.Imports))
 	var deps []*pkg.Interface
 	for _, dep := range p.Imports {
+		if dep == pkg.Prelude {
+			imports[types.PreludeAlias] = ifaces[dep]
+			if p.ImplicitPrelude {
+				deps = append(deps, ifaces[dep])
+				continue
+			}
+		}
 		imports[dep[strings.LastIndex(dep, "/")+1:]] = ifaces[dep]
 		deps = append(deps, ifaces[dep])
 	}
@@ -156,6 +164,36 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	iface.Deps = deps
 	return &checkedPackage{checked: checked, drops: drops, iface: iface}, nil
 }
+
+// PreludeInterface checks the prelude, std/core in stdDir, and returns its interface, for checking source that is not
+// part of a package build. The result is kept for the next call with the same directory.
+func PreludeInterface(stdDir string) (*pkg.Interface, error) {
+	preludeMu.Lock()
+	defer preludeMu.Unlock()
+	if iface, ok := preludeCache[stdDir]; ok {
+		return iface, nil
+	}
+	pkgs, err := pkg.Discover(stdDir, stdDir, pkg.Prelude)
+	if err != nil {
+		return nil, err
+	}
+	p := pkgs[len(pkgs)-1]
+	src, err := readPackage(p)
+	if err != nil {
+		return nil, err
+	}
+	cp, err := checkPackage(p, src, map[string]*pkg.Interface{})
+	if err != nil {
+		return nil, err
+	}
+	preludeCache[stdDir] = cp.iface
+	return cp.iface, nil
+}
+
+var (
+	preludeMu    sync.Mutex
+	preludeCache = map[string]*pkg.Interface{}
+)
 
 var undefinedName = regexp.MustCompile(`error: (?:undefined (?:identifier|function)|unknown (?:type|struct|trait|trait bound)|impl target type) "(\w+)"`)
 

@@ -17,8 +17,14 @@ type Package struct {
 	ImportPath string
 	Dir        string
 	Files      []string
-	Imports    []string
+	Imports    []string // what it imports, the prelude included
+	// ImplicitPrelude says that the prelude is among Imports only because every package depends on it: the source
+	// does not import it, so it has no alias there.
+	ImplicitPrelude bool
 }
+
+// Prelude is the package whose Option and Result every package sees without importing it.
+const Prelude = "std/core"
 
 // Discover walks the package dependency graph starting at entryPkg, rejects import cycles,
 // and returns all reachable packages in topological order (dependencies before dependents).
@@ -113,13 +119,20 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 				}
 			}
 		}
+		implicit := false
+		if impPath != Prelude && !impSet[Prelude] {
+			if _, err := resolveDir(Prelude); err == nil {
+				imports, implicit = append(imports, Prelude), true
+			}
+		}
 		sort.Strings(imports)
 
 		p := &Package{
-			ImportPath: impPath,
-			Dir:        dir,
-			Files:      files,
-			Imports:    imports,
+			ImportPath:      impPath,
+			Dir:             dir,
+			Files:           files,
+			Imports:         imports,
+			ImplicitPrelude: implicit,
 		}
 		pkgs[impPath] = p
 		state[impPath] = 1

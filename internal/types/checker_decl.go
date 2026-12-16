@@ -519,27 +519,6 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 			return Invalid
 		}
 		return c.checked.InternPtr(elem)
-	case "Option":
-		if len(te.Args) != 1 {
-			c.diags.Add(te.Span, "Option expects 1 type argument, got %d", len(te.Args))
-			return Invalid
-		}
-		elem := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be stored in an Option")
-		if elem == Invalid {
-			return Invalid
-		}
-		return c.checked.InternOption(elem)
-	case "Result":
-		if len(te.Args) != 2 {
-			c.diags.Add(te.Span, "Result expects 2 type arguments, got %d", len(te.Args))
-			return Invalid
-		}
-		okT := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be stored in a Result")
-		errT := c.noSlice(c.resolveType(te.Args[1]), te.Span, "be stored in a Result")
-		if okT == Invalid || errT == Invalid {
-			return Invalid
-		}
-		return c.checked.InternResult(okT, errT)
 	}
 
 	if te.Pkg != "" {

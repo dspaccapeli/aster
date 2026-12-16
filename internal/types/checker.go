@@ -29,6 +29,9 @@ type Checker struct {
 	templates        map[string]*Template    // this package's generic structs by name
 	builtinTraits    map[string]*TraitInfo
 	byPath           map[string]*importedPkg // every package this one depends on
+	prelude          *importedPkg            // the package whose Option and Result are seen without an import
+	resolvingInst    int                     // > 0 while the fields or payloads of an instance are resolved
+	unchecked        []*Type                 // instances whose layout waits for resolvingInst to return to 0
 	home             *importedPkg            // the package whose generic struct is being instantiated, or nil for this one
 	pendingImpls     []func()                // impl registrations waiting until traits are known
 	boundedImpls     []func()                // impls with bounds, waiting until every other impl is known

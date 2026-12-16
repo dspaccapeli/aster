@@ -219,31 +219,7 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		if p.allowStructLit && p.cur().Kind == lexer.LBrace {
 			return p.parseStructLit("", tok, tok.Span)
 		}
-		// Generic enum qualifier: Option<i32>.Some(...) or Result<i32, E>.Ok(...)
-		if (tok.Text == "Option" || tok.Text == "Result") && p.cur().Kind == lexer.Lt {
-			p.advance()
-			var targs []ast.TypeID
-			for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
-				ta := p.parseType()
-				if ta == ast.NoType {
-					break
-				}
-				targs = append(targs, ta)
-				if p.cur().Kind == lexer.Comma {
-					p.advance()
-				} else {
-					break
-				}
-			}
-			gt, _ := p.expect(lexer.Gt)
-			return p.file.AddExpr(ast.Expr{
-				Kind:     ast.ExprIdent,
-				Span:     diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: gt.Span.End},
-				Text:     tok.Text,
-				TypeArgs: targs,
-			})
-		}
-		// A user generic type used as an expression: Vec<i32>.new() or Vec<i32> { ... }
+		// A generic type used as an expression: Vec<i32>.new(), Option<i32>.None or Vec<i32> { ... }
 		if p.cur().Kind == lexer.Lt && p.genericTypeExprAhead() {
 			targs, _ := p.parseTypeArgs()
 			if p.allowStructLit && p.cur().Kind == lexer.LBrace {

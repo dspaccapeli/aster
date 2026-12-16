@@ -1,8 +1,7 @@
 # Slice 15 (proposed): Compile Generic Code Once
 
-**Status: in progress.** Step 0's measurements are within the agreed limits (see "Step 0: results"). Built so far: work
-items 2 to 5 and 7, and `fn f<T>(v: Vec<T>)` from item 6. Limits 1, 2, 4, 5 and 7 are gone. Left: generic enums and
-`@derive` on generic structs (item 6).
+**Status: done.** Step 0's measurements are within the agreed limits (see "Step 0: results"). Work items 2 to 7 are
+built and every limit listed below is gone. Item 6 also made `Option` and `Result` ordinary enums of `std/core` (D8).
 
 ## Decision
 
@@ -179,7 +178,7 @@ header as `static inline` functions, independently of this slice.
 3. ~~Layout computation in the runtime, with a test that compares computed offsets with `offsetof` for many field mixes.~~ Done.
 4. ~~Values of `Option<T>`, `Result<T, E>` and generic enums in generic functions (fixes limit 2).~~ Done; user generic enums wait for item 6.
 5. ~~Methods of generic structs compiled once; remove per-instance checking; `.iface` without bodies.~~ Done.
-6. ~~`fn f<T>(v: Vec<T>)`~~ (done with item 5) and generic enums in the parser and checker; `@derive` on generic structs.
+6. ~~`fn f<T>(v: Vec<T>)` and generic enums in the parser and checker; `@derive` on generic structs.~~ Done, see below.
 7. ~~Port `std/vec` and `std/map`; all existing tests pass; SPEC sections 6.2 and 7 updated.~~ Done: both compile
    unchanged.
 
@@ -227,3 +226,22 @@ header as `static inline` functions, independently of this slice.
 ## Exit criteria
 
 Limits 1 to 7 above are gone, Step 0's numbers are recorded, and `go test ./...` passes with and without sanitizers.
+
+## How item 6 is built
+
+- **Generic enums** are templates like generic structs: an instance has the variants' payloads substituted, its methods
+  are compiled once, and generic code builds and matches its values through the descriptor's layout (the tag, then the
+  payload at `off[0]`), as it already did for `Option<T>`. A variant expression takes the enum's arguments from its type
+  arguments, the expected type, or its payload (`Tree.Node(5)`). `lib.Tree.Node(5)` names an imported enum's variant; that
+  was missing for plain imported enums too.
+- **`@derive` on a generic type** registers the impl bounded by the derived trait (`impl<T: Eq> Eq for Tree<T>`), as Rust
+  does; a field or payload that cannot have the trait is an error at the attribute. Its methods are written as C by code
+  generation, compiled once, and call each part's method through its witness table. The interface keeps the attribute.
+- **`@copy` on a generic type** makes an instance `@copy` when all its parts are, instead of rejecting `Pair<str>`.
+- **`Option` and `Result`** are declared in `std/core/option.aster`. Every package depends on `std/core` and sees those two
+  names without importing it; nothing else of `std/core` leaks in. The checker marks their instances so that `?` can
+  find the early return; nothing else knows them. Single files and the borrow checker's tests check against the
+  prelude's interface too.
+- **Measured** on [bench.aster](15-prototype/bench.aster): cold build 0.33 s → 0.36 s, the cost of compiling `std/core`.
+  Witness tables of concrete instances (`Option<i32>: Eq`) are now emitted only where generic code needs them, which
+  keeps the generated C at 260 KB (250 KB before); emitting them all would have made it 335 KB. Run time is unchanged.

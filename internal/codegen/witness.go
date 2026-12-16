@@ -293,7 +293,7 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 		}
 	}
 	for _, impl := range e.checked.TraitImplOrder {
-		if !impl.Imported {
+		if !impl.Imported && impl.Target.InstArgs == nil {
 			emitTI(impl.Target)
 		}
 	}
@@ -305,75 +305,96 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 	e.sb.WriteByte('\n')
 
 	// 2. Emit thunks + witness instances for every local TraitImpl. A thunk takes the table it is called through first.
+	// Those of a concrete instance, such as Option<i32>: Eq, are emitted when something passes them to generic code.
 	for _, impl := range e.checked.TraitImplOrder {
-		if impl.Imported || types.ContainsTypeParam(impl.Target) {
+		if impl.Imported || types.ContainsTypeParam(impl.Target) || impl.Target.InstArgs != nil {
 			continue // a witness table for an instance of type parameters is built at run time
 		}
-		t := impl.Target
-		ct := e.cType(t, false)
-		for _, tm := range impl.Trait.Methods {
-			sig := impl.Methods[tm.Name]
-			thunkName := MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)
-			retC := e.cType(tm.Return, false)
-			thunkParams := []string{"const void* _w"}
-			var callArgs []string
-			if tm.Return == types.SelfType {
-				retC = "void"
-				thunkParams = append(thunkParams, "void* out_ret")
-			}
-			for i, p := range tm.Params {
-				pName := fmt.Sprintf("a%d", i)
-				if p.Type == types.SelfType {
-					if p.Mode == ast.ModeLet {
-						thunkParams = append(thunkParams, "const void* "+pName)
-						if passByValue(t) {
-							callArgs = append(callArgs, fmt.Sprintf("*(const %s*)%s", ct, pName))
-						} else {
-							callArgs = append(callArgs, fmt.Sprintf("(const %s*)%s", ct, pName))
-						}
-					} else if p.Mode == ast.ModeInout {
-						thunkParams = append(thunkParams, "void* "+pName)
-						callArgs = append(callArgs, fmt.Sprintf("(%s*)%s", ct, pName))
-					} else { // ModeSink
-						thunkParams = append(thunkParams, "void* "+pName)
-						callArgs = append(callArgs, fmt.Sprintf("*(%s*)%s", ct, pName))
-					}
-				} else {
-					thunkParams = append(thunkParams, e.cParamType(p, false)+" "+pName)
-					callArgs = append(callArgs, pName)
-				}
-			}
-
-			e.line("static %s %s(%s) {", retC, thunkName, strings.Join(thunkParams, ", "))
-			e.indent++
-			callStr := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(callArgs, ", "))
-			if tm.Return == types.SelfType {
-				e.line("%s _r = %s;", ct, callStr)
-				e.line("memcpy(out_ret, &_r, sizeof(%s));", ct)
-			} else if tm.Return == types.Void {
-				e.line("%s;", callStr)
-			} else {
-				e.line("return %s;", callStr)
-			}
-			e.indent--
-			e.line("}")
-		}
-
-		var fields []string
-		for _, tm := range impl.Trait.Methods {
-			fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)))
-		}
 		linkage := "static "
-		if exportPub && !impl.IsBuiltin && (t.Pub || t.PkgPath == "") {
+		if exportPub && !impl.IsBuiltin && (impl.Target.Pub || impl.Target.PkgPath == "") {
 			linkage = ""
 		}
-		e.line("%sconst %s %s = { %s };",
-			linkage,
-			e.witnessType(impl.Trait),
-			MangleWitnessInst(e.pkgName, t.Name, impl.Trait.Name),
-			strings.Join(fields, ", "))
-		e.sb.WriteByte('\n')
+		e.emitWitnessTable(impl, linkage)
 	}
+}
+
+// instanceWitness names the witness table of impl, a trait impl of a concrete instance of a generic type, emitting it
+// on first use. Every package that uses it has its own.
+func (e *Emitter) instanceWitness(impl *types.TraitImpl) string {
+	name := MangleWitnessInst(e.pkgName, impl.Target.Name, impl.Trait.Name)
+	if !e.tiDone[name] {
+		e.tiDone[name] = true
+		saved, savedIndent := e.sb, e.indent
+		e.sb, e.indent = &strings.Builder{}, 0
+		e.emitWitnessTable(impl, "static ")
+		e.witDefs.WriteString(e.sb.String())
+		e.sb, e.indent = saved, savedIndent
+	}
+	return "(&" + name + ")"
+}
+
+// emitWitnessTable emits the thunks and the witness table of impl.
+func (e *Emitter) emitWitnessTable(impl *types.TraitImpl, linkage string) {
+	t := impl.Target
+	ct := e.cType(t, false)
+	for _, tm := range impl.Trait.Methods {
+		sig := impl.Methods[tm.Name]
+		thunkName := MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)
+		retC := e.cType(tm.Return, false)
+		thunkParams := []string{"const void* _w"}
+		var callArgs []string
+		if tm.Return == types.SelfType {
+			retC = "void"
+			thunkParams = append(thunkParams, "void* out_ret")
+		}
+		for i, p := range tm.Params {
+			pName := fmt.Sprintf("a%d", i)
+			if p.Type == types.SelfType {
+				if p.Mode == ast.ModeLet {
+					thunkParams = append(thunkParams, "const void* "+pName)
+					if passByValue(t) {
+						callArgs = append(callArgs, fmt.Sprintf("*(const %s*)%s", ct, pName))
+					} else {
+						callArgs = append(callArgs, fmt.Sprintf("(const %s*)%s", ct, pName))
+					}
+				} else if p.Mode == ast.ModeInout {
+					thunkParams = append(thunkParams, "void* "+pName)
+					callArgs = append(callArgs, fmt.Sprintf("(%s*)%s", ct, pName))
+				} else { // ModeSink
+					thunkParams = append(thunkParams, "void* "+pName)
+					callArgs = append(callArgs, fmt.Sprintf("*(%s*)%s", ct, pName))
+				}
+			} else {
+				thunkParams = append(thunkParams, e.cParamType(p, false)+" "+pName)
+				callArgs = append(callArgs, pName)
+			}
+		}
+
+		e.line("static %s %s(%s) {", retC, thunkName, strings.Join(thunkParams, ", "))
+		e.indent++
+		callStr := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(callArgs, ", "))
+		if tm.Return == types.SelfType {
+			e.line("%s _r = %s;", ct, callStr)
+			e.line("memcpy(out_ret, &_r, sizeof(%s));", ct)
+		} else if tm.Return == types.Void {
+			e.line("%s;", callStr)
+		} else {
+			e.line("return %s;", callStr)
+		}
+		e.indent--
+		e.line("}")
+	}
+
+	var fields []string
+	for _, tm := range impl.Trait.Methods {
+		fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)))
+	}
+	e.line("%sconst %s %s = { %s };",
+		linkage,
+		e.witnessType(impl.Trait),
+		MangleWitnessInst(e.pkgName, t.Name, impl.Trait.Name),
+		strings.Join(fields, ", "))
+	e.sb.WriteByte('\n')
 }
 
 // emitSynthHash emits a built-in or derived Hash: numbers and text through the runtime, structs and enums by

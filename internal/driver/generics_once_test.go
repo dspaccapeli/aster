@@ -556,3 +556,67 @@ fn main() -> i32 {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 }
+
+// Option and Result are ordinary generic enums of std/core, which every package sees by name: they derive Eq, Clone,
+// Hash and Debug, infer their arguments from a payload, and are @copy when their payloads are.
+func TestOptionAndResultAreOrdinaryEnums(t *testing.T) {
+	code, out, errOut := buildProjectAndRun(t, `import "std/io"
+import "std/map"
+fn half(n: i32) -> Result<i32, str> {
+    if n % 2 != 0 { return Result.Err("odd") }
+    return Result.Ok(n / 2)
+}
+fn main() -> i32 {
+    let a = Option.Some(5)
+    let b = a
+    if !a.eq(b) || a.hash() != b.hash() { return 1 }
+    var m = map.Map<Option<str>, i32>.new()
+    m.insert(Option.Some("k"), 3)
+    m.insert(Option<str>.None, 4)
+    half(3).debug_print()
+    io.println("")
+    Option<str>.None.debug_print()
+    io.println("")
+    match half(8) {
+        Result.Ok(v) => { return m[Option.Some("k")] + m[Option<str>.None] + v },
+        Result.Err(e) => { return 0 },
+    }
+}
+`)
+	if code != 11 || out != "Result.Err(\"odd\")\nOption.None\n" {
+		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestPreludeNames(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"std/core's other names need an import", `fn main() -> i32 { return core.max_i32(1, 2) }`, `undefined`},
+		{"a unit variant of unknown arguments", `fn main() -> i32 { let o = Option.None
+ return 0 }`, "cannot tell which Option<...> this builds"},
+		{"types print without their package", `fn f() -> Option<i32> { return Option.Some(true) }
+fn main() -> i32 { return 0 }`, "payload expects i32, got bool"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeProject(t, map[string]string{"app/main.aster": tc.src + "\n"})
+			err := driver.CheckProject(root, "app", packageOptions(t))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+	// A package's own Option shadows the prelude's; importing std/core by name still works.
+	for _, src := range []string{
+		`enum Option { Some, None }
+fn main() -> i32 { let o = Option.Some
+ return 0 }`,
+		`import "std/core"
+fn main() -> i32 { let o: Option<i32> = Option.None
+ return core.max_i32(1, 2) }`,
+	} {
+		root := writeProject(t, map[string]string{"app/main.aster": src + "\n"})
+		if err := driver.CheckProject(root, "app", packageOptions(t)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

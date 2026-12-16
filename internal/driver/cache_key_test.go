@@ -65,13 +65,14 @@ func TestCacheNoticesToolchainChanges(t *testing.T) {
 	build("release", true)
 	build("release again", false)
 
-	// A build that fails in the C compiler must not leave the previous record in place.
+	// A build that fails in the C compiler must not leave the previous record in place. The first package to fail is
+	// the prelude, std/core, which every package depends on.
 	write(main, "fn main() -> i32 { return 4 }", 0644)
 	write(cc, "#!/bin/sh\nexit 1\n", 0755)
 	if _, err := driver.BuildProject(root, "app", opts); err == nil {
 		t.Fatal("the broken C compiler was not used")
 	}
-	if _, err := os.Stat(filepath.Join(root, ".aster-cache", "app.meta.json")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(root, ".aster-cache", "std_core.meta.json")); !os.IsNotExist(err) {
 		t.Fatalf("cache record survived a failed build (stat: %v)", err)
 	}
 }

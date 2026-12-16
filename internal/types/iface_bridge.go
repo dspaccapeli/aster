@@ -65,7 +65,9 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 	}
 	direct := make(map[string]bool)
 	for _, alias := range aliases {
-		direct[imports[alias].PkgPath] = true
+		if alias != PreludeAlias {
+			direct[imports[alias].PkgPath] = true
+		}
 		collect(imports[alias])
 	}
 
@@ -119,6 +121,10 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 	}
 
 	for _, alias := range aliases {
+		if alias == PreludeAlias {
+			c.prelude = byPath[imports[alias].PkgPath]
+			continue
+		}
 		c.imported[alias] = byPath[imports[alias].PkgPath]
 	}
 
@@ -176,6 +182,9 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 					if path, bare := splitQualified(base); path != "" {
 						owner, tmName = byPath[path], bare
 					}
+					if owner != nil && owner.templates[tmName] == nil && preludeNames[tmName] && c.prelude != nil {
+						owner = c.prelude
+					}
 					if owner != nil && owner.templates[tmName] != nil {
 						targs := make([]*Type, len(args))
 						for i, a := range args {
@@ -188,10 +197,6 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 						return c.checked.InternPtr(resolveIfaceType(args[0], tparams))
 					case base == "Slice" && len(args) == 1:
 						return c.checked.InternSlice(resolveIfaceType(args[0], tparams))
-					case base == "Option" && len(args) == 1:
-						return c.checked.InternOption(resolveIfaceType(args[0], tparams))
-					case base == "Result" && len(args) == 2:
-						return c.checked.InternResult(resolveIfaceType(args[0], tparams), resolveIfaceType(args[1], tparams))
 					}
 				}
 			}

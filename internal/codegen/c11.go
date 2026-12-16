@@ -41,6 +41,7 @@ type Emitter struct {
 	wrappers   map[string]bool
 	wrapProtos strings.Builder
 	wrapDefs   strings.Builder
+	witDefs    strings.Builder // witness tables of concrete instances, emitted on first use
 }
 
 func newEmitter(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) *Emitter {
@@ -59,6 +60,7 @@ func (e *Emitter) splice(mark int) {
 	e.sb.WriteString(e.tiDefs.String())
 	e.sb.WriteString(e.wrapProtos.String())
 	e.sb.WriteByte('\n')
+	e.sb.WriteString(e.witDefs.String())
 	e.sb.WriteString(text[mark:])
 	e.sb.WriteString(e.wrapDefs.String())
 }
@@ -417,13 +419,6 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 		if opaque(t) && !fixed(t) {
 			return "void" // generic code knows it only through its descriptor
 		}
-		if t.Kind == types.KindEnum && t.PkgPath == "" && (t.IsOption || t.IsResult) {
-			// Builtin generic enums are package-independent, like slices.
-			if t.IsOption {
-				return MangleBuiltinGeneric("Option", e.cType(t.Elem, false))
-			}
-			return MangleBuiltinGeneric("Result", e.cType(t.Elem, false), e.cType(t.ErrType, false))
-		}
 		if t.InstArgs != nil {
 			// An instance of a generic struct is named by its arguments alone, so every package that
 			// instantiates Vec<i32> agrees on one C type.
@@ -724,7 +719,7 @@ func (e *Emitter) emitTypes() {
 					emitOne(v.Payload)
 				}
 			}
-			guarded := t.PkgPath == "" && (t.IsOption || t.IsResult) || t.InstArgs != nil
+			guarded := t.InstArgs != nil
 			if guarded {
 				e.line("#ifndef %s_DEFINED", e.cType(t, false))
 				e.line("#define %s_DEFINED", e.cType(t, false))

@@ -194,8 +194,9 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
 - **`Option<T>`**: `enum Option<T> { Some(T), None }`
 - **`Result<T, E>`**: `enum Result<T, E> { Ok(T), Err(E) }`
 
-> **Implementation note:** `Option` and `Result` are built into the type checker rather than declared in `std/core`, so they
-> are available without an import.
+Both are ordinary generic enums declared in `std/core`, with `@copy` and `@derive(Eq, Clone, Hash, Debug)`. They are its
+**prelude**: every package sees `Option` and `Result` by name without importing `std/core`, and a package's own type of
+the same name hides them. The compiler knows them only for `?` (§5.2). Other names of `std/core` need an import.
 
 ### 3.3 User-Defined Types
 - **`struct`**: Named product type. Fields are private to the defining package unless marked `pub`.
@@ -211,25 +212,30 @@ A `fn` value can be stored in a local, field or slice, passed, returned and call
 > **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded (as `thread.spawn` does,
 > given a function by name), not called, and a `fn` value cannot be passed for a type parameter `T` itself.
 
-#### Generic structs
+#### Generic structs and enums
 
 ```rust
 pub struct Vec<T> { ptr: Ptr<T>, count: usize, cap: usize }
 impl<T> Vec<T> { pub fn new() -> Vec<T> { ... } }
 impl<T: Eq> Vec<T> { pub fn contains(self, x: T) -> bool { ... } }
 impl<T: Clone> Clone for Vec<T> { ... }
+
+@derive(Eq, Clone)
+pub enum Tree<T> { Leaf, Node(T) }
 ```
 
-Unlike a generic function, a generic struct is compiled once for each set of type arguments. `Vec<i32>.new()` names the
-instance; the arguments can be left out where the type is known (`let v: Vec<i32> = Vec.new()`).
+Like a generic function, a generic struct or enum is checked once and compiled once (§6.2). `Vec<i32>.new()` names the
+instance; the arguments can be left out where the type is known (`let v: Vec<i32> = Vec.new()`). A variant can also take
+them from its payload: `Tree.Node(5)` is a `Tree<i32>`. Another package names them through its alias: `lib.Tree.Node(5)`.
 - An `impl` with a bound applies only to instances whose arguments have the trait. Otherwise its methods do not exist, and calling
   one names the missing trait.
-- A method body is checked for each instance, with the type arguments filled in, and not before it is used.
-- An instance is the same type in every package. Each package compiles the methods of the instances it uses, so a `pub` generic
-  struct can use only `pub` items of its own package, besides what it imports. Its private fields and methods stay private.
+- An instance is the same type in every package.
+- `@derive(Eq)` writes `impl<T: Eq> Eq for Tree<T>`: an instance has the trait when its arguments do. `@copy` likewise makes
+  `Tree<i32>` `@copy` and leaves `Tree<str>` move-only.
+- A `pub` generic type's fields, payloads and method signatures can use only `pub` names of its package, because other
+  packages see them. Its method bodies may use anything. Its private fields and methods stay private.
 
-> **Implementation note:** there are no generic enums, and a generic function cannot mention an instance such as `Vec<T>`
-> of its own type parameter yet.
+> **Implementation note:** a generic enum cannot implement `Drop` yet.
 
 ### 3.4 Type Inference
 Strictly **forward-only** (single pass, no unification or backtracking):
@@ -492,16 +498,14 @@ the type parameter must belong to exactly one of its bounds.
 Generic code is checked once against its bounds and compiled once, in the package that declares it (D3 in
 [PRINCIPLES.md](docs/PRINCIPLES.md)); nothing is copied per type argument.
 - **Generic functions** receive, for each type parameter, its descriptor and one witness table per bound.
-- **Generic structs** are types like any other once applied: `Vec<i32>` is a concrete C `struct` in every package that
-  names it. Their methods are generic functions over the impl block's type parameters, so `impl<T: Eq> Vec<T>` is
+- **Generic structs and enums** are types like any other once applied: `Vec<i32>` is a concrete C `struct` in every package
+  that names it. Their methods are generic functions over the impl block's type parameters, so `impl<T: Eq> Vec<T>` is
   checked once, and `Vec<R>.contains` exists only where `R: Eq` (the call site checks the bound, never the body). An error
   in a generic method is reported when its package is checked, whether or not anything uses it.
 - **Generic code** may use instances of its type parameters: `fn f<T: Clone>(v: Vec<T>) -> Vec<T>`, `Option<T>`, or
   `G<Option<T>>` inside `G<T>`'s own method, which needs no copy per level.
 - `Drop` for a generic struct cannot have bounds: every instance is dropped the same way.
 
-> **Implementation note:** generic enums and `@derive` on generic structs are not supported yet
-> ([slice 15](docs/slices/15-compile-generics-once.md), item 6).
 - **Built-in derives:** `@derive(Debug, Eq, Clone, Hash)` directly synthesizes `impl` methods during type-checking.
 
 ---
@@ -510,14 +514,16 @@ Generic code is checked once against its bounds and compiled once, in the packag
 
 - A **package** is a directory of `.aster` files.
 - Imports form a **strictly acyclic DAG** (`import "std/io"`). Cyclic imports are a compile error.
+- Every package depends on `std/core`, whose `Option` and `Result` it sees without importing it (§3.2).
 - Items are package-private by default; `pub` exports them.
 - Compiling a package produces three artifacts in the build cache:
-  1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures. A `pub` generic struct is
-     written as the source of its declaration and the signatures of its impl blocks, without method bodies.
+  1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures. A `pub` generic struct or
+     enum is written as the source of its declaration, attributes included, and the signatures of its impl blocks, without
+     method bodies.
   2. **`pkg.h`** — generated C11 header declaring the package's exported types, witness tables, and function prototypes.
   3. **`pkg.c` → `pkg.o`** — compiled object file.
 - Modifying a function body only recompiles that package's `.c` → `.o` and re-links; dependent packages are not re-parsed
-  or re-typechecked. This holds for the methods of generic structs too, which are compiled only where they are declared.
+  or re-typechecked. This holds for the methods of generic types too, which are compiled only where they are declared.
 
 **Type identity.** A type is identified by its declaring package and name: `a.Pt` and `b.Pt` are unrelated, and so are
 `Slice<a.Pt>` and `Slice<b.Pt>`. The same holds for traits. A `.iface` file writes its own package's types bare and every
@@ -634,7 +640,7 @@ design promises versus what ships.
 
 | Package | Design | Shipped |
 | :--- | :--- | :--- |
-| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Ord`, `max`, `max_i32`, `swap_i32`. `Option`, `Result` and `Drop` are compiler built-ins; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
+| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
 | `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln`, `flush`, number and bool variants, `read_line` |
 | `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |

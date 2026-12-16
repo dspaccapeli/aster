@@ -488,15 +488,7 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 		return got.Kind == KindSlice && c.unify(pt.Elem, got.Elem, bindings)
 	case KindPtr:
 		return got.Kind == KindPtr && c.unify(pt.Elem, got.Elem, bindings)
-	case KindEnum:
-		if pt.IsOption {
-			return got.IsOption && c.unify(pt.Elem, got.Elem, bindings)
-		}
-		if pt.IsResult {
-			return got.IsResult && c.unify(pt.Elem, got.Elem, bindings) && c.unify(pt.ErrType, got.ErrType, bindings)
-		}
-		fallthrough
-	case KindStruct:
+	case KindStruct, KindEnum:
 		if pt.InstArgs != nil && ContainsTypeParam(pt) {
 			if got.InstArgs == nil || got.BaseName != pt.BaseName || got.OriginPkg != pt.OriginPkg {
 				return false

@@ -122,6 +122,9 @@ func (e *Emitter) witnessExpr(t *types.Type, tr *types.TraitInfo) string {
 	if types.ContainsTypeParam(t) {
 		return e.localWitness(impl)
 	}
+	if t.InstArgs != nil {
+		return e.instanceWitness(impl)
+	}
 	return "(&" + MangleWitnessInst(e.pkgOf(impl.PkgPath), t.Name, tr.Name) + ")"
 }
 

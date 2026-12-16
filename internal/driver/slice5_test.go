@@ -84,13 +84,13 @@ fn main() -> i32 {
 	outBin := filepath.Join(root, "app_bin")
 	opts := driver.Options{RuntimeDir: rtDir, Output: outBin}
 
-	// Build 1: cold build compiles both math and app.
+	// Build 1: cold build compiles the prelude, std/core, then math and app.
 	rep1, err := driver.BuildProject(root, "app", opts)
 	if err != nil {
 		t.Fatalf("Build 1 failed:\n%v", err)
 	}
-	if !reflect.DeepEqual(rep1.Recompiled, []string{"math", "app"}) {
-		t.Fatalf("Build 1 expected recompiled [math app], got %v", rep1.Recompiled)
+	if !reflect.DeepEqual(rep1.Recompiled, []string{"std/core", "math", "app"}) {
+		t.Fatalf("Build 1 expected recompiled [std/core math app], got %v", rep1.Recompiled)
 	}
 	if code := runBin(t, outBin); code != 42 {
 		t.Fatalf("Build 1 binary expected exit 42, got %d", code)
@@ -101,7 +101,7 @@ fn main() -> i32 {
 	if err != nil {
 		t.Fatalf("Build 2 failed:\n%v", err)
 	}
-	if len(rep2.Recompiled) != 0 || !reflect.DeepEqual(rep2.Cached, []string{"math", "app"}) {
+	if len(rep2.Recompiled) != 0 || !reflect.DeepEqual(rep2.Cached, []string{"std/core", "math", "app"}) {
 		t.Fatalf("Build 2 expected full cache hit, got recompiled=%v cached=%v", rep2.Recompiled, rep2.Cached)
 	}
 
@@ -114,7 +114,7 @@ fn main() -> i32 {
 	if err != nil {
 		t.Fatalf("Build 3 failed:\n%v", err)
 	}
-	if !reflect.DeepEqual(rep3.Recompiled, []string{"math"}) || !reflect.DeepEqual(rep3.Cached, []string{"app"}) {
+	if !reflect.DeepEqual(rep3.Recompiled, []string{"math"}) || !reflect.DeepEqual(rep3.Cached, []string{"std/core", "app"}) {
 		t.Fatalf("Build 3 expected recompiled=[math] cached=[app], got recompiled=%v cached=%v", rep3.Recompiled, rep3.Cached)
 	}
 	if code := runBin(t, outBin); code != 52 {

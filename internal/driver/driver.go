@@ -53,7 +53,11 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 		return "", diags.Format(fs), errors.New("syntax error")
 	}
 
-	checked := types.Check(astFile, diags)
+	prelude, err := PreludeInterface(findStdDir(filename))
+	if err != nil {
+		return "", err.Error(), err
+	}
+	checked := types.CheckWithImports("main", astFile, map[string]*pkg.Interface{types.PreludeAlias: prelude}, fs, diags)
 	if diags.HasErrors() {
 		return "", diags.Format(fs), errors.New("type error")
 	}
@@ -80,7 +84,8 @@ func BuildFile(srcPath string, opts Options) (string, error) {
 		outBin = strings.TrimSuffix(base, filepath.Ext(base))
 	}
 
-	if len(pkg.ScanImports(srcPath, src)) > 0 {
+	// Every file depends on the prelude, std/core, so it is built as a package even when it imports nothing.
+	if _, err := os.Stat(filepath.Join(stdDirFor(opts, srcPath), "core")); err == nil || len(pkg.ScanImports(srcPath, src)) > 0 {
 		pkgs, entryPkg, err := discoverFile(srcPath, opts)
 		if err != nil {
 			return "", err
@@ -173,9 +178,16 @@ func findRuntimeDir(srcPath string) string {
 }
 
 func findStdDir(srcPath string) string {
-	if _, err := os.Stat("std/core/core.aster"); err == nil {
-		abs, _ := filepath.Abs("std")
-		return abs
+	// From the working directory and its parents (the repository, when run from it or its tests), then from the source.
+	if wd, err := os.Getwd(); err == nil {
+		for dir := wd; ; dir = filepath.Dir(dir) {
+			if _, err := os.Stat(filepath.Join(dir, "std", "core", "core.aster")); err == nil {
+				return filepath.Join(dir, "std")
+			}
+			if filepath.Dir(dir) == dir {
+				break
+			}
+		}
 	}
 	dir := srcPath
 	if info, err := os.Stat(dir); err == nil && !info.IsDir() {

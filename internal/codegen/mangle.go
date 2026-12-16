@@ -82,7 +82,7 @@ func MangleSliceType(elemC string) string {
 	return "aster_Slice_" + sanitizeIdent(elemC)
 }
 
-// MangleBuiltinGeneric names the C struct of a builtin generic enum (Option, Result) by the C types of
+// MangleBuiltinGeneric names the C struct of an instance of a generic type, such as Option<i32>, by the C types of
 // its arguments, independent of the package that mentions it.
 func MangleBuiltinGeneric(base string, argsC ...string) string {
 	name := "aster_" + base
