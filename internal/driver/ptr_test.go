@@ -67,7 +67,7 @@ impl Drop for IntVec {
 struct Tag { id: i32 }
 impl Drop for Tag {
     fn drop(inout self) {
-        io.print_i32(self.id)
+        io.print(self.id)
     }
 }
 

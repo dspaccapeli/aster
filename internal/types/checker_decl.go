@@ -154,28 +154,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		c.diags.Add(d.Span, "duplicate function %q", d.Name)
 		return
 	}
-	var tparams []*Type
-	if len(d.TypeParams) > 0 {
-		c.typeParams = make(map[string]*Type, len(d.TypeParams))
-		for i, tp := range d.TypeParams {
-			var bounds []*TraitInfo
-			for _, b := range tp.Bounds() {
-				if tr, ok := c.checked.Traits[b]; ok {
-					bounds = append(bounds, tr)
-				} else {
-					c.diags.Add(tp.Span, "unknown trait bound %q", b)
-				}
-			}
-			tpt := &Type{
-				Kind:           KindTypeParam,
-				Name:           tp.Name,
-				TypeParamIndex: i,
-				Bounds:         bounds,
-			}
-			c.typeParams[tp.Name] = tpt
-			tparams = append(tparams, tpt)
-		}
-	}
+	tparams := c.declareTypeParams(d.TypeParams)
 	params := make([]ParamInfo, 0, len(d.Params))
 	for _, p := range d.Params {
 		if p.IsSelf {
@@ -224,6 +203,11 @@ func (c *Checker) registerImpl(d ast.Decl) {
 	target, ok := c.checked.NamedTypes[d.Name]
 	if !ok {
 		if pt := LookupPrimitive(d.Name); pt != nil && d.TraitName != "" && d.TraitName != "Drop" {
+			// A built-in type belongs to no package, so only the trait's own package may implement the trait for it.
+			if tr := c.lookupTrait(d.TraitName); tr != nil && tr.PkgPath != "" && tr.PkgPath != c.pkgPath {
+				c.diags.Add(d.Span, "coherence violation: trait %q can be implemented for %s only in its own package, %s", tr.Name, pt, tr.PkgPath)
+				return
+			}
 			target = pt
 			ok = true
 		}
@@ -237,6 +221,32 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		return
 	}
 	c.registerMethods(d, target)
+}
+
+// declareTypeParams puts the type parameters of a function in scope, as c.typeParams, and returns them.
+func (c *Checker) declareTypeParams(tps []ast.TypeParam) []*Type {
+	if len(tps) == 0 {
+		return nil
+	}
+	var tparams []*Type
+	c.typeParams = make(map[string]*Type, len(tps))
+	for i, tp := range tps {
+		var bounds []*TraitInfo
+		for _, b := range tp.Bounds() {
+			if tr := c.lookupTrait(b); tr != nil {
+				bounds = append(bounds, tr)
+			} else {
+				c.diags.Add(tp.Span, "unknown trait bound %q", b)
+			}
+		}
+		if c.typeParams[tp.Name] != nil {
+			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
+		}
+		tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds}
+		c.typeParams[tp.Name] = tpt
+		tparams = append(tparams, tpt)
+	}
+	return tparams
 }
 
 // registerMethods adds the methods of an impl block to its target type.
@@ -256,18 +266,33 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 		inherent = make(map[string]*FnSig)
 	}
 	var traitInfo *TraitInfo
+	traitName := d.TraitName
 	if d.TraitName != "" && d.TraitName != "Drop" {
 		tr := c.lookupTrait(d.TraitName)
 		if tr == nil {
 			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
 			return
 		}
-		traitInfo = tr
+		traitInfo, traitName = tr, tr.Name
 	}
 
 	implMethods := make(map[string]*FnSig)
 	for _, mid := range d.Methods {
 		md := c.file.Decls[mid]
+		// A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl,
+		// whose methods take the trait's signatures, and on a generic type, whose methods are generic over its parameters.
+		mtparams := tparams
+		if len(md.TypeParams) > 0 {
+			switch {
+			case d.TraitName != "":
+				c.diags.Add(md.Span, "a method of a trait impl cannot have type parameters of its own")
+				continue
+			case gi != nil:
+				c.diags.Add(md.Span, "a method of a generic type cannot have type parameters of its own yet")
+				continue
+			}
+			mtparams = c.declareTypeParams(md.TypeParams)
+		}
 		params := make([]ParamInfo, 0, len(md.Params))
 		for _, p := range md.Params {
 			var pt *Type
@@ -306,12 +331,15 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			Unsafe:     md.Unsafe,
 			Name:       md.Name,
 			OwnerType:  target,
-			TraitName:  d.TraitName,
+			TraitName:  traitName,
 			DeclID:     mid,
-			TypeParams: tparams,
+			TypeParams: mtparams,
 			Params:     params,
 			Return:     ret,
 			Span:       md.Span,
+		}
+		if gi == nil && len(md.TypeParams) > 0 {
+			c.typeParams = nil
 		}
 		if c.home == nil {
 			c.checked.DeclSigs[mid] = sig // the body is checked and compiled here

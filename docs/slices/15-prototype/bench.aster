@@ -1,12 +1,12 @@
 import "std/io"
 import "std/vec"
 import "std/map"
-import "std/string"
+import "std/core"
 
 fn key(i: i64) -> str {
-    var b = string.Builder.new()
+    var b = core.Builder.new()
     b.push("k")
-    b.push_i64(i)
+    b.push(i)
     return b.to_str()
 }
 
@@ -37,8 +37,8 @@ fn map_str(keys: vec.Vec<str>) -> i64 {
 fn main() -> i32 {
     var keys = vec.Vec<str>.new()
     for i in 0..1000000 { keys.push(key(i as i64)) }
-    io.println_i64(vec_i32(10000000))
-    io.println_i64(map_i32(1000000))
-    io.println_i64(map_str(keys))
+    io.println(vec_i32(10000000))
+    io.println(map_i32(1000000))
+    io.println(map_str(keys))
     return 0
 }

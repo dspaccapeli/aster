@@ -70,8 +70,8 @@ fn main() -> i32 { return 0 }`, `method "go" of T is in both A and B`},
 // Option<T> and Result<T, E> are values of generic code: built, matched, returned, propagated with ? and dropped
 // through descriptors computed when the function starts.
 const optionOfTProgram = `import "std/io"
-import "std/string"
-fn text(s: str) -> str { var b = string.Builder.new()
+import "std/core"
+fn text(s: str) -> str { var b = core.Builder.new()
  b.push(s)
  return b.to_str() }
 @derive(Debug)
@@ -107,7 +107,7 @@ fn main() -> i32 {
     let words = [text("a"), text("b")]
     io.println(or(first(words), text("none")))
     io.println(or(first(none), text("none")))
-    io.println_i32(or(again([7, 8]), 0))
+    io.println(or(again([7, 8]), 0))
     dropped(text("gone"))
     match twice(text("t")) {
         Result.Ok(v) => { io.println(v) },
@@ -143,9 +143,9 @@ func TestOptionAndResultOfTUnderSanitizers(t *testing.T) {
 const genericStructsProgram = `import "std/io"
 import "std/vec"
 import "std/map"
-import "std/string"
+import "std/core"
 
-fn text(s: str) -> str { var b = string.Builder.new()
+fn text(s: str) -> str { var b = core.Builder.new()
  b.push(s)
  return b.to_str() }
 
@@ -186,7 +186,7 @@ fn main() -> i32 {
     p.bump()
     p.set_b(9)
     io.println(p.first())
-    io.println_i32(p.count())
+    io.println(p.count())
     var q = Pair<str, i32>.new(text("x"), 9)
     if p.eq(q) { return 1 }
     q.bump()
@@ -196,7 +196,7 @@ fn main() -> i32 {
     v.push(text("a"))
     v.push(text("b"))
     let w = copied(v)
-    io.println_usize(total(w))
+    io.println(total(w))
 
     var vs = vec.Vec<vec.Vec<i32>>.new()
     var one = vec.Vec<i32>.new()
@@ -218,7 +218,7 @@ fn main() -> i32 {
     if !same(Pair<i32, i32>.new(1, 2), Pair<i32, i32>.new(1, 2)) { return 5 }
 
     let g = G<i32> { depth: 0 }
-    io.println_i32(g.deeper(3))
+    io.println(g.deeper(3))
     return 0
 }
 `
@@ -345,10 +345,10 @@ fn main() -> i32 {
 // generic code through descriptors, and their arguments inferred from a payload. @derive on a generic type writes an
 // impl bounded by the derived trait (`impl<T: Eq> Eq for Shape<T>`), compiled once too.
 const genericEnumsProgram = `import "std/io"
-import "std/string"
+import "std/core"
 import "std/vec"
 
-fn text(s: str) -> str { var b = string.Builder.new()
+fn text(s: str) -> str { var b = core.Builder.new()
  b.push(s)
  return b.to_str() }
 
@@ -396,12 +396,12 @@ fn main() -> i32 {
     let f: Either<i32, str> = Either.Right(text("r"))
     if !e.is_left() || f.is_left() { return 1 }
     let g = f.swap()
-    io.println_i32(g.left_or(text("d")).len() as i32)
+    io.println(g.left_or(text("d")).len() as i32)
     var xs = vec.Vec<Either<str, i32>>.new()
     xs.push(Either.Left(text("a")))
     xs.push(Either.Right(3))
     xs.push(Either.Left(text("b")))
-    io.println_i32(count_left(xs))
+    io.println(count_left(xs))
 
     let s1 = Shape.Circle(text("x"))
     let s2 = s1.clone()

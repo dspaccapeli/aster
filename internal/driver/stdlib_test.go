@@ -51,20 +51,43 @@ func buildProjectAndRun(t *testing.T, appSrc string) (int, string, string) {
 
 func TestStdIoPrintFunctions(t *testing.T) {
 	src := `
+import "std/core"
 import "std/io"
+
+@copy
+struct Point {
+    x: i32,
+    y: f64,
+}
+
+impl core.Display for Point {
+    fn write(self, inout b: core.Builder) {
+        b.push("(")
+        b.push(self.x)
+        b.push(", ")
+        b.push(self.y)
+        b.push(")")
+    }
+}
 
 fn main() -> i32 {
     io.println("hello, héllo")
     io.print("a")
     io.print("b")
     io.println("")
-    io.println_i32(-42)
-    io.print_i64(9000000000)
+    io.println(-42)
+    io.print(9000000000 as i64)
     io.println("")
-    io.println_usize(7)
-    io.print_bool(true)
+    io.println(7)
+    io.print(true)
     io.print(" ")
-    io.println_bool(false)
+    io.println(false)
+    io.println(Point { x: -3, y: 0.25 })
+    io.println(Option.Some(Point { x: 1, y: 2.0 }))
+    let none: Option<i32> = Option.None
+    io.println(none)
+    io.println(18446744073709551615 as u64)
+    io.println(0.1 as f32)
     io.eprintln("to stderr")
     io.flush()
     return 0
@@ -74,7 +97,7 @@ fn main() -> i32 {
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d (stderr=%q)", code, stderr)
 	}
-	want := "hello, héllo\nab\n-42\n9000000000\n7\ntrue false\n"
+	want := "hello, héllo\nab\n-42\n9000000000\n7\ntrue false\n(-3, 0.25)\nSome((1, 2))\nNone\n18446744073709551615\n0.1\n"
 	if stdout != want {
 		t.Fatalf("stdout mismatch:\n got: %q\nwant: %q", stdout, want)
 	}

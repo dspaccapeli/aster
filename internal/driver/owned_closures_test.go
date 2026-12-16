@@ -11,7 +11,7 @@ import (
 // Closures that own their captures (slice 09): created, stored, returned, moved, called and dropped. Each Res prints
 // when it is dropped, so the output shows that every capture is dropped exactly once, by whoever owns it last.
 const ownedClosuresProgram = `import "std/io"
-import "std/string"
+import "std/core"
 import "std/thread"
 import "std/vec"
 
@@ -25,8 +25,8 @@ impl Drop for Res {
 }
 
 fn num(n: i64) -> str {
-    var b = string.Builder.new()
-    b.push_i64(n)
+    var b = core.Builder.new()
+    b.push(n)
     return b.to_str()
 }
 

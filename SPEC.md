@@ -189,7 +189,7 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
     Counts are atomic, so threads can share text. Literals and constants have no count and are never freed.
   - A plain parameter `s: str` changes no count: the caller keeps the text for the call.
   - A `str` is not `@copy`, because copying one changes a count, so a `@copy` struct cannot contain one.
-  - `string.Builder` puts text together (`std/README.md`).
+  - `core.Builder` puts text together, and a type implementing `core.Display` writes itself into one (§6.1).
 - **`Option<T>`**: `enum Option<T> { Some(T), None }`
 - **`Result<T, E>`**: `enum Result<T, E> { Ok(T), Err(E) }`
 
@@ -511,7 +511,17 @@ trait Drop {
 }
 ```
 - No associated types, no default method bodies, no supertraits, no blanket impls.
-- **Coherence:** `impl Trait for Type` is **only allowed in the package that defines `Type`**.
+- **Coherence:** `impl Trait for Type` is allowed only in the package that defines `Type` **or** the one that defines
+  `Trait` (Rust's rule). A built-in type such as `i64` or `str` belongs to no package, so only the trait's package can
+  implement a trait for it. Imports have no cycles, so two packages can never both implement one trait for one type.
+- A trait of another package is named with its package: `impl core.Display for Point`, `fn f<T: core.Ord>`.
+- A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl and,
+  for now, on a generic type.
+
+**`Display`** (`fn write(self, inout b: Builder)`, in `std/core`) is how a value writes itself as text for people to read.
+`std/core` implements it, in Aster, for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`,
+`Err(e)`). `Builder.push` and `io.print`/`println` take any `T: Display`, so `io.println(p)` prints a `Point` once it
+implements `core.Display`. `Debug` stays the built-in, derived form for programmers.
 
 > **Implementation note:** `Drop` is special-cased by the compiler (it drives the drop schedule). `Eq`, `Clone`, `Debug` and
 > `Hash` are built in: `@derive` synthesizes them, or a type implements them itself. `Ord` is an ordinary trait in
@@ -672,11 +682,10 @@ design promises versus what ships.
 
 | Package | Design | Shipped |
 | :--- | :--- | :--- |
-| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
-| `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln`, `flush`, number and bool variants, `read_line` |
+| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
+| `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line` |
 | `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
-| `std/string` | (not in the original design) | `Builder`, which puts text together |
 | `std/thread` | `JoinHandle<T>`, `spawn`, `Mutex<T>`, `Channel<T>`, `AtomicI64` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`), `MutexI32`, `ChannelI32`, `AtomicI64` |
 
 ### 10.1 Sharing state across threads

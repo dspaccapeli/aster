@@ -1,0 +1,277 @@
+// Text: a Builder puts text together, and Display is how a value writes itself into one.
+//
+//     var b = core.Builder.new()
+//     b.push("x = ")
+//     b.push(42)
+//     let line = b.to_str()
+//
+// Text itself is `str`, which can be stored and shared. A Builder is only for making it. A type of your own gets
+// printed with `io.println` once it implements Display:
+//
+//     impl core.Display for Point {
+//         fn write(self, inout b: core.Builder) {
+//             b.push("(")
+//             b.push(self.x)
+//             b.push(", ")
+//             b.push(self.y)
+//             b.push(")")
+//         }
+//     }
+
+extern "C" fn aster_str_copy(dst: Ptr<u8>, s: str)
+extern "C" fn aster_float_to_text(dst: Ptr<u8>, v: f64, single: bool) -> usize
+extern "C" fn aster_str_from_bytes(src: Ptr<u8>, len: usize) -> str
+
+// A value that can be written as text for people to read.
+pub trait Display {
+    fn write(self, inout b: Builder)
+}
+
+pub struct Builder {
+    ptr: Ptr<u8>,
+    count: usize, // bytes of text, followed by a zero byte once anything is allocated
+    cap: usize,
+}
+
+impl Drop for Builder {
+    fn drop(inout self) {
+        unsafe { self.ptr.free() }
+    }
+}
+
+impl Builder {
+    // An empty builder. It allocates nothing until text is added.
+    pub fn new() -> Builder {
+        unsafe { return Builder { ptr: ptr_null(), count: 0, cap: 0 } }
+    }
+
+    // An empty builder with room for `n` bytes.
+    pub fn with_capacity(n: usize) -> Builder {
+        var b = Builder.new()
+        b.reserve(n)
+        return b
+    }
+
+    // The length in bytes, as for `str`.
+    pub fn len(self) -> usize {
+        return self.count
+    }
+
+    pub fn is_empty(self) -> bool {
+        return self.count == 0
+    }
+
+    // Appends the text of `v`.
+    pub fn push<T: Display>(inout self, v: T) {
+        v.write(inout self)
+    }
+
+    // Appends one byte. The caller keeps the text valid UTF-8.
+    pub unsafe fn push_byte(inout self, b: u8) {
+        self.reserve(1)
+        self.ptr.add(self.count).write(b)
+        self.terminate(self.count + 1)
+    }
+
+    pub fn clear(inout self) {
+        if self.cap > 0 {
+            unsafe { self.terminate(0) }
+        }
+    }
+
+    // The text so far, as a str of its own. The builder can go on.
+    pub fn to_str(self) -> str {
+        unsafe { return aster_str_from_bytes(self.ptr, self.count) }
+    }
+
+    // The bytes so far, followed by a zero byte; null while nothing was allocated. They stay valid until the
+    // builder changes or is dropped.
+    pub unsafe fn as_ptr(self) -> Ptr<u8> {
+        return self.ptr
+    }
+
+    // Makes room for `extra` more bytes and the zero byte after them.
+    fn reserve(inout self, extra: usize) {
+        let need = self.count + extra + 1
+        if need <= extra {
+            panic("Builder is too large")
+        }
+        if need <= self.cap {
+            return
+        }
+        var cap = self.cap * 2
+        if cap < need {
+            cap = need
+        }
+        if cap < 16 {
+            cap = 16
+        }
+        unsafe { self.ptr = self.ptr.realloc(cap) }
+        self.cap = cap
+    }
+
+    unsafe fn terminate(inout self, n: usize) {
+        self.ptr.add(n).write(0)
+        self.count = n
+    }
+
+    fn push_str(inout self, s: str) {
+        if s.len() == 0 {
+            return
+        }
+        self.reserve(s.len())
+        unsafe {
+            aster_str_copy(self.ptr.add(self.count), s)
+            self.terminate(self.count + s.len())
+        }
+    }
+
+    fn push_i64(inout self, n: i64) {
+        if n < 0 {
+            self.push_str("-")
+            self.push_u64(0 - (n as u64)) // also right for the smallest i64, which has no positive
+        } else {
+            self.push_u64(n as u64)
+        }
+    }
+
+    fn push_u64(inout self, n: u64) {
+        var unit: u64 = 1
+        while n / unit >= 10 {
+            unit *= 10
+        }
+        while unit > 0 {
+            unsafe { self.push_byte(48 + (n / unit % 10) as u8) }
+            unit /= 10
+        }
+    }
+
+    // Appends the shortest decimal that reads back as the same number, as an f32 if `single`.
+    fn push_float(inout self, x: f64, single: bool) {
+        self.reserve(48)
+        unsafe {
+            let n = aster_float_to_text(self.ptr.add(self.count), x, single)
+            self.terminate(self.count + n)
+        }
+    }
+}
+
+impl Display for str {
+    fn write(self, inout b: Builder) {
+        b.push_str(self)
+    }
+}
+
+impl Display for bool {
+    fn write(self, inout b: Builder) {
+        if self {
+            b.push_str("true")
+        } else {
+            b.push_str("false")
+        }
+    }
+}
+
+impl Display for i8 {
+    fn write(self, inout b: Builder) {
+        b.push_i64(self as i64)
+    }
+}
+
+impl Display for i16 {
+    fn write(self, inout b: Builder) {
+        b.push_i64(self as i64)
+    }
+}
+
+impl Display for i32 {
+    fn write(self, inout b: Builder) {
+        b.push_i64(self as i64)
+    }
+}
+
+impl Display for i64 {
+    fn write(self, inout b: Builder) {
+        b.push_i64(self)
+    }
+}
+
+impl Display for isize {
+    fn write(self, inout b: Builder) {
+        b.push_i64(self as i64)
+    }
+}
+
+impl Display for u8 {
+    fn write(self, inout b: Builder) {
+        b.push_u64(self as u64)
+    }
+}
+
+impl Display for u16 {
+    fn write(self, inout b: Builder) {
+        b.push_u64(self as u64)
+    }
+}
+
+impl Display for u32 {
+    fn write(self, inout b: Builder) {
+        b.push_u64(self as u64)
+    }
+}
+
+impl Display for u64 {
+    fn write(self, inout b: Builder) {
+        b.push_u64(self)
+    }
+}
+
+impl Display for usize {
+    fn write(self, inout b: Builder) {
+        b.push_u64(self as u64)
+    }
+}
+
+impl Display for f32 {
+    fn write(self, inout b: Builder) {
+        b.push_float(self as f64, true)
+    }
+}
+
+impl Display for f64 {
+    fn write(self, inout b: Builder) {
+        b.push_float(self, false)
+    }
+}
+
+// Some(3), None
+impl<T: Display> Display for Option<T> {
+    fn write(self, inout b: Builder) {
+        match self {
+            Option.Some(v) => {
+                b.push_str("Some(")
+                b.push(v)
+                b.push_str(")")
+            }
+            Option.None => b.push_str("None")
+        }
+    }
+}
+
+// Ok(3), Err(not found)
+impl<T: Display, E: Display> Display for Result<T, E> {
+    fn write(self, inout b: Builder) {
+        match self {
+            Result.Ok(v) => {
+                b.push_str("Ok(")
+                b.push(v)
+                b.push_str(")")
+            }
+            Result.Err(e) => {
+                b.push_str("Err(")
+                b.push(e)
+                b.push_str(")")
+            }
+        }
+    }
+}

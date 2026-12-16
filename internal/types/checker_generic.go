@@ -682,6 +682,16 @@ func (c *Checker) lookupNamedType(name string) (*Type, bool) {
 }
 
 func (c *Checker) lookupTrait(name string) *TraitInfo {
+	if alias, bare, ok := strings.Cut(name, "."); ok {
+		ip := c.imported[alias]
+		if c.home != nil {
+			ip = c.home.imports[alias]
+		}
+		if ip == nil || alias == PreludeAlias {
+			return nil
+		}
+		return ip.traits[bare]
+	}
 	if c.home == nil {
 		return c.checked.Traits[name]
 	}

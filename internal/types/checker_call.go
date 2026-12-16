@@ -69,7 +69,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				c.checked.PkgFnCalls[eid] = sig
 				c.requireUnsafe(sig, callee.Span)
 				if len(sig.TypeParams) > 0 {
-					return c.checkGenericCall(eid, e, sig)
+					return c.checkGenericCall(eid, e, sig, 0)
 				}
 				c.checkCallArgs(e, sig, 0)
 				return sig.Return
@@ -175,6 +175,9 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				if mSig.Params[0].Mode == ast.ModeInout {
 					c.checkAssignable(callee.LHS)
 				}
+				if len(mSig.TypeParams) > 0 && mSig.Generic == nil && !ContainsTypeParam(recvT) {
+					return c.checkGenericCall(eid, e, mSig, 1) // a method with type parameters of its own
+				}
 				c.checkCallArgs(e, mSig, 1)
 				return mSig.Return
 			}
@@ -241,7 +244,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	}
 	c.requireUnsafe(sig, callee.Span)
 	if len(sig.TypeParams) > 0 {
-		return c.checkGenericCall(eid, e, sig)
+		return c.checkGenericCall(eid, e, sig, 0)
 	}
 	c.checkCallArgs(e, sig, 0)
 	return sig.Return
@@ -327,14 +330,16 @@ func substituteSelf(sig *FnSig, target *Type) *FnSig {
 	}
 }
 
-func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type {
-	if len(e.Args) != len(sig.Params) {
-		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params), len(e.Args))
+// checkGenericCall checks a call of generic function sig. Its arguments are e.Args for the parameters from paramOffset
+// on: 1 for a method, whose receiver is not among them.
+func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, paramOffset int) *Type {
+	if len(e.Args) != len(sig.Params)-paramOffset {
+		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params)-paramOffset, len(e.Args))
 		return Invalid
 	}
 	bindings := make([]*Type, len(sig.TypeParams))
 	for i, a := range e.Args {
-		p := sig.Params[i]
+		p := sig.Params[i+paramOffset]
 		isLambda := c.file.Exprs[a].Kind == ast.ExprLambda
 		var want *Type
 		if !hasUnbound(p.Type, bindings) {

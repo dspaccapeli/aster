@@ -25,16 +25,43 @@ Some names you might expect to find here are built into the compiler instead:
 | `max<T: Ord>(sink a: T, sink b: T) -> T` | Larger of two values |
 | `max_i32(a, b)` | Monomorphic convenience |
 | `swap_i32(inout a, inout b)` | Swap two `i32` places |
+| `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`); your own type implements `core.Display` |
+| `Builder` | Puts text together, like Go's `strings.Builder` (below) |
 
 A generic `swap<T>` is not provided yet.
+
+### `Builder`
+
+Text is `str`, which can be stored and shared. A `Builder` puts it together:
+
+```
+impl core.Display for Point {
+    fn write(self, inout b: core.Builder) {
+        b.push("(")
+        b.push(self.x)
+        b.push(", ")
+        b.push(self.y)
+        b.push(")")
+    }
+}
+```
+
+| Item | Description |
+| :--- | :--- |
+| `Builder.new()`, `Builder.with_capacity(n)` | An empty builder. `new` does not allocate |
+| `push<T: Display>(v)`, `clear` | Building the text |
+| `len`, `is_empty` | The length is in bytes, as for `str` |
+| `to_str()` | A copy of the text so far, as a `str`. The builder can go on |
+| `push_byte(b)`, `as_ptr()` | `unsafe`: the caller keeps the text valid UTF-8; the pointer lasts until the builder changes |
 
 ## `std/io`
 
 Length-aware output on top of the runtime, so it is correct for any `str`, not only NUL-terminated
 literals. Each `println` is a single write, so lines from different threads do not interleave.
 
-`print`, `println`, `eprint`, `eprintln`, `flush`, plus `print_*` / `println_*` for `i32`, `i64`, `usize`,
-`f32`, `f64` and `bool`. Floats print as the shortest decimal that reads back as the same number. There is no formatting.
+`print`, `println`, `eprint` and `eprintln` take any `T: core.Display`: text, numbers, `bool`, `Option`, `Result`, or a type
+of your own that implements it. `flush` flushes both streams. Floats print as the shortest decimal that reads back as the
+same number. There is no formatting.
 
 `read_line() -> Option<str>` reads one line of standard input without its line ending, and returns `None` at the end of the input.
 
@@ -69,18 +96,6 @@ them in that order on every run.
 | `get(k) -> Option<V>` | A copy of the value, or `None`. Needs `V: Clone` |
 | `for e in m` | `e.key` and `e.value`, read-only |
 | `eq`, `clone` | The same keys with equal values, in any order; a copy |
-
-## `std/string`
-
-Text is `str`, which can be stored and shared. A `Builder` puts it together, like Go's `strings.Builder`.
-
-| Item | Description |
-| :--- | :--- |
-| `Builder.new()`, `Builder.with_capacity(n)` | An empty builder |
-| `push(s)`, `push_i64(n)`, `push_u64(n)`, `push_f64(x)`, `push_bool(b)`, `clear` | Building the text |
-| `len`, `is_empty` | The length is in bytes, as for `str` |
-| `to_str()` | A copy of the text so far, as a `str`. The builder can go on |
-| `push_byte(b)` | `unsafe`: the caller keeps the text valid UTF-8 |
 
 ## `std/mem`
 

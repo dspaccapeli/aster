@@ -130,6 +130,15 @@ func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
 	}
 	traitName := ""
 	targetName := first.Text
+	if p.cur().Kind == lexer.Dot {
+		// A trait of another package, `impl core.Display for P`, or a foreign type, which the checker rejects.
+		p.advance()
+		subTok, ok := p.expect(lexer.Ident)
+		if !ok {
+			return ast.NoDecl
+		}
+		targetName = first.Text + "." + subTok.Text
+	}
 	var targetArgs []ast.TypeID
 	if p.cur().Kind == lexer.Lt {
 		targetArgs, ok = p.parseTypeArgs()
@@ -143,7 +152,7 @@ func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
 		if !ok {
 			return ast.NoDecl
 		}
-		traitName = first.Text
+		traitName = targetName
 		targetName = tTok.Text
 		targetArgs = nil
 		if p.cur().Kind == lexer.Lt {
@@ -469,6 +478,23 @@ func (p *Parser) oneBoundEach(tps []ast.TypeParam) {
 	}
 }
 
+// parseTraitName parses a trait name in a bound: `Ord`, or `core.Ord` for a trait of an imported package.
+func (p *Parser) parseTraitName() (string, int, bool) {
+	tok, ok := p.expect(lexer.Ident)
+	if !ok {
+		return "", 0, false
+	}
+	if p.cur().Kind != lexer.Dot {
+		return tok.Text, tok.Span.End, true
+	}
+	p.advance()
+	sub, ok := p.expect(lexer.Ident)
+	if !ok {
+		return "", 0, false
+	}
+	return tok.Text + "." + sub.Text, sub.Span.End, true
+}
+
 func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 	var tparams []ast.TypeParam
 	if p.cur().Kind == lexer.Lt {
@@ -482,22 +508,19 @@ func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 			end := tpTok.Span.End
 			if p.cur().Kind == lexer.Colon {
 				p.advance()
-				bTok, ok := p.expect(lexer.Ident)
-				if !ok {
+				if bound, end, ok = p.parseTraitName(); !ok {
 					return nil, false
 				}
-				bound = bTok.Text
-				end = bTok.Span.End
 			}
 			var more []string
 			for bound != "" && p.cur().Kind == lexer.Plus {
 				p.advance()
-				bTok, ok := p.expect(lexer.Ident)
+				b, e, ok := p.parseTraitName()
 				if !ok {
 					return nil, false
 				}
-				more = append(more, bTok.Text)
-				end = bTok.Span.End
+				more = append(more, b)
+				end = e
 			}
 			tparams = append(tparams, ast.TypeParam{
 				Name:  tpTok.Text,

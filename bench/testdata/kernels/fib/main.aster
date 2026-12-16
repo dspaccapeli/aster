@@ -9,6 +9,6 @@ fn fib(n: i32) -> i32 {
 }
 
 fn main() -> i32 {
-    io.println_i32(fib(40))
+    io.println(fib(40))
     return 0
 }

@@ -57,8 +57,11 @@ func TestCheckExamplesAndStd(t *testing.T) {
 		}
 		for _, file := range files {
 			found++
-			if err := driver.CheckFile(file, opts); err != nil {
-				t.Errorf("check %s: %v", file, err)
+			// A file of a package with several files is checked with the package, below, not on its own.
+			if siblings, _ := filepath.Glob(filepath.Join(filepath.Dir(file), "*.aster")); len(siblings) == 1 || pattern == "examples/*.aster" {
+				if err := driver.CheckFile(file, opts); err != nil {
+					t.Errorf("check %s: %v", file, err)
+				}
 			}
 			if pattern == "examples/*.aster" {
 				continue // standalone programs, not a package

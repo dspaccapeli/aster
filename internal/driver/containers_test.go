@@ -14,40 +14,40 @@ import (
 const containersPrelude = `
 import "std/io"
 import "std/vec"
-import "std/string"
+import "std/core"
 struct R { id: i32 }
-impl Drop for R { fn drop(inout self) { io.print_i32(self.id) } }
+impl Drop for R { fn drop(inout self) { io.print(self.id) } }
 fn nums(n: i32) -> vec.Vec<i32> { var v = vec.Vec<i32>.new()
  for i in 0..n { v.push(i) }
  return v }
 fn rs(n: i32) -> vec.Vec<R> { var v = vec.Vec<R>.new()
  for i in 0..n { v.push(R { id: i }) }
  return v }
-fn show(xs: Slice<i32>) { for i in 0..xs.len() { io.print_i32(xs[i]) }
+fn show(xs: Slice<i32>) { for i in 0..xs.len() { io.print(xs[i]) }
  io.print(";") }
 fn dot() { io.print(".") }
 // Text made at run time, so that it is counted, unlike a literal.
-fn text(s: str) -> str { var b = string.Builder.new()
+fn text(s: str) -> str { var b = core.Builder.new()
  b.push(s)
  return b.to_str() }
 `
 
 var containerPrograms = []struct{ name, want, src string }{
 	{"empty", "true00", `var v = vec.Vec<R>.new()
- io.print_bool(v.is_empty())
- io.print_usize(v.len())
- io.print_usize(v.capacity())`},
+ io.print(v.is_empty())
+ io.print(v.len())
+ io.print(v.capacity())`},
 	{"push and index", "099", `var v = nums(100)
- io.print_i32(v[0])
- io.print_i32(v[99])`},
+ io.print(v[0])
+ io.print(v[99])`},
 	{"growth keeps elements", "true", `let v = nums(1000)
  var ok = v.len() == 1000
  for i in 0..v.len() { if v[i] != i as i32 { ok = false } }
- io.print_bool(ok)`},
+ io.print(ok)`},
 	{"elements are dropped once", ".43210", `let v = rs(5)
  dot()`},
 	{"pop", "222.10", `var v = rs(3)
- match v.pop() { Option.Some(r) => { io.print_i32(r.id) }, Option.None => {} }
+ match v.pop() { Option.Some(r) => { io.print(r.id) }, Option.None => {} }
  v.push(R { id: 2 })
  match v.pop() { Option.Some(r) => {}, Option.None => {} }
  dot()`},
@@ -64,7 +64,7 @@ var containerPrograms = []struct{ name, want, src string }{
  v.insert(1, R { id: 9 })`},
 	{"remove", "1.1203", `var v = rs(4)
  let x = v.remove(1)
- io.print_i32(x.id)
+ io.print(x.id)
  dot()
  let y = v.remove(0)
  v.push(sink y)
@@ -83,17 +83,17 @@ var containerPrograms = []struct{ name, want, src string }{
  dot()
  v.clear()
  io.print("/")
- io.print_usize(v.capacity())`},
+ io.print(v.capacity())`},
 	{"reserve", "truetrue", `var v = vec.Vec<i64>.with_capacity(50)
  let before = v.capacity()
  for i in 0..50 { v.push(1) }
- io.print_bool(before == v.capacity())
+ io.print(before == v.capacity())
  v.reserve(100)
- io.print_bool(v.capacity() >= 150)`},
+ io.print(v.capacity() >= 150)`},
 	{"contains and index_of", "truefalse2none", `let v = nums(5)
- io.print_bool(v.contains(4))
- io.print_bool(v.contains(5))
- match v.index_of(2) { Option.Some(i) => { io.print_usize(i) }, Option.None => {} }
+ io.print(v.contains(4))
+ io.print(v.contains(5))
+ match v.index_of(2) { Option.Some(i) => { io.print(i) }, Option.None => {} }
  match v.index_of(9) { Option.Some(i) => {}, Option.None => { io.print("none") } }`},
 	{"extend, eq and clone", "0120101;truefalse", `var v = nums(3)
  let w = nums(2)
@@ -101,9 +101,9 @@ var containerPrograms = []struct{ name, want, src string }{
  v.extend([0, 1])
  show(v.as_slice())
  let u = v.clone()
- io.print_bool(u.eq(v))
+ io.print(u.eq(v))
  v[0] = 5
- io.print_bool(u.eq(v))`},
+ io.print(u.eq(v))`},
 	{"nested", "5.10", `var v = vec.Vec<vec.Vec<R>>.new()
  v.push(rs(2))
  v[0].push(R { id: 5 })
@@ -114,44 +114,45 @@ var containerPrograms = []struct{ name, want, src string }{
  v.push("b")
  io.print(v[1])
  io.print(v[0])
- io.print_bool(v.contains("c"))`},
+ io.print(v.contains("c"))`},
 	{"element passed inout", "3210", `var v = rs(3)
  set(inout v[0])
- io.print_i32(v[0].id)
+ io.print(v[0].id)
  v[0].id = 0`},
-	{"builder", "Ada Lovelace12", `var b = string.Builder.new()
+	{"builder", "Ada Lovelace12", `var b = core.Builder.new()
  b.push("Ada")
  b.push(" ")
  b.push(text("Lovelace"))
  io.print(b.to_str())
- io.print_usize(b.len())`},
-	{"builder numbers", "-9223372036854775808,18446744073709551615,0,-7,1.5,false", `var s = string.Builder.new()
- s.push_i64(-9223372036854775807 - 1)
+ io.print(b.len())`},
+	{"builder numbers", "-9223372036854775808,18446744073709551615,0,-7,1.5,false", `var s = core.Builder.new()
+ let lo: i64 = -9223372036854775807 - 1
+ s.push(lo)
  s.push(",")
- s.push_u64(18446744073709551615)
+ s.push(18446744073709551615 as u64)
  s.push(",")
- s.push_i64(0)
+ s.push(0)
  s.push(",")
- s.push_i64(-7)
+ s.push(-7)
  s.push(",")
- s.push_f64(1.5)
+ s.push(1.5)
  s.push(",")
- s.push_bool(false)
+ s.push(false)
  io.print(s.to_str())`},
-	{"builder one byte at a time", "true", `var s = string.Builder.with_capacity(4)
+	{"builder one byte at a time", "true", `var s = core.Builder.with_capacity(4)
  for i in 0..1000 { unsafe { s.push_byte(97) } }
- var t = string.Builder.new()
+ var t = core.Builder.new()
  for i in 0..500 { t.push("aa") }
- io.print_bool(s.to_str() == t.to_str())`},
-	{"empty builder", "true0[]", `var s = string.Builder.new()
+ io.print(s.to_str() == t.to_str())`},
+	{"empty builder", "true0[]", `var s = core.Builder.new()
  s.push("abc")
  s.clear()
- io.print_bool(s.is_empty() && s.to_str() == "")
- io.print_usize(s.len())
+ io.print(s.is_empty() && s.to_str() == "")
+ io.print(s.len())
  io.print("[")
  io.print(s.to_str())
  io.print("]")`},
-	{"builder goes on after to_str", "a|ab", `var b = string.Builder.new()
+	{"builder goes on after to_str", "a|ab", `var b = core.Builder.new()
  b.push("a")
  let first = b.to_str()
  b.push("b")
@@ -161,19 +162,19 @@ var containerPrograms = []struct{ name, want, src string }{
 	{"shared text", "truetrueab", `let a = text("a")
  var b = a
  let c = a.clone()
- io.print_bool(a == b && b == c)
+ io.print(a == b && b == c)
  b = text("b")
- io.print_bool(a == c)
+ io.print(a == c)
  io.print(a)
  io.print(b)`},
 	{"derived impls reach into containers", "truefalse1", `let a = Doc { title: text("t"), tags: tags() }
  var b = a.clone()
- io.print_bool(a.eq(b))
+ io.print(a.eq(b))
  b.tags[0] = text("zz")
- io.print_bool(a.eq(b))
- io.print_usize(a.tags[0].len())`},
+ io.print(a.eq(b))
+ io.print(a.tags[0].len())`},
 	{"text from a call", "ab2", `io.print(text("ab"))
- io.print_usize(text("cd").len())`},
+ io.print(text("cd").len())`},
 	{"text in a vector", "xy", `var v = vec.Vec<str>.new()
  v.push(text("x"))
  let x = v[0]
@@ -183,9 +184,9 @@ var containerPrograms = []struct{ name, want, src string }{
 	{"text through functions", "hihi5", `let s = text("hi")
  echo(s)
  echo2(s)
- io.print_usize(keep(text("hello")).len())`},
+ io.print(keep(text("hello")).len())`},
 	{"closures see text", "2", `let s = text("hi")
- with(s, |t| { io.print_usize(t.len()) })`},
+ with(s, |t| { io.print(t.len()) })`},
 	{"text kept anywhere", "hi|hi|hi|hi|hi", `let s = text("hi")
  let p = P { name: s }
  let o = Option<str>.Some(s)
@@ -213,7 +214,7 @@ var containerPrograms = []struct{ name, want, src string }{
 	{"text kept in a loop", "4", `var v = vec.Vec<str>.new()
  let s = text("ab")
  for i in 0..4 { v.push(s) }
- io.print_usize(v.len())`},
+ io.print(v.len())`},
 }
 
 const containersHelpers = `
@@ -271,7 +272,7 @@ func TestContainersUnderSanitizers(t *testing.T) {
 func TestContainerPanics(t *testing.T) {
 	cases := []struct{ name, want, src string }{
 		{"index", "main.aster:LINE: index out of bounds", "var v = nums(3)\n /*HERE*/ v[3] = 1"},
-		{"index in another function", "main.aster:LINE: index out of bounds", "let v = nums(0)\n /*HERE*/ io.print_i32(v[0])"},
+		{"index in another function", "main.aster:LINE: index out of bounds", "let v = nums(0)\n /*HERE*/ io.print(v[0])"},
 		{"remove", "Vec.remove: index out of bounds", `var v = nums(3)
  v.remove(3)`},
 		{"insert", "Vec.insert: index out of bounds", `var v = nums(3)
@@ -516,7 +517,7 @@ impl<T> C<T> { pub fn new(sink v: T) -> C<T> { return C<T> { v: v } }
 func TestReadLine(t *testing.T) {
 	root := writeProject(t, map[string]string{"app/main.aster": `import "std/io"
 fn main() -> i32 { while true { match io.read_line() {
- Option.Some(l) => { io.print_usize(l.len())
+ Option.Some(l) => { io.print(l.len())
  io.print(l)
  io.print("|") }
  Option.None => { break } } }
@@ -547,14 +548,14 @@ fn main() -> i32 { while true { match io.read_line() {
 func TestTextSharedBetweenThreads(t *testing.T) {
 	src := `import "std/io"
 import "std/vec"
-import "std/string"
+import "std/core"
 import "std/thread"
 struct Job { name: str, n: i32 }
 fn work(sink j: Job) -> i32 { var v = vec.Vec<str>.new()
  for i in 0..2000 { v.push(j.name)
   if v.len() > 10 { v.clear() } }
  return j.n }
-fn main() -> i32 { var b = string.Builder.new()
+fn main() -> i32 { var b = core.Builder.new()
  b.push("shared")
  let s = b.to_str()
  var hs = vec.Vec<thread.JoinHandle>.new()
@@ -562,7 +563,7 @@ fn main() -> i32 { var b = string.Builder.new()
  var sum = 0
  while !hs.is_empty() { sum += hs.remove(0).join() }
  io.print(s)
- io.print_i32(sum)
+ io.print(sum)
  return 0 }
 `
 	code, out, errOut := buildProjectAndRun(t, src)

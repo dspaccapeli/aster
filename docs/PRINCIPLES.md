@@ -46,7 +46,7 @@ Settled choices, with where they were made. Reopening one needs a reason that th
 
 | ID | Decision | Where |
 | :--- | :--- | :--- |
-| D1 | `str` is the one text type, immutable and shared with a count; `string.Builder` builds text. | [slice 13](slices/13-one-text-type.md) |
+| D1 | `str` is the one text type, immutable and shared with a count; `core.Builder` builds text. | [slice 13](slices/13-one-text-type.md) |
 | D2 | Panics abort; there is no `recover` or unwinding. | SPEC §1 non-goals |
 | D3 | Generic code is checked and compiled once, with type descriptors and a witness table per bound (the Swift model). Release builds may later add per-type copies as an optimization only. | [slice 15](slices/15-compile-generics-once.md) |
 | D4 | References can't be stored in structs or returned; no lifetimes. | SPEC §1 |
@@ -56,4 +56,4 @@ Settled choices, with where they were made. Reopening one needs a reason that th
 | D8 | `Option` and `Result` are ordinary generic enums in `std/core`, seen by every package without an import (its prelude). The compiler knows them only for `?`. | SPEC §3.2, [slice 15](slices/15-compile-generics-once.md) |
 | D9 | A `match` moves out of a value only by owning all of it: `match sink x` or a temporary. Each arm owns its payload, so there are no per-arm moves and no drop flags. | SPEC §5.1 |
 | D10 | A closure that outlives its call owns its captures: `owned fn` (called many times, reads them) or `once fn` (used up, may move them), with a capture list saying what is moved (`sink x`) or copied. No borrowed captures, so no lifetimes. | SPEC §3.5, [slice 09](slices/09-owned-closures.md) |
-| D11 | Every method a type has is declared in its own package, and a call names the path it takes. No method promotion from fields (Go's embedding), no inheritance or overriding, no default trait methods, no blanket impls (`impl<T: A> B for T`). A trait is implemented only in the type's package (coherence), and the built-in types count as `std/core`'s. | SPEC §6.1 |
+| D11 | Every method is declared in its type's package or, for a trait method, in its trait's package, and a call names the path it takes. No method promotion from fields (Go's embedding), no inheritance or overriding, no default trait methods, no blanket impls (`impl<T: A> B for T`). Coherence is Rust's rule: an impl lives in the type's package or the trait's, so a library can implement its own trait for `i64` or `str`; acyclic imports keep two impls of one trait for one type from both existing. | SPEC §6.1 |

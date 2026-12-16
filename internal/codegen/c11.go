@@ -1545,6 +1545,9 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			}
 			return call
 		}
+		if mSig, ok := e.checked.MethodCalls[eid]; ok && e.checked.GenericCalls[eid] != nil {
+			return e.genericCall(mSig, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...))
+		}
 		if mSig, ok := e.checked.MethodCalls[eid]; ok && callsGeneric(mSig) {
 			return e.genericCall(mSig.Generic, mSig.TypeArgs, append([]ast.ExprID{callee.LHS}, ex.Args...))
 		}

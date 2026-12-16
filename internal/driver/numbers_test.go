@@ -1,6 +1,7 @@
 package driver_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,7 +48,7 @@ func runWithLimits(t *testing.T, src string) (int, string) {
 	return code, out
 }
 
-// Each case prints the value of an expression with io.println_TYPE.
+// Each case prints the value of an expression of type TYPE with io.println.
 func TestNumbersAndConstants(t *testing.T) {
 	cases := []struct{ typ, expr, want string }{
 		// Literals.
@@ -135,8 +136,8 @@ fn second<T>(x: T, sink y: T) -> T { return y }
 fn apply(f: scoped fn(i32) -> i32) -> i32 { return f(1) }
 fn main() -> i32 {
 `)
-	for _, tc := range cases {
-		src.WriteString("    io.println_" + tc.typ + "(" + tc.expr + ")\n")
+	for i, tc := range cases {
+		fmt.Fprintf(&src, "    let v%d: %s = %s\n    io.println(v%d)\n", i, tc.typ, tc.expr, i)
 	}
 	src.WriteString("    return 0\n}\n")
 	code, out := runWithLimits(t, src.String())
@@ -160,20 +161,20 @@ fn main() -> i32 {
     x >>= 4
     x |= 1 << 7
     x ^= 0xFF
-    io.println_i32(x as i32)
+    io.println(x as i32)
     x <<= 1
     x &= 0xF0
     x %= 100
-    io.println_i32(x as i32)
+    io.println(x as i32)
     var f = 1.5
     f *= 4
     f /= 8
     f -= 0.25
-    io.println_f64(f)
+    io.println(f)
     var calls = 0
     var s: Slice<i32> = [3]
     s[next(inout calls)] <<= 2
-    io.println_i32(s[0] + calls)
+    io.println(s[0] + calls)
     let nested: Option<Option<i32>> = Option.Some(Option.Some(1))
     match 0 - 5 { -5 => { io.println("neg") }, 0x10 => {}, _ => {} }
     return 0

@@ -4,13 +4,9 @@
 // correct for any string, not just NUL-terminated literals. Each `println` call is a single
 // write, so lines printed from different threads are never interleaved mid-line.
 
-import "std/string"
+import "std/core"
 
 extern "C" fn aster_io_write(fd: i32, s: str, nl: bool)
-extern "C" fn aster_io_write_i64(fd: i32, v: i64, nl: bool)
-extern "C" fn aster_io_write_u64(fd: i32, v: u64, nl: bool)
-extern "C" fn aster_io_write_f64(fd: i32, v: f64, nl: bool)
-extern "C" fn aster_io_write_f32(fd: i32, v: f32, nl: bool)
 extern "C" fn aster_io_flush()
 extern "C" fn aster_io_read_byte() -> i32
 
@@ -19,7 +15,7 @@ extern "C" fn aster_io_read_byte() -> i32
 // Reads one line, without its line ending, or returns None at the end of the input. Prompts written
 // with `print` appear before it waits. The bytes are kept as they come, whether or not they are UTF-8.
 pub fn read_line() -> Option<str> {
-    var line = string.Builder.new()
+    var line = core.Builder.new()
     unsafe {
         aster_io_flush()
         var c = aster_io_read_byte()
@@ -45,81 +41,40 @@ pub fn read_line() -> Option<str> {
 }
 
 // --- stdout ---
+//
+// Anything that implements core.Display prints: text, numbers, bool, Option, Result and your own types.
 
-pub fn print(s: str) {
-    unsafe { aster_io_write(1, s, false) }
+pub fn print<T: core.Display>(v: T) {
+    write(1, v, false)
 }
 
-pub fn println(s: str) {
-    unsafe { aster_io_write(1, s, true) }
-}
-
-pub fn print_i32(v: i32) {
-    unsafe { aster_io_write_i64(1, v as i64, false) }
-}
-
-pub fn println_i32(v: i32) {
-    unsafe { aster_io_write_i64(1, v as i64, true) }
-}
-
-pub fn print_i64(v: i64) {
-    unsafe { aster_io_write_i64(1, v, false) }
-}
-
-pub fn println_i64(v: i64) {
-    unsafe { aster_io_write_i64(1, v, true) }
-}
-
-pub fn print_usize(v: usize) {
-    unsafe { aster_io_write_u64(1, v as u64, false) }
-}
-
-pub fn println_usize(v: usize) {
-    unsafe { aster_io_write_u64(1, v as u64, true) }
-}
-
-pub fn print_f64(v: f64) {
-    unsafe { aster_io_write_f64(1, v, false) }
-}
-
-pub fn println_f64(v: f64) {
-    unsafe { aster_io_write_f64(1, v, true) }
-}
-
-pub fn print_f32(v: f32) {
-    unsafe { aster_io_write_f32(1, v, false) }
-}
-
-pub fn println_f32(v: f32) {
-    unsafe { aster_io_write_f32(1, v, true) }
-}
-
-pub fn print_bool(v: bool) {
-    if v {
-        unsafe { aster_io_write(1, "true", false) }
-    } else {
-        unsafe { aster_io_write(1, "false", false) }
-    }
-}
-
-pub fn println_bool(v: bool) {
-    if v {
-        unsafe { aster_io_write(1, "true", true) }
-    } else {
-        unsafe { aster_io_write(1, "false", true) }
-    }
+pub fn println<T: core.Display>(v: T) {
+    write(1, v, true)
 }
 
 // --- stderr ---
 
-pub fn eprint(s: str) {
-    unsafe { aster_io_write(2, s, false) }
+pub fn eprint<T: core.Display>(v: T) {
+    write(2, v, false)
 }
 
-pub fn eprintln(s: str) {
-    unsafe { aster_io_write(2, s, true) }
+pub fn eprintln<T: core.Display>(v: T) {
+    write(2, v, true)
 }
 
 pub fn flush() {
     unsafe { aster_io_flush() }
+}
+
+// One write for the whole text, the line ending included.
+fn write<T: core.Display>(fd: i32, v: T, nl: bool) {
+    var b = core.Builder.new()
+    b.push(v)
+    if nl {
+        b.push("\n")
+    }
+    if b.is_empty() {
+        return
+    }
+    unsafe { aster_io_write(fd, b.as_ptr().as_str(b.len()), false) }
 }

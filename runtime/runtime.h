@@ -601,36 +601,6 @@ static inline void aster_io_write(int32_t fd, AsterStr s, bool nl) {
     }
 }
 
-static inline void aster_io_write_i64(int32_t fd, int64_t v, bool nl) {
-    FILE* f = aster_io_stream(fd);
-    if (nl) {
-        fprintf(f, "%lld\n", (long long)v);
-    } else {
-        fprintf(f, "%lld", (long long)v);
-    }
-}
-
-static inline void aster_io_write_u64(int32_t fd, uint64_t v, bool nl) {
-    FILE* f = aster_io_stream(fd);
-    if (nl) {
-        fprintf(f, "%llu\n", (unsigned long long)v);
-    } else {
-        fprintf(f, "%llu", (unsigned long long)v);
-    }
-}
-
-static inline void aster_io_write_f64(int32_t fd, double v, bool nl) {
-    char buf[ASTER_FLOAT_BUF];
-    aster_format_float(buf, v, false);
-    fprintf(aster_io_stream(fd), nl ? "%s\n" : "%s", buf);
-}
-
-static inline void aster_io_write_f32(int32_t fd, float v, bool nl) {
-    char buf[ASTER_FLOAT_BUF];
-    aster_format_float(buf, (double)v, true);
-    fprintf(aster_io_stream(fd), nl ? "%s\n" : "%s", buf);
-}
-
 static inline void aster_io_flush(void) {
     fflush(stdout);
     fflush(stderr);
@@ -651,8 +621,8 @@ static inline void aster_str_copy(uint8_t* dst, AsterStr s) {
 }
 
 /* Writes a number to dst, which has room for ASTER_FLOAT_BUF bytes, and returns its length. */
-static inline size_t aster_f64_to_text(uint8_t* dst, double v) {
-    aster_format_float((char*)dst, v, false);
+static inline size_t aster_float_to_text(uint8_t* dst, double v, bool single) {
+    aster_format_float((char*)dst, v, single);
     return strlen((char*)dst);
 }
 

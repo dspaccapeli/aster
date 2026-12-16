@@ -14,6 +14,6 @@ fn run(iters: u64) -> u64 {
 }
 
 fn main() -> i32 {
-    io.println_usize(run(400000000) as usize)
+    io.println(run(400000000) as usize)
     return 0
 }

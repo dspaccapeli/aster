@@ -11,7 +11,7 @@ import (
 // A match owns what it matches when given a variable with `match sink x` or a value nothing else owns: each arm
 // owns its payload, may move it, and drops it otherwise. Also a generic enum with a Drop of its own.
 const owningMatchProgram = `import "std/io"
-import "std/string"
+import "std/core"
 import "std/vec"
 
 struct Res { name: str, }
@@ -35,8 +35,8 @@ impl<T> Drop for Slot<T> {
 }
 
 fn num(n: i64) -> str {
-    var b = string.Builder.new()
-    b.push_i64(n)
+    var b = core.Builder.new()
+    b.push(n)
     return b.to_str()
 }
 

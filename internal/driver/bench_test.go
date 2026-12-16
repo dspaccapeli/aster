@@ -94,7 +94,7 @@ func benchColdBuild(b *testing.B, release bool) {
 		if err != nil {
 			b.Fatalf("build failed:\n%v", err)
 		}
-		if got, want := len(rep.Recompiled), benchPkgs+1; got != want {
+		if got, want := len(rep.Recompiled), benchPkgs+2; got != want { // the libraries, the app and std/core, the prelude
 			b.Fatalf("cold build recompiled %d packages, want %d", got, want)
 		}
 	}

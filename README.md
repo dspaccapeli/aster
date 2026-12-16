@@ -127,7 +127,7 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 - Non-escaping closures (`scoped fn(...)` parameters), including over generic element types
   (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
 - Generic structs and `borrow` accessors, and with them `vec.Vec<T>` and `map.Map<K, V>` in the standard library.
-- One text type, `str`, which can be stored anywhere and is shared with a count; `string.Builder` puts text together.
+- One text type, `str`, which can be stored anywhere and is shared with a count; `core.Builder` puts text together, and anything implementing `core.Display` prints with `io.println`.
 - `unsafe` blocks and `unsafe fn`, required for `extern "C"` calls and for `Ptr<T>`, the typed-pointer
   primitive that user-level containers are built from.
 - `let`/`var`, `@copy` versus move, `let`/`inout`/`sink` parameters, deterministic `Drop`.
