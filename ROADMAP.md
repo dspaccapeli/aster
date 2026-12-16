@@ -35,7 +35,8 @@ Items 1-4 of the previous list are done: `Slice<T>`, `Option<T>` and `Result<T, 
 4. ~~Owned closures (slice 09).~~ Done: `owned fn` and `once fn`, and `thread.spawn` takes a closure ([09-owned-closures.md](docs/slices/09-owned-closures.md)).
 5. **Concurrency, option A (D12)**: `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, bounded channels) is done
    ([slice 16](docs/slices/16-sync.md)), and so is fork-join with `thread.join` and `core.split_at`
-   ([slice 17](docs/slices/17-fork-join.md)). Next: `select` over channels, and a work-stealing pool under `join` ([concurrency-options.md](docs/concurrency-options.md)).
+   ([slice 17](docs/slices/17-fork-join.md)). `select` over channels is done too ([slice 18](docs/slices/18-select.md)). Next: a work-stealing pool under `join`, send
+   cases in `select`, and a `std/time` ([concurrency-options.md](docs/concurrency-options.md)).
 6. **Concurrency, option B (D12)**: Go-style stackful tasks over the same types, with a scheduler, timers and a network poller.
 7. **Run the `tcc` dev backend over the closure and pointer programs.** `TestClosureProgramsBuildWithTCC` exists and skips when `tcc` is not on `PATH`.
 

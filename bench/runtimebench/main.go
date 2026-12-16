@@ -6,7 +6,9 @@
 //	go run ./bench/runtimebench [-runs 5] [kernel ...]
 //
 // Each kernel lives in bench/testdata/kernels/<name>/ as main.aster, main.c, main.go and main.rs. Languages
-// whose toolchain is not installed are skipped. All implementations must print the same output;
+// whose toolchain is not installed, or that a kernel has no source for, are skipped. For each it reports the build
+// time (one build, from scratch for Aster), the best wall time of the runs, the CPU time and peak memory (RSS) of
+// that run. All implementations must print the same output;
 // a mismatch is reported as an error so a fast-but-wrong binary can never win.
 package main
 
@@ -17,7 +19,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"syscall"
 	"time"
 
 	"aster-lang/internal/driver"
@@ -25,7 +29,15 @@ import (
 
 type impl struct {
 	lang  string
+	src   string
 	build func(kernelDir, out string) error
+}
+
+// result is one binary's best run.
+type result struct {
+	wall, cpu time.Duration
+	rssBytes  int64
+	stdout    string
 }
 
 func main() {
@@ -58,11 +70,19 @@ func main() {
 	for _, name := range names {
 		dir := filepath.Join(kernelsRoot, name)
 		fmt.Printf("\n%s (best of %d)\n", name, *runs)
+		fmt.Printf("  %-6s %10s %10s %10s %10s %8s\n", "", "build", "run", "cpu", "peak RSS", "run vs")
 		var refOut string
 		var base time.Duration
 		for _, im := range impls {
 			out := filepath.Join(tmp, name+"-"+im.lang)
-			if err := im.build(dir, out); err != nil {
+			if _, err := os.Stat(filepath.Join(dir, im.src)); err != nil {
+				fmt.Printf("  %-6s skipped (no %s)\n", im.lang, im.src)
+				continue
+			}
+			buildStart := time.Now()
+			err := im.build(dir, out)
+			buildTime := time.Since(buildStart)
+			if err != nil {
 				if err == errSkip {
 					fmt.Printf("  %-6s skipped (toolchain not found)\n", im.lang)
 					continue
@@ -71,23 +91,24 @@ func main() {
 				failed = true
 				continue
 			}
-			best, stdout, err := timeBinary(out, *runs)
+			best, err := timeBinary(out, *runs)
 			if err != nil {
 				fmt.Printf("  %-6s RUN FAILED: %v\n", im.lang, err)
 				failed = true
 				continue
 			}
 			if refOut == "" {
-				refOut = stdout
-			} else if stdout != refOut {
-				fmt.Printf("  %-6s WRONG OUTPUT: got %q, want %q\n", im.lang, stdout, refOut)
+				refOut = best.stdout
+			} else if best.stdout != refOut {
+				fmt.Printf("  %-6s WRONG OUTPUT: got %q, want %q\n", im.lang, best.stdout, refOut)
 				failed = true
 				continue
 			}
 			if base == 0 {
-				base = best
+				base = best.wall
 			}
-			fmt.Printf("  %-6s %8.1f ms   %.2fx of %s\n", im.lang, ms(best), float64(best)/float64(base), impls[0].lang)
+			fmt.Printf("  %-6s %7.0f ms %7.1f ms %7.1f ms %7.1f MB %7.2fx\n", im.lang, ms(buildTime), ms(best.wall), ms(best.cpu),
+				float64(best.rssBytes)/(1<<20), float64(best.wall)/float64(base))
 		}
 	}
 	if failed {
@@ -99,7 +120,7 @@ var errSkip = fmt.Errorf("skip")
 
 func implementations() []impl {
 	return []impl{
-		{"aster", func(dir, out string) error {
+		{"aster", "main.aster", func(dir, out string) error {
 			abs, err := filepath.Abs(dir)
 			if err != nil {
 				return err
@@ -111,7 +132,7 @@ func implementations() []impl {
 			})
 			return err
 		}},
-		{"c", func(dir, out string) error {
+		{"c", "main.c", func(dir, out string) error {
 			cc := os.Getenv("CC")
 			if cc == "" {
 				cc = "clang"
@@ -121,13 +142,13 @@ func implementations() []impl {
 			}
 			return run(cc, "-std=c11", "-O2", "-flto", "-fwrapv", "-fno-strict-aliasing", filepath.Join(dir, "main.c"), "-o", out)
 		}},
-		{"go", func(dir, out string) error {
+		{"go", "main.go", func(dir, out string) error {
 			if _, err := exec.LookPath("go"); err != nil {
 				return errSkip
 			}
 			return run("go", "build", "-o", out, filepath.Join(dir, "main.go"))
 		}},
-		{"rust", func(dir, out string) error {
+		{"rust", "main.rs", func(dir, out string) error {
 			if _, err := exec.LookPath("rustc"); err != nil {
 				return errSkip
 			}
@@ -146,24 +167,28 @@ func run(name string, args ...string) error {
 	return nil
 }
 
-func timeBinary(path string, runs int) (time.Duration, string, error) {
-	var best time.Duration
-	var stdout string
+func timeBinary(path string, runs int) (result, error) {
+	var best result
 	for i := 0; i < runs; i++ {
 		var out bytes.Buffer
 		cmd := exec.Command(path)
 		cmd.Stdout = &out
 		start := time.Now()
 		if err := cmd.Run(); err != nil {
-			return 0, "", err
+			return result{}, err
 		}
 		d := time.Since(start)
-		if best == 0 || d < best {
-			best = d
+		if best.wall == 0 || d < best.wall {
+			best = result{wall: d, cpu: cmd.ProcessState.UserTime() + cmd.ProcessState.SystemTime(), stdout: out.String()}
+			if ru, ok := cmd.ProcessState.SysUsage().(*syscall.Rusage); ok {
+				best.rssBytes = ru.Maxrss // bytes on macOS
+				if runtime.GOOS != "darwin" {
+					best.rssBytes *= 1024 // kilobytes on Linux
+				}
+			}
 		}
-		stdout = out.String()
 	}
-	return best, stdout, nil
+	return best, nil
 }
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }

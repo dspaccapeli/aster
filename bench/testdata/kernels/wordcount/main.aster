@@ -1,0 +1,28 @@
+// Counts 2M generated words over 100k distinct ones in a Map<str, i64>: text built at run time, hashing, counted str.
+import "std/core"
+import "std/io"
+import "std/map"
+
+fn main() -> i32 {
+    var counts = map.Map<str, i64>.new()
+    var x: i64 = 12345
+    for i in 0..2000000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        var b = core.Builder.new()
+        b.push("w")
+        b.push(x % 100000)
+        let w = b.to_str()
+        if counts.contains(w) {
+            counts[w] += 1
+        } else {
+            counts.insert(w, 1)
+        }
+    }
+    var most: i64 = 0
+    for e in counts {
+        if e.value > most { most = e.value }
+    }
+    io.println(counts.len())
+    io.println(most)
+    return 0
+}

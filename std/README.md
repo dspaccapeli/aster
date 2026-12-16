@@ -134,5 +134,8 @@ move to threads with `sink`, and what they share is freed with the last one. See
 | `tx.send(sink v) -> Option<T>` | Queues `v`, waiting while the channel is full; `Some(v)` gives it back if no receiver is left |
 | `rx.recv() -> Option<T>` | The next value, waiting for one; `None` once every sender is gone and the queue is empty |
 | `rx.each(f: scoped fn(sink T))` | Runs `f` on each value until the stream ends |
+| `select(body: scoped fn(inout Select)) -> bool` | Waits until one case named in `body` can run, runs it and returns `true`; `false` once every channel ended and there is no timeout. `body` may run several times, so it should only name cases. |
+| `s.recv<T>(rx: Receiver<T>, f: scoped fn(sink T))` | A case: a value from `rx` |
+| `s.timeout(ms: u64, f: scoped fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
 
 `core.drop(sink x)` drops a handle early, as in `core.drop(sink tx)` to end a stream.

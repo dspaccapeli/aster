@@ -1,0 +1,24 @@
+// Sieve of Eratosthenes over a Vec<bool>: Vec growth, indexing through a borrow accessor, bounds checks.
+import "std/io"
+import "std/vec"
+
+fn main() -> i32 {
+    let n: usize = 50000000
+    var composite = vec.Vec<bool>.with_capacity(n + 1)
+    for i in 0..n + 1 { composite.push(false) }
+    var count: i64 = 0
+    var i: usize = 2
+    while i <= n {
+        if !composite[i] {
+            count += 1
+            var j = i * i
+            while j <= n {
+                composite[j] = true
+                j += i
+            }
+        }
+        i += 1
+    }
+    io.println(count)
+    return 0
+}

@@ -1,0 +1,42 @@
+// A producer feeds 2M jobs through a bounded channel to 4 workers, which send results back on another.
+import "std/core"
+import "std/io"
+import "std/sync"
+import "std/thread"
+import "std/vec"
+
+fn main() -> i32 {
+    let jobs = sync.Receiver<i64>.new(256)
+    let results = sync.Receiver<i64>.new(256)
+    var workers = vec.Vec<thread.JoinHandle>.new()
+    for w in 0..4 {
+        let rx = jobs.clone()
+        let tx = results.sender()
+        workers.push(thread.spawn([sink rx, sink tx] || {
+            rx.each(|n| { tx.send((n * n) % 1000003) })
+            return 0
+        }))
+    }
+    let submit = jobs.sender()
+    core.drop(sink jobs)
+    let producer = thread.spawn([sink submit] || {
+        for i in 0..2000000 { submit.send(i as i64) }
+        return 0
+    })
+    var total: i64 = 0
+    var count: i64 = 0
+    results.each(|r| {
+        total += r
+        count += 1
+    })
+    producer.join()
+    while workers.len() > 0 {
+        match workers.pop() {
+            Option.Some(h) => h.join()
+            Option.None => {}
+        }
+    }
+    io.println(count)
+    io.println(total)
+    return 0
+}

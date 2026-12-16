@@ -597,6 +597,19 @@ static inline void aster_atomic_free(void* raw) {
     free(raw);
 }
 
+/* A thread waiting in sync.select: woken by whichever of its channels changes first. */
+typedef struct {
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    bool fired;
+} AsterSelWaiter;
+
+/* One select waiter on one channel's list. */
+typedef struct AsterSelNode {
+    AsterSelWaiter* w;
+    struct AsterSelNode* next;
+} AsterSelNode;
+
 /* A channel's lock, waiting places and counts. Its queue is Aster code over Ptr<T>, changed only under the lock. */
 typedef struct {
     atomic_size_t handles;
@@ -607,7 +620,18 @@ typedef struct {
     size_t receivers;
     bool had_sender; /* the stream ends once it has had a sender and none is left */
     size_t head, len, cap; /* the queue: slots of the Aster side's buffer */
+    AsterSelNode* selects; /* the selects waiting for a value or the end of the stream */
 } AsterChanBlock;
+
+/* With the channel's lock held: wakes every select waiting on it. Lock order is always channel, then waiter. */
+static inline void aster_chan_wake_selects(AsterChanBlock* c) {
+    for (AsterSelNode* n = c->selects; n; n = n->next) {
+        pthread_mutex_lock(&n->w->mu);
+        n->w->fired = true;
+        pthread_cond_signal(&n->w->cv);
+        pthread_mutex_unlock(&n->w->mu);
+    }
+}
 
 static inline void* aster_chan_new(size_t cap) {
     AsterChanBlock* c = (AsterChanBlock*)aster_handle_new(sizeof(AsterChanBlock));
@@ -646,6 +670,7 @@ static inline bool aster_chan_remove(void* raw, bool sender) {
     pthread_mutex_lock(&c->mu);
     if (sender && --c->senders == 0) {
         pthread_cond_broadcast(&c->not_empty);
+        aster_chan_wake_selects(c);
     } else if (!sender && --c->receivers == 0) {
         pthread_cond_broadcast(&c->not_full);
     }
@@ -697,6 +722,89 @@ static inline void aster_chan_wait(void* raw, bool for_room) {
 static inline void aster_chan_signal(void* raw, bool room) {
     AsterChanBlock* c = (AsterChanBlock*)raw;
     pthread_cond_signal(room ? &c->not_full : &c->not_empty);
+    if (!room) {
+        aster_chan_wake_selects(c);
+    }
+}
+
+/* Milliseconds on a clock that only goes forward. */
+static inline int64_t aster_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* A different number on every call, for which select case goes first. */
+static inline uint64_t aster_select_seed(void) {
+    static _Atomic(uint64_t) state = 0x9E3779B97F4A7C15ull;
+    uint64_t x = atomic_fetch_add_explicit(&state, 0x9E3779B97F4A7C15ull, memory_order_relaxed);
+    x ^= x >> 30;
+    x *= 0xBF58476D1CE4E5B9ull;
+    x ^= x >> 27;
+    x *= 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+
+/* Sleeps until one of the n channels has a value or has ended, or until deadline (aster_now_ms; -1 for none). A
+   channel that already has one, checked under its lock while registering, ends the wait at once, so no wakeup is
+   lost. Returns with the waiter taken off every list. */
+static inline void aster_select_wait(void* const* chans, size_t n, int64_t deadline) {
+    AsterSelWaiter w;
+    pthread_mutex_init(&w.mu, NULL);
+    pthread_cond_init(&w.cv, NULL);
+    w.fired = false;
+    AsterSelNode* nodes = (AsterSelNode*)aster_alloc((n ? n : 1) * sizeof(AsterSelNode));
+    size_t registered = 0;
+    for (; registered < n; registered++) {
+        AsterChanBlock* c = (AsterChanBlock*)chans[registered];
+        pthread_mutex_lock(&c->mu);
+        if (c->len > 0 || !aster_chan_open_for_recv(c)) {
+            pthread_mutex_unlock(&c->mu);
+            pthread_mutex_lock(&w.mu);
+            w.fired = true;
+            pthread_mutex_unlock(&w.mu);
+            break;
+        }
+        nodes[registered].w = &w;
+        nodes[registered].next = c->selects;
+        c->selects = &nodes[registered];
+        pthread_mutex_unlock(&c->mu);
+    }
+    pthread_mutex_lock(&w.mu);
+    while (!w.fired) {
+        if (deadline < 0) {
+            pthread_cond_wait(&w.cv, &w.mu);
+            continue;
+        }
+        int64_t left = deadline - aster_now_ms();
+        if (left <= 0) {
+            break;
+        }
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_sec += left / 1000;
+        ts.tv_nsec += (left % 1000) * 1000000;
+        if (ts.tv_nsec >= 1000000000) {
+            ts.tv_sec++;
+            ts.tv_nsec -= 1000000000;
+        }
+        pthread_cond_timedwait(&w.cv, &w.mu, &ts);
+    }
+    pthread_mutex_unlock(&w.mu);
+    for (size_t i = 0; i < registered; i++) {
+        AsterChanBlock* c = (AsterChanBlock*)chans[i];
+        pthread_mutex_lock(&c->mu);
+        for (AsterSelNode** p = &c->selects; *p; p = &(*p)->next) {
+            if (*p == &nodes[i]) {
+                *p = nodes[i].next;
+                break;
+            }
+        }
+        pthread_mutex_unlock(&c->mu);
+    }
+    free(nodes);
+    pthread_mutex_destroy(&w.mu);
+    pthread_cond_destroy(&w.cv);
 }
 
 static inline void aster_chan_free(void* raw) {

@@ -691,7 +691,7 @@ design promises versus what ships.
 | `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
 | `std/thread` | `JoinHandle<T>`, `spawn` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`), and `join(f, g)` (§10.2) |
-| `std/sync` | `Mutex<T>`, `Channel<T>`, `AtomicI64` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), and channels as `Receiver<T>` and `Sender<T>` (§10.1) |
+| `std/sync` | `Mutex<T>`, `Channel<T>`, `AtomicI64` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 
 ### 10.1 Sharing state across threads
 
@@ -724,7 +724,21 @@ jobs.each(|job| run(sink job))             // until every sender is gone
   share one stream, each value going to one of them. There is no `close`: dropping the senders ends the stream.
 - Values still queued when the last handle goes are dropped.
 
-> **Implementation note:** `for v in rx` is not supported; use `rx.each(...)`. There is no `select` yet.
+- `sync.select(body)` waits on several channels. `body` gets a `Select` and names the cases: `s.recv(rx, f)` takes a
+  value from `rx` and runs `f` with it, `s.timeout(ms, f)` runs `f` if nothing came for `ms` milliseconds (`0` is a
+  default). One case runs, then `select` returns `true`; it returns `false` once every channel it waits on has ended
+  and it has no timeout. It runs `body` several times (to count the cases, try them, and try again after waking), so
+  `body` should only call `s`'s methods. Each call tries a random case first, so no channel is starved.
+
+```rust
+while sync.select(|s| {
+    s.recv(jobs, |job| run(sink job))
+    s.recv(quit, |q| { stop = true })
+    s.timeout(5000, || io.eprintln("idle"))
+}) { if stop { break } }
+```
+
+> **Implementation note:** `for v in rx` is not supported; use `rx.each(...)`. `select` has no send cases yet.
 
 ### 10.2 Fork-join
 

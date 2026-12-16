@@ -20,6 +20,8 @@
 // is freed with the last one. Handles move to other threads with `sink`, like any value. The value in a Mutex is
 // reached only inside lock's closure, which cannot keep it.
 
+import "std/vec"
+
 extern "C" fn aster_handle_retain(raw: rawptr)
 extern "C" fn aster_handle_release(raw: rawptr) -> bool
 extern "C" fn aster_shared_new() -> rawptr
@@ -48,6 +50,9 @@ extern "C" fn aster_chan_has_receivers(raw: rawptr) -> bool
 extern "C" fn aster_chan_wait(raw: rawptr, for_room: bool)
 extern "C" fn aster_chan_signal(raw: rawptr, room: bool)
 extern "C" fn aster_chan_free(raw: rawptr)
+extern "C" fn aster_now_ms() -> i64
+extern "C" fn aster_select_seed() -> u64
+extern "C" fn aster_select_wait(chans: Ptr<rawptr>, n: usize, deadline: i64)
 
 // The value a Ptr<T> points at, as a place: `s[0]` can be passed `inout`.
 struct Slot<T> {
@@ -328,6 +333,151 @@ impl<T> Sender<T> {
             aster_chan_signal(self.raw, false)
             aster_chan_unlock(self.raw)
             return Option.None
+        }
+    }
+}
+
+// --- select ---
+
+enum Polled<T> {
+    Value(T),
+    Empty,
+    Ended,
+}
+
+// What a select finds without waiting.
+fn poll<T>(rx: Receiver<T>) -> Polled<T> {
+    unsafe {
+        aster_chan_lock(rx.raw)
+        if aster_chan_len(rx.raw) == 0 {
+            let open = aster_chan_open_for_recv(rx.raw)
+            aster_chan_unlock(rx.raw)
+            if open {
+                return Polled.Empty
+            }
+            return Polled.Ended
+        }
+        let v = rx.buf.add(aster_chan_pop_slot(rx.raw)).take()
+        aster_chan_signal(rx.raw, true)
+        aster_chan_unlock(rx.raw)
+        return Polled.Value(v)
+    }
+}
+
+// The cases of one select call, given to its body. See select.
+pub struct Select {
+    mode: i32, // 0: counting the cases; 1: trying them; 2: running the timeout that passed
+    index: usize, // the case being visited
+    start: usize, // the case tried first in this call
+    pass: i32, // 0: the cases from start on; 1: the ones before it
+    done: bool,
+    live: usize, // channels that may still give a value
+    chans: vec.Vec<rawptr>,
+    began: i64,
+    deadline: i64, // the earliest timeout, or -1
+    timeout_case: usize,
+}
+
+// Waits until one of the cases body gives can run, runs it, and returns true; returns false if every channel it
+// waits on has ended and it has no timeout.
+//
+//     while sync.select(|s| {
+//         s.recv(jobs, |job| run(sink job))
+//         s.recv(quit, |q| { stop = true })
+//         s.timeout(5000, || io.eprintln("idle"))
+//     }) { if stop { break } }
+//
+// body may run several times, so it should only call s's methods; one case's closure runs, once. Each call starts
+// with a different case, so no channel is starved. `timeout(0, f)` runs f if no value is ready now.
+pub fn select(body: scoped fn(inout Select)) -> bool {
+    var s = Select {
+        mode: 0,
+        index: 0,
+        start: 0,
+        pass: 0,
+        done: false,
+        live: 0,
+        chans: vec.Vec<rawptr>.new(),
+        began: 0,
+        deadline: -1,
+        timeout_case: 0,
+    }
+    unsafe { s.began = aster_now_ms() }
+    body(inout s)
+    if s.index > 0 {
+        unsafe { s.start = (aster_select_seed() % (s.index as u64)) as usize }
+    }
+    s.mode = 1
+    while true {
+        s.chans.clear()
+        s.live = 0
+        for pass in 0..2 {
+            s.pass = pass
+            s.index = 0
+            body(inout s)
+            if s.done {
+                return true
+            }
+        }
+        var now: i64 = 0
+        unsafe { now = aster_now_ms() }
+        if s.deadline >= 0 && now >= s.deadline {
+            s.mode = 2
+            s.index = 0
+            body(inout s)
+            return true
+        }
+        if s.live == 0 && s.deadline < 0 {
+            return false
+        }
+        unsafe { aster_select_wait(s.chans.as_slice().as_ptr(), s.chans.len(), s.deadline) }
+    }
+    return false
+}
+
+impl Select {
+    // Whether case i is tried in this pass.
+    fn turn(self, i: usize) -> bool {
+        if self.pass == 0 {
+            return i >= self.start
+        }
+        return i < self.start
+    }
+
+    // A case that takes a value from rx and runs f with it.
+    pub fn recv<T>(inout self, rx: Receiver<T>, f: scoped fn(sink T)) {
+        let i = self.index
+        self.index += 1
+        if self.mode != 1 || self.done || !self.turn(i) {
+            return
+        }
+        match poll(rx) {
+            Polled.Value(v) => {
+                self.done = true
+                f(sink v)
+            }
+            Polled.Empty => {
+                self.live += 1
+                self.chans.push(rx.raw)
+            }
+            Polled.Ended => {}
+        }
+    }
+
+    // A case that runs f once ms milliseconds have passed since select began with no other case ready. The earliest
+    // timeout of a select is the one that counts.
+    pub fn timeout(inout self, ms: u64, f: scoped fn()) {
+        let i = self.index
+        self.index += 1
+        if self.mode == 0 {
+            let d = self.began + ms as i64
+            if self.deadline < 0 || d < self.deadline {
+                self.deadline = d
+                self.timeout_case = i
+            }
+        } else if self.mode == 2 && i == self.timeout_case && !self.done {
+            self.done = true
+            f()
         }
     }
 }
