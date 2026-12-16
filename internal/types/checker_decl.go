@@ -444,6 +444,9 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		return Void
 	}
 	te := c.file.Types[tid]
+	if te.Kind == ast.TypeOwned || te.Kind == ast.TypeOnce {
+		return c.resolveOwnedFnType(te)
+	}
 	if te.Kind == ast.TypeClosure {
 		if !c.allowClosureType {
 			c.diags.Add(te.Span, "scoped fn(...) closure types are only allowed as parameter types of functions and inherent methods")
@@ -573,4 +576,36 @@ func (c *Checker) resolveInstance(tm *Template, te ast.TypeExpr) *Type {
 		}
 	}
 	return c.instantiate(tm, args, te.Span)
+}
+
+// resolveOwnedFnType resolves `owned fn(A) -> R` or `once fn(A) -> R`: the type of a closure that owns its captures,
+// which can be stored, returned and moved like any value.
+func (c *Checker) resolveOwnedFnType(te ast.TypeExpr) *Type {
+	saved := c.allowClosureType
+	c.allowClosureType = false // its parameters cannot be scoped fn types: it is not called right away
+	defer func() { c.allowClosureType = saved }()
+	params := make([]ParamInfo, 0, len(te.Args))
+	for i, a := range te.Args {
+		pt := c.resolveType(a)
+		if pt == Invalid {
+			return Invalid
+		}
+		mode := ast.ModeLet
+		if i < len(te.ParamModes) {
+			mode = te.ParamModes[i]
+		}
+		params = append(params, ParamInfo{Mode: mode, Type: pt})
+	}
+	ret := Void
+	if te.ReturnType != ast.NoType {
+		if ret = c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned"); ret == Invalid {
+			return Invalid
+		}
+	}
+	t := c.checked.InternOwned(params, ret, te.Kind == ast.TypeOnce)
+	if ContainsTypeParam(t) {
+		c.diags.Add(te.Span, "%s mentions a type parameter; owned closure types cannot yet, but a type parameter can stand for one", t)
+		return Invalid
+	}
+	return t
 }

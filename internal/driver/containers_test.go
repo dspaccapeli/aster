@@ -558,7 +558,7 @@ fn main() -> i32 { var b = string.Builder.new()
  b.push("shared")
  let s = b.to_str()
  var hs = vec.Vec<thread.JoinHandle>.new()
- for i in 0..8 { hs.push(thread.spawn(work, Job { name: s, n: i })) }
+ for i in 0..8 { hs.push(thread.spawn([s, i] || work(Job { name: s, n: i }))) }
  var sum = 0
  while !hs.is_empty() { sum += hs.remove(0).join() }
  io.print(s)

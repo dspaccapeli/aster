@@ -37,6 +37,7 @@ const (
 	KindSelf
 	KindClosure // scoped fn(...) -> R: non-escaping closure; only a function parameter type
 	KindPtr     // Ptr<T>: unchecked typed pointer; its operations are unsafe
+	KindOwnedFn // owned fn(...) -> R, or once fn(...) -> R with Once: a closure that owns its captures
 )
 
 type FieldInfo struct {
@@ -76,6 +77,7 @@ type Type struct {
 	Bounds         []*TraitInfo      // for KindTypeParam: the traits it is bounded by, `T: Eq + Hash`
 	FnParams       []ParamInfo       // for KindFn and KindClosure
 	FnReturn       *Type             // for KindFn and KindClosure
+	Once           bool              // for KindOwnedFn: a once fn, used up by its call
 }
 
 // NeedsDrop reports whether values of this type require running Drop (directly or recursively).
@@ -90,7 +92,7 @@ func (t *Type) NeedsDrop() bool {
 		return true
 	}
 	switch t.Kind {
-	case KindStr:
+	case KindStr, KindOwnedFn:
 		return true
 	case KindStruct:
 		for _, f := range t.Fields {
@@ -318,6 +320,7 @@ type CheckedFile struct {
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
 	FnClosureExprs   map[ast.ExprID]*FnSig // ExprIdent naming a plain function passed where a scoped fn(...) -> R is expected
+	OwnedAsScoped    map[ast.ExprID]bool   // an owned fn passed where a scoped fn is expected: borrowed for the call
 	FnValExprs       map[ast.ExprID]*FnSig // ExprIdent referencing a function as a first-class fn pointer
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
@@ -395,7 +398,7 @@ func ContainsTypeParam(t *Type) bool {
 				return true
 			}
 		}
-	case KindClosure, KindFn:
+	case KindClosure, KindFn, KindOwnedFn:
 		for _, p := range t.FnParams {
 			if ContainsTypeParam(p.Type) {
 				return true
@@ -424,7 +427,7 @@ func typeParamKey(ts ...*Type) string {
 			for _, a := range t.InstArgs {
 				walk(a)
 			}
-		case KindClosure, KindFn:
+		case KindClosure, KindFn, KindOwnedFn:
 			for _, p := range t.FnParams {
 				walk(p.Type)
 			}
@@ -461,13 +464,16 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 			}
 			return cf.instantiate(t, args)
 		}
-	case KindClosure, KindFn:
+	case KindClosure, KindFn, KindOwnedFn:
 		ps := make([]ParamInfo, len(t.FnParams))
 		for i, p := range t.FnParams {
 			ps[i] = ParamInfo{Mode: p.Mode, Type: cf.Substitute(p.Type, bindings)}
 		}
 		if t.Kind == KindFn {
 			return cf.InternFn(ps, cf.Substitute(t.FnReturn, bindings))
+		}
+		if t.Kind == KindOwnedFn {
+			return cf.InternOwned(ps, cf.Substitute(t.FnReturn, bindings), t.Once)
 		}
 		return cf.InternClosure(ps, cf.Substitute(t.FnReturn, bindings))
 	}
@@ -497,7 +503,17 @@ type LambdaInfo struct {
 	Type     *Type // the scoped fn(...) -> R type the lambda was checked against
 	ABI      *Type // for a lambda passed to a generic function: the callee's declared scoped fn type, which mentions type parameters and fixes the C calling convention; nil otherwise
 	Params   []ParamInfo
-	Captures []*Capture // in order of first use
+	Captures []*Capture     // in order of first use
+	Owned    bool           // an owned or once fn: its environment holds the values of List
+	List     []OwnedCapture // an owned closure's capture list, in the order written
+}
+
+// OwnedCapture is an entry of an owned closure's capture list: the variable is moved (Sink) or copied into the
+// closure's environment.
+type OwnedCapture struct {
+	Name string
+	Type *Type
+	Sink bool
 }
 
 // InternFn returns the canonical fn(...) -> R type, so that two mentions of one signature are the
@@ -530,6 +546,15 @@ func (cf *CheckedFile) InternFn(params []ParamInfo, ret *Type) *Type {
 
 // InternClosure returns the canonical scoped fn(...) -> R type for the given signature.
 func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
+	return cf.internClosureKind(params, ret, KindClosure, false)
+}
+
+// InternOwned returns the canonical owned fn(...) -> R type, or once fn(...) -> R if once.
+func (cf *CheckedFile) InternOwned(params []ParamInfo, ret *Type, once bool) *Type {
+	return cf.internClosureKind(params, ret, KindOwnedFn, once)
+}
+
+func (cf *CheckedFile) internClosureKind(params []ParamInfo, ret *Type, kind Kind, once bool) *Type {
 	parts := make([]string, len(params))
 	for i, p := range params {
 		if p.Mode != ast.ModeLet {
@@ -538,7 +563,14 @@ func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
 			parts[i] = p.Type.String()
 		}
 	}
-	name := "scoped fn(" + strings.Join(parts, ", ") + ") -> " + ret.String()
+	prefix := "scoped"
+	if kind == KindOwnedFn {
+		prefix = "owned"
+		if once {
+			prefix = "once"
+		}
+	}
+	name := prefix + " fn(" + strings.Join(parts, ", ") + ") -> " + ret.String()
 	key := name
 	{
 		var tys []*Type
@@ -554,7 +586,7 @@ func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
 	for i, p := range params {
 		ps[i] = ParamInfo{Mode: p.Mode, Type: p.Type}
 	}
-	t := &Type{Kind: KindClosure, Name: name, IsCopy: true, FnParams: ps, FnReturn: ret}
+	t := &Type{Kind: kind, Name: name, IsCopy: kind == KindClosure, FnParams: ps, FnReturn: ret, Once: once}
 	cf.ClosureTypes[key] = t
 	return t
 }

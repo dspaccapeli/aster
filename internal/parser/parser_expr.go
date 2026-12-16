@@ -233,6 +233,9 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		}
 		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: tok.Text})
 	case lexer.LBracket:
+		if p.captureListAhead() {
+			return p.parseOwnedLambda()
+		}
 		// Slice literal: [e1, e2, ...]
 		p.advance()
 		var elems []ast.ExprID
@@ -256,6 +259,7 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		})
 	case lexer.Pipe, lexer.OrOr:
 		return p.parseLambda()
+
 	case lexer.Minus, lexer.Bang, lexer.Caret:
 		p.advance()
 		operand := p.parseExpr(unaryPrec)
@@ -316,6 +320,59 @@ func (p *Parser) parseStructLit(pkgName string, nameTok lexer.Token, startSpan d
 		Text:   nameTok.Text,
 		Fields: fields,
 	})
+}
+
+// captureListAhead reports whether the `[` at the cursor starts a capture list: its matching `]` is followed by
+// `|` or `||`.
+func (p *Parser) captureListAhead() bool {
+	depth := 0
+	for i := p.pos; i < len(p.toks); i++ {
+		switch p.toks[i].Kind {
+		case lexer.LBracket:
+			depth++
+		case lexer.RBracket:
+			depth--
+			if depth == 0 {
+				return i+1 < len(p.toks) && (p.toks[i+1].Kind == lexer.Pipe || p.toks[i+1].Kind == lexer.OrOr)
+			}
+		case lexer.EOF:
+			return false
+		}
+	}
+	return false
+}
+
+// parseOwnedLambda parses a closure that owns its captures: `[sink a, b] |x| body`.
+func (p *Parser) parseOwnedLambda() ast.ExprID {
+	lb := p.advance()
+	var caps []ast.LambdaCapture
+	for p.cur().Kind != lexer.RBracket && p.cur().Kind != lexer.EOF {
+		sink := false
+		if p.cur().Kind == lexer.KwSink {
+			p.advance()
+			sink = true
+		}
+		nameTok, ok := p.expect(lexer.Ident)
+		if !ok {
+			break
+		}
+		caps = append(caps, ast.LambdaCapture{Name: nameTok.Text, Sink: sink, Span: nameTok.Span})
+		if p.cur().Kind == lexer.Comma {
+			p.advance()
+		} else {
+			break
+		}
+	}
+	if _, ok := p.expect(lexer.RBracket); !ok {
+		return ast.NoExpr
+	}
+	id := p.parseLambda()
+	if id != ast.NoExpr {
+		lam := &p.file.Exprs[id]
+		lam.Owned, lam.Captures = true, caps
+		lam.Span.Start = lb.Span.Start
+	}
+	return id
 }
 
 // parseLambda parses a closure expression: `|a, b| expr`, `|a: T| { stmts }` or `|| expr`.

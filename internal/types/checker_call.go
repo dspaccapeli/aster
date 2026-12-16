@@ -197,7 +197,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		}
 		if recvT != nil && recvT.Kind == KindStruct {
 			for _, fld := range recvT.Fields {
-				if fld.Name == callee.Text && fld.Type.Kind == KindFn {
+				if fld.Name == callee.Text && (fld.Type.Kind == KindFn || fld.Type.Kind == KindOwnedFn) {
 					return c.checkFnPtrCall(eid, e, callee.Text)
 				}
 			}
@@ -208,7 +208,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 
 	if callee.Kind != ast.ExprIdent {
 		// Any other expression of fn type can be called too, as in fs[i](x) or choose()(x).
-		if ft := c.checkExpr(e.LHS, nil); ft != nil && ft.Kind == KindFn {
+		if ft := c.checkExpr(e.LHS, nil); ft != nil && (ft.Kind == KindFn || ft.Kind == KindOwnedFn) {
 			return c.checkFnPtrCall(eid, e, "the value")
 		} else if ft == Invalid {
 			return Invalid
@@ -225,7 +225,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		return ct.FnReturn
 	}
 	// Call of a fn value held in a local or parameter.
-	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && v.typ != nil && v.typ.Kind == KindFn {
+	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && v.typ != nil && (v.typ.Kind == KindFn || v.typ.Kind == KindOwnedFn) {
 		return c.checkFnPtrCall(eid, e, callee.Text)
 	}
 	sig, ok := c.lookupFn(callee.Text)
@@ -272,6 +272,12 @@ func (c *Checker) checkMethodVisible(t *Type, sig *FnSig, span diag.Span) {
 // checkFnPtrCall checks a call whose callee is an expression of fn type.
 func (c *Checker) checkFnPtrCall(eid ast.ExprID, e ast.Expr, name string) *Type {
 	ft := c.checkExpr(e.LHS, nil)
+	if ft != nil && ft.Kind == KindOwnedFn {
+		// Called like a scoped fn: through its function and environment. A once fn is used up (see borrow).
+		c.checked.ClosureCalls[eid] = ft
+		c.checkCallArgs(e, &FnSig{Name: name, Params: ft.FnParams, Return: ft.FnReturn}, 0)
+		return ft.FnReturn
+	}
 	if ft == nil || ft.Kind != KindFn {
 		return Invalid
 	}
@@ -341,6 +347,9 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 		c.argOK[a] = true
 		got := c.checkExpr(a, want)
 		argSpan := c.file.Exprs[a].Span
+		if got != nil && got.Kind == KindOwnedFn && want != nil && want.Kind == KindClosure {
+			got = c.ownedAsScoped(a, got, want, argSpan)
+		}
 		if got != nil && got.Kind == KindClosure && p.Type.Kind == KindTypeParam {
 			// Binding T to a closure type would let a non-escaping closure be stored by generic code.
 			c.diags.Add(argSpan, "a closure cannot be passed for the type parameter %s", p.Type.Name)
@@ -409,7 +418,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig) *Type
 		case ast.ModeSink:
 			if callMode == ast.ModeInout {
 				c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
-			} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) {
+			} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) && c.checked.FnClosureExprs[a] == nil {
 				if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
 					c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)
 				}
@@ -529,6 +538,9 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 		c.argOK[a] = true
 		got := c.checkExpr(a, want)
 		argSpan := c.file.Exprs[a].Span
+		if got != nil && got.Kind == KindOwnedFn && want != nil && want.Kind == KindClosure {
+			got = c.ownedAsScoped(a, got, want, argSpan)
+		}
 		if sig.Generic != nil && i+paramOffset < len(sig.Params) {
 			got = c.closureForGeneric(a, got, sig.Generic.Params[i+paramOffset].Type, sig.Name)
 		}
@@ -549,7 +561,7 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 			case ast.ModeSink:
 				if callMode == ast.ModeInout {
 					c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
-				} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) {
+				} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) && c.checked.FnClosureExprs[a] == nil {
 					// For move-only variables, require explicit `sink` at call site (temporaries like StructLit are already rvalues).
 					if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
 						c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)

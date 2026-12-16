@@ -27,6 +27,8 @@ const (
 	KwUnsafe
 	KwBorrow
 	KwScoped
+	KwOwned
+	KwOnce
 	KwLet
 	KwVar
 	KwInout
@@ -109,6 +111,8 @@ var keywords = map[string]Kind{
 	"unsafe":   KwUnsafe,
 	"borrow":   KwBorrow,
 	"scoped":   KwScoped,
+	"owned":    KwOwned,
+	"once":     KwOnce,
 	"let":      KwLet,
 	"var":      KwVar,
 	"inout":    KwInout,
@@ -188,6 +192,10 @@ func (k Kind) String() string {
 		return "borrow"
 	case KwScoped:
 		return "scoped"
+	case KwOwned:
+		return "owned"
+	case KwOnce:
+		return "once"
 	case KwLet:
 		return "let"
 	case KwVar:

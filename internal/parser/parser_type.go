@@ -8,11 +8,16 @@ import (
 
 func (p *Parser) parseType() ast.TypeID {
 	tok := p.cur()
-	isClosure := tok.Kind == lexer.KwScoped
+	isClosure := tok.Kind == lexer.KwScoped || tok.Kind == lexer.KwOwned || tok.Kind == lexer.KwOnce
 	if tok.Kind == lexer.KwFn || isClosure {
 		kind := ast.TypeFn
-		if isClosure {
+		switch tok.Kind {
+		case lexer.KwScoped:
 			kind = ast.TypeClosure
+		case lexer.KwOwned:
+			kind = ast.TypeOwned
+		case lexer.KwOnce:
+			kind = ast.TypeOnce
 		}
 		p.advance()
 		if isClosure {

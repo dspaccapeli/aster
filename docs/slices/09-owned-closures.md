@@ -1,6 +1,6 @@
-# Slice 09 (proposed): Owned Closures
+# Slice 09: Owned Closures
 
-**Status: design only. Nothing in this document is implemented.** It builds on [slice 08](08-closures.md), which delivered closures that borrow their captures for one call.
+**Status: done.** It builds on [slice 08](08-closures.md), which delivered closures that borrow their captures for one call. "As built" at the end lists where the result differs from this design.
 
 ## Why
 
@@ -121,3 +121,27 @@ A `scoped fn` or generic return type has restrictions on type parameters (see [0
 - `go test ./...` and `ASTER_TEST_SANITIZERS=1 go test ./internal/driver` pass with the new cases.
 - `examples/parallel_workers` is rewritten to use `thread.spawn` with a closure and runs clean under both sanitizers.
 - The thread-sharing note in `std/README.md` and SPEC section 10.1 is updated to say what the closure form does and does not fix.
+
+## As built
+
+About 540 compiler and runtime lines, close to the estimate, plus about 180 lines of tests. SPEC §3.5 and D10 hold
+the rules; the differences from the design above:
+
+- **The capture list may be left out** when the closure captures nothing: `thread.spawn(|| work())`. One that
+  captures without a list is an error that shows the list to write.
+- **`thread.spawn` takes only a `once fn() -> i32`.** The old `spawn<T>(f, arg)` is gone, so there is one way to
+  start a thread; its callers became `thread.spawn([sink job] || work(sink job))`.
+- **Named functions** can be used where an `owned fn` or `once fn` is expected (open question 1).
+- **Calling a stored closure** works for an `owned fn` field (`button.on_click(x)`); a `once fn` in a field cannot
+  be called, since that would move part of the struct; `swap` it out into a variable first.
+- **Interface files** read `owned fn(...)` and `once fn(...)` back.
+- **Generic code** (the inherited limits): an owned closure cannot be created inside a generic function, because its
+  environment would have to keep the function's type descriptors, which live on its stack; and an `owned fn` type
+  cannot mention a type parameter. A type parameter can stand for one (`Vec<owned fn(i32) -> i32>`): it has one
+  descriptor, `aster_ti_owned_fn`, whatever its signature.
+- **Mutation between calls** stays out, as planned (option A later if needed).
+- **Exclusivity:** a closure argument that moves a variable counts as a `sink` use of it in that call, so
+  `both(r, [sink r] || take(sink r))` is an error, as `f(r, sink r)` is.
+- **Measured:** the test plan's programs run clean under AddressSanitizer, ThreadSanitizer and `leaks`, including a
+  closure that is never called, one stored in a struct, in a `Vec`, returned, moved into a thread, and a `once fn`
+  that moves one capture out and drops the other.

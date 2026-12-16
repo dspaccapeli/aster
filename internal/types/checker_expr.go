@@ -131,7 +131,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			}
 		} else if k, ok := c.lookupConst(e.Text, e.Span); ok {
 			t = c.useConst(eid, k)
-		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 && expected != nil && expected.Kind == KindClosure && c.argOK[eid] {
+		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 && expected != nil && (expected.Kind == KindClosure && c.argOK[eid] || expected.Kind == KindOwnedFn) {
 			t = c.checkNamedFnAsClosure(eid, e, sig, expected)
 		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 {
 			t = c.fnValue(eid, e.Span, sig)

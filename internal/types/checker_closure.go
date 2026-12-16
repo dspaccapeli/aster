@@ -2,6 +2,7 @@ package types
 
 import (
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 )
 
 // Closures (SPEC slice 08): `|a, b| expr` or `|a| { stmts }`. A closure may only appear as a direct
@@ -61,6 +62,9 @@ func (c *Checker) checkClosureParamMode(p ast.Param, t *Type) {
 }
 
 func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
+	if e.Owned || (expected != nil && expected.Kind == KindOwnedFn) {
+		return c.checkOwnedLambda(eid, e, expected)
+	}
 	if !c.argOK[eid] {
 		c.diags.Add(e.Span, "a closure can only be passed directly as a function argument; it cannot be stored, returned or bound to a variable")
 		return Invalid
@@ -69,9 +73,17 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		c.diags.Add(e.Span, "a closure can only be passed where a parameter has a scoped fn(...) type")
 		return Invalid
 	}
+	if c.checkLambdaBody(eid, e, expected) == nil {
+		return Invalid
+	}
+	return expected
+}
+
+// checkLambdaBody checks a closure's parameters and body against its expected type, recording its captures.
+func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *LambdaInfo {
 	if len(e.LParams) != len(expected.FnParams) {
 		c.diags.Add(e.Span, "closure takes %d parameter(s), but the expected type %s has %d", len(e.LParams), expected, len(expected.FnParams))
-		return Invalid
+		return nil
 	}
 	ret := expected.FnReturn
 
@@ -113,6 +125,75 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 	c.curFn, c.loopDepth = savedFn, savedLoop
 	c.lambdas = c.lambdas[:len(c.lambdas)-1]
 	c.checked.Lambdas[eid] = info
+	return info
+}
+
+// checkOwnedLambda checks a closure that owns its captures, `[sink a, b] |x| body`, against an owned fn or once fn
+// type. Its capture list says how each variable it uses gets into it: moved with `sink`, or copied. It can then be
+// stored, returned and moved like any other value. A closure that captures nothing may leave the list out.
+func (c *Checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
+	if expected == nil || expected.Kind != KindOwnedFn {
+		if expected != nil && expected.Kind == KindClosure {
+			c.diags.Add(e.Span, "a closure with a capture list owns its captures, but a %s is expected here: leave the list out", expected)
+		} else {
+			c.diags.Add(e.Span, "a closure with a capture list needs a known owned fn or once fn type here, such as `let f: owned fn(i32) -> i32 = ...`")
+		}
+		return Invalid
+	}
+	if c.curFn != nil && len(c.curFn.TypeParams) > 0 {
+		c.diags.Add(e.Span, "an owned closure cannot be created in generic code yet")
+		return Invalid
+	}
+	type listed struct {
+		cap  ast.LambdaCapture
+		v    localVar
+		used bool
+	}
+	byName := map[string]*listed{}
+	var list []OwnedCapture
+	for _, lc := range e.Captures {
+		v, idx, ok := c.resolveLocal(lc.Name)
+		switch {
+		case !ok:
+			c.diags.Add(lc.Span, "undefined variable %q in capture list", lc.Name)
+			return Invalid
+		case byName[lc.Name] != nil:
+			c.diags.Add(lc.Span, "%q is listed twice", lc.Name)
+			return Invalid
+		case len(c.lambdas) > 0 && idx < c.lambdas[len(c.lambdas)-1].base:
+			c.diags.Add(lc.Span, "an owned closure cannot capture %q, which the enclosing closure only borrows", lc.Name)
+			return Invalid
+		case v.typ.Kind == KindSlice:
+			c.diags.Add(lc.Span, "an owned closure cannot capture the slice %q: a slice only borrows its elements", lc.Name)
+			return Invalid
+		case v.typ.Kind == KindClosure:
+			c.diags.Add(lc.Span, "an owned closure cannot capture %q: a scoped fn is only borrowed for the call it is passed to", lc.Name)
+			return Invalid
+		case !lc.Sink && !v.typ.IsCopy && v.typ.Kind != KindStr:
+			c.diags.Add(lc.Span, "%q is not @copy: write `sink %s` to move it into the closure", lc.Name, lc.Name)
+			return Invalid
+		}
+		byName[lc.Name] = &listed{cap: lc, v: v}
+		list = append(list, OwnedCapture{Name: lc.Name, Type: v.typ, Sink: lc.Sink})
+	}
+	info := c.checkLambdaBody(eid, e, expected)
+	if info == nil {
+		return Invalid
+	}
+	info.Owned, info.List = true, list
+	for _, cp := range info.Captures {
+		if byName[cp.Name] == nil {
+			if e.Owned {
+				c.diags.Add(e.Span, "the closure uses %q: add it to its capture list, as `%s` to copy it or `sink %s` to move it", cp.Name, cp.Name, cp.Name)
+			} else {
+				c.diags.Add(e.Span, "this closure is kept as %s, so it must say how it captures %q: write `[sink %s] |...|`, or `[%s]` to copy it", expected, cp.Name, cp.Name, cp.Name)
+			}
+			continue
+		}
+		if cp.Written && !expected.Once {
+			c.diags.Add(e.Span, "an owned fn cannot change what it captured (%q): its next call would see the change; use a once fn", cp.Name)
+		}
+	}
 	return expected
 }
 
@@ -139,6 +220,24 @@ func (c *Checker) checkNamedFnAsClosure(eid ast.ExprID, e ast.Expr, sig *FnSig, 
 	}
 	c.checked.FnClosureExprs[eid] = sig
 	return expected
+}
+
+// ownedAsScoped accepts an owned fn where a scoped fn of the same signature is expected: the callee borrows it for
+// the call. A once fn cannot be, since the callee may call it more than once.
+func (c *Checker) ownedAsScoped(a ast.ExprID, got, want *Type, span diag.Span) *Type {
+	if got.Once {
+		c.diags.Add(span, "a once fn cannot be passed as a %s, which may be called more than once", want)
+		return Invalid
+	}
+	if ContainsTypeParam(want) {
+		c.diags.Add(span, "an owned fn cannot be passed to the generic closure parameter %s yet; write a closure expression instead", want)
+		return Invalid
+	}
+	if c.checked.InternClosure(got.FnParams, got.FnReturn) != want {
+		return got // reported as a type mismatch
+	}
+	c.checked.OwnedAsScoped[a] = true
+	return want
 }
 
 // noteUse records a use of the capture, merging it with an identical earlier one.

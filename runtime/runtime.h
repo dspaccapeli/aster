@@ -32,6 +32,15 @@ typedef struct {
     void* env;
 } AsterClosure;
 
+/* A closure that owns its captures (`owned fn` or `once fn`): `env` is a heap block holding them, or NULL if there
+   are none, and `drop_env` drops them and frees it. A once fn's body takes the captures and frees `env` itself, so
+   calling one uses it up. The first two fields match AsterClosure, so an owned fn can be lent as a scoped fn. */
+typedef struct {
+    void (*fn)(void);
+    void* env;
+    void (*drop_env)(void*);
+} AsterOwnedClosure;
+
 /* Slice<T> as seen by generic code: the same {pointer, length} layout as every Slice<X>, with an
    untyped element pointer. Elements are reached through the element's AsterTypeInfo size. */
 #ifndef aster_Slice_void_DEFINED
@@ -318,6 +327,17 @@ static const AsterTypeInfo aster_ti_ptr = { sizeof(void*), _Alignof(void*), NULL
 static const AsterTypeInfo aster_ti_slice = { sizeof(aster_Slice_void), _Alignof(aster_Slice_void), NULL, NULL };
 static const AsterTypeInfo aster_ti_closure = { sizeof(AsterClosure), _Alignof(AsterClosure), NULL, NULL };
 
+static inline void aster_owned_fn_drop(AsterOwnedClosure* c) {
+    if (c->drop_env) {
+        c->drop_env(c->env);
+    }
+}
+static inline void aster_owned_fn_drop_ti(const AsterTypeInfo* ti, void* p) {
+    (void)ti;
+    aster_owned_fn_drop((AsterOwnedClosure*)p);
+}
+static const AsterTypeInfo aster_ti_owned_fn = { sizeof(AsterOwnedClosure), _Alignof(AsterOwnedClosure), aster_owned_fn_drop_ti, NULL };
+
 static inline size_t aster_align_up(size_t n, size_t a) {
     return (n + a - 1) & ~(a - 1);
 }
@@ -404,6 +424,17 @@ static inline void* aster_thread_spawn_raw(const AsterTypeInfo* ti, int32_t (*fn
         aster_panic("pthread_create failed", __FILE__, __LINE__);
     }
     return (void*)t;
+}
+
+/* Runs a `once fn() -> i32` given to a thread: the call uses it up. */
+static inline int32_t aster_thread_call_once(void* p) {
+    AsterOwnedClosure* c = (AsterOwnedClosure*)p;
+    return ((int32_t (*)(void*))c->fn)(c->env);
+}
+
+static inline void* aster_thread_spawn_once(AsterOwnedClosure f) {
+    static const AsterTypeInfo ti = { sizeof(AsterOwnedClosure), _Alignof(AsterOwnedClosure), NULL, NULL };
+    return aster_thread_spawn_raw(&ti, aster_thread_call_once, &f);
 }
 
 static inline int32_t aster_thread_join_raw(void* raw) {

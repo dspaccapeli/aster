@@ -55,3 +55,4 @@ Settled choices, with where they were made. Reopening one needs a reason that th
 | D7 | Only `Slice<T>` and `str` have built-in indexing; library types define theirs with `borrow` accessors. | SPEC §4.6 |
 | D8 | `Option` and `Result` are ordinary generic enums in `std/core`, seen by every package without an import (its prelude). The compiler knows them only for `?`. | SPEC §3.2, [slice 15](slices/15-compile-generics-once.md) |
 | D9 | A `match` moves out of a value only by owning all of it: `match sink x` or a temporary. Each arm owns its payload, so there are no per-arm moves and no drop flags. | SPEC §5.1 |
+| D10 | A closure that outlives its call owns its captures: `owned fn` (called many times, reads them) or `once fn` (used up, may move them), with a capture list saying what is moved (`sink x`) or copied. No borrowed captures, so no lifetimes. | SPEC §3.5, [slice 09](slices/09-owned-closures.md) |

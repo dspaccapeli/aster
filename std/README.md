@@ -95,7 +95,7 @@ OS-thread parallelism on top of `pthread` and `<stdatomic.h>`.
 
 | Item | Description |
 | :--- | :--- |
-| `spawn<T>(f: fn(sink T) -> i32, sink arg: T) -> JoinHandle` | Runs `f` on a new thread. The argument is moved in, so the spawner cannot touch it afterwards. |
+| `spawn(sink f: once fn() -> i32) -> JoinHandle` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
 | `JoinHandle.join(sink self) -> i32` | Waits and returns the thread function's result |
 | `MutexI32`, `new_mutex_i32` | A mutex-protected `i32`: `add`, `get` |
 | `ChannelI32`, `new_channel_i32(cap)` | Bounded blocking channel of `i32`: `send`, `recv` |
@@ -107,7 +107,7 @@ OS-thread parallelism on top of `pthread` and `<stdatomic.h>`.
 library is narrower:
 
 - **Monomorphic primitives.** Only `i32` mutexes and channels and `i64` atomics exist. Generic versions
-  need a way to pass a type's layout to the runtime, which is the same machinery `spawn<T>` already uses.
+  need a way to pass a type's layout to the runtime, through its `AsterTypeInfo`.
 - **`JoinHandle` is not generic.** Thread functions return `i32`.
 - **Shared handles are `rawptr`.** To share a primitive with another thread, you pass `raw_handle()`
   inside the moved argument and call the `mutex_i32_add`, `chan_i32_send` and similar free functions, which are

@@ -25,6 +25,7 @@ type varSlot struct {
 	dropAs  string // a pending move of the variable with this name (see temps.go); name is empty
 	element bool   // a for loop's variable, borrowed from the container
 	payload bool   // a payload bound by a match that borrows the matched value
+	kept    bool   // a capture of an owned fn, which keeps it for its next call
 }
 
 func (sl *varSlot) dropName() string {
@@ -511,6 +512,10 @@ func (c *checker) moveIdent(e ast.Expr) {
 		c.diags.Add(e.Span, "cannot move %q out of the container it belongs to; take a copy with clone(), or remove it from the container", e.Text)
 		return
 	}
+	if sl.kept {
+		c.diags.Add(e.Span, "cannot move %q out of an owned fn: its next call needs it; make the closure a once fn", e.Text)
+		return
+	}
 	if sl.payload {
 		c.diags.Add(e.Span, "cannot move %q: it borrows from the value being matched; write `match sink` to give that value to the match", e.Text)
 		return
@@ -614,6 +619,10 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 	if info == nil {
 		return
 	}
+	if info.Owned {
+		c.checkOwnedLambda(eid, e, info)
+		return
+	}
 	for _, cp := range info.Captures {
 		if sl, _ := c.lookup(cp.Name); sl != nil && sl.state == stateMoved {
 			c.diags.Add(e.Span, "closure captures %q, which has been moved", cp.Name)
@@ -629,6 +638,58 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 	for _, p := range info.Params {
 		c.defineParam(p)
 	}
+	c.checkLambdaBody(eid, e, info)
+	c.popScope()
+	c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView = savedBase, savedLoops, savedExits, savedWrites, savedView
+
+	// The body was checked against the holds above; the rest of the statement sees its writes.
+	for _, cp := range info.Captures {
+		for _, u := range cp.Uses {
+			if sl, _ := c.lookup(cp.Name); sl != nil && u.Written {
+				c.writes = append(c.writes, write{slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}, owner: ast.NoExpr})
+			}
+		}
+	}
+}
+
+// checkOwnedLambda analyses a closure that owns its captures. Creating it moves the variables listed with `sink`
+// and copies the others. Its body sees the captures as variables of its own: a once fn owns them, may move them and
+// drops the rest, while an owned fn keeps them for its next call, so it may only read them.
+func (c *checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, info *types.LambdaInfo) {
+	savedBase, savedLoops, savedExits, savedWrites, savedView := c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView
+	c.inView = false
+	c.fnBase = len(c.scopes)
+	c.fnWrites = len(c.writes)
+	c.loopScopes, c.loopExits = nil, nil
+	c.pushScope()
+	once := info.Type.Once
+	for _, oc := range info.List {
+		c.define(oc.Name, oc.Type, once, false)
+		top := c.scopes[len(c.scopes)-1]
+		top.slots[len(top.slots)-1].kept = !once
+	}
+	for _, p := range info.Params {
+		c.defineParam(p)
+	}
+	c.checkLambdaBody(eid, e, info)
+	c.popScope()
+	c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView = savedBase, savedLoops, savedExits, savedWrites, savedView
+
+	for i, oc := range info.List {
+		span := e.Span
+		if i < len(e.Captures) {
+			span = e.Captures[i].Span
+		}
+		if oc.Sink && !oc.Type.IsCopy && oc.Type.Kind != types.KindStr {
+			c.moveIdent(ast.Expr{Kind: ast.ExprIdent, Text: oc.Name, Span: span})
+		} else if sl, _ := c.lookup(oc.Name); sl != nil && sl.state == stateMoved {
+			c.diags.Add(span, "closure captures %q, which has been moved", oc.Name)
+		}
+	}
+}
+
+// checkLambdaBody checks a closure's body, whose own variables are already defined, and plans the drops at its end.
+func (c *checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, info *types.LambdaInfo) {
 	if e.IsBlock {
 		if !c.checkStmt(e.Body) {
 			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
@@ -642,17 +703,6 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 			}
 			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
 		})
-	}
-	c.popScope()
-	c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView = savedBase, savedLoops, savedExits, savedWrites, savedView
-
-	// The body was checked against the holds above; the rest of the statement sees its writes.
-	for _, cp := range info.Captures {
-		for _, u := range cp.Uses {
-			if sl, _ := c.lookup(cp.Name); sl != nil && u.Written {
-				c.writes = append(c.writes, write{slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}, owner: ast.NoExpr})
-			}
-		}
 	}
 }
 
@@ -704,6 +754,12 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		recvMode := sig.Params[0].Mode
 		paths = append(paths, extractPath(c.checked, callee.LHS, recvMode))
 	} else if ct, ok := c.checked.ClosureCalls[eid]; ok {
+		switch {
+		case ct.Kind == types.KindOwnedFn && ct.Once:
+			c.checkValueUse(e.LHS) // a once fn is used up by its call
+		case ct.Kind == types.KindOwnedFn:
+			c.checkRead(e.LHS)
+		}
 		sig = &types.FnSig{Name: callee.Text, Params: ct.FnParams, Return: ct.FnReturn}
 	} else if ft, ok := c.checked.FnPtrCalls[eid]; ok {
 		c.checkRead(e.LHS) // the fn value itself must still be alive
@@ -731,7 +787,14 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		// A closure argument borrows each variable it captures for the whole call: writing one counts
 		// as an inout access, reading one as a let access.
 		if lam := c.file.Exprs[a]; lam.Kind == ast.ExprLambda {
-			if info := c.checked.Lambdas[a]; info != nil {
+			if info := c.checked.Lambdas[a]; info != nil && info.Owned {
+				// An owned closure takes what it moves in, so no other argument may refer to it.
+				for _, oc := range info.List {
+					if oc.Sink && !oc.Type.IsCopy && oc.Type.Kind != types.KindStr {
+						paths = append(paths, accessPath{root: oc.Name, mode: ast.ModeSink, span: lam.Span})
+					}
+				}
+			} else if info != nil {
 				for _, cp := range info.Captures {
 					// One path per way the body touches the variable, so closures that use only a
 					// different field than the rest of the call are accepted.

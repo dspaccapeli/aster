@@ -243,6 +243,13 @@ type FieldInit struct {
 	Span diag.Span
 }
 
+// LambdaCapture is one entry of an owned closure's capture list: `sink v` moves v into the closure, `v` copies it.
+type LambdaCapture struct {
+	Name string
+	Sink bool
+	Span diag.Span
+}
+
 // LambdaParam is one parameter of a closure expression. Type is NoType when omitted; the type
 // (and the parameter mode) then comes from the scoped fn(...) type the closure is passed as.
 type LambdaParam struct {
@@ -268,6 +275,8 @@ type Expr struct {
 	LParams  []LambdaParam // ExprLambda parameters
 	Body     StmtID        // ExprLambda block body; valid only when IsBlock
 	IsBlock  bool          // ExprLambda: body is a block (Body) rather than an expression (RHS)
+	Owned    bool          // ExprLambda written with a capture list, `[sink a, b] |x| ...`: it owns its captures
+	Captures []LambdaCapture
 }
 
 // --- Type Expressions ---
@@ -278,6 +287,8 @@ const (
 	TypeNamed TypeKind = iota
 	TypeFn
 	TypeClosure // scoped fn(...) -> R: a non-escaping closure type, valid only as a parameter type
+	TypeOwned   // owned fn(...) -> R: a closure that owns its captures and can be called again
+	TypeOnce    // once fn(...) -> R: a closure that owns its captures and is used up by its call
 )
 
 type TypeExpr struct {

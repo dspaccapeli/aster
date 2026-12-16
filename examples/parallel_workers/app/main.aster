@@ -28,21 +28,25 @@ fn main() -> i32 {
     let mu = thread.new_mutex_i32(0)
     let done = thread.new_atomic_i64(0)
 
-    let h1 = thread.spawn(worker, sink Task {
+    let t1 = Task {
         a: geometry.Vec2 { x: 3, y: 4 },
         b: geometry.Vec2 { x: 2, y: 5 }, // 6 + 20 = 26
         ch: ch.raw_handle(),
         mu: mu.raw_handle(),
         done: done.raw_handle(),
-    })
+    }
 
-    let h2 = thread.spawn(worker, sink Task {
+    let h1 = thread.spawn([sink t1] || worker(sink t1))
+
+    let t2 = Task {
         a: geometry.Vec2 { x: 2, y: 2 },
         b: geometry.Vec2 { x: 4, y: 4 }, // 8 + 8 = 16
         ch: ch.raw_handle(),
         mu: mu.raw_handle(),
         done: done.raw_handle(),
-    })
+    }
+
+    let h2 = thread.spawn([sink t2] || worker(sink t2))
 
     let r1 = ch.recv()
     let r2 = ch.recv()

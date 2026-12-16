@@ -600,7 +600,7 @@ func (c *Checker) checkExportable(tm *Template) {
 		for _, a := range te.Args {
 			checkType(a, locals)
 		}
-		if te.Kind == ast.TypeFn || te.Kind == ast.TypeClosure {
+		if te.Kind == ast.TypeFn || te.Kind == ast.TypeClosure || te.Kind == ast.TypeOwned || te.Kind == ast.TypeOnce {
 			checkType(te.ReturnType, locals)
 		}
 	}

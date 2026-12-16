@@ -25,7 +25,6 @@ The principles behind these goals, and the decisions already settled, are listed
 - Stored or returned references (`&T`, `&mut T`, lifetimes `'a`).
 - Partial moves or conditional moves (no runtime drop flags).
 - Unwinding panics (`panic = abort` only).
-- Escaping closures (stored, returned, or handed to another thread). Non-escaping closures that borrow their captures for one call are specified in §3.5.
 - `async` / `await` (stackless coroutines).
 - Macros / `comptime` (replaced by compiler built-in `@derive`).
 - Associated types, default trait methods, blanket impls, or `Deref` coercions.
@@ -345,11 +344,42 @@ so the slice goes first: `for_each(xs, |x| ...)`. A `scoped fn` return type may 
 generic function may return `T` but not a type built from it (`Slice<T>`), a concrete `scoped fn` parameter cannot
 be forwarded to a generic `scoped fn(T)` parameter, and named functions cannot be passed to one.
 
-**Not supported yet.** Escaping closures (they need owned environments and call modes).
-
 **Lowering.** The body becomes a `static` C function whose first parameter is an environment pointer. The
 environment is a stack struct in the creating function holding one pointer per captured variable. A closure
 value is `AsterClosure { fn, env }` (`runtime.h`), and a call casts `fn` back to its real type.
+
+#### Owned closures (slice 09)
+
+A closure that must outlive the call it is written in (a stored callback, a returned closure, work for another
+thread) **owns** its captures instead of borrowing them. Its capture list says how each one gets in:
+
+```rust
+fn adder(n: i32) -> owned fn(i32) -> i32 { return [n] |x| x + n }      // copies n
+let job: once fn() -> i32 = [sink buf] || send(sink buf)                 // moves buf in
+struct Button { on_click: owned fn(i32) -> i32 }
+let h = thread.spawn([sink job] || work(sink job))
+```
+
+- **Two types.** `owned fn(A) -> R` can be called any number of times. `once fn(A) -> R` is used up by its call. Both
+  are ordinary move-only values: they can be stored in fields, payloads and containers, returned, annotated on a
+  `let`, passed with `sink`, and bound to a type parameter. Dropping one drops what it captured.
+- **Capture list.** `[sink a, b]` before the parameters. `sink a` moves `a` in, so `a` cannot be used afterwards;
+  `b` copies a `@copy` value or a `str`. The list must name every variable the body uses; a closure that uses none
+  may leave it out (`thread.spawn(|| work())`). A slice or a `scoped fn` cannot be captured, since they only borrow.
+- **Expected type.** The closure is checked against an `owned fn` or `once fn` type from where it is written: a call
+  argument, field initializer, `return` or annotated `let`.
+- **Body.** A `once fn` owns its captures while it runs: it may move them out, and drops the rest. An `owned fn`
+  keeps them for its next call, so it may only read them; the error for a move suggests a `once fn`, and state
+  that changes between calls belongs in a `Mutex` or atomic it captures.
+- **Calls.** `f(x)` calls either kind; calling a `once fn` moves `f`, so it cannot be called twice, and one held in
+  a field cannot be called (that would move part of the struct). An `owned fn` can be lent where a `scoped fn` of
+  the same signature is expected; a `once fn` cannot, because the callee may call it again. A plain function can
+  be used where either type is expected.
+- **Lowering.** `AsterOwnedClosure { fn, env, drop_env }`: `env` is a heap block holding the captured values, and
+  `drop_env` drops them and frees it. A `once fn` body moves its captures out of `env` and frees it first.
+
+> **Implementation note:** an owned closure cannot be created in generic code yet, and an `owned fn` or `once fn` type
+> cannot mention a type parameter (a type parameter can stand for one, as in `Vec<owned fn(i32) -> i32>`).
 
 ---
 
@@ -585,15 +615,15 @@ Included by generated `.c` files:
 - `aster_alloc` / `aster_realloc` / `aster_free` (checked `malloc` wrappers), plus zero-initializing and copy/fill helpers used by `std/mem`
 - `aster_io_*`: length-aware writes to stdout/stderr used by `std/io`
 - **OS-Thread Parallelism (v0.1):**
-  - `aster_thread_spawn_raw` / `aster_thread_join_raw` (`pthread`). The spawn call receives the argument type's `AsterTypeInfo` and uses its size to copy the moved-in argument to a heap buffer; the thread function owns the value as a `sink` parameter, and the buffer is freed when it returns.
+  - `aster_thread_spawn_once` / `aster_thread_join_raw` (`pthread`). `thread.spawn` takes a `once fn() -> i32` (§3.5): the new thread calls it, which hands it everything the closure captured.
   - `AsterMutexI32` (`pthread_mutex_t` around an `int32_t`)
   - `AsterChanI32` (bounded blocking ring buffer of `int32_t` via `pthread_mutex_t` + `pthread_cond_t`)
   - `AsterAtomicI64` (`<stdatomic.h>`)
-  *(Because structs cannot store references and `sink` transfers full ownership, a value moved into `thread.spawn` is data-race free with zero compiler extensions.)*
+  *(Because structs cannot store references and a closure's `sink` captures transfer full ownership, a value moved into `thread.spawn` is data-race free with zero compiler extensions.)*
 
 > **Implementation note:** the mutex, channel and atomic are monomorphic (`i32`, `i32`, `i64`). The generic `Mutex<T>` and
-> `Channel<T>` that the design calls for need a way to hand a type's layout to the runtime for each instantiation, which
-> `thread.spawn<T>` already does through `AsterTypeInfo` (currently only its `size` is used). See the "Standard Library" section below.
+> `Channel<T>` that the design calls for need a way to hand a type's layout to the runtime for each instantiation, through
+> its `AsterTypeInfo`. See the "Standard Library" section below.
 
 ### 8.4 C11 Compiler Invocations
 - **Dev build (default):**
@@ -647,12 +677,12 @@ design promises versus what ships.
 | `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
 | `std/string` | (not in the original design) | `Builder`, which puts text together |
-| `std/thread` | `JoinHandle<T>`, `spawn`, `Mutex<T>`, `Channel<T>`, `AtomicI64` | `spawn<T>`, non-generic `JoinHandle` (the thread function returns `i32`), `MutexI32`, `ChannelI32`, `AtomicI64` |
+| `std/thread` | `JoinHandle<T>`, `spawn`, `Mutex<T>`, `Channel<T>`, `AtomicI64` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`), `MutexI32`, `ChannelI32`, `AtomicI64` |
 
 ### 10.1 Sharing state across threads
 
-Moving a value into `thread.spawn` is checked: the spawner loses access to it. Sharing a *mutex, channel or atomic* between
-threads is currently **not** checked. The shared primitive is created in the parent, its `raw_handle()` (a `rawptr`) is placed
-in the argument struct moved to each thread, and the thread uses the free functions `mutex_i32_add`, `chan_i32_send`, and so on.
+Moving a value into `thread.spawn` is checked: the closure's `sink` captures leave the spawner. Sharing a *mutex, channel
+or atomic* between threads is currently **not** checked. The shared primitive is created in the parent, its `raw_handle()`
+(a `rawptr`, which a closure copies like any `@copy` value) is captured by each thread's closure, and the thread uses the free functions `mutex_i32_add`, `chan_i32_send`, and so on.
 Nothing stops the parent from dropping the primitive while a thread still holds its handle. A sound design needs shared ownership
 (an `Arc`-like type) or scoped threads, and is deferred to v0.2.

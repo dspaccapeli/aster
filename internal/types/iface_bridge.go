@@ -152,7 +152,9 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 		var resolveIfaceType func(name string, tparams map[string]*Type) *Type
 		resolveIfaceType = func(name string, tparams map[string]*Type) *Type {
 			scopedName, scoped := strings.CutPrefix(name, "scoped ")
-			if inner, retName, ok := splitFnName(scopedName); ok {
+			ownedName, owned := strings.CutPrefix(scopedName, "owned ")
+			onceName, once := strings.CutPrefix(ownedName, "once ")
+			if inner, retName, ok := splitFnName(onceName); ok {
 				var params []ParamInfo
 				if strings.TrimSpace(inner) != "" {
 					for _, part := range splitTypeArgs(inner) {
@@ -168,6 +170,9 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				ret := resolveIfaceType(retName, tparams)
 				if scoped {
 					return c.checked.InternClosure(params, ret)
+				}
+				if owned || once {
+					return c.checked.InternOwned(params, ret, once)
 				}
 				return c.checked.InternFn(params, ret)
 			}

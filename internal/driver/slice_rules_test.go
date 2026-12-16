@@ -81,7 +81,7 @@ func TestSliceCannotBeSentToAThread(t *testing.T) {
 fn work(sink s: Slice<i32>) -> i32 { return s[0] }
 fn main() -> i32 {
     let s: Slice<i32> = [1]
-    return thread.spawn(work, s).join()
+    return thread.spawn([sink s] || work(sink s)).join()
 }`
 	if err := os.WriteFile(filepath.Join(dir, "main.aster"), []byte(src), 0644); err != nil {
 		t.Fatal(err)
@@ -89,7 +89,7 @@ fn main() -> i32 {
 	rt, _ := filepath.Abs("../../runtime")
 	std, _ := filepath.Abs("../../std")
 	_, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rt, StdDir: std, Output: filepath.Join(root, "bin")})
-	if err == nil || !strings.Contains(err.Error(), "type parameter T") {
+	if err == nil || !strings.Contains(err.Error(), "cannot capture") {
 		t.Fatalf("want a type parameter error, got: %v", err)
 	}
 }

@@ -41,6 +41,7 @@ type Emitter struct {
 	wrappers   map[string]bool
 	wrapProtos strings.Builder
 	wrapDefs   strings.Builder
+	lamMode    int             // how captures are reached in the closure body being emitted: lamScoped, lamOwned or lamOnce
 	witDefs    strings.Builder // witness tables of concrete instances, emitted on first use
 }
 
@@ -305,6 +306,9 @@ func (e *Emitter) dropFn(t *types.Type) string {
 	if t.Kind == types.KindStr {
 		return "aster_str_drop"
 	}
+	if t.Kind == types.KindOwnedFn {
+		return "aster_owned_fn_drop"
+	}
 	return MangleDrop(e.pkgOf(t.PkgPath), t.Name)
 }
 
@@ -411,6 +415,8 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 		return e.cFnType(t)
 	case types.KindClosure:
 		return "AsterClosure"
+	case types.KindOwnedFn:
+		return "AsterOwnedClosure"
 	case types.KindSlice:
 		return MangleSliceType(e.cType(t.Elem, false))
 	case types.KindPtr:
@@ -1259,6 +1265,10 @@ func (e *Emitter) renderCallArg(arg ast.ExprID, param types.ParamInfo, isExtern 
 
 func (e *Emitter) renderExpr(eid ast.ExprID) string {
 	val := e.renderValue(eid)
+	if e.checked.OwnedAsScoped[eid] {
+		// Lent for the call as a scoped fn: the same function and environment.
+		val = fmt.Sprintf("((AsterClosure){ (%s).fn, (%s).env })", val, val)
+	}
 	if e.drops.Copies[eid] {
 		val = fmt.Sprintf("aster_str_retain(%s)", val)
 	}
@@ -1309,6 +1319,14 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		return fmt.Sprintf("aster_str_lit(%s, %d)", quoteCString(ex.Text), len(ex.Text))
 
 	case ast.ExprIdent:
+		if e.checked.CaptureIdents[eid] && e.lamMode != lamScoped {
+			// A capture of the owned closure being emitted: a value in its environment, or for a once fn a local
+			// it was moved into.
+			if e.lamMode == lamOnce {
+				return MangleLocal(ex.Text)
+			}
+			return fmt.Sprintf("(_env->%s)", MangleLocal(ex.Text))
+		}
 		if e.checked.CaptureIdents[eid] {
 			if t := e.checked.ExprTypes[eid]; opaque(t) {
 				return fmt.Sprintf("_env->%s", MangleLocal(ex.Text)) // T values are rendered as pointers to their storage
@@ -1316,6 +1334,9 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return fmt.Sprintf("(*_env->%s)", MangleLocal(ex.Text))
 		}
 		if fnSig, ok := e.checked.FnClosureExprs[eid]; ok {
+			if e.checked.ExprTypes[eid].Kind == types.KindOwnedFn {
+				return strings.Replace(e.renderFnAsClosure(fnSig), "(AsterClosure){", "(AsterOwnedClosure){", 1)
+			}
 			return e.renderFnAsClosure(fnSig)
 		}
 		if fnSig, ok := e.checked.FnValExprs[eid]; ok {

@@ -1,4 +1,4 @@
-extern "C" fn aster_thread_spawn_raw<T>(f: fn(sink T) -> i32, sink arg: T) -> rawptr
+extern "C" fn aster_thread_spawn_once(sink f: once fn() -> i32) -> rawptr
 extern "C" fn aster_thread_join_raw(h: rawptr) -> i32
 
 extern "C" fn aster_mutex_i32_new(init: i32) -> rawptr
@@ -26,9 +26,10 @@ impl JoinHandle {
     }
 }
 
-pub fn spawn<T>(f: fn(sink T) -> i32, sink arg: T) -> JoinHandle {
+// Runs f on a new thread. What f captures moves to that thread: `thread.spawn([sink job] || work(sink job))`.
+pub fn spawn(sink f: once fn() -> i32) -> JoinHandle {
     unsafe {
-        let raw = aster_thread_spawn_raw(f, sink arg)
+        let raw = aster_thread_spawn_once(sink f)
         return JoinHandle { raw: raw }
     }
 }
