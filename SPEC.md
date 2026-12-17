@@ -635,9 +635,9 @@ descriptors to the one compiled body.
 - **OS-Thread Parallelism (v0.1):**
   - `aster_thread_spawn_once` / `aster_thread_join_raw` (`pthread`). `thread.spawn` takes a `once fn() -> i32` (§3.5): the new thread calls it, which hands it everything the closure captured.
   - The blocks behind `std/sync`'s handles: each starts with an atomic count of handles (`aster_handle_retain`,
-    `aster_handle_release`). A mutex block adds whether it is held, by whom, and a list of waiters; a channel block its
-    lock, lists of waiting receivers, senders and selects, the counts of senders and receivers, and the queue's
-    positions. The values themselves live in memory the Aster code allocates with `Ptr<T>`, so one compiled body serves
+    `aster_handle_release`). A mutex block adds whether it is held, by whom, and a list of waiters; a channel block a
+    lock-free ring's `head`, `tail` and per-slot stamps (after Rust's bounded channel), and, under a lock taken only to
+    wait or wake, lists of waiting receivers, senders and selects and the counts of senders and receivers. The values themselves live in memory the Aster code allocates with `Ptr<T>`, so one compiled body serves
     every `T` (D3).
   - Waiting goes through a *parker* (`aster_park`, `aster_unpark`, in `task.c`): a task waits by switching away from its
     stack, a plain thread by a condition variable, so the same wait lists serve both (§10.3).

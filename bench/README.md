@@ -82,18 +82,20 @@ cache, compiling its std packages too; Go builds with its warm build cache (runt
 | `sieve` | 254 ms, 49 MB | 220 ms, 49 MB | 229 ms, 52 MB | 244 ms, 49 MB |
 | `wordcount` | 349 ms, 12.6 MB | — | 183 ms, 15.5 MB | 180 ms, 11.5 MB |
 | `psort` | 156 ms, 40 MB | 139 ms, 40 MB | 133 ms, 44 MB | 159 ms, 40 MB |
-| `pipeline` | 503 ms, 1.6 MB | — | 333 ms, 4.0 MB | 459 ms, 1.7 MB |
+| `pipeline` | 471 ms, 1.6 MB | — | 323 ms, 3.9 MB | 470 ms, 1.7 MB |
 | `spawn` | 79 ms, 4.7 MB | — | 48 ms, 10.3 MB | 1,865 ms, 17.7 MB |
 | `echo` | 1,263 ms, 19.8 MB | — | 1,349 ms, 16.4 MB | 1,487 ms, 18.2 MB |
 
-CPU time: `pipeline` Aster 2.0 s, Rust 1.6 s, Go 1.0 s; `spawn` Aster 0.26 s, Go 0.16 s; `echo` Aster 5.3 s, Go 6.7 s,
+CPU time: `pipeline` Aster 2.4 s, Rust 1.7 s, Go 1.0 s; `spawn` Aster 0.26 s, Go 0.16 s; `echo` Aster 5.3 s, Go 6.7 s,
 Rust 4.2 s. Wall times move by up to 10–30% between runs on a laptop.
 
 - Scalar code (`fib`, `lcg`) matches C. Rust is 25% faster on `lcg`, as it was on the VM; the cause has not been looked into.
 - `echo` is level with Go: the network poller of slice 20 parks tasks the way Go parks goroutines.
 - `spawn` and `pipeline` are where Aster's scheduler trailed Go's most. Slice 21 gave each worker its own run queue
-  with work stealing, as Go has: `spawn` went from 422 to 79 ms and `pipeline` from 621 to 503 ms. What remains of
-  `pipeline`'s gap is the channels, which take a mutex per value where Go hands a value straight to a waiting receiver.
+  with work stealing, as Go has: `spawn` went from 422 to 79 ms and `pipeline` from 621 to 503 ms. Slice 22 made
+  channels lock-free, as Rust's are: `pipeline` now runs level with Rust. It moves by 15% between builds of the same
+  code (400–470 ms; the old channels held at 480–490 ms), apparently with memory layout; the table has the harness's
+  run. Go stays ahead: where both sides of a channel are busy, its goroutines hand values over with less waking.
 - `wordcount` trails Go and Rust by about 2x: building each word with a `Builder` and hashing it.
 
 | Build | Aster | C | Go | Rust |

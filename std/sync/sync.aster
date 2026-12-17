@@ -37,18 +37,13 @@ extern "C" fn aster_atomic_add(raw: rawptr, delta: i64) -> i64
 extern "C" fn aster_atomic_compare_exchange(raw: rawptr, expected: i64, desired: i64) -> bool
 extern "C" fn aster_atomic_free(raw: rawptr)
 extern "C" fn aster_chan_new(cap: usize) -> rawptr
-extern "C" fn aster_chan_len(raw: rawptr) -> usize
-extern "C" fn aster_chan_full(raw: rawptr) -> bool
-extern "C" fn aster_chan_push_slot(raw: rawptr) -> usize
-extern "C" fn aster_chan_pop_slot(raw: rawptr) -> usize
-extern "C" fn aster_chan_lock(raw: rawptr)
-extern "C" fn aster_chan_unlock(raw: rawptr)
 extern "C" fn aster_chan_add(raw: rawptr, sender: bool)
 extern "C" fn aster_chan_remove(raw: rawptr, sender: bool) -> bool
-extern "C" fn aster_chan_open_for_recv(raw: rawptr) -> bool
-extern "C" fn aster_chan_has_receivers(raw: rawptr) -> bool
+extern "C" fn aster_chan_try_send(raw: rawptr) -> i64
+extern "C" fn aster_chan_sent(raw: rawptr, index: usize)
+extern "C" fn aster_chan_try_recv(raw: rawptr) -> i64
+extern "C" fn aster_chan_received(raw: rawptr, index: usize)
 extern "C" fn aster_chan_wait(raw: rawptr, for_room: bool)
-extern "C" fn aster_chan_signal(raw: rawptr, room: bool)
 extern "C" fn aster_chan_free(raw: rawptr)
 extern "C" fn aster_now_ms() -> i64
 extern "C" fn aster_select_seed() -> u64
@@ -212,7 +207,7 @@ impl Atomic {
 
 // The receiving end of a channel. Several receivers, made with clone(), share the values: each goes to one of them.
 pub struct Receiver<T> {
-    raw: rawptr, // the lock, the counts and the queue's positions
+    raw: rawptr, // the ring's positions and stamps, the waiters and the counts (runtime.h)
     buf: Ptr<T>, // the queued values
 }
 
@@ -225,8 +220,13 @@ pub struct Sender<T> {
 
 // What the last handle of a channel does: drop the values nobody received, and free the buffer and the block.
 unsafe fn free_channel<T>(raw: rawptr, buf: Ptr<T>) {
-    while aster_chan_len(raw) > 0 {
-        buf.add(aster_chan_pop_slot(raw)).drop_in_place()
+    while true {
+        let i = aster_chan_try_recv(raw)
+        if i < 0 {
+            break
+        }
+        buf.add(i as usize).drop_in_place()
+        aster_chan_received(raw, i as usize)
     }
     buf.free()
     aster_chan_free(raw)
@@ -290,18 +290,19 @@ impl<T> Receiver<T> {
     // The next value, waiting for one if none is queued, or None once the stream has ended.
     pub fn recv(self) -> Option<T> {
         unsafe {
-            aster_chan_lock(self.raw)
-            while aster_chan_len(self.raw) == 0 && aster_chan_open_for_recv(self.raw) {
+            while true {
+                let i = aster_chan_try_recv(self.raw)
+                if i >= 0 {
+                    let v = self.buf.add(i as usize).take()
+                    aster_chan_received(self.raw, i as usize)
+                    return Option.Some(v)
+                }
+                if i == -2 {
+                    return Option.None
+                }
                 aster_chan_wait(self.raw, false)
             }
-            if aster_chan_len(self.raw) == 0 {
-                aster_chan_unlock(self.raw)
-                return Option.None
-            }
-            let v = self.buf.add(aster_chan_pop_slot(self.raw)).take()
-            aster_chan_signal(self.raw, true)
-            aster_chan_unlock(self.raw)
-            return Option.Some(v)
+            return Option.None
         }
     }
 
@@ -321,17 +322,16 @@ impl<T> Sender<T> {
     // receiver is left to take it.
     pub fn send(self, sink v: T) -> Option<T> {
         unsafe {
-            aster_chan_lock(self.raw)
-            while aster_chan_full(self.raw) && aster_chan_has_receivers(self.raw) {
+            var i = aster_chan_try_send(self.raw)
+            while i == -1 {
                 aster_chan_wait(self.raw, true)
+                i = aster_chan_try_send(self.raw)
             }
-            if !aster_chan_has_receivers(self.raw) {
-                aster_chan_unlock(self.raw)
+            if i == -2 {
                 return Option.Some(v)
             }
-            self.buf.add(aster_chan_push_slot(self.raw)).write(sink v)
-            aster_chan_signal(self.raw, false)
-            aster_chan_unlock(self.raw)
+            self.buf.add(i as usize).write(sink v)
+            aster_chan_sent(self.raw, i as usize)
             return Option.None
         }
     }
@@ -348,18 +348,15 @@ enum Polled<T> {
 // What a select finds without waiting.
 fn poll<T>(rx: Receiver<T>) -> Polled<T> {
     unsafe {
-        aster_chan_lock(rx.raw)
-        if aster_chan_len(rx.raw) == 0 {
-            let open = aster_chan_open_for_recv(rx.raw)
-            aster_chan_unlock(rx.raw)
-            if open {
-                return Polled.Empty
-            }
+        let i = aster_chan_try_recv(rx.raw)
+        if i == -1 {
+            return Polled.Empty
+        }
+        if i == -2 {
             return Polled.Ended
         }
-        let v = rx.buf.add(aster_chan_pop_slot(rx.raw)).take()
-        aster_chan_signal(rx.raw, true)
-        aster_chan_unlock(rx.raw)
+        let v = rx.buf.add(i as usize).take()
+        aster_chan_received(rx.raw, i as usize)
         return Polled.Value(v)
     }
 }
