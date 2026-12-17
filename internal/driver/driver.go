@@ -122,7 +122,7 @@ func BuildFile(srcPath string, opts Options) (string, error) {
 	ccCfg := ResolveCC(opts.CC)
 	ccCfg.Release = opts.Release
 	ccCfg.Sanitizer = opts.Sanitizer
-	if err := CompileC(ccCfg, cFile, runtimeDir, outBin); err != nil {
+	if err := CompileC(ccCfg, append([]string{cFile}, runtimeSources(runtimeDir)...), runtimeDir, outBin); err != nil {
 		return "", err
 	}
 	return outBin, nil
@@ -348,6 +348,11 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg string, opts Options) (*Bu
 	if outBin == "" {
 		outBin = filepath.Join(dir, codegen.SanitizePkgName(entryPkg))
 	}
+	rtObjs, err := runtimeObjects(ccCfg, runtimeDir, cacheDir, toolchain)
+	if err != nil {
+		return nil, err
+	}
+	objFiles = append(objFiles, rtObjs...)
 	if err := LinkObjects(ccCfg, objFiles, outBin); err != nil {
 		return nil, err
 	}

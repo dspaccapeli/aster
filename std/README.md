@@ -118,6 +118,20 @@ OS threads on top of `pthread`.
 
 `JoinHandle` is not generic yet: thread functions return `i32`. See SPEC §10.2 for fork-join.
 
+## `std/task`
+
+Lightweight threads: many tasks on one worker thread per CPU (SPEC §10.3). Same closure rules as `thread.spawn`; tasks
+and threads share through `std/sync`, whose waits park a task instead of blocking its worker.
+
+| Item | Description |
+| :--- | :--- |
+| `spawn(sink f: once fn() -> i32) -> Task` | Starts `f` as a task: `task.spawn([sink job] \|\| work(sink job))` |
+| `Task.join(sink self) -> i32` | Waits for the task and returns its result; dropping a `Task` without joining lets it finish on its own |
+| `sleep(ms: i64)` | Waits `ms` milliseconds while other tasks run |
+| `yield()` | Lets other tasks run first |
+
+A task has a 512 KB stack. A C call that blocks, such as reading a file, still holds its worker.
+
 ## `std/sync`
 
 What threads share. Every type is a handle: `clone()` gives another handle to the same mutex, value or channel, handles

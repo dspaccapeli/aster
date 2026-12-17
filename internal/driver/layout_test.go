@@ -86,7 +86,7 @@ typedef struct { uint32_t tag; union { uint8_t x; uint16_t y; }; } E1;
 	}
 	rt, _ := filepath.Abs("../../runtime")
 	bin := filepath.Join(dir, "layout")
-	if err := driver.CompileC(driver.ResolveCC(""), src, rt, bin); err != nil {
+	if err := driver.CompileC(driver.ResolveCC(""), []string{src}, rt, bin); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command(bin).CombinedOutput(); err != nil {

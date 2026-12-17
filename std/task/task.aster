@@ -1,0 +1,48 @@
+// std/task: lightweight threads (D12, option B). Many tasks run on one worker thread per CPU; a task waiting on a
+// channel, a Mutex, select or another task's join gives its worker to the next task instead of blocking it.
+//
+//     let t = task.spawn([sink job] || work(sink job))
+//     let result = t.join()
+//
+// The rules are thread.spawn's: what the closure captures with `sink` moves to the task, and std/sync's types are how
+// tasks and threads share. A task has a 512 KB stack. A C call that blocks, such as reading a file, still holds its
+// worker. Where the runtime cannot switch stacks (another CPU, or tcc), a task is a thread.
+
+extern "C" fn aster_task_spawn(sink f: once fn() -> i32) -> rawptr
+extern "C" fn aster_task_join(t: rawptr) -> i32
+extern "C" fn aster_task_release(t: rawptr)
+extern "C" fn aster_task_sleep_ms(ms: i64)
+extern "C" fn aster_task_yield()
+
+// A running task. Dropping it without join lets the task finish on its own.
+pub struct Task {
+    raw: rawptr,
+}
+
+impl Drop for Task {
+    fn drop(inout self) {
+        unsafe { aster_task_release(self.raw) }
+    }
+}
+
+impl Task {
+    // Waits for the task to finish and returns its function's result.
+    pub fn join(sink self) -> i32 {
+        unsafe { return aster_task_join(self.raw) }
+    }
+}
+
+// Starts f as a task. What f captures with `sink` moves to it: `task.spawn([sink job] || work(sink job))`.
+pub fn spawn(sink f: once fn() -> i32) -> Task {
+    unsafe { return Task { raw: aster_task_spawn(sink f) } }
+}
+
+// Waits ms milliseconds; other tasks run meanwhile.
+pub fn sleep(ms: i64) {
+    unsafe { aster_task_sleep_ms(ms) }
+}
+
+// Lets other tasks run before this one goes on.
+pub fn yield() {
+    unsafe { aster_task_yield() }
+}

@@ -41,11 +41,12 @@ func isTCC(compiler string) bool {
 	return filepath.Base(compiler) == "tcc"
 }
 
-// CompileC compiles a C11 source file into a native executable.
-func CompileC(cfg CCConfig, cFile, includeDir, outBin string) error {
+// CompileC compiles C11 source files (a program and the runtime's) into a native executable.
+func CompileC(cfg CCConfig, cFiles []string, includeDir, outBin string) error {
 	var args []string
 	if isTCC(cfg.Compiler) {
-		args = []string{"-I", includeDir, cFile, "-o", outBin}
+		args = append([]string{"-I", includeDir}, cFiles...)
+		args = append(args, "-lpthread", "-o", outBin)
 	} else {
 		args = []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
 		if cfg.Release {
@@ -59,7 +60,9 @@ func CompileC(cfg CCConfig, cFile, includeDir, outBin string) error {
 		if cfg.Sanitizer != "" {
 			args = append(args, "-fsanitize="+cfg.Sanitizer)
 		}
-		args = append(args, "-I", includeDir, cFile, "-lpthread", "-o", outBin)
+		args = append(args, "-I", includeDir)
+		args = append(args, cFiles...)
+		args = append(args, "-lpthread", "-o", outBin)
 	}
 
 	cmd := exec.Command(cfg.Compiler, args...)

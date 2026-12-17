@@ -491,6 +491,43 @@ static inline void aster_thread_join_both(AsterClosure f, AsterClosure g) {
     atomic_fetch_sub(&aster_join_threads, 1);
 }
 
+// --- Waiting: tasks and threads alike (runtime/task.c) ---
+//
+// Whatever waits (a channel, a Mutex, select, Task.join) puts a parker on a wait list under its lock and parks. A task
+// parks by switching away from its stack; a plain thread by a condition variable. Whoever finds a parker on a list,
+// holding that list's lock, may unpark it; the first unpark wins. A parker is taken off every list before it goes.
+
+typedef struct AsterTask AsterTask;
+
+typedef struct AsterParker {
+    _Atomic int woken;
+    AsterTask* task; /* NULL: a plain thread, which waits on mu and cv */
+    uintptr_t id;    /* aster_exec_id() of who waits */
+    pthread_mutex_t mu;
+    pthread_cond_t cv;
+    struct AsterParker* next; /* on a wait list */
+    bool listed;              /* still on it: whoever takes it off clears this, holding the list's lock */
+    int64_t deadline;
+    bool in_timer;
+    bool timed_out;
+    struct AsterParker* timer_next;
+} AsterParker;
+
+void aster_parker_init(AsterParker* p);
+void aster_parker_destroy(AsterParker* p);
+/* Waits until unparked, or until deadline (aster_now_ms; -1 for none), and returns false if the deadline passed.
+   held, if not NULL, is unlocked once an unpark can no longer be missed; it is not locked again. */
+bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline);
+bool aster_unpark(AsterParker* p);
+/* The running task, or else the running thread. */
+uintptr_t aster_exec_id(void);
+
+void* aster_task_spawn(AsterOwnedClosure f);
+int32_t aster_task_join(void* t);
+void aster_task_release(void* t);
+void aster_task_sleep_ms(int64_t ms);
+void aster_task_yield(void);
+
 // --- std/sync: shared blocks behind Mutex<T>, Shared<T>, Atomic and channel handles ---
 //
 // Each block starts with the count of handles that reach it. A handle's clone adds one; dropping a handle takes one
@@ -528,40 +565,72 @@ static inline void aster_shared_free(void* raw) {
     free(raw);
 }
 
+/* A Mutex hands the lock straight to the longest waiter, so a task waiting for it parks instead of holding its worker
+   on a pthread mutex. guard protects the fields, and is never held while the value's closure runs. */
 typedef struct {
     atomic_size_t handles;
-    pthread_mutex_t mu;
-    _Atomic(uintptr_t) owner; /* the thread holding the lock, or 0 */
+    pthread_mutex_t guard;
+    bool locked;
+    uintptr_t owner; /* aster_exec_id() of the holder */
+    AsterParker* head;
+    AsterParker* tail;
 } AsterMutexBlock;
 
 static inline void* aster_mutex_new(void) {
     AsterMutexBlock* m = (AsterMutexBlock*)aster_handle_new(sizeof(AsterMutexBlock));
-    pthread_mutex_init(&m->mu, NULL);
+    pthread_mutex_init(&m->guard, NULL);
     return m;
-}
-
-static inline uintptr_t aster_thread_self_id(void) {
-    return (uintptr_t)pthread_self();
 }
 
 static inline void aster_mutex_lock(void* raw) {
     AsterMutexBlock* m = (AsterMutexBlock*)raw;
-    if (atomic_load_explicit(&m->owner, memory_order_relaxed) == aster_thread_self_id()) {
+    uintptr_t me = aster_exec_id();
+    pthread_mutex_lock(&m->guard);
+    if (!m->locked) {
+        m->locked = true;
+        m->owner = me;
+        pthread_mutex_unlock(&m->guard);
+        return;
+    }
+    if (m->owner == me) {
+        pthread_mutex_unlock(&m->guard);
         aster_panic("Mutex locked again by the thread that holds it, inside its own lock call", __FILE__, __LINE__);
     }
-    pthread_mutex_lock(&m->mu);
-    atomic_store_explicit(&m->owner, aster_thread_self_id(), memory_order_relaxed);
+    AsterParker p;
+    aster_parker_init(&p);
+    if (m->tail) {
+        m->tail->next = &p;
+    } else {
+        m->head = &p;
+    }
+    m->tail = &p;
+    aster_park(&p, &m->guard, -1); /* woken as the new owner */
+    pthread_mutex_lock(&m->guard);   /* the unlocker woke p holding guard: once we have it, it is done with p */
+    pthread_mutex_unlock(&m->guard);
+    aster_parker_destroy(&p);
 }
 
 static inline void aster_mutex_unlock(void* raw) {
     AsterMutexBlock* m = (AsterMutexBlock*)raw;
-    atomic_store_explicit(&m->owner, 0, memory_order_relaxed);
-    pthread_mutex_unlock(&m->mu);
+    pthread_mutex_lock(&m->guard);
+    AsterParker* next = m->head;
+    if (next) {
+        m->head = next->next;
+        if (!m->head) {
+            m->tail = NULL;
+        }
+        m->owner = next->id;
+        aster_unpark(next);
+    } else {
+        m->locked = false;
+        m->owner = 0;
+    }
+    pthread_mutex_unlock(&m->guard);
 }
 
 static inline void aster_mutex_free(void* raw) {
     AsterMutexBlock* m = (AsterMutexBlock*)raw;
-    pthread_mutex_destroy(&m->mu);
+    pthread_mutex_destroy(&m->guard);
     free(m);
 }
 
@@ -597,16 +666,9 @@ static inline void aster_atomic_free(void* raw) {
     free(raw);
 }
 
-/* A thread waiting in sync.select: woken by whichever of its channels changes first. */
-typedef struct {
-    pthread_mutex_t mu;
-    pthread_cond_t cv;
-    bool fired;
-} AsterSelWaiter;
-
-/* One select waiter on one channel's list. */
+/* One select's parker on one channel's list. */
 typedef struct AsterSelNode {
-    AsterSelWaiter* w;
+    AsterParker* w;
     struct AsterSelNode* next;
 } AsterSelNode;
 
@@ -614,8 +676,8 @@ typedef struct AsterSelNode {
 typedef struct {
     atomic_size_t handles;
     pthread_mutex_t mu;
-    pthread_cond_t not_empty;
-    pthread_cond_t not_full;
+    AsterParker* recv_waiters; /* waiting for a value */
+    AsterParker* send_waiters; /* waiting for room */
     size_t senders;
     size_t receivers;
     bool had_sender; /* the stream ends once it has had a sender and none is left */
@@ -626,10 +688,7 @@ typedef struct {
 /* With the channel's lock held: wakes every select waiting on it. Lock order is always channel, then waiter. */
 static inline void aster_chan_wake_selects(AsterChanBlock* c) {
     for (AsterSelNode* n = c->selects; n; n = n->next) {
-        pthread_mutex_lock(&n->w->mu);
-        n->w->fired = true;
-        pthread_cond_signal(&n->w->cv);
-        pthread_mutex_unlock(&n->w->mu);
+        aster_unpark(n->w);
     }
 }
 
@@ -637,8 +696,6 @@ static inline void* aster_chan_new(size_t cap) {
     AsterChanBlock* c = (AsterChanBlock*)aster_handle_new(sizeof(AsterChanBlock));
     c->cap = cap;
     pthread_mutex_init(&c->mu, NULL);
-    pthread_cond_init(&c->not_empty, NULL);
-    pthread_cond_init(&c->not_full, NULL);
     c->receivers = 1;
     return c;
 }
@@ -664,15 +721,32 @@ static inline void aster_chan_add(void* raw, bool sender) {
     pthread_mutex_unlock(&c->mu);
 }
 
+/* With the channel's lock held: wakes and takes off the list the first waiter, or all of them. */
+static inline void aster_chan_wake_one(AsterParker** list) {
+    AsterParker* p = *list;
+    if (p) {
+        *list = p->next;
+        p->next = NULL;
+        p->listed = false;
+        aster_unpark(p);
+    }
+}
+
+static inline void aster_chan_wake_all(AsterParker** list) {
+    while (*list) {
+        aster_chan_wake_one(list);
+    }
+}
+
 /* Takes away one end. When the last sender or receiver goes, those waiting on the other side wake up. */
 static inline bool aster_chan_remove(void* raw, bool sender) {
     AsterChanBlock* c = (AsterChanBlock*)raw;
     pthread_mutex_lock(&c->mu);
     if (sender && --c->senders == 0) {
-        pthread_cond_broadcast(&c->not_empty);
+        aster_chan_wake_all(&c->recv_waiters);
         aster_chan_wake_selects(c);
     } else if (!sender && --c->receivers == 0) {
-        pthread_cond_broadcast(&c->not_full);
+        aster_chan_wake_all(&c->send_waiters);
     }
     pthread_mutex_unlock(&c->mu);
     return aster_handle_release(c);
@@ -714,14 +788,31 @@ static inline bool aster_chan_has_receivers(void* raw) {
     return ((AsterChanBlock*)raw)->receivers > 0;
 }
 
+/* With the lock held: waits for room or a value, and returns with the lock held. The caller checks again. */
 static inline void aster_chan_wait(void* raw, bool for_room) {
     AsterChanBlock* c = (AsterChanBlock*)raw;
-    pthread_cond_wait(for_room ? &c->not_full : &c->not_empty, &c->mu);
+    AsterParker p;
+    aster_parker_init(&p);
+    AsterParker** list = for_room ? &c->send_waiters : &c->recv_waiters;
+    p.next = *list; /* last in, first woken: fine, since every waiter checks again */
+    p.listed = true;
+    *list = &p;
+    aster_park(&p, &c->mu, -1);
+    pthread_mutex_lock(&c->mu);
+    if (p.listed) { /* only a waker takes it off, but be sure before p goes */
+        for (AsterParker** at = list; *at; at = &(*at)->next) {
+            if (*at == &p) {
+                *at = p.next;
+                break;
+            }
+        }
+    }
+    aster_parker_destroy(&p);
 }
 
 static inline void aster_chan_signal(void* raw, bool room) {
     AsterChanBlock* c = (AsterChanBlock*)raw;
-    pthread_cond_signal(room ? &c->not_full : &c->not_empty);
+    aster_chan_wake_one(room ? &c->send_waiters : &c->recv_waiters);
     if (!room) {
         aster_chan_wake_selects(c);
     }
@@ -749,20 +840,17 @@ static inline uint64_t aster_select_seed(void) {
    channel that already has one, checked under its lock while registering, ends the wait at once, so no wakeup is
    lost. Returns with the waiter taken off every list. */
 static inline void aster_select_wait(void* const* chans, size_t n, int64_t deadline) {
-    AsterSelWaiter w;
-    pthread_mutex_init(&w.mu, NULL);
-    pthread_cond_init(&w.cv, NULL);
-    w.fired = false;
+    AsterParker w;
+    aster_parker_init(&w);
     AsterSelNode* nodes = (AsterSelNode*)aster_alloc((n ? n : 1) * sizeof(AsterSelNode));
     size_t registered = 0;
+    bool ready = false;
     for (; registered < n; registered++) {
         AsterChanBlock* c = (AsterChanBlock*)chans[registered];
         pthread_mutex_lock(&c->mu);
         if (c->len > 0 || !aster_chan_open_for_recv(c)) {
             pthread_mutex_unlock(&c->mu);
-            pthread_mutex_lock(&w.mu);
-            w.fired = true;
-            pthread_mutex_unlock(&w.mu);
+            ready = true;
             break;
         }
         nodes[registered].w = &w;
@@ -770,27 +858,9 @@ static inline void aster_select_wait(void* const* chans, size_t n, int64_t deadl
         c->selects = &nodes[registered];
         pthread_mutex_unlock(&c->mu);
     }
-    pthread_mutex_lock(&w.mu);
-    while (!w.fired) {
-        if (deadline < 0) {
-            pthread_cond_wait(&w.cv, &w.mu);
-            continue;
-        }
-        int64_t left = deadline - aster_now_ms();
-        if (left <= 0) {
-            break;
-        }
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_sec += left / 1000;
-        ts.tv_nsec += (left % 1000) * 1000000;
-        if (ts.tv_nsec >= 1000000000) {
-            ts.tv_sec++;
-            ts.tv_nsec -= 1000000000;
-        }
-        pthread_cond_timedwait(&w.cv, &w.mu, &ts);
+    if (!ready) {
+        aster_park(&w, NULL, deadline);
     }
-    pthread_mutex_unlock(&w.mu);
     for (size_t i = 0; i < registered; i++) {
         AsterChanBlock* c = (AsterChanBlock*)chans[i];
         pthread_mutex_lock(&c->mu);
@@ -803,15 +873,12 @@ static inline void aster_select_wait(void* const* chans, size_t n, int64_t deadl
         pthread_mutex_unlock(&c->mu);
     }
     free(nodes);
-    pthread_mutex_destroy(&w.mu);
-    pthread_cond_destroy(&w.cv);
+    aster_parker_destroy(&w);
 }
 
 static inline void aster_chan_free(void* raw) {
     AsterChanBlock* c = (AsterChanBlock*)raw;
     pthread_mutex_destroy(&c->mu);
-    pthread_cond_destroy(&c->not_empty);
-    pthread_cond_destroy(&c->not_full);
     free(c);
 }
 

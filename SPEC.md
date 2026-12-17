@@ -625,8 +625,9 @@ Inside generic code, a value whose layout depends on a type parameter is a point
 instance, such as `Vec<i32>.push`, is called through a small wrapper with the instance's C types, which passes the
 descriptors to the one compiled body.
 
-### 8.3 Minimal Runtime (`runtime.h`, ~330 LOC)
-Included by generated `.c` files:
+### 8.3 Minimal Runtime (`runtime.h` and `task.c`)
+`runtime.h` is included by every generated `.c` file. What must exist once per program, the task scheduler, is in
+`runtime/task.c`, which the driver compiles once per build (cached like a package) and links in. `runtime.h` has:
 - `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
 - `aster_alloc` / `aster_realloc` / `aster_free` (checked `malloc` wrappers), plus zero-initializing and copy/fill helpers used by `std/mem`
@@ -634,9 +635,12 @@ Included by generated `.c` files:
 - **OS-Thread Parallelism (v0.1):**
   - `aster_thread_spawn_once` / `aster_thread_join_raw` (`pthread`). `thread.spawn` takes a `once fn() -> i32` (§3.5): the new thread calls it, which hands it everything the closure captured.
   - The blocks behind `std/sync`'s handles: each starts with an atomic count of handles (`aster_handle_retain`,
-    `aster_handle_release`). A mutex block adds a `pthread_mutex_t` and the thread holding it; a channel block its lock,
-    two `pthread_cond_t`, the counts of senders and receivers, and the queue's positions. The values themselves live in
-    memory the Aster code allocates with `Ptr<T>`, so one compiled body serves every `T` (D3).
+    `aster_handle_release`). A mutex block adds whether it is held, by whom, and a list of waiters; a channel block its
+    lock, lists of waiting receivers, senders and selects, the counts of senders and receivers, and the queue's
+    positions. The values themselves live in memory the Aster code allocates with `Ptr<T>`, so one compiled body serves
+    every `T` (D3).
+  - Waiting goes through a *parker* (`aster_park`, `aster_unpark`, in `task.c`): a task waits by switching away from its
+    stack, a plain thread by a condition variable, so the same wait lists serve both (§10.3).
   *(Because structs cannot store references and a closure's `sink` captures transfer full ownership, a value moved into `thread.spawn` is data-race free with zero compiler extensions.)*
 
 ### 8.4 C11 Compiler Invocations
@@ -692,6 +696,7 @@ design promises versus what ships.
 | `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
 | `std/thread` | `JoinHandle<T>`, `spawn` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`), and `join(f, g)` (§10.2) |
 | `std/sync` | `Mutex<T>`, `Channel<T>`, `AtomicI64` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
+| `std/task` | (D12, option B) | `spawn(f: once fn() -> i32)`, `Task.join`, `sleep(ms)`, `yield()` (§10.3) |
 
 ### 10.1 Sharing state across threads
 
@@ -769,3 +774,31 @@ scale(inout v.as_slice(), 2.0)
   through `Ptr`, as `std/sync`'s do, must make those changes thread-safe itself.
 
 > **Implementation note:** there is no work-stealing pool yet: each `join` below the CPU limit starts an OS thread.
+
+### 10.3 Tasks
+
+`task.spawn(f)` starts `f` as a *task*: a lightweight thread, many of which run on one worker thread per CPU (D12).
+It takes the same `once fn() -> i32` as `thread.spawn`, with the same `sink` captures, and returns a `Task` whose
+`join` waits for the result. Tasks and threads follow the same rules and share through the same `std/sync` types, so
+which one runs a piece of code is a choice made where it starts, not a kind of function (no `async`, P5).
+
+```rust
+let results = sync.Receiver<i64>.new(100)
+for i in 0..10000 {
+    let tx = results.sender()
+    task.spawn([sink tx, i] || {
+        tx.send(work(i))
+        return 0
+    })
+}
+```
+
+- A task waiting on a channel, a `Mutex`, `select`, `Task.join` or `task.sleep(ms)` gives its worker to another task.
+  `task.yield()` lets others run first. There is no preemption: a task that computes without waiting keeps its worker.
+- Each task has 512 KB of reserved stack with a guard page below; only the pages it touches use memory. A deeper
+  recursion crashes on the guard page, as a thread's does.
+- A task woken by another task runs next on the same worker, so passing values between tasks takes no system call.
+- Where the runtime cannot switch stacks (a CPU other than arm64 and x86-64, or tcc), each task is an OS thread.
+
+> **Implementation note:** a C call that blocks (reading a file or a socket, `io.read_line`) holds its worker, and so
+> does `thread.join` called from a task. A network poller that parks the task instead is the next part of option B.
