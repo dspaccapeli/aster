@@ -1173,7 +1173,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 	scrutTI := ""
 	if opaque(scrutT) {
 		scrutTI = e.typeInfoExpr(scrutT)
-		e.line("uint8_t %s[%s->size];", tmp, scrutTI)
+		e.line("%s", e.opaqueStorage(scrutT, tmp))
 		e.line("memcpy(%s, %s, %s->size);", tmp, scrutVal, scrutTI)
 	} else {
 		e.line("%s %s = %s;", e.cType(scrutT, false), tmp, scrutVal)

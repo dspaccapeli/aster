@@ -108,7 +108,7 @@ func TestGenericClosuresRunAndDropCorrectly(t *testing.T) {
 			if code != 42 {
 				t.Fatalf("exit code = %d, want 42\n%s", code, out)
 			}
-			if san != "" && strings.Contains(out, "ERROR:") {
+			if san != "" && hasSanitizerReport(out) {
 				t.Fatalf("sanitizer report:\n%s", out)
 			}
 		})
@@ -161,7 +161,7 @@ func TestNamedFunctionsAndFieldCapturesRun(t *testing.T) {
 			if code != 42 {
 				t.Fatalf("exit code = %d, want 42\n%s", code, out)
 			}
-			if san != "" && strings.Contains(out, "ERROR:") {
+			if san != "" && hasSanitizerReport(out) {
 				t.Fatalf("sanitizer report:\n%s", out)
 			}
 		})

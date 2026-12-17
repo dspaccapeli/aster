@@ -17,9 +17,13 @@ import (
 //	ASTER_TEST_SANITIZERS=1 go test ./internal/driver
 func sanitizerModes() []string {
 	if os.Getenv("ASTER_TEST_SANITIZERS") == "1" {
-		return []string{"address", "thread"}
+		return []string{"address", "thread", "undefined"}
 	}
 	return nil
+}
+
+func hasSanitizerReport(out string) bool {
+	return strings.Contains(out, "Sanitizer") || strings.Contains(out, "runtime error:")
 }
 
 func requireSanitizers(t *testing.T) []string {
@@ -185,7 +189,7 @@ func TestDeterministicDropIsLeakAndDoubleFreeFreeUnderASan(t *testing.T) {
 	if code != 42 {
 		t.Fatalf("expected exit 42 under AddressSanitizer, got %d:\n%s", code, out)
 	}
-	if strings.Contains(out, "Sanitizer") {
+	if hasSanitizerReport(out) {
 		t.Fatalf("sanitizer report:\n%s", out)
 	}
 }
@@ -209,7 +213,7 @@ func TestExamplesRunCleanUnderSanitizers(t *testing.T) {
 				if code != ex.code {
 					t.Fatalf("exit %d, want %d:\n%s", code, ex.code, out)
 				}
-				if strings.Contains(out, "Sanitizer") {
+				if hasSanitizerReport(out) {
 					t.Fatalf("sanitizer report:\n%s", out)
 				}
 			})

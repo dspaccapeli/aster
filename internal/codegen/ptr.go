@@ -46,9 +46,9 @@ func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, arg
 		return fmt.Sprintf("((%s*)aster_alloc(aster_array_size((size_t)(%s), %s, %s)))", ct, args[0], size, e.panicLoc(eid))
 	case "add":
 		if generic {
-			return fmt.Sprintf("((void*)((char*)(%s) + (size_t)(%s) * %s))", p, args[0], size)
+			return fmt.Sprintf("aster_ptr_add((void*)(%s), (size_t)(%s), %s)", p, args[0], size)
 		}
-		return fmt.Sprintf("((%s) + (size_t)(%s))", p, args[0])
+		return fmt.Sprintf("((%s*)aster_ptr_add((void*)(%s), (size_t)(%s), %s))", ct, p, args[0], size)
 	case "read", "take":
 		if generic {
 			return fmt.Sprintf("(%s)", p) // a T value is a pointer to its storage
@@ -56,7 +56,7 @@ func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, arg
 		return fmt.Sprintf("(*(%s))", p)
 	case "write":
 		if generic {
-			return fmt.Sprintf("(memcpy((%s), (%s), %s), (void)0)", p, args[0], size)
+			return fmt.Sprintf("(memmove((%s), (%s), %s), (void)0)", p, args[0], size)
 		}
 		return fmt.Sprintf("((void)(*(%s) = %s))", p, args[0])
 	case "drop_in_place":
@@ -72,7 +72,7 @@ func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, arg
 	case "realloc":
 		return fmt.Sprintf("((%s*)aster_realloc((void*)(%s), aster_array_size((size_t)(%s), %s, %s)))", ct, p, args[0], size, e.panicLoc(eid))
 	case "copy_from":
-		return fmt.Sprintf("((void)memmove((void*)(%s), (const void*)(%s), (size_t)(%s) * %s))", p, args[0], args[1], size)
+		return fmt.Sprintf("aster_ptr_copy_from((void*)(%s), (const void*)(%s), (size_t)(%s), %s)", p, args[0], args[1], size)
 	case "as_slice":
 		return fmt.Sprintf("((%s){ .ptr = (%s), .len = (size_t)(%s) })", MangleSliceType(ct), p, args[0])
 	case "as_str":

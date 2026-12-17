@@ -48,7 +48,10 @@ impl Builder {
     // An empty builder with room for `n` bytes.
     pub fn with_capacity(n: usize) -> Builder {
         var b = Builder.new()
-        b.reserve(n)
+        if n > 0 {
+            b.reserve(n)
+            unsafe { b.terminate(0) }
+        }
         return b
     }
 

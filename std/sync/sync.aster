@@ -45,6 +45,8 @@ extern "C" fn aster_chan_try_recv(raw: rawptr) -> i64
 extern "C" fn aster_chan_received(raw: rawptr, index: usize)
 extern "C" fn aster_chan_wait(raw: rawptr, for_room: bool)
 extern "C" fn aster_chan_free(raw: rawptr)
+extern "C" fn aster_chan_retain_block(raw: rawptr)
+extern "C" fn aster_chan_release_block(raw: rawptr)
 extern "C" fn aster_now_ms() -> i64
 extern "C" fn aster_select_seed() -> u64
 extern "C" fn aster_select_wait(chans: Ptr<rawptr>, n: usize, deadline: i64)
@@ -406,7 +408,7 @@ pub fn select(body: scoped fn(inout Select)) -> bool {
     }
     s.mode = 1
     while true {
-        s.chans.clear()
+        s.clear_chans()
         s.live = 0
         for pass in 0..2 {
             s.pass = pass
@@ -432,7 +434,20 @@ pub fn select(body: scoped fn(inout Select)) -> bool {
     return false
 }
 
+impl Drop for Select {
+    fn drop(inout self) {
+        self.clear_chans()
+    }
+}
+
 impl Select {
+    fn clear_chans(inout self) {
+        for raw in self.chans {
+            unsafe { aster_chan_release_block(raw) }
+        }
+        self.chans.clear()
+    }
+
     // Whether case i is tried in this pass.
     fn turn(self, i: usize) -> bool {
         if self.pass == 0 {
@@ -455,6 +470,7 @@ impl Select {
             }
             Polled.Empty => {
                 self.live += 1
+                unsafe { aster_chan_retain_block(rx.raw) }
                 self.chans.push(rx.raw)
             }
             Polled.Ended => {}
@@ -467,7 +483,12 @@ impl Select {
         let i = self.index
         self.index += 1
         if self.mode == 0 {
-            let d = self.began + ms as i64
+            let max_i64: i64 = 9223372036854775807
+            let max_wait = (max_i64 - self.began) as u64
+            var d = max_i64
+            if ms < max_wait {
+                d = self.began + (ms as i64)
+            }
             if self.deadline < 0 || d < self.deadline {
                 self.deadline = d
                 self.timeout_case = i

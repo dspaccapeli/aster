@@ -129,6 +129,9 @@ static void* poller_main(void* arg) {
 static void start_poller(void) {
 #if NET_KQUEUE
     poller_fd = kqueue();
+    if (poller_fd >= 0) {
+        fcntl(poller_fd, F_SETFD, FD_CLOEXEC);
+    }
 #elif NET_EPOLL
     poller_fd = epoll_create1(EPOLL_CLOEXEC);
 #endif
@@ -178,10 +181,14 @@ static void poller_unregister(int fd) {
     NetDesc* d = desc_of(fd);
     if (d) {
         atomic_store(&d->polled, false);
+        /* Wake any task still parked on this fd so closing a socket cannot strand it forever. */
+        ready(&d->rg);
+        ready(&d->wg);
     }
 #if NET_EPOLL
     if (poller_fd >= 0) {
         struct epoll_event ev; /* ignored, but kernels before 2.6.9 want one */
+        memset(&ev, 0, sizeof ev);
         epoll_ctl(poller_fd, EPOLL_CTL_DEL, fd, &ev);
     }
 #endif
@@ -205,9 +212,15 @@ static void wait_fd(int fd, bool for_write) {
         /* Publishing the parker is the release the poller's exchange acquires: it sees p initialized. */
         bool parked = atomic_compare_exchange_strong(g, &v, (uintptr_t)&p);
         if (parked) {
+            /* Pairs with poller_unregister setting polled=false then calling ready(): if close raced with parking,
+               unpark ourselves cleanly so we never strand on a closed fd. */
+            if (!atomic_load(&d->polled)) {
+                ready(g);
+            }
             aster_park(&p, NULL, -1);
         } else if (v == NET_READY) {
-            atomic_store(g, NET_IDLE);
+            /* Only clear NET_READY if it is still NET_READY; another waiter may already have installed its parker. */
+            atomic_compare_exchange_strong(g, &v, NET_IDLE);
         }
         aster_parker_destroy(&p);
         if (parked || v == NET_READY) {
@@ -225,14 +238,21 @@ static void wait_fd(int fd, bool for_write) {
 
 /* --- Sockets --- */
 
-static void prepare(int fd) {
-    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+static void prepare_socket(int fd) {
+    int flags = fcntl(fd, F_GETFL);
+    if (flags >= 0) {
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
     fcntl(fd, F_SETFD, FD_CLOEXEC);
     int one = 1;
 #ifdef SO_NOSIGPIPE
     setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one); /* a closed peer is an error, not a signal */
 #endif
     setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
+}
+
+static void prepare(int fd) {
+    prepare_socket(fd);
     poller_register(fd);
 }
 
@@ -244,8 +264,32 @@ static int resolve(AsterStr host, uint16_t port, bool passive, struct addrinfo**
     hints.ai_flags = passive ? AI_PASSIVE : 0;
     char service[8];
     snprintf(service, sizeof service, "%u", (unsigned)port);
-    int rc = getaddrinfo(host.len ? host.ptr : NULL, service, &hints, res);
-    return rc == 0 ? 0 : -(NET_GAI_BASE + rc);
+    char host_stack[256];
+    char* host_heap = NULL;
+    const char* node = NULL;
+    if (host.len > 0) {
+        if (memchr(host.ptr, '\0', host.len) != NULL) {
+            return -EINVAL;
+        }
+        char* buf = host_stack;
+        if (host.len >= sizeof host_stack) {
+            host_heap = (char*)aster_alloc(host.len + 1);
+            buf = host_heap;
+        }
+        memcpy(buf, host.ptr, host.len);
+        buf[host.len] = '\0';
+        node = buf;
+    }
+    int rc = getaddrinfo(node, service, &hints, res);
+    int saved_errno = errno;
+    free(host_heap);
+    if (rc == 0) {
+        return 0;
+    }
+    if (rc == EAI_SYSTEM && saved_errno != 0) {
+        return -saved_errno;
+    }
+    return -(NET_GAI_BASE + rc);
 }
 
 int32_t aster_net_listen(AsterStr host, uint16_t port) {
@@ -303,22 +347,54 @@ int32_t aster_net_connect(AsterStr host, uint16_t port) {
             err = errno;
             continue;
         }
-        prepare(fd);
+        prepare_socket(fd);
+        bool registered = false;
         int r = connect(fd, ai->ai_addr, ai->ai_addrlen);
-        if (r < 0 && errno == EINPROGRESS) {
-            wait_fd(fd, true);
-            socklen_t len = sizeof err;
-            err = 0;
-            getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len);
-            r = err == 0 ? 0 : -1;
-        } else if (r < 0) {
+        if (r == 0) {
+            poller_register(fd);
+            freeaddrinfo(res);
+            return fd;
+        }
+        if (errno == EINPROGRESS) {
+            /* Register after connect() moves the socket out of unconnected state, so EVFILT_WRITE/EPOLLOUT only fires
+               when the handshake finishes or fails. Loop if a stale event wakes wait_fd before connect completes. */
+            poller_register(fd);
+            registered = true;
+            for (;;) {
+                wait_fd(fd, true);
+                socklen_t len = sizeof err;
+                err = 0;
+                if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) {
+                    err = errno;
+                    r = -1;
+                    break;
+                }
+                if (err != 0) {
+                    r = -1;
+                    break;
+                }
+                r = connect(fd, ai->ai_addr, ai->ai_addrlen);
+                if (r == 0 || errno == EISCONN) {
+                    r = 0;
+                    break;
+                }
+                if (errno == EALREADY || errno == EINPROGRESS || errno == EINTR) {
+                    continue;
+                }
+                err = errno;
+                r = -1;
+                break;
+            }
+        } else {
             err = errno;
         }
         if (r == 0) {
             freeaddrinfo(res);
             return fd;
         }
-        poller_unregister(fd);
+        if (registered) {
+            poller_unregister(fd);
+        }
         close(fd);
     }
     freeaddrinfo(res);
@@ -349,8 +425,10 @@ int64_t aster_net_write(int32_t fd, AsterStr s) {
 #else
         ssize_t r = send(fd, s.ptr + done, s.len - done, 0);
 #endif
-        if (r >= 0) {
+        if (r > 0) {
             done += (size_t)r;
+        } else if (r == 0) {
+            return -EPIPE;
         } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
             wait_fd(fd, true);
         } else if (errno != EINTR) {
@@ -379,12 +457,21 @@ int32_t aster_net_local_port(int32_t fd) {
 
 /* The text for an error code from the functions above. */
 AsterStr aster_net_error_text(int32_t code) {
-    static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER; /* strerror's buffer is shared */
-    pthread_mutex_lock(&mu);
-    const char* m = code >= NET_GAI_BASE - 1000 ? gai_strerror(code - NET_GAI_BASE) : strerror(code);
-    AsterStr s = aster_str_from_bytes((const uint8_t*)m, strlen(m));
-    pthread_mutex_unlock(&mu);
-    return s;
+    if (code >= NET_GAI_BASE - 1000) {
+        const char* m = gai_strerror(code - NET_GAI_BASE);
+        return aster_str_from_bytes((const uint8_t*)m, strlen(m));
+    }
+    char buf[256];
+    buf[0] = '\0';
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+    const char* m = strerror_r(code, buf, sizeof buf);
+    return aster_str_from_bytes((const uint8_t*)m, strlen(m));
+#else
+    if (strerror_r(code, buf, sizeof buf) != 0) {
+        snprintf(buf, sizeof buf, "error %d", (int)code);
+    }
+    return aster_str_from_bytes((const uint8_t*)buf, strlen(buf));
+#endif
 }
 
 /* New text holding the n bytes read into buf. */

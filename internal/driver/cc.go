@@ -12,7 +12,7 @@ type CCConfig struct {
 	Compiler  string
 	Sysroot   string
 	Release   bool
-	Sanitizer string // optional: "thread" or "address"
+	Sanitizer string // optional: "thread", "address", or "undefined"
 }
 
 // ResolveCC finds a working C11 compiler (preferring direct CLT clang on macOS to avoid xcrun shim issues).
@@ -59,6 +59,9 @@ func CompileC(cfg CCConfig, cFiles []string, includeDir, outBin string) error {
 		}
 		if cfg.Sanitizer != "" {
 			args = append(args, "-fsanitize="+cfg.Sanitizer)
+			if cfg.Sanitizer == "undefined" {
+				args = append(args, "-fno-sanitize-recover=undefined")
+			}
 		}
 		args = append(args, "-I", includeDir)
 		args = append(args, cFiles...)
@@ -93,6 +96,9 @@ func CompileToObject(cfg CCConfig, cFile string, includeDirs []string, outObj st
 		}
 		if cfg.Sanitizer != "" {
 			args = append(args, "-fsanitize="+cfg.Sanitizer)
+			if cfg.Sanitizer == "undefined" {
+				args = append(args, "-fno-sanitize-recover=undefined")
+			}
 		}
 		for _, inc := range includeDirs {
 			args = append(args, "-I", inc)
@@ -120,6 +126,9 @@ func LinkObjects(cfg CCConfig, objFiles []string, outBin string) error {
 		}
 		if cfg.Sanitizer != "" {
 			args = append(args, "-fsanitize="+cfg.Sanitizer)
+			if cfg.Sanitizer == "undefined" {
+				args = append(args, "-fno-sanitize-recover=undefined")
+			}
 		}
 	}
 	args = append(args, objFiles...)

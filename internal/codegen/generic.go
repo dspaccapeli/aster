@@ -132,7 +132,7 @@ func (e *Emitter) renderOpaqueVariant(eid ast.ExprID, ex ast.Expr, vref types.Va
 	v := t.Variants[vref.VariantIdx]
 	buf := e.freshTmp("var")
 	e.preStmts = append(e.preStmts,
-		fmt.Sprintf("uint8_t %s[%s->size];", buf, ti),
+		e.opaqueStorage(t, buf),
 		fmt.Sprintf("*(uint32_t*)%s = %d;", buf, vref.VariantIdx))
 	if ex.Kind != ast.ExprField && v.Payload != nil && v.Payload != types.Void {
 		val := e.renderExpr(ex.Args[0])

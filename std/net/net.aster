@@ -102,7 +102,12 @@ impl Listener {
 
     // The port it listens on.
     pub fn port(self) -> u16 {
-        unsafe { return aster_net_local_port(self.fd) as u16 }
+        var r: i32 = 0
+        unsafe { r = aster_net_local_port(self.fd) }
+        if r < 0 {
+            panic("Listener.port: could not read local port")
+        }
+        return r as u16
     }
 }
 

@@ -130,7 +130,7 @@ func TestOptionAndResultOfT(t *testing.T) {
 func TestOptionAndResultOfTUnderSanitizers(t *testing.T) {
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, optionOfTProgram, san))
-		if code != 5 || !strings.HasPrefix(out, "a\nnone\n7\nno\n") {
+		if code != 5 || !strings.HasPrefix(out, "a\nnone\n7\nno\n") || hasSanitizerReport(out) {
 			t.Fatalf("%s: exit %d, output %q", san, code, out)
 		}
 	}
@@ -233,7 +233,7 @@ func TestGenericStructMethodsCompiledOnce(t *testing.T) {
 func TestGenericStructMethodsCompiledOnceUnderSanitizers(t *testing.T) {
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericStructsProgram, san))
-		if code != 0 || !strings.HasPrefix(out, "x\n2\n2\nw\n3\n") {
+		if code != 0 || !strings.HasPrefix(out, "x\n2\n2\nw\n3\n") || hasSanitizerReport(out) {
 			t.Fatalf("%s: exit %d, output %q", san, code, out)
 		}
 	}
@@ -430,7 +430,7 @@ func TestGenericEnumsAndDerive(t *testing.T) {
 func TestGenericEnumsAndDeriveUnderSanitizers(t *testing.T) {
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericEnumsProgram, san))
-		if code != 0 || !strings.HasPrefix(out, "1\n2\nShape.Pair(") {
+		if code != 0 || !strings.HasPrefix(out, "1\n2\nShape.Pair(") || hasSanitizerReport(out) {
 			t.Fatalf("%s: exit %d, output %q", san, code, out)
 		}
 	}

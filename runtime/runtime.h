@@ -135,12 +135,20 @@ ASTER_INT_OPS(int8_t, i8, INT8_MIN, INT8_MAX, -128.0, 128.0)
 ASTER_INT_OPS(int16_t, i16, INT16_MIN, INT16_MAX, -32768.0, 32768.0)
 ASTER_INT_OPS(int32_t, i32, INT32_MIN, INT32_MAX, -2147483648.0, 2147483648.0)
 ASTER_INT_OPS(int64_t, i64, INT64_MIN, INT64_MAX, -9223372036854775808.0, 9223372036854775808.0)
+#if SIZE_MAX > UINT32_MAX
 ASTER_INT_OPS(ptrdiff_t, isize, PTRDIFF_MIN, PTRDIFF_MAX, -9223372036854775808.0, 9223372036854775808.0)
+#else
+ASTER_INT_OPS(ptrdiff_t, isize, PTRDIFF_MIN, PTRDIFF_MAX, -2147483648.0, 2147483648.0)
+#endif
 ASTER_INT_OPS(uint8_t, u8, 0, UINT8_MAX, 0.0, 256.0)
 ASTER_INT_OPS(uint16_t, u16, 0, UINT16_MAX, 0.0, 65536.0)
 ASTER_INT_OPS(uint32_t, u32, 0, UINT32_MAX, 0.0, 4294967296.0)
 ASTER_INT_OPS(uint64_t, u64, 0, UINT64_MAX, 0.0, 18446744073709551616.0)
+#if SIZE_MAX > UINT32_MAX
 ASTER_INT_OPS(size_t, usize, 0, SIZE_MAX, 0.0, 18446744073709551616.0)
+#else
+ASTER_INT_OPS(size_t, usize, 0, SIZE_MAX, 0.0, 4294967296.0)
+#endif
 
 /* --- Hashing (the Hash trait) ---
    Hashes depend on a seed chosen when the program starts, so that someone who chooses a program's keys cannot
@@ -274,6 +282,17 @@ static inline size_t aster_array_size(size_t n, size_t size, const char* file, i
 
 static inline void aster_free(void* ptr) {
     free(ptr);
+}
+
+/* Pointer offset and block copy helpers for Ptr<T>: avoid C11 UB on NULL + 0 and memmove(..., 0). */
+static inline void* aster_ptr_add(void* p, size_t n, size_t elem_size) {
+    return n == 0 ? p : (void*)((char*)p + n * elem_size);
+}
+
+static inline void aster_ptr_copy_from(void* dst, const void* src, size_t n, size_t elem_size) {
+    if (n > 0) {
+        memmove(dst, src, n * elem_size);
+    }
 }
 
 /* A copy of a str: the same text, counted once more. */
@@ -478,8 +497,8 @@ static inline void aster_thread_release(void* raw) {
 
 /* thread.join: runs f here and g on another thread, and returns when both are done. Both may borrow the caller's
    variables, since neither outlives the call. While as many join threads run as there are CPUs, g runs here after f
-   instead, so nested joins do not start more threads than can run. */
-static atomic_int aster_join_threads;
+   instead, so nested joins do not start more threads than can run. Defined once in runtime/task.c. */
+extern atomic_int aster_join_threads;
 
 static inline void aster_call_scoped(AsterClosure c) {
     ((void (*)(void*))c.fn)(c.env);
@@ -490,16 +509,7 @@ static inline void* aster_join_entry(void* p) {
     return NULL;
 }
 
-static inline int aster_cpu_count(void) {
-    static atomic_int n;
-    int v = atomic_load_explicit(&n, memory_order_relaxed);
-    if (v == 0) {
-        long c = sysconf(_SC_NPROCESSORS_ONLN);
-        v = c > 0 ? (int)c : 1;
-        atomic_store_explicit(&n, v, memory_order_relaxed);
-    }
-    return v;
-}
+int aster_cpu_count(void);
 
 static inline void aster_thread_join_both(AsterClosure f, AsterClosure g) {
     pthread_t tid;
@@ -690,7 +700,8 @@ static inline void aster_atomic_store(void* raw, int64_t v) {
 
 /* Returns the new value, as Go's atomic Add does. */
 static inline int64_t aster_atomic_add(void* raw, int64_t delta) {
-    return atomic_fetch_add(&((AsterAtomicBlock*)raw)->value, delta) + delta;
+    int64_t old = atomic_fetch_add(&((AsterAtomicBlock*)raw)->value, delta);
+    return (int64_t)((uint64_t)old + (uint64_t)delta);
 }
 
 static inline bool aster_atomic_compare_exchange(void* raw, int64_t expected, int64_t desired) {
@@ -716,6 +727,7 @@ typedef struct AsterSelNode {
    waiters' lists and the counts of handles. */
 typedef struct {
     atomic_size_t handles;
+    atomic_size_t refs; /* 1 for the Aster handle group + 1 per select currently referencing this block */
     char pad0[64];
     _Atomic size_t head; /* receivers take from here */
     char pad1[64];
@@ -753,7 +765,19 @@ static inline void aster_backoff(unsigned* step, bool heavy) {
 }
 
 static inline void* aster_chan_new(size_t cap) {
+    if (cap == 0) {
+        aster_panic("a channel needs a capacity of at least 1", __FILE__, __LINE__);
+    }
+    /* mark must stay a power of two >= cap + 1 with one_lap = mark * 2 fitting in size_t, and stamps must fit. */
+    if (cap > (SIZE_MAX >> 2) || cap > PTRDIFF_MAX / sizeof(_Atomic size_t)) {
+        aster_panic("channel capacity too large", __FILE__, __LINE__);
+    }
     AsterChanBlock* c = (AsterChanBlock*)aster_handle_new(sizeof(AsterChanBlock));
+    atomic_init(&c->refs, 1);
+    atomic_init(&c->head, 0);
+    atomic_init(&c->tail, 0);
+    atomic_init(&c->recv_waiting, 0);
+    atomic_init(&c->send_waiting, 0);
     size_t mark = 1;
     while (mark < cap + 1) {
         mark <<= 1;
@@ -761,7 +785,7 @@ static inline void* aster_chan_new(size_t cap) {
     c->cap = cap;
     c->mark = mark;
     c->one_lap = mark * 2;
-    c->stamps = (_Atomic size_t*)aster_alloc(cap * sizeof(size_t));
+    c->stamps = (_Atomic size_t*)aster_alloc(cap * sizeof(_Atomic size_t));
     for (size_t i = 0; i < cap; i++) {
         atomic_init(&c->stamps[i], i);
     }
@@ -993,16 +1017,8 @@ static inline int64_t aster_now_ms(void) {
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
-/* A different number on every call, for which select case goes first. */
-static inline uint64_t aster_select_seed(void) {
-    static _Atomic(uint64_t) state = 0x9E3779B97F4A7C15ull;
-    uint64_t x = atomic_fetch_add_explicit(&state, 0x9E3779B97F4A7C15ull, memory_order_relaxed);
-    x ^= x >> 30;
-    x *= 0xBF58476D1CE4E5B9ull;
-    x ^= x >> 27;
-    x *= 0x94D049BB133111EBull;
-    return x ^ (x >> 31);
-}
+/* A different number on every call, for which select case goes first. Defined once in runtime/task.c. */
+uint64_t aster_select_seed(void);
 
 /* Sleeps until one of the n channels has a value or has ended, or until deadline (aster_now_ms; -1 for none). A
    channel that already has one, checked under its lock while registering, ends the wait at once, so no wakeup is
@@ -1010,7 +1026,7 @@ static inline uint64_t aster_select_seed(void) {
 static inline void aster_select_wait(void* const* chans, size_t n, int64_t deadline) {
     AsterParker w;
     aster_parker_init(&w);
-    AsterSelNode* nodes = (AsterSelNode*)aster_alloc((n ? n : 1) * sizeof(AsterSelNode));
+    AsterSelNode* nodes = (AsterSelNode*)aster_alloc(aster_array_size(n ? n : 1, sizeof(AsterSelNode), __FILE__, __LINE__));
     size_t registered = 0;
     bool ready = false;
     for (; registered < n; registered++) {
@@ -1051,11 +1067,22 @@ static inline void aster_select_wait(void* const* chans, size_t n, int64_t deadl
     aster_parker_destroy(&w);
 }
 
-static inline void aster_chan_free(void* raw) {
+static inline void aster_chan_retain_block(void* raw) {
     AsterChanBlock* c = (AsterChanBlock*)raw;
-    pthread_mutex_destroy(&c->mu);
-    free((void*)c->stamps);
-    free(c);
+    atomic_fetch_add_explicit(&c->refs, 1, memory_order_relaxed);
+}
+
+static inline void aster_chan_release_block(void* raw) {
+    AsterChanBlock* c = (AsterChanBlock*)raw;
+    if (atomic_fetch_sub_explicit(&c->refs, 1, memory_order_acq_rel) == 1) {
+        pthread_mutex_destroy(&c->mu);
+        free((void*)c->stamps);
+        free(c);
+    }
+}
+
+static inline void aster_chan_free(void* raw) {
+    aster_chan_release_block(raw);
 }
 
 // --- std/io: length-aware output (fd 1 = stdout, fd 2 = stderr) ---
