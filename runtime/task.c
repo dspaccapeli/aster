@@ -98,12 +98,26 @@ struct AsterTask {
 #endif
 };
 
+enum { LOCAL_QUEUE = 256 };
+
 struct AsterWorker {
     void* sp;
-    /* A task woken by the task running here runs here next, with no shared queue and no other thread involved. The
-       timer thread moves one left waiting too long (its worker stuck in a blocking C call) to the shared queue. */
+    /* Its run queue (see "Scheduling" below): a ring that only this worker puts into, at tail, and that it and thieves
+       take from, at head; and runnext, the task to run next here, spawned or woken by the task running here. */
+    _Atomic uint32_t head;
+    _Atomic uint32_t tail;
+    _Atomic(AsterTask*) runq[LOCAL_QUEUE];
     _Atomic(AsterTask*) runnext;
-    _Atomic(int64_t) runnext_since;
+    bool spinning;              /* out of work and looking for some; only this worker reads and writes it */
+    uint32_t tick;              /* tasks run so far, for the fairness check of the global queue */
+    _Atomic uint32_t schedtick; /* the same, for the timer thread to notice a worker stuck in one task */
+    uint32_t seen_tick;         /* the timer thread's, under timer_mu */
+    int64_t seen_since;
+    uint64_t rand;
+    pthread_mutex_t sleep_mu; /* an idle worker sleeps on sleep_cv until woken is set */
+    pthread_cond_t sleep_cv;
+    bool woken;
+    struct AsterWorker* next_idle; /* in idle_workers, under sched_mu */
 #if ASTER_TSAN
     void* tsan_fiber;
 #endif
@@ -261,20 +275,32 @@ static void stack_put(uint8_t* s) {
     }
 }
 
-/* --- The run queue and the workers --- */
+/* --- Scheduling: a run queue per worker, with work stealing ---
 
-static pthread_mutex_t runq_mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t runq_cv = PTHREAD_COND_INITIALIZER;
-static AsterTask* runq_head;
-static AsterTask* runq_tail;
-static atomic_int runq_len;
-static int runq_sleepers; /* workers waiting on runq_cv, under runq_mu */
-static atomic_int runq_spinners; /* idle workers polling the queue before they sleep */
+   Ported from Go's scheduler, src/runtime/proc.go: runqput, runqputslow, runqget, runqgrab and runqsteal for the
+   per-worker queues; globrunqgetbatch and findRunnable for where a worker looks for work; wakep, resetspinning and the
+   "Worker thread parking/unparking" protocol for when a sleeping worker is woken. docs/slices/21-scheduler.md says
+   what differs. Those parts are Copyright 2014 The Go Authors, under a BSD-style license (https://go.dev/LICENSE).
+
+   In short: a task made runnable by a task goes on its worker's own queue, and one made runnable by a plain thread
+   (main, the poller, the timer thread) on the global queue. A worker runs its runnext, then its queue, then takes a
+   batch from the global queue, then steals half of another worker's queue. Whoever makes a task runnable wakes a
+   sleeping worker only if no worker is already looking for work (spinning); the last spinning worker to find some
+   wakes another. A spinning worker about to sleep stops counting as spinning first and then checks every queue again,
+   so that work submitted in between is never left with every worker asleep. */
+
+enum { MAX_WORKERS = 1024, FAIRNESS_TICK = 61, SPIN_TRIES = 1, STUCK_MS = 10 };
+
+static pthread_mutex_t sched_mu = PTHREAD_MUTEX_INITIALIZER; /* the global queue and the idle list */
+static AsterTask* glob_head;
+static AsterTask* glob_tail;
+static atomic_int glob_len;
+static AsterWorker* idle_workers;
+static atomic_int n_idle;
+static atomic_int n_spinning;
+static _Atomic(AsterWorker*) all_workers[MAX_WORKERS]; /* NULL until the worker has stored itself */
+static atomic_int n_workers;
 static pthread_once_t workers_once = PTHREAD_ONCE_INIT;
-
-/* An idle worker polls the queue this long before it sleeps, so a task woken by another task is usually picked up
-   with no system call, as Go's spinning threads do. At most MAX_SPINNERS poll at once. */
-enum { SPIN_ROUNDS = 4000, MAX_SPINNERS = 2 };
 
 static inline void cpu_relax(void) {
 #if defined(__aarch64__)
@@ -284,82 +310,323 @@ static inline void cpu_relax(void) {
 #endif
 }
 
-static void runq_push(AsterTask* t) {
-    atomic_store(&t->state, TASK_RUNNABLE);
-    t->next = NULL;
-    aster_spin_lock(&runq_mu);
-    if (runq_tail) {
-        runq_tail->next = t;
-    } else {
-        runq_head = t;
-    }
-    runq_tail = t;
-    atomic_fetch_add(&runq_len, 1);
-    /* A spinning worker will take it; otherwise wake a sleeping one. */
-    if (runq_sleepers > 0 && atomic_load(&runq_spinners) == 0) {
-        pthread_cond_signal(&runq_cv);
-    }
-    pthread_mutex_unlock(&runq_mu);
+static uint32_t next_rand(AsterWorker* w) { /* xorshift64 */
+    w->rand ^= w->rand << 13;
+    w->rand ^= w->rand >> 7;
+    w->rand ^= w->rand << 17;
+    return (uint32_t)(w->rand >> 32);
 }
 
-/* With runq_mu held. */
-static AsterTask* runq_take(void) {
-    AsterTask* t = runq_head;
+/* The global queue, under sched_mu. */
+static void glob_put_locked(AsterTask* t) {
+    t->next = NULL;
+    if (glob_tail) {
+        glob_tail->next = t;
+    } else {
+        glob_head = t;
+    }
+    glob_tail = t;
+    atomic_fetch_add(&glob_len, 1);
+}
+
+static AsterTask* glob_take_locked(void) {
+    AsterTask* t = glob_head;
     if (t) {
-        runq_head = t->next;
-        if (!runq_head) {
-            runq_tail = NULL;
+        glob_head = t->next;
+        if (!glob_head) {
+            glob_tail = NULL;
         }
-        atomic_fetch_sub(&runq_len, 1);
+        atomic_fetch_sub(&glob_len, 1);
     }
     return t;
 }
 
-/* A worker that found work while more is queued wakes another, so no task waits behind a busy one. */
-static void runq_wake_more(void) {
-    if (atomic_load(&runq_len) > 0) {
-        aster_spin_lock(&runq_mu);
-        if (runq_head && runq_sleepers > 0) {
-            pthread_cond_signal(&runq_cv);
+/* Wakes a sleeping worker to look for work, unless one is looking already (wakep). It starts out spinning. */
+static void wake_idle_worker(void) {
+    /* Pairs with the fence in find_work: either a worker going to sleep sees the work just submitted, or this sees
+       that it stopped spinning. */
+    atomic_thread_fence(memory_order_seq_cst);
+    int zero = 0;
+    if (atomic_load(&n_spinning) != 0 || !atomic_compare_exchange_strong(&n_spinning, &zero, 1)) {
+        return;
+    }
+    aster_spin_lock(&sched_mu);
+    AsterWorker* w = idle_workers;
+    if (w) {
+        idle_workers = w->next_idle;
+        atomic_fetch_sub(&n_idle, 1);
+    }
+    pthread_mutex_unlock(&sched_mu);
+    if (!w) {
+        atomic_fetch_sub(&n_spinning, 1);
+        return;
+    }
+    pthread_mutex_lock(&w->sleep_mu);
+    w->woken = true;
+    pthread_cond_signal(&w->sleep_cv);
+    pthread_mutex_unlock(&w->sleep_mu);
+}
+
+/* Makes t runnable from a plain thread, or from anywhere for the global queue (yield). */
+static void ready_global(AsterTask* t) {
+    atomic_store(&t->state, TASK_RUNNABLE);
+    aster_spin_lock(&sched_mu);
+    glob_put_locked(t);
+    pthread_mutex_unlock(&sched_mu);
+    wake_idle_worker();
+}
+
+/* Moves half of w's full queue, and t, to the global queue (runqputslow). False if thieves took some meanwhile. */
+static bool local_put_slow(AsterWorker* w, AsterTask* t, uint32_t h, uint32_t tl) {
+    AsterTask* batch[LOCAL_QUEUE / 2 + 1];
+    uint32_t n = (tl - h) / 2;
+    for (uint32_t i = 0; i < n; i++) {
+        batch[i] = atomic_load_explicit(&w->runq[(h + i) % LOCAL_QUEUE], memory_order_relaxed);
+    }
+    if (!atomic_compare_exchange_strong_explicit(&w->head, &h, h + n, memory_order_release, memory_order_relaxed)) {
+        return false;
+    }
+    batch[n] = t;
+    aster_spin_lock(&sched_mu);
+    for (uint32_t i = 0; i <= n; i++) {
+        glob_put_locked(batch[i]);
+    }
+    pthread_mutex_unlock(&sched_mu);
+    return true;
+}
+
+/* Puts t on w's own queue, or in its runnext slot (runqput). Only w's thread calls it. */
+static void local_put(AsterWorker* w, AsterTask* t, bool next) {
+    atomic_store(&t->state, TASK_RUNNABLE);
+    if (next) {
+        t = atomic_exchange(&w->runnext, t); /* the task it displaces goes on the queue */
+        if (!t) {
+            return;
         }
-        pthread_mutex_unlock(&runq_mu);
+    }
+    for (;;) {
+        uint32_t h = atomic_load_explicit(&w->head, memory_order_acquire); /* synchronizes with thieves */
+        uint32_t tl = atomic_load_explicit(&w->tail, memory_order_relaxed);
+        if (tl - h < LOCAL_QUEUE) {
+            atomic_store_explicit(&w->runq[tl % LOCAL_QUEUE], t, memory_order_relaxed);
+            atomic_store_explicit(&w->tail, tl + 1, memory_order_release); /* publishes the slot */
+            return;
+        }
+        if (local_put_slow(w, t, h, tl)) {
+            return;
+        }
     }
 }
 
-static AsterTask* runq_pop(void) {
-    aster_spin_lock(&runq_mu);
-    AsterTask* t = runq_take();
-    pthread_mutex_unlock(&runq_mu);
-    if (t) {
-        runq_wake_more();
-        return t;
+/* Takes the next task from w's own queue (runqget). Only w's thread calls it. */
+static AsterTask* local_get(AsterWorker* w) {
+    AsterTask* next = atomic_load(&w->runnext);
+    /* Only w sets runnext to a task, so if this fails a thief took it, and there is no point trying again. */
+    if (next && atomic_compare_exchange_strong(&w->runnext, &next, NULL)) {
+        return next;
     }
-    if (atomic_fetch_add(&runq_spinners, 1) < MAX_SPINNERS) {
-        for (int i = 0; i < SPIN_ROUNDS; i++) {
-            if (atomic_load_explicit(&runq_len, memory_order_relaxed) > 0) {
-                aster_spin_lock(&runq_mu);
-                t = runq_take();
-                pthread_mutex_unlock(&runq_mu);
-                if (t) {
-                    break;
+    for (;;) {
+        uint32_t h = atomic_load_explicit(&w->head, memory_order_acquire);
+        uint32_t tl = atomic_load_explicit(&w->tail, memory_order_relaxed);
+        if (tl == h) {
+            return NULL;
+        }
+        AsterTask* t = atomic_load_explicit(&w->runq[h % LOCAL_QUEUE], memory_order_relaxed);
+        if (atomic_compare_exchange_weak_explicit(&w->head, &h, h + 1, memory_order_release, memory_order_relaxed)) {
+            return t;
+        }
+    }
+}
+
+/* Takes half of v's queue into batch, or, with steal_next and the queue empty, its runnext (runqgrab). Any thread. */
+static uint32_t local_grab(AsterWorker* v, AsterTask** batch, bool steal_next) {
+    for (;;) {
+        uint32_t h = atomic_load_explicit(&v->head, memory_order_acquire);
+        uint32_t tl = atomic_load_explicit(&v->tail, memory_order_acquire); /* synchronizes with the owner */
+        uint32_t n = tl - h;
+        n = n - n / 2;
+        if (n == 0) {
+            AsterTask* next = steal_next ? atomic_load(&v->runnext) : NULL;
+            if (!next) {
+                return 0;
+            }
+            /* v probably woke it and is about to switch to it: give v a moment rather than move it to another
+               worker. Go sleeps 3 µs here. */
+            for (int i = 0; i < 200; i++) {
+                cpu_relax();
+            }
+            if (!atomic_compare_exchange_strong(&v->runnext, &next, NULL)) {
+                continue;
+            }
+            batch[0] = next;
+            return 1;
+        }
+        if (n > LOCAL_QUEUE / 2) { /* read h and tl at different times */
+            continue;
+        }
+        for (uint32_t i = 0; i < n; i++) {
+            batch[i] = atomic_load_explicit(&v->runq[(h + i) % LOCAL_QUEUE], memory_order_relaxed);
+        }
+        if (atomic_compare_exchange_strong_explicit(&v->head, &h, h + n, memory_order_release, memory_order_relaxed)) {
+            return n;
+        }
+    }
+}
+
+/* Steals from another worker: four passes in a random order, the last also taking runnext (stealWork). */
+static AsterTask* steal_work(AsterWorker* w) {
+    int n = atomic_load(&n_workers);
+    AsterTask* batch[LOCAL_QUEUE / 2];
+    for (int pass = 0; pass < 4; pass++) {
+        uint32_t start = next_rand(w);
+        for (int k = 0; k < n; k++) {
+            AsterWorker* v = atomic_load(&all_workers[(start + (uint32_t)k) % (uint32_t)n]);
+            if (!v || v == w) {
+                continue;
+            }
+            uint32_t got = local_grab(v, batch, pass == 3);
+            if (got) {
+                for (uint32_t i = 1; i < got; i++) {
+                    local_put(w, batch[i], false);
+                }
+                return batch[0];
+            }
+        }
+    }
+    return NULL;
+}
+
+/* Takes one task to run and a batch for w's queue from the global queue: a fair share, len / workers + 1. */
+static AsterTask* glob_get_batch(AsterWorker* w) {
+    if (atomic_load(&glob_len) == 0) {
+        return NULL;
+    }
+    AsterTask* rest[LOCAL_QUEUE / 2];
+    int n = 0;
+    aster_spin_lock(&sched_mu);
+    AsterTask* t = glob_take_locked();
+    if (t) {
+        int len = atomic_load(&glob_len);
+        int want = len / atomic_load(&n_workers) + 1;
+        if (want > len) {
+            want = len;
+        }
+        if (want > LOCAL_QUEUE / 2) {
+            want = LOCAL_QUEUE / 2;
+        }
+        while (n < want) {
+            rest[n++] = glob_take_locked();
+        }
+    }
+    pthread_mutex_unlock(&sched_mu);
+    for (int i = 0; i < n; i++) {
+        local_put(w, rest[i], false);
+    }
+    return t;
+}
+
+/* Whether any queue holds a task. */
+static bool any_queued(void) {
+    if (atomic_load(&glob_len) > 0) {
+        return true;
+    }
+    int n = atomic_load(&n_workers);
+    for (int i = 0; i < n; i++) {
+        AsterWorker* v = atomic_load(&all_workers[i]);
+        if (v && (atomic_load(&v->tail) != atomic_load(&v->head) || atomic_load(&v->runnext))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool idle_remove_locked(AsterWorker* w) {
+    for (AsterWorker** p = &idle_workers; *p; p = &(*p)->next_idle) {
+        if (*p == w) {
+            *p = w->next_idle;
+            atomic_fetch_sub(&n_idle, 1);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The next task for w to run, sleeping until there is one (findRunnable). */
+static AsterTask* find_work(AsterWorker* w) {
+    for (;;) {
+        AsterTask* t;
+        if (w->tick % FAIRNESS_TICK == 0 && atomic_load(&glob_len) > 0) {
+            aster_spin_lock(&sched_mu);
+            t = glob_take_locked();
+            pthread_mutex_unlock(&sched_mu);
+            if (t) {
+                return t;
+            }
+        }
+        if ((t = local_get(w)) || (t = glob_get_batch(w))) {
+            return t;
+        }
+        /* Look elsewhere, if fewer than half the busy workers already are. */
+        int busy = atomic_load(&n_workers) - atomic_load(&n_idle);
+        if (w->spinning || 2 * atomic_load(&n_spinning) < busy) {
+            if (!w->spinning) {
+                w->spinning = true;
+                atomic_fetch_add(&n_spinning, 1);
+            }
+            for (int i = 0; i < SPIN_TRIES; i++) {
+                if ((t = steal_work(w)) || (t = glob_get_batch(w))) {
+                    return t;
+                }
+                for (int k = 0; k < 50; k++) {
+                    cpu_relax();
                 }
             }
-            cpu_relax();
         }
+        /* Nothing anywhere: go idle. */
+        aster_spin_lock(&sched_mu);
+        if ((t = glob_take_locked())) {
+            pthread_mutex_unlock(&sched_mu);
+            return t;
+        }
+        w->next_idle = idle_workers;
+        idle_workers = w;
+        atomic_fetch_add(&n_idle, 1);
+        pthread_mutex_unlock(&sched_mu);
+        if (w->spinning) {
+            w->spinning = false;
+            atomic_fetch_sub(&n_spinning, 1);
+            atomic_thread_fence(memory_order_seq_cst); /* pairs with wake_idle_worker's */
+            if (any_queued()) {
+                aster_spin_lock(&sched_mu);
+                bool still_idle = idle_remove_locked(w);
+                pthread_mutex_unlock(&sched_mu);
+                if (still_idle) {
+                    w->spinning = true;
+                    atomic_fetch_add(&n_spinning, 1);
+                    continue;
+                }
+                /* A waker took w off the list and is about to wake it: sleep, which returns at once. */
+            }
+        }
+        pthread_mutex_lock(&w->sleep_mu);
+        while (!w->woken) {
+            pthread_cond_wait(&w->sleep_cv, &w->sleep_mu);
+        }
+        w->woken = false;
+        pthread_mutex_unlock(&w->sleep_mu);
+        w->spinning = true; /* the waker counted it in n_spinning */
     }
-    atomic_fetch_sub(&runq_spinners, 1);
-    if (t) {
-        runq_wake_more();
-        return t;
+}
+
+/* Makes t runnable: on the running worker's own queue when a task does it, else on the global queue. */
+static void ready(AsterTask* t, bool next) {
+    AsterWorker* w = current_task() ? current_worker() : NULL;
+    if (w) {
+        local_put(w, t, next);
+        wake_idle_worker();
+    } else {
+        ready_global(t);
     }
-    aster_spin_lock(&runq_mu);
-    while (!(t = runq_take())) {
-        runq_sleepers++;
-        pthread_cond_wait(&runq_cv, &runq_mu);
-        runq_sleepers--;
-    }
-    pthread_mutex_unlock(&runq_mu);
-    return t;
 }
 
 /* Switches from the worker into t, and back when t finishes or waits. */
@@ -386,14 +653,18 @@ static void run_task(AsterWorker* w, AsterTask* t) {
         t->stack = NULL;
         task_release(t);
         break;
-    case TASK_YIELDING:
+    case TASK_YIELDING: /* behind everything else, as Go's Gosched */
+        ready_global(t);
+        break;
     case TASK_WAKE_PENDING: /* woken after it unlocked and before it had switched out */
-        runq_push(t);
+        local_put(w, t, false);
+        wake_idle_worker();
         break;
     case TASK_PARKING: {
         int parking = TASK_PARKING;
         if (!atomic_compare_exchange_strong(&t->state, &parking, TASK_PARKED)) {
-            runq_push(t); /* woken while it was switching out */
+            local_put(w, t, false); /* woken while it was switching out */
+            wake_idle_worker();
         }
         break;
     }
@@ -402,53 +673,44 @@ static void run_task(AsterWorker* w, AsterTask* t) {
     }
 }
 
-enum { MAX_WORKERS = 1024, RUNNEXT_WAIT_MS = 10 };
-static _Atomic(AsterWorker*) all_workers[MAX_WORKERS]; /* NULL until the worker has stored itself */
-static atomic_int n_workers;
-
-static AsterTask* runnext_take(AsterWorker* w) {
-    return atomic_exchange(&w->runnext, NULL);
-}
-
-/* Puts t, woken by the task running on w, in w's runnext slot; a task already there goes to the shared queue. */
-static void runnext_put(AsterWorker* w, AsterTask* t) {
-    atomic_store(&t->state, TASK_RUNNABLE);
-    atomic_store(&w->runnext_since, aster_now_ms());
-    AsterTask* old = atomic_exchange(&w->runnext, t);
-    if (old) {
-        runq_push(old);
-    }
-}
-
-/* Called by the timer thread: tasks left in a runnext slot too long go to the shared queue. */
-static void rescue_runnext(int64_t now) {
+/* Called by the timer thread every STUCK_MS: a worker that has run one task all that time, say in a blocking C call,
+   while tasks wait in its queue, gets a spinning worker to steal them (Go's sysmon takes the queue instead). */
+static void rescue_stuck_workers(int64_t now) {
     int n = atomic_load(&n_workers);
     for (int i = 0; i < n; i++) {
         AsterWorker* w = atomic_load(&all_workers[i]);
         if (!w) {
             continue;
         }
-        AsterTask* t = atomic_load(&w->runnext);
-        if (t && now - atomic_load(&w->runnext_since) >= RUNNEXT_WAIT_MS &&
-            atomic_compare_exchange_strong(&w->runnext, &t, NULL)) {
-            runq_push(t);
+        uint32_t tick = atomic_load(&w->schedtick);
+        if (tick != w->seen_tick) {
+            w->seen_tick = tick;
+            w->seen_since = now;
+            continue;
+        }
+        bool queued = atomic_load(&w->tail) != atomic_load(&w->head) || atomic_load(&w->runnext);
+        if (queued && now - w->seen_since >= STUCK_MS) {
+            wake_idle_worker();
         }
     }
 }
 
 static void* worker_main(void* arg) {
-    (void)arg;
-    AsterWorker w;
-    memset(&w, 0, sizeof w);
+    AsterWorker* w = (AsterWorker*)arg;
 #if ASTER_TSAN
-    w.tsan_fiber = __tsan_get_current_fiber();
+    w->tsan_fiber = __tsan_get_current_fiber();
 #endif
-    tls_worker = &w;
-    int i = atomic_fetch_add(&n_workers, 1);
-    atomic_store(&all_workers[i], &w);
+    tls_worker = w;
     for (;;) {
-        AsterTask* t = runnext_take(&w);
-        run_task(&w, t ? t : runq_pop());
+        AsterTask* t = find_work(w);
+        if (w->spinning) { /* found work: let another worker look for more (resetspinning) */
+            w->spinning = false;
+            atomic_fetch_sub(&n_spinning, 1);
+            wake_idle_worker();
+        }
+        w->tick++;
+        atomic_store_explicit(&w->schedtick, w->tick, memory_order_relaxed);
+        run_task(w, t);
     }
     return NULL;
 }
@@ -462,11 +724,19 @@ static void start_workers(void) {
         n = MAX_WORKERS;
     }
     for (int i = 0; i < n; i++) {
+        /* Allocated, not on the worker's own stack, since workers find each other through all_workers. */
+        AsterWorker* w = (AsterWorker*)aster_alloc(sizeof(AsterWorker));
+        memset(w, 0, sizeof *w);
+        w->rand = 0x9E3779B97F4A7C15ull * (uint64_t)(i + 1);
+        pthread_mutex_init(&w->sleep_mu, NULL);
+        pthread_cond_init(&w->sleep_cv, NULL);
+        atomic_store(&all_workers[i], w);
+        atomic_fetch_add(&n_workers, 1);
         pthread_t tid;
         pthread_attr_t attr;
         pthread_attr_init(&attr);
         pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-        if (pthread_create(&tid, &attr, worker_main, NULL) != 0) {
+        if (pthread_create(&tid, &attr, worker_main, w) != 0) {
             aster_panic("could not start the task workers", __FILE__, __LINE__);
         }
         pthread_attr_destroy(&attr);
@@ -528,8 +798,8 @@ static void* timer_main(void* arg) {
     for (;;) {
         int64_t now = aster_now_ms();
 #if ASTER_TASK_SWITCH
-        rescue_runnext(now);
-        int64_t left = RUNNEXT_WAIT_MS;
+        rescue_stuck_workers(now);
+        int64_t left = STUCK_MS;
         if (timers && timers->deadline - now < left) {
             left = timers->deadline - now;
         }
@@ -647,12 +917,7 @@ static bool wake(AsterParker* p, bool timeout) {
         int s = atomic_load(&t->state);
         if (s == TASK_PARKED) {
             if (atomic_compare_exchange_strong(&t->state, &s, TASK_RUNNABLE)) {
-                AsterWorker* w = current_task() ? current_worker() : NULL;
-                if (w) {
-                    runnext_put(w, t);
-                } else {
-                    runq_push(t);
-                }
+                ready(t, true);
                 return true;
             }
         } else if (atomic_compare_exchange_strong(&t->state, &s, TASK_WAKE_PENDING)) {
@@ -773,7 +1038,7 @@ void* aster_task_spawn(AsterOwnedClosure f) {
 #if ASTER_TSAN
     t->tsan_fiber = __tsan_create_fiber(0);
 #endif
-    runq_push(t);
+    ready(t, true);
 #else
     pthread_t tid;
     pthread_attr_t attr;

@@ -37,9 +37,11 @@ Items 1-4 of the previous list are done: `Slice<T>`, `Option<T>` and `Result<T, 
    ([slice 16](docs/slices/16-sync.md)), and so is fork-join with `thread.join` and `core.split_at`
    ([slice 17](docs/slices/17-fork-join.md)). `select` over channels is done too ([slice 18](docs/slices/18-select.md)). Next: a work-stealing pool under `join`, send
    cases in `select`, and a `std/time` ([concurrency-options.md](docs/concurrency-options.md)).
-6. **Concurrency, option B (D12)**: tasks, a scheduler and timers are done ([slice 19](docs/slices/19-tasks.md)): `task.spawn`
+6. **Concurrency, option B (D12)**: tasks, a scheduler and timers are done ([slice 19](docs/slices/19-tasks.md)), with a
+   run queue per worker and work stealing since [slice 21](docs/slices/21-scheduler.md): `task.spawn`
    over the same `std/sync` types. TCP with a network poller is done too ([slice 20](docs/slices/20-net.md)): `std/net`,
-   whose sockets park tasks. Next: read and write timeouts, and the test suite on Linux in CI (the generated C has been checked there by hand).
+   whose sockets park tasks. Next: handing channel values straight to a waiting receiver (the `pipeline` benchmark), read and write timeouts, and
+   the test suite on Linux in CI (the generated C has been checked there by hand).
 7. **Run the `tcc` dev backend over the closure and pointer programs.** `TestClosureProgramsBuildWithTCC` exists and skips when `tcc` is not on `PATH`.
 
 Smaller known gaps: a match binding cannot change its payload in place (`Variant(inout v)`), though `match sink` moves it out; a `JoinHandle` that is never joined leaks its thread record; one syntax error can produce many follow-on diagnostics; parallel compilation of independent packages (the benchmarks show process spawning dominates build time).

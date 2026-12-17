@@ -798,7 +798,8 @@ for i in 0..10000 {
   `task.yield()` lets others run first. There is no preemption: a task that computes without waiting keeps its worker.
 - Each task has 512 KB of reserved stack with a guard page below; only the pages it touches use memory. A deeper
   recursion crashes on the guard page, as a thread's does.
-- A task woken by another task runs next on the same worker, so passing values between tasks takes no system call.
+- A task spawned or woken by another task runs next on the same worker, so passing values between tasks takes no
+  system call. Each worker has its own run queue, and a worker out of work steals half of another's, as in Go.
 - Where the runtime cannot switch stacks (a CPU other than arm64 and x86-64, or tcc), each task is an OS thread.
 
 > **Implementation note:** a C call that blocks (reading a file, `io.read_line`) holds its worker, and so does

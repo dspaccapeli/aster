@@ -2,7 +2,7 @@
 #define ASTER_RUNTIME_H
 
 /* POSIX and BSD interfaces (clock_gettime, getaddrinfo, MAP_ANONYMOUS, ...), which glibc hides under a strict
-   -std=c11. Every generated file and runtime/*.c includes this header before any other. */
+   -std=c11. Every generated file and every C file of the runtime includes this header before any other. */
 #ifndef _DEFAULT_SOURCE
 #define _DEFAULT_SOURCE 1
 #endif
