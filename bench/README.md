@@ -77,25 +77,27 @@ cache, compiling its std packages too; Go builds with its warm build cache (runt
 
 | Kernel | Aster | C | Go | Rust |
 | :--- | :--- | :--- | :--- | :--- |
-| `fib` | 408 ms, 1.3 MB | 408 ms, 1.3 MB | 449 ms, 3.5 MB | 410 ms, 1.5 MB |
-| `lcg` | 764 ms, 1.3 MB | 764 ms, 1.3 MB | 942 ms, 3.7 MB | 577 ms, 1.5 MB |
-| `sieve` | 254 ms, 49 MB | 220 ms, 49 MB | 229 ms, 52 MB | 244 ms, 49 MB |
-| `wordcount` | 349 ms, 12.6 MB | — | 183 ms, 15.5 MB | 180 ms, 11.5 MB |
-| `psort` | 156 ms, 40 MB | 139 ms, 40 MB | 133 ms, 44 MB | 159 ms, 40 MB |
-| `pipeline` | 471 ms, 1.6 MB | — | 323 ms, 3.9 MB | 470 ms, 1.7 MB |
-| `spawn` | 79 ms, 4.7 MB | — | 48 ms, 10.3 MB | 1,865 ms, 17.7 MB |
-| `echo` | 1,263 ms, 19.8 MB | — | 1,349 ms, 16.4 MB | 1,487 ms, 18.2 MB |
+| `fib` | 326 ms, 1.3 MB | 325 ms, 1.3 MB | 359 ms, 3.8 MB | 328 ms, 1.5 MB |
+| `lcg` | 613 ms, 1.3 MB | 612 ms, 1.3 MB | 754 ms, 3.5 MB | 462 ms, 1.5 MB |
+| `sieve` | 221 ms, 49 MB | 193 ms, 49 MB | 204 ms, 52 MB | 215 ms, 49 MB |
+| `wordcount` | 273 ms, 14.1 MB | — | 149 ms, 16.1 MB | 149 ms, 11.5 MB |
+| `psort` | 135 ms, 40 MB | 133 ms, 40 MB | 110 ms, 44 MB | 127 ms, 40 MB |
+| `pipeline` | 362 ms, 1.6 MB | — | 274 ms, 3.8 MB | 413 ms, 1.7 MB |
+| `spawn` | 67 ms, 5.7 MB | — | 42 ms, 10.6 MB | 1,682 ms, 17.7 MB |
+| `echo` | 1,104 ms, 20.8 MB | — | 1,203 ms, 16.3 MB | 1,336 ms, 18.2 MB |
 
-CPU time: `pipeline` Aster 2.4 s, Rust 1.7 s, Go 1.0 s; `spawn` Aster 0.26 s, Go 0.16 s; `echo` Aster 5.3 s, Go 6.7 s,
-Rust 4.2 s. Wall times move by up to 10–30% between runs on a laptop.
+CPU time: `pipeline` Aster 1.7 s, Rust 1.4 s, Go 0.8 s; `spawn` Aster 0.22 s, Go 0.14 s; `echo` Aster 4.7 s, Go 5.7 s,
+Rust 3.9 s. Wall times move by up to 10–30% between runs on a laptop, and this run found the machine about 20% faster
+than earlier ones (C's `fib` took 408 ms then): compare within a row. 
 
 - Scalar code (`fib`, `lcg`) matches C. Rust is 25% faster on `lcg`, as it was on the VM; the cause has not been looked into.
 - `echo` is level with Go: the network poller of slice 20 parks tasks the way Go parks goroutines.
 - `spawn` and `pipeline` are where Aster's scheduler trailed Go's most. Slice 21 gave each worker its own run queue
   with work stealing, as Go has: `spawn` went from 422 to 79 ms and `pipeline` from 621 to 503 ms. Slice 22 made
-  channels lock-free, as Rust's are: `pipeline` now runs level with Rust. It moves by 15% between builds of the same
-  code (400–470 ms; the old channels held at 480–490 ms), apparently with memory layout; the table has the harness's
-  run. Go stays ahead: where both sides of a channel are busy, its goroutines hand values over with less waking.
+  channels lock-free, as Rust's are, and made idle workers wait 3 µs before taking a task another worker has just
+  woken, as Go's do: `pipeline` went from 480 to 330 ms (in the earlier machine state), ahead of Rust. On one core
+  Aster runs it in 90 ms and Go in 100: what is left of Go's lead is how much six tasks passing values to each other
+  cost when they run on separate cores at once (contention on the channels' head and tail).
 - `wordcount` trails Go and Rust by about 2x: building each word with a `Builder` and hashing it.
 
 | Build | Aster | C | Go | Rust |

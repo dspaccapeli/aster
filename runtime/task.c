@@ -451,10 +451,10 @@ static uint32_t local_grab(AsterWorker* v, AsterTask** batch, bool steal_next) {
                 return 0;
             }
             /* v probably woke it and is about to switch to it: give v a moment rather than move it to another
-               worker. Go sleeps 3 µs here. */
-            for (int i = 0; i < 200; i++) {
-                cpu_relax();
-            }
+               worker, as Go does (usleep(3) in runqgrab). A spin of 200 pauses instead let thieves take most such
+               tasks in the pipeline benchmark (23,000 of them, each waking a sleeping worker), spreading a chain of
+               tasks that pass values to each other across every core. */
+            usleep(3);
             if (!atomic_compare_exchange_strong(&v->runnext, &next, NULL)) {
                 continue;
             }

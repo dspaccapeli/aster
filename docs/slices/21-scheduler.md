@@ -70,3 +70,5 @@ not change. Channel handoff (`pipeline`) is a later slice.
   UBSan, and under TSan (with a tree of depth 7, for gcc's TSan limit), also with all 8 workers on 1 or 2 cores. The
   stuck-worker rescue is a backstop that these tests do not force: with a sleeping worker available, `ready` wakes it
   at once.
+- **Later (slice 22):** the wait before stealing `runnext` became Go's 3 µs sleep instead of 200 pauses, which let
+  thieves take most freshly woken tasks; see slice 22's "As built".

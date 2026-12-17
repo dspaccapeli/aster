@@ -54,12 +54,18 @@ Programs and the language do not change (P5).
   park short (a `Mutex` wait included). `select` had the same hole before this slice, for the channels it registered
   on before finding one ready; it now takes such a wakeup before it returns. TSan found the first.
 - **Measured** (`pipeline`, 2M values through two channels of 256, 4 worker tasks): the old channels took 480–490 ms
-  in every build. The new ones take 400–470 ms: the same code, built again or run from another folder, lands at a
-  different point in that range and stays there, which looks like memory layout (padding `head` and `tail` apart
-  matters; putting every field on its own line made it 530 ms). The harness's run is 471 ms; Rust's is 470 ms, Go's
-  323 ms. CPU moves from the kernel to user space (system time 1.35 s to 0.45 s): a full or empty channel now spins
-  briefly in the ring instead of sleeping on a mutex. A spin before parking, tried here, did not help over many
-  builds (one build looked 20% faster, which was the layout).
+  in every build; the new ones 400–470 ms, a different point in that range for each build and folder, steady within
+  each (the same code, so not the channels' code itself). CPU moved from the kernel to user space (system time 1.35 s to
+  0.45 s). A spin before parking, tried here, did not help over many builds.
+- **Why Go was still ahead, and the scheduler fix.** On one core Aster runs `pipeline` in 90 ms and Go in 100 ms, on
+  two cores 100 and 200 ms; Go's lead was in spreading over 8 cores (Aster slowed 4.4x, Go 2.7x). Counting showed
+  why: idle workers took 23,500 tasks out of other workers' `runnext` slot per run, each woken task moving to another
+  core and waking a sleeping worker (16,900 wakes). Slice 21 waited 200 pauses before such a steal; Go sleeps 3 µs
+  (`usleep(3)` in `runqgrab`), long enough for the waker to switch to the task itself. With Go's wait: 2,300 parks and
+  1,500 steals per run, and `pipeline` runs in 320–340 ms in every build and folder (Go 270, Rust 410–470), so the
+  spread between builds came from this too. What is left: six tasks running at once on separate cores contend on
+  the channels' `head` and `tail` (1.2M failed compare-and-swaps in 8M operations), where almost no work separates
+  two operations. `spawn` and `echo` did not change.
 - **Checked:** a new stress test (`channel_test.go`: 12 senders, tasks and threads, into a channel of 1 with 4
   receiving tasks; 8 sending tasks into a channel of 2 with 4 receiving threads; 5 receivers waiting when the stream
   ends; 3 senders waiting on a full channel when its last receiver goes, with a queued `Vec` dropped; `select` over two
