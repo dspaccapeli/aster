@@ -715,8 +715,24 @@ static inline void* aster_chan_new(size_t cap) {
     return c;
 }
 
+/* Locks mu, first trying for a short while without sleeping: a channel's lock is held for a few instructions, and on
+   macOS a contended pthread mutex goes to the kernel at once. Go's runtime locks spin the same way. */
+static inline void aster_spin_lock(pthread_mutex_t* mu) {
+    for (int i = 0; i < 64; i++) {
+        if (pthread_mutex_trylock(mu) == 0) {
+            return;
+        }
+#if defined(__aarch64__)
+        __asm__ volatile("yield");
+#elif defined(__x86_64__)
+        __asm__ volatile("pause");
+#endif
+    }
+    pthread_mutex_lock(mu);
+}
+
 static inline void aster_chan_lock(void* raw) {
-    pthread_mutex_lock(&((AsterChanBlock*)raw)->mu);
+    aster_spin_lock(&((AsterChanBlock*)raw)->mu);
 }
 
 static inline void aster_chan_unlock(void* raw) {

@@ -287,7 +287,7 @@ static inline void cpu_relax(void) {
 static void runq_push(AsterTask* t) {
     atomic_store(&t->state, TASK_RUNNABLE);
     t->next = NULL;
-    pthread_mutex_lock(&runq_mu);
+    aster_spin_lock(&runq_mu);
     if (runq_tail) {
         runq_tail->next = t;
     } else {
@@ -318,7 +318,7 @@ static AsterTask* runq_take(void) {
 /* A worker that found work while more is queued wakes another, so no task waits behind a busy one. */
 static void runq_wake_more(void) {
     if (atomic_load(&runq_len) > 0) {
-        pthread_mutex_lock(&runq_mu);
+        aster_spin_lock(&runq_mu);
         if (runq_head && runq_sleepers > 0) {
             pthread_cond_signal(&runq_cv);
         }
@@ -327,7 +327,7 @@ static void runq_wake_more(void) {
 }
 
 static AsterTask* runq_pop(void) {
-    pthread_mutex_lock(&runq_mu);
+    aster_spin_lock(&runq_mu);
     AsterTask* t = runq_take();
     pthread_mutex_unlock(&runq_mu);
     if (t) {
@@ -337,7 +337,7 @@ static AsterTask* runq_pop(void) {
     if (atomic_fetch_add(&runq_spinners, 1) < MAX_SPINNERS) {
         for (int i = 0; i < SPIN_ROUNDS; i++) {
             if (atomic_load_explicit(&runq_len, memory_order_relaxed) > 0) {
-                pthread_mutex_lock(&runq_mu);
+                aster_spin_lock(&runq_mu);
                 t = runq_take();
                 pthread_mutex_unlock(&runq_mu);
                 if (t) {
@@ -352,7 +352,7 @@ static AsterTask* runq_pop(void) {
         runq_wake_more();
         return t;
     }
-    pthread_mutex_lock(&runq_mu);
+    aster_spin_lock(&runq_mu);
     while (!(t = runq_take())) {
         runq_sleepers++;
         pthread_cond_wait(&runq_cv, &runq_mu);

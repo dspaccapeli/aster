@@ -42,14 +42,15 @@ otherwise the run fails. The best of N runs is reported.
 | `sieve` | `Vec<bool>` of 50M: growth, a `borrow [i]` accessor, bounds checks |
 | `wordcount` | 2M words built with `core.Builder` into a `Map<str, i64>`: hashing, counted text, drops |
 | `psort` | Parallel quicksort of 5M `i64` in place: `thread.join` over `core.split_at` halves (Go: goroutines) |
-| `pipeline` | 2M jobs through bounded channels to 4 workers and back (`std/sync`; Go: channels) |
+| `pipeline` | 2M jobs through bounded channels to 4 worker tasks and back to a collecting task (`std/sync`, `std/task`; Go: goroutines; Rust: threads) |
+| `spawn` | 100k tasks spawned and joined in batches of 1,000 (`std/task`; Go: goroutines; Rust: OS threads, having no tasks) |
+| `echo` | 500 TCP connections over loopback at once, 200 echo round trips each (`std/net` on tasks; Go: goroutines; Rust: OS threads) |
 
 Besides the best wall time, the runner prints the build time, the CPU time and the peak memory (RSS) of the best run.
 A kernel without a `main.c` or `main.rs` skips that language.
 
-Both kernels are micro-benchmarks. They suggest scalar code lands close to hand-written C (about 20% slower on `fib`, level on `lcg`; the
-`fib` gap has not been investigated), but say nothing yet about code that uses witness-table generics, `Drop`, or slices.
-Adding kernels for those is the useful next step.
+All are micro-benchmarks: each stresses one thing, so read them as a map of where Aster is fast and where it is not, not
+as a single score.
 
 ## Reference numbers
 
@@ -71,19 +72,31 @@ Measured on a shared 2-core Xeon VM (clang, Go 1.24, rustc stable), so absolute 
 
 ### Apple M-series, 8 cores (December 2026)
 
-clang (Apple), Go 1.25; Rust not installed. Best of 5; build is one build. Aster builds from an empty cache, compiling
-its std packages too; Go builds with its warm build cache (runtime and `fmt` already compiled).
+clang (Apple), Go 1.25, rustc 1.100 (Homebrew). Best of 5 runs: wall time, then peak RSS. Aster builds from an empty
+cache, compiling its std packages too; Go builds with its warm build cache (runtime and `fmt` already compiled).
 
-| Kernel | Aster run / CPU / RSS | C | Go |
-| :--- | :--- | :--- | :--- |
-| `fib` | 416 ms / 408 ms / 1.3 MB | 421 ms / 1.3 MB | 456 ms / 3.5 MB |
-| `lcg` | 774 ms / 764 ms / 1.3 MB | 776 ms / 1.3 MB | 953 ms / 3.5 MB |
-| `sieve` | 266 ms / 258 ms / 49 MB | 235 ms / 49 MB | 241 ms / 52 MB |
-| `wordcount` | 350 ms / 346 ms / 13 MB | — | 281 ms / 15 MB |
-| `psort` | 187 ms / 523 ms / 40 MB | 153 ms / 40 MB | 151 ms / 44 MB |
-| `pipeline` | 788 ms / 3046 ms / 1.4 MB | — | 334 ms / 3.9 MB |
+| Kernel | Aster | C | Go | Rust |
+| :--- | :--- | :--- | :--- | :--- |
+| `fib` | 408 ms, 1.3 MB | 408 ms, 1.3 MB | 449 ms, 3.5 MB | 410 ms, 1.5 MB |
+| `lcg` | 764 ms, 1.3 MB | 764 ms, 1.3 MB | 942 ms, 3.7 MB | 577 ms, 1.5 MB |
+| `sieve` | 254 ms, 49 MB | 220 ms, 49 MB | 229 ms, 52 MB | 244 ms, 49 MB |
+| `wordcount` | 349 ms, 12.6 MB | — | 183 ms, 15.5 MB | 180 ms, 11.5 MB |
+| `psort` | 156 ms, 40 MB | 139 ms, 40 MB | 133 ms, 44 MB | 159 ms, 40 MB |
+| `pipeline` | 621 ms, 1.6 MB | — | 329 ms, 3.9 MB | 473 ms, 1.7 MB |
+| `spawn` | 422 ms, 3.8 MB | — | 47 ms, 10.3 MB | 1,909 ms, 17.6 MB |
+| `echo` | 1,289 ms, 20.1 MB | — | 1,338 ms, 16.3 MB | 1,508 ms, 18.2 MB |
 
-| Build | Aster | C | Go |
-| :--- | :--- | :--- | :--- |
-| From an empty cache | 250–700 ms | 90–510 ms | ~3,000 ms |
-| Program edited, std cached | 130–170 ms | (no cache) | 140–180 ms |
+CPU time: `pipeline` Aster 1.9 s, Rust 1.7 s, Go 1.0 s; `spawn` Aster 1.8 s, Go 0.15 s; `echo` Aster 6.2 s, Go 6.5 s,
+Rust 4.2 s. Wall times move by up to 10–30% between runs on a laptop.
+
+- Scalar code (`fib`, `lcg`) matches C. Rust is 25% faster on `lcg`, as it was on the VM; the cause has not been looked into.
+- `echo` is level with Go: the network poller of slice 20 parks tasks the way Go parks goroutines.
+- `spawn` and `pipeline` are where Aster's scheduler trails Go's. All tasks go through one shared run queue under a
+  mutex, and channel operations take a mutex per value; Go has a run queue per worker with work stealing, and hands a
+  value straight to a waiting receiver. `pipeline` on threads instead of tasks runs in about the same time (590 ms).
+- `wordcount` trails Go and Rust by about 2x: building each word with a `Builder` and hashing it.
+
+| Build | Aster | C | Go | Rust |
+| :--- | :--- | :--- | :--- | :--- |
+| From an empty cache | 240–620 ms | 100–480 ms | ~3,000 ms | 150–400 ms (no cache) |
+| Program edited, std cached | 130–170 ms | (no cache) | 140–180 ms | (no cache) |
