@@ -240,11 +240,13 @@ static uint8_t* stack_pool[STACK_POOL_MAX];
 static size_t stack_pool_len;
 
 static size_t page_size(void) {
-    static size_t ps;
-    if (!ps) {
-        ps = (size_t)sysconf(_SC_PAGESIZE);
+    static _Atomic size_t ps; /* any thread may be first: they all store the same value */
+    size_t v = atomic_load_explicit(&ps, memory_order_relaxed);
+    if (!v) {
+        v = (size_t)sysconf(_SC_PAGESIZE);
+        atomic_store_explicit(&ps, v, memory_order_relaxed);
     }
-    return ps;
+    return v;
 }
 
 static uint8_t* stack_get(void) {
@@ -259,7 +261,9 @@ static uint8_t* stack_get(void) {
     if (m == MAP_FAILED) {
         aster_panic("out of memory for a task stack", __FILE__, __LINE__);
     }
-    mprotect(m, page_size(), PROT_NONE);
+    if (mprotect(m, page_size(), PROT_NONE) != 0) { /* without its guard page, an overflow would corrupt memory */
+        aster_panic("could not protect a task stack's guard page", __FILE__, __LINE__);
+    }
     return (uint8_t*)m;
 }
 

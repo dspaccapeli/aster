@@ -409,7 +409,15 @@ typedef struct {
     int32_t (*fn)(void*);
     void* arg;
     int32_t result;
+    atomic_int refs; /* the running thread and its handle: the last to let go frees this */
+    bool joined;     /* only the handle's owner reads and writes it */
 } AsterThread;
+
+static inline void aster_thread_unref(AsterThread* t) {
+    if (atomic_fetch_sub_explicit(&t->refs, 1, memory_order_acq_rel) == 1) {
+        free(t);
+    }
+}
 
 static inline void* aster_thread_entry(void* raw) {
     AsterThread* t = (AsterThread*)raw;
@@ -417,6 +425,7 @@ static inline void* aster_thread_entry(void* raw) {
     if (t->arg) {
         free(t->arg);
     }
+    aster_thread_unref(t);
     return NULL;
 }
 
@@ -424,6 +433,8 @@ static inline void* aster_thread_spawn_raw(const AsterTypeInfo* ti, int32_t (*fn
     AsterThread* t = (AsterThread*)aster_alloc(sizeof(AsterThread));
     t->fn = fn;
     t->result = 0;
+    t->joined = false;
+    atomic_init(&t->refs, 2);
     if (ti && ti->size > 0 && arg) {
         t->arg = aster_alloc(ti->size);
         memcpy(t->arg, arg, ti->size);
@@ -452,9 +463,17 @@ static inline int32_t aster_thread_join_raw(void* raw) {
     if (pthread_join(t->tid, NULL) != 0) {
         aster_panic("pthread_join failed", __FILE__, __LINE__);
     }
-    int32_t res = t->result;
-    free(t);
-    return res;
+    t->joined = true;
+    return t->result; /* the handle's drop, which follows, frees t */
+}
+
+/* A JoinHandle goes: a thread nobody joined is detached, so the system reclaims it when it ends. */
+static inline void aster_thread_release(void* raw) {
+    AsterThread* t = (AsterThread*)raw;
+    if (!t->joined) {
+        pthread_detach(t->tid);
+    }
+    aster_thread_unref(t);
 }
 
 /* thread.join: runs f here and g on another thread, and returns when both are done. Both may borrow the caller's

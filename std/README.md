@@ -113,7 +113,7 @@ OS threads on top of `pthread`.
 | Item | Description |
 | :--- | :--- |
 | `spawn(sink f: once fn() -> i32) -> JoinHandle` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
-| `JoinHandle.join(sink self) -> i32` | Waits and returns the thread function's result |
+| `JoinHandle.join(sink self) -> i32` | Waits and returns the thread function's result; dropping a `JoinHandle` without joining detaches the thread, which finishes on its own |
 | `join(f: scoped fn(), g: scoped fn())` | Runs `f` here and `g` on another thread, and returns when both are done. They may borrow the caller's variables, but not both change the same one. With every CPU busy, `g` runs here after `f`. |
 
 `JoinHandle` is not generic yet: thread functions return `i32`. See SPEC §10.2 for fork-join.

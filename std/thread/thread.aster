@@ -7,10 +7,18 @@
 
 extern "C" fn aster_thread_spawn_once(sink f: once fn() -> i32) -> rawptr
 extern "C" fn aster_thread_join_raw(h: rawptr) -> i32
+extern "C" fn aster_thread_release(h: rawptr)
 extern "C" fn aster_thread_join_both(f: scoped fn(), g: scoped fn())
 
+// A running thread. Dropping it without join lets the thread finish on its own.
 pub struct JoinHandle {
     raw: rawptr,
+}
+
+impl Drop for JoinHandle {
+    fn drop(inout self) {
+        unsafe { aster_thread_release(self.raw) }
+    }
 }
 
 impl JoinHandle {
