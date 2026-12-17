@@ -697,6 +697,7 @@ design promises versus what ships.
 | `std/thread` | `JoinHandle<T>`, `spawn` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`), and `join(f, g)` (§10.2) |
 | `std/sync` | `Mutex<T>`, `Channel<T>`, `AtomicI64` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/task` | (D12, option B) | `spawn(f: once fn() -> i32)`, `Task.join`, `sleep(ms)`, `yield()` (§10.3) |
+| `std/net` | (D12, option B) | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, errors as `net.Error` (§10.4) |
 
 ### 10.1 Sharing state across threads
 
@@ -800,5 +801,46 @@ for i in 0..10000 {
 - A task woken by another task runs next on the same worker, so passing values between tasks takes no system call.
 - Where the runtime cannot switch stacks (a CPU other than arm64 and x86-64, or tcc), each task is an OS thread.
 
-> **Implementation note:** a C call that blocks (reading a file or a socket, `io.read_line`) holds its worker, and so
-> does `thread.join` called from a task. A network poller that parks the task instead is the next part of option B.
+> **Implementation note:** a C call that blocks (reading a file, `io.read_line`) holds its worker, and so does
+> `thread.join` called from a task. Sockets from `std/net` do not: they park the task (§10.4).
+
+### 10.4 TCP
+
+`std/net` connects and listens over TCP. Every call returns a `Result` whose error, a `net.Error`, holds the call and
+the system's error code, and prints as `connect: Connection refused` (P4).
+
+```rust
+fn serve(sink conn: net.Conn) -> Result<i32, net.Error> {
+    var c = conn
+    while true {
+        let data = c.read(4096)?
+        if data.len() == 0 {
+            return Result.Ok(0)                   // the peer closed
+        }
+        c.write(data)?
+    }
+    return Result.Ok(0)
+}
+
+let l = net.listen("127.0.0.1", 8080)?
+while true {
+    let c = l.accept()?
+    task.spawn([sink c] || {
+        match serve(sink c) {
+            Result.Ok(n) => return n
+            Result.Err(e) => return 1
+        }
+    })
+}
+```
+
+- `listen(host, port)` (port 0 picks a free one, `Listener.port` says which; host `""` means every address),
+  `Listener.accept()`, `connect(host, port)`. Dropping a `Listener` or a `Conn` closes it.
+- `Conn.read(max)` returns what has arrived, up to `max` bytes, as a `str` that need not be UTF-8, and `""` once the
+  peer has closed. `Conn.write(data)` writes all of `data`. Both take `inout self`: one task at a time uses a
+  connection, and it moves to another with `sink`.
+- In a task, a call that would block parks the task until the socket is ready. A thread just waits.
+
+> **Implementation note:** sockets are non-blocking and registered once, edge-triggered, with kqueue (macOS, BSD) or
+> epoll (Linux); a poller thread wakes the parked tasks. Host names resolve through `getaddrinfo`, which holds the
+> worker while it looks a name up (a numeric address does not). No timeouts, UDP or Unix sockets yet.

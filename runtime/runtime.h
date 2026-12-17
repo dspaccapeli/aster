@@ -521,12 +521,24 @@ bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline);
 bool aster_unpark(AsterParker* p);
 /* The running task, or else the running thread. */
 uintptr_t aster_exec_id(void);
+bool aster_in_task(void); /* running as a task that can switch away, not as a thread */
 
 void* aster_task_spawn(AsterOwnedClosure f);
 int32_t aster_task_join(void* t);
 void aster_task_release(void* t);
 void aster_task_sleep_ms(int64_t ms);
 void aster_task_yield(void);
+
+/* --- std/net (runtime/net.c): TCP sockets whose waits park a task. Negative results are error codes. --- */
+int32_t aster_net_listen(AsterStr host, uint16_t port);
+int32_t aster_net_accept(int32_t fd);
+int32_t aster_net_connect(AsterStr host, uint16_t port);
+int64_t aster_net_read(int32_t fd, void* buf, size_t n);
+int64_t aster_net_write(int32_t fd, AsterStr s);
+void aster_net_close(int32_t fd);
+int32_t aster_net_local_port(int32_t fd);
+AsterStr aster_net_error_text(int32_t code);
+AsterStr aster_net_bytes(const void* buf, size_t n);
 
 // --- std/sync: shared blocks behind Mutex<T>, Shared<T>, Atomic and channel handles ---
 //

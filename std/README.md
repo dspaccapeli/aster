@@ -132,6 +132,23 @@ and threads share through `std/sync`, whose waits park a task instead of blockin
 
 A task has a 512 KB stack. A C call that blocks, such as reading a file, still holds its worker.
 
+## `std/net`
+
+TCP (SPEC §10.4). In a task, a call that would block parks the task until the socket is ready, so one program can
+serve many thousands of connections on a few threads; a thread just waits.
+
+| Item | Description |
+| :--- | :--- |
+| `listen(host: str, port: u16) -> Result<Listener, Error>` | Port 0 picks a free one; host `""` means every address |
+| `Listener.accept(self) -> Result<Conn, Error>` | Waits for the next connection |
+| `Listener.port(self) -> u16` | The port it listens on |
+| `connect(host: str, port: u16) -> Result<Conn, Error>` | Connects, trying each address the name resolves to |
+| `Conn.read(inout self, max: usize) -> Result<str, Error>` | What has arrived, up to `max` bytes; `""` once the peer closed |
+| `Conn.write(inout self, data: str) -> Result<usize, Error>` | Writes all of `data` |
+| `Error` | `op()` (an `Op`: `Listen`, `Accept`, `Connect`, `Read`, `Write`) and `code()`; prints as `connect: Connection refused` |
+
+Dropping a `Listener` or `Conn` closes it.
+
 ## `std/sync`
 
 What threads share. Every type is a handle: `clone()` gives another handle to the same mutex, value or channel, handles

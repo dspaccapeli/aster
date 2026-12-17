@@ -842,6 +842,36 @@ func (e *Emitter) emitLineDirective(sp diag.Span) {
 	fmt.Fprintf(e.sb, "#line %d %s\n", pos.Line, quoteCString(pos.File))
 }
 
+// beforeShadow evaluates rhs into a temporary first when it mentions the variable that its let is about to declare: in C
+// the new variable is in scope in its own initializer, so `let x = x + 1` would read the new, uninitialized x.
+func (e *Emitter) beforeShadow(name, ct, rhs string) string {
+	if !mentionsIdent(rhs, MangleLocal(name)) {
+		return rhs
+	}
+	tmp := e.freshTmp("shadowed")
+	e.line("%s %s = %s;", ct, tmp, rhs)
+	return tmp
+}
+
+// mentionsIdent reports whether the C text s contains id as a whole identifier.
+func mentionsIdent(s, id string) bool {
+	isIdent := func(c byte) bool {
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	for i := 0; ; {
+		j := strings.Index(s[i:], id)
+		if j < 0 {
+			return false
+		}
+		j += i
+		end := j + len(id)
+		if (j == 0 || !isIdent(s[j-1])) && (end == len(s) || !isIdent(s[end])) {
+			return true
+		}
+		i = j + 1
+	}
+}
+
 func (e *Emitter) emitStmt(sid ast.StmtID) {
 	s := e.file.Stmts[sid]
 	if s.Kind != ast.StmtBlock {
@@ -865,9 +895,11 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		} else if s.Name == "_" {
 			e.line("(void)(%s);", rhs)
 		} else if opaque(t) {
+			rhs = e.beforeShadow(s.Name, "void*", rhs)
 			e.line("%s", e.opaqueStorage(t, MangleLocal(s.Name)))
 			e.line("memcpy(%s, %s, %s->size);", MangleLocal(s.Name), rhs, e.typeInfoExpr(t))
 		} else {
+			rhs = e.beforeShadow(s.Name, e.cType(t, false), rhs)
 			e.line("%s %s = %s;", e.cType(t, false), MangleLocal(s.Name), rhs)
 		}
 		e.emitDropOps(e.drops.TempDrops[sid])
@@ -951,16 +983,15 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		ends := e.renderOrdered(bounds, func(i int) (string, string) { return e.renderExpr(bounds[i]), ct })
 		startStr, endStr := ends[0], ends[1]
 		e.flushPreStmts()
-		if drops := e.drops.TempDrops[sid]; len(drops) > 0 {
-			startStr, endStr = e.freshTmp("from"), e.freshTmp("to")
-			e.line("%s %s = %s, %s = %s;", ct, startStr, ends[0], endStr, ends[1])
-			e.emitDropOps(drops)
-		}
-		endTmp := e.freshTmp("end")
+		// The bounds are evaluated before the loop variable exists: in C it is already in scope in the rest of its own
+		// declaration, so `for i in 0..i` would read the new i.
+		startStr, endStr = e.freshTmp("from"), e.freshTmp("to")
+		e.line("%s %s = %s, %s = %s;", ct, startStr, ends[0], endStr, ends[1])
+		e.emitDropOps(e.drops.TempDrops[sid])
 		vName := MangleLocal(s.Name)
 		defer e.local(s.Name)()
 		e.writeIndent()
-		fmt.Fprintf(e.sb, "for (%s %s = %s, %s = %s; %s < %s; %s++) ", ct, vName, startStr, endTmp, endStr, vName, endTmp, vName)
+		fmt.Fprintf(e.sb, "for (%s %s = %s; %s < %s; %s++) ", ct, vName, startStr, vName, endStr, vName)
 		e.emitBlock(s.Body)
 		e.sb.WriteByte('\n')
 

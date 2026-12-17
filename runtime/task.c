@@ -45,6 +45,10 @@ __attribute__((noinline)) static AsterWorker* current_worker(void) {
     return tls_worker;
 }
 
+bool aster_in_task(void) {
+    return current_task() != NULL;
+}
+
 uintptr_t aster_exec_id(void) {
     AsterTask* t = current_task();
     return t ? (uintptr_t)t : (uintptr_t)pthread_self();
@@ -387,7 +391,7 @@ static void run_task(AsterWorker* w, AsterTask* t) {
 }
 
 enum { MAX_WORKERS = 1024, RUNNEXT_WAIT_MS = 10 };
-static AsterWorker* all_workers[MAX_WORKERS];
+static _Atomic(AsterWorker*) all_workers[MAX_WORKERS]; /* NULL until the worker has stored itself */
 static atomic_int n_workers;
 
 static AsterTask* runnext_take(AsterWorker* w) {
@@ -408,7 +412,10 @@ static void runnext_put(AsterWorker* w, AsterTask* t) {
 static void rescue_runnext(int64_t now) {
     int n = atomic_load(&n_workers);
     for (int i = 0; i < n; i++) {
-        AsterWorker* w = all_workers[i];
+        AsterWorker* w = atomic_load(&all_workers[i]);
+        if (!w) {
+            continue;
+        }
         AsterTask* t = atomic_load(&w->runnext);
         if (t && now - atomic_load(&w->runnext_since) >= RUNNEXT_WAIT_MS &&
             atomic_compare_exchange_strong(&w->runnext, &t, NULL)) {
@@ -426,7 +433,7 @@ static void* worker_main(void* arg) {
 #endif
     tls_worker = &w;
     int i = atomic_fetch_add(&n_workers, 1);
-    all_workers[i] = &w;
+    atomic_store(&all_workers[i], &w);
     for (;;) {
         AsterTask* t = runnext_take(&w);
         run_task(&w, t ? t : runq_pop());
