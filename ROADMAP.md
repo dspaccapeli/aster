@@ -1,6 +1,6 @@
 # Aster v0.1 Vertical Slice Roadmap
 
-**Status: all seven v0.1 slices have landed, slice 08 (non-escaping closures) has been added on top, and its follow-ups (generic closures, named functions, per-field captures), `unsafe`, `Ptr<T>` and the cross-package `Slice<T>` fix have landed after it.** Remaining gaps against the design are listed as implementation notes in [SPEC.md](SPEC.md). Aster v0.1 was built as **7 end-to-end vertical slices** on top of the current Go compiler scaffold. Every slice produces a working, testable compiler that compiles real `.aster` programs to native binaries via C11.
+**Status: the seven v0.1 slices and slices 08–22 have landed; [docs/DEVLOG.md](docs/DEVLOG.md) tells how.** Remaining gaps against the design are listed as implementation notes in [SPEC.md](SPEC.md), and the next steps below. Aster was built as end-to-end vertical slices: every slice produces a working, testable compiler that compiles real `.aster` programs to native binaries via C11.
 
 | Slice | Name | Core Capability | Spec File |
 | :--- | :--- | :--- | :--- |
@@ -19,6 +19,13 @@
 | **13** | One text type | `str` stored anywhere, shared with a count; `string.Builder` | [13-one-text-type.md](docs/slices/13-one-text-type.md) |
 | **14** | Loops over containers and `Map` | `for x in v`, `Hash`, `Map<K, V>` | [14-loops-and-map.md](docs/slices/14-loops-and-map.md) |
 | **15** | Compile generic code once (done) | One generics model: functions and generic struct methods checked and compiled once | [15-compile-generics-once.md](docs/slices/15-compile-generics-once.md) |
+| **16** | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic`, bounded channels (D12, option A) | [16-sync.md](docs/slices/16-sync.md) |
+| **17** | Fork-join | `thread.join`, `core.split_at`, writable views | [17-fork-join.md](docs/slices/17-fork-join.md) |
+| **18** | `select` | `sync.select` over channels, with timeouts | [18-select.md](docs/slices/18-select.md) |
+| **19** | Tasks | `std/task`: stackful tasks on one worker per CPU, parkers for every wait (D12, option B) | [19-tasks.md](docs/slices/19-tasks.md) |
+| **20** | `std/net` | TCP over a kqueue/epoll poller that parks tasks | [20-net.md](docs/slices/20-net.md) |
+| **21** | Run queue per worker | Go's run queues and work stealing | [21-scheduler.md](docs/slices/21-scheduler.md) |
+| **22** | Lock-free channels | Rust's bounded channel; Go's wait before stealing a woken task | [22-channels.md](docs/slices/22-channels.md) |
 
 ## Working Rules
 - **Always green:** Every slice ends with automated Go tests (`go test ./...`) covering both positive (compile + run + assert output/exit code) and negative (expected compile error) cases.
@@ -44,4 +51,4 @@ Items 1-4 of the previous list are done: `Slice<T>`, `Option<T>` and `Result<T, 
    suite on Linux in CI (the generated C has been checked there by hand).
 7. **Run the `tcc` dev backend over the closure and pointer programs.** `TestClosureProgramsBuildWithTCC` exists and skips when `tcc` is not on `PATH`.
 
-Smaller known gaps: a match binding cannot change its payload in place (`Variant(inout v)`), though `match sink` moves it out; a `JoinHandle` that is never joined leaks its thread record; one syntax error can produce many follow-on diagnostics; parallel compilation of independent packages (the benchmarks show process spawning dominates build time).
+Smaller known gaps: a match binding cannot change its payload in place (`Variant(inout v)`), though `match sink` moves it out; one syntax error can produce many follow-on diagnostics; parallel compilation of independent packages (the benchmarks show process spawning dominates build time).
