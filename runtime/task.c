@@ -9,15 +9,27 @@
 
 #include <sys/mman.h>
 
+/* The sanitizers must be told about every stack switch. clang says it is building for one with __has_feature, gcc
+   (before 14 without __has_feature) with __SANITIZE_ADDRESS__ and __SANITIZE_THREAD__. */
 #if defined(__has_feature)
 #if __has_feature(address_sanitizer)
 #define ASTER_ASAN 1
-#include <sanitizer/common_interface_defs.h>
 #endif
 #if __has_feature(thread_sanitizer)
 #define ASTER_TSAN 1
-#include <sanitizer/tsan_interface.h>
 #endif
+#endif
+#if defined(__SANITIZE_ADDRESS__) && !defined(ASTER_ASAN)
+#define ASTER_ASAN 1
+#endif
+#if defined(__SANITIZE_THREAD__) && !defined(ASTER_TSAN)
+#define ASTER_TSAN 1
+#endif
+#if ASTER_ASAN
+#include <sanitizer/common_interface_defs.h>
+#endif
+#if ASTER_TSAN
+#include <sanitizer/tsan_interface.h>
 #endif
 
 /* ASTER_NO_TASK_SWITCH forces the fallback, for testing it. */

@@ -1,6 +1,12 @@
 #ifndef ASTER_RUNTIME_H
 #define ASTER_RUNTIME_H
 
+/* POSIX and BSD interfaces (clock_gettime, getaddrinfo, MAP_ANONYMOUS, ...), which glibc hides under a strict
+   -std=c11. Every generated file and runtime/*.c includes this header before any other. */
+#ifndef _DEFAULT_SOURCE
+#define _DEFAULT_SOURCE 1
+#endif
+
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -560,13 +566,10 @@ static inline void aster_handle_retain(void* raw) {
     atomic_fetch_add_explicit(&((AsterHandleBlock*)raw)->handles, 1, memory_order_relaxed);
 }
 
-/* True when the last handle is gone: the caller frees what the block holds, then the block. */
+/* True when the last handle is gone: the caller frees what the block holds, then the block. acq_rel rather than a
+   release plus an acquire fence on the last one: the same guarantee, and ThreadSanitizer does not model fences. */
 static inline bool aster_handle_release(void* raw) {
-    if (atomic_fetch_sub_explicit(&((AsterHandleBlock*)raw)->handles, 1, memory_order_release) == 1) {
-        atomic_thread_fence(memory_order_acquire);
-        return true;
-    }
-    return false;
+    return atomic_fetch_sub_explicit(&((AsterHandleBlock*)raw)->handles, 1, memory_order_acq_rel) == 1;
 }
 
 static inline void* aster_shared_new(void) {

@@ -87,5 +87,16 @@ while true {
   With 5,000 connections at once, Aster and Go both see some connects time out: macOS caps the listen backlog at
   `kern.ipc.somaxconn` (128). Threads stop at the system's limit of 4,096 per process.
 - **Checked:** the tests under ASan and TSan (repeated), the x86-64 build under Rosetta, and the fallback where every
-  task is a thread. **Not checked:** the epoll code, since this machine has no Linux toolchain; it needs a CI run on
-  Linux.
+  task is a thread.
+- **On Linux** (arm64, Debian 12, gcc 12, in a container): the C that `aster build` generates for the net, task, sync,
+  select and fork-join test programs, built with the driver's flags, runs correctly plain, under ASan with UBSan, and
+  under TSan (repeated). That found four problems, all fixed:
+  - Nothing had built on Linux since slice 18: under a strict `-std=c11`, glibc hides `clock_gettime` and
+    `getaddrinfo`. `runtime.h` now defines `_DEFAULT_SOURCE` before its includes.
+  - `task.c` detected the sanitizers only through clang's `__has_feature`, so under gcc they were never told of stack
+    switches. It now also reads gcc's `__SANITIZE_ADDRESS__` and `__SANITIZE_THREAD__`.
+  - Dropping the last handle of a `std/sync` value used a release decrement plus an acquire fence. That is correct,
+    but ThreadSanitizer does not model fences and reported a race; the decrement is now `acq_rel`.
+  - gcc 12's TSan on arm64 Linux stops at a few hundred threads plus fibers (an internal check, `TraceMemEnd`), so
+    the task test ran there with 200 tasks instead of 10,000. clang's TSan on macOS runs all 10,000.
+- The Go test suite itself has not run on Linux; that still wants CI.
