@@ -1,6 +1,12 @@
-# Aster
+<p align="center">
+  <img src="docs/aster-mascot.png" alt="Aster mascot" width="160" />
+</p>
 
-**Memory-safe systems programming without a garbage collector or lifetime annotations — built to compile like Go and run like Rust.**
+<h1 align="center">Aster</h1>
+
+<p align="center">
+  <strong>Memory-safe systems programming without a garbage collector or lifetime annotations — built to compile like Go and run like Rust.</strong>
+</p>
 
 > **Status:** `v0.0.1` (pre-alpha). The compiler (written in Go, targeting C11), minimal portable `std/`, package manager with `allow_unsafe` auditing, and official `@aster/task` + `@aster/net` packages are all working. Expect rough edges on the road to `v0.1.0`.
 

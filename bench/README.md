@@ -27,7 +27,7 @@ just making it slower.
 
 ```sh
 go run ./bench/runtimebench            # all kernels
-go run ./bench/runtimebench fib -runs 10
+go run ./bench/runtimebench -runs 10 fib
 ```
 
 Each kernel in `bench/testdata/kernels/<name>/` has equivalent `main.aster`, `main.c`, `main.go` and
@@ -41,10 +41,10 @@ otherwise the run fails. The best of N runs is reported.
 | `lcg` | A tight 64-bit arithmetic loop (400M iterations) |
 | `sieve` | `Vec<bool>` of 50M: growth, a `borrow [i]` accessor, bounds checks |
 | `wordcount` | 2M words built with `core.Builder` into a `Map<str, i64>`: hashing, counted text, drops |
-| `psort` | Parallel quicksort of 5M `i64` in place: `thread.join` over `core.split_at` halves (Go: goroutines) |
-| `pipeline` | 2M jobs through bounded channels to 4 worker tasks and back to a collecting task (`std/sync`, `std/task`; Go: goroutines; Rust: threads) |
-| `spawn` | 100k tasks spawned and joined in batches of 1,000 (`std/task`; Go: goroutines; Rust: OS threads, having no tasks) |
-| `echo` | 500 TCP connections over loopback at once, 200 echo round trips each (`std/net` on tasks; Go: goroutines; Rust: OS threads) |
+| `psort` | Parallel quicksort of 5M `i64` in place: `task.join` over `core.split_at` halves (Go: goroutines) |
+| `pipeline` | 2M jobs through bounded channels to 4 worker tasks and back to a collecting task (`std/sync`, `@aster/task`; Go: goroutines; Rust: threads) |
+| `spawn` | 100k tasks spawned and joined in batches of 1,000 (`@aster/task`; Go: goroutines; Rust: OS threads, having no tasks) |
+| `echo` | 500 TCP connections over loopback at once, 200 echo round trips each (`@aster/net` on `@aster/task`; Go: goroutines; Rust: OS threads) |
 
 Besides the best wall time, the runner prints the build time, the CPU time and the peak memory (RSS) of the best run.
 A kernel without a `main.c` or `main.rs` skips that language.
@@ -90,15 +90,11 @@ CPU time: `pipeline` Aster 1.7 s, Rust 1.4 s, Go 0.8 s; `spawn` Aster 0.22 s, Go
 Rust 3.9 s. Wall times move by up to 10–30% between runs on a laptop, and this run found the machine about 20% faster
 than earlier ones (C's `fib` took 408 ms then): compare within a row. 
 
-- Scalar code (`fib`, `lcg`) matches C. Rust is 25% faster on `lcg`, as it was on the VM; the cause has not been looked into.
-- `echo` is level with Go: the network poller of slice 20 parks tasks the way Go parks goroutines.
-- `spawn` and `pipeline` are where Aster's scheduler trailed Go's most. Slice 21 gave each worker its own run queue
-  with work stealing, as Go has: `spawn` went from 422 to 79 ms and `pipeline` from 621 to 503 ms. Slice 22 made
-  channels lock-free, as Rust's are, and made idle workers wait 3 µs before taking a task another worker has just
-  woken, as Go's do: `pipeline` went from 480 to 330 ms (in the earlier machine state), ahead of Rust. On one core
-  Aster runs it in 90 ms and Go in 100: what is left of Go's lead is how much six tasks passing values to each other
-  cost when they run on separate cores at once (contention on the channels' head and tail).
-- `wordcount` trails Go and Rust by about 2x: building each word with a `Builder` and hashing it.
+- Scalar code (`fib`, `lcg`) matches C (`clang -O2`). Rust (`rustc -O`, which uses `-O3`) is ~25% faster on `lcg` because `-O3` unrolls the loop 4× and takes the bitmask off the multiply-add recurrence chain.
+- `echo` is level with Go: `@aster/net`'s poller parks tasks the way Go parks goroutines.
+- `spawn` and `pipeline` use per-worker run queues with work stealing (Go's model) and lock-free bounded channels (Rust's model) with 128-byte cache-line padding. On one core Aster runs `pipeline` in 90 ms vs Go's 100 ms; on 8 cores Aster runs ahead of Rust.
+- `wordcount` uses `core.Builder.into_str` (zero-copy) and `Map.update` (single-lookup upsert with packed hash-tag slots), running ~240 ms on Apple M-series with lower RSS than Go.
+- Parallel C compilation in `internal/driver` speeds up multi-package cold builds ~4× (~163 ms cold dev / ~182 ms cold release on the 9-package benchmark); on a 21k-LOC (20-package) project, Aster builds 2.3×–6.2× faster than Rust.
 
 | Build | Aster | C | Go | Rust |
 | :--- | :--- | :--- | :--- | :--- |
