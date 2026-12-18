@@ -52,6 +52,7 @@ impl core.Display for Point {
 | `push<T: Display>(v)`, `clear` | Building the text |
 | `len`, `is_empty` | The length is in bytes, as for `str` |
 | `to_str()` | A copy of the text so far, as a `str`. The builder can go on |
+| `into_str(sink self)` | Moves the builder's buffer directly into a `str` with no copy or second allocation |
 | `push_byte(b)`, `as_ptr()` | `unsafe`: the caller keeps the text valid UTF-8; the pointer lasts until the builder changes |
 
 ## `std/text`
@@ -109,6 +110,7 @@ them in that order on every run.
 | :--- | :--- |
 | `Map<K, V>.new()`, `len`, `is_empty`, `clear` | An empty map does not allocate |
 | `insert(sink k, sink v)` | Adds `k`, or gives it the value `v` if it is there already |
+| `update(sink k, init, f)` | Single-lookup insert or update: runs `f(inout v)` if `k` is present, otherwise inserts `init()` |
 | `m[k]` | The value, to read or change (`m[k] += 1`). Panics if `k` is missing; `m[k] = v` does not add a key |
 | `contains(k)`, `remove(k) -> bool` | `remove` says whether `k` was there. The last entry takes the removed one's place |
 | `get(k) -> Option<V>` | A copy of the value, or `None`. Needs `V: Clone` |

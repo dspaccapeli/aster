@@ -149,16 +149,22 @@ typedef struct AsterSelNode {
    stamp is tail + 1 once filled on that lap, and head + one_lap once emptied. The mark bit in tail ends the channel:
    the last sender or the last receiver is gone (a sender made later clears it again). The lock is only for the
    waiters' lists and the counts of handles. */
+#if defined(__APPLE__) && defined(__aarch64__)
+#define ASTER_CACHE_LINE 128
+#else
+#define ASTER_CACHE_LINE 64
+#endif
+
 typedef struct {
     atomic_size_t handles;
     atomic_size_t refs; /* 1 for the Aster handle group + 1 per select currently referencing this block */
-    char pad0[64];
-    _Atomic size_t head; /* receivers take from here */
-    char pad1[64];
-    _Atomic size_t tail; /* senders put here */
-    char pad2[64];
     _Atomic size_t* stamps;
     size_t cap, one_lap, mark;
+    char pad0[ASTER_CACHE_LINE];
+    _Atomic size_t head; /* receivers take from here */
+    char pad1[ASTER_CACHE_LINE];
+    _Atomic size_t tail; /* senders put here */
+    char pad2[ASTER_CACHE_LINE];
     _Atomic size_t recv_waiting; /* parkers on recv_waiters, and selects: nonzero means a sender must wake one */
     _Atomic size_t send_waiting;
     pthread_mutex_t mu;

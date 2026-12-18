@@ -11,6 +11,13 @@
 
 import "std/vec"
 
+const INDEX_MASK: u64 = 0x0000FFFFFFFFFFFF
+const TAG_MASK: u64 = 0xFFFF000000000000
+
+fn pack_slot(h: u64, p: usize) -> u64 {
+    return (h & TAG_MASK) | (((p + 1) as u64) & INDEX_MASK)
+}
+
 pub struct Entry<K, V> {
     pub key: K,
     pub value: V,
@@ -26,9 +33,10 @@ pub struct Map<K, V> {
     entries: vec.Vec<Entry<K, V>>,
     // The hash of each entry's key, so that growing does not hash again.
     hashes: vec.Vec<u64>,
-    // Open addressing with linear probing: 0 is free, n is entries[n - 1]. Empty, or a power of two at
-    // least twice the number of entries, so a probe always reaches a free slot.
-    slots: vec.Vec<usize>,
+    // Open addressing with linear probing: 0 is free; otherwise the upper 16 bits hold the hash tag
+    // and the lower 48 bits hold (entry_index + 1). Empty, or a power of two at least twice the
+    // number of entries, so a probe always reaches a free slot.
+    slots: vec.Vec<u64>,
 }
 
 impl<K, V> Map<K, V> {
@@ -55,18 +63,17 @@ impl<K, V> Map<K, V> {
         return self.entries.as_slice()
     }
 
-    // Where the entry at position p belongs in the slots, or where it is.
-    fn home(self, h: u64) -> usize {
-        return (h as usize) & (self.slots.len() - 1)
-    }
-
-    fn place(inout self, p: usize) {
+    fn place(inout self, p: usize, h: u64) {
         let mask = self.slots.len() - 1
-        var i = self.home(self.hashes[p])
-        while self.slots[i] != 0 {
-            i = (i + 1) & mask
+        var i = (h as usize) & mask
+        let packed = pack_slot(h, p)
+        unsafe {
+            let sp = self.slots.as_ptr()
+            while sp.add(i).read() != 0 {
+                i = (i + 1) & mask
+            }
+            sp.add(i).write(packed)
         }
-        self.slots[i] = p + 1
     }
 
     fn grow(inout self) {
@@ -76,22 +83,38 @@ impl<K, V> Map<K, V> {
         }
         self.slots.clear()
         self.slots.reserve(n)
-        for i in 0..n {
-            self.slots.push(0)
-        }
-        for p in 0..self.entries.len() {
-            self.place(p)
+        unsafe {
+            let sp = self.slots.as_ptr()
+            for i in 0..n {
+                sp.add(i).write(0)
+            }
+            self.slots.set_len(n)
+            let hp = self.hashes.as_ptr()
+            let mask = n - 1
+            for p in 0..self.entries.len() {
+                let h = hp.add(p).read()
+                var i = (h as usize) & mask
+                while sp.add(i).read() != 0 {
+                    i = (i + 1) & mask
+                }
+                sp.add(i).write(pack_slot(h, p))
+            }
         }
     }
 
     // The slot that holds entry p.
     fn slot_of(self, p: usize) -> usize {
         let mask = self.slots.len() - 1
-        var i = self.home(self.hashes[p])
-        while self.slots[i] != p + 1 {
-            i = (i + 1) & mask
+        let want = (p + 1) as u64
+        unsafe {
+            let h = self.hashes.as_ptr().add(p).read()
+            let sp = self.slots.as_ptr()
+            var i = (h as usize) & mask
+            while (sp.add(i).read() & INDEX_MASK) != want {
+                i = (i + 1) & mask
+            }
+            return i
         }
-        return i
     }
 
     // Frees slot s, moving later entries of the same run back so that every entry stays reachable from its home.
@@ -99,35 +122,72 @@ impl<K, V> Map<K, V> {
         let mask = self.slots.len() - 1
         var hole = s
         var j = (s + 1) & mask
-        while self.slots[j] != 0 {
-            let home = self.home(self.hashes[self.slots[j] - 1])
-            if ((j - home) & mask) >= ((j - hole) & mask) {
-                self.slots[hole] = self.slots[j]
-                hole = j
+        unsafe {
+            let sp = self.slots.as_ptr()
+            let hp = self.hashes.as_ptr()
+            while true {
+                let slot = sp.add(j).read()
+                if slot == 0 {
+                    break
+                }
+                let p = ((slot & INDEX_MASK) - 1) as usize
+                let home = (hp.add(p).read() as usize) & mask
+                if ((j - home) & mask) >= ((j - hole) & mask) {
+                    sp.add(hole).write(slot)
+                    hole = j
+                }
+                j = (j + 1) & mask
             }
-            j = (j + 1) & mask
+            sp.add(hole).write(0)
         }
-        self.slots[hole] = 0
+    }
+
+    fn insert_new(inout self, h: u64, sink k: K, sink v: V) {
+        self.hashes.push(h)
+        self.entries.push(Entry<K, V> { key: k, value: v })
+        if self.entries.len() * 2 > self.slots.len() {
+            self.grow()
+        } else {
+            self.place(self.entries.len() - 1, h)
+        }
     }
 }
 
 impl<K: Eq + Hash, V> Map<K, V> {
+    // The position of k's entry, given its precomputed hash h.
+    fn find_with_hash(self, k: K, h: u64) -> Option<usize> {
+        if self.entries.is_empty() {
+            return Option.None
+        }
+        let mask = self.slots.len() - 1
+        let want_tag = h & TAG_MASK
+        var i = (h as usize) & mask
+        unsafe {
+            let sp = self.slots.as_ptr()
+            let hp = self.hashes.as_ptr()
+            while true {
+                let slot = sp.add(i).read()
+                if slot == 0 {
+                    return Option.None
+                }
+                if (slot & TAG_MASK) == want_tag {
+                    let p = ((slot & INDEX_MASK) - 1) as usize
+                    if hp.add(p).read() == h && self.entries[p].key.eq(k) {
+                        return Option.Some(p)
+                    }
+                }
+                i = (i + 1) & mask
+            }
+        }
+        return Option.None
+    }
+
     // The position of k's entry.
     fn find(self, k: K) -> Option<usize> {
         if self.entries.is_empty() {
             return Option.None
         }
-        let h = k.hash()
-        let mask = self.slots.len() - 1
-        var i = self.home(h)
-        while self.slots[i] != 0 {
-            let p = self.slots[i] - 1
-            if self.hashes[p] == h && self.entries[p].key.eq(k) {
-                return Option.Some(p)
-            }
-            i = (i + 1) & mask
-        }
-        return Option.None
+        return self.find_with_hash(k, k.hash())
     }
 
     pub fn contains(self, k: K) -> bool {
@@ -139,20 +199,30 @@ impl<K: Eq + Hash, V> Map<K, V> {
 
     // Adds k with value v, or gives k the value v if it is there already.
     pub fn insert(inout self, sink k: K, sink v: V) {
-        match self.find(k) {
+        let h = k.hash()
+        match self.find_with_hash(k, h) {
             Option.Some(p) => {
                 self.entries[p].value = v
                 return
             },
             Option.None => {},
         }
-        self.hashes.push(k.hash())
-        self.entries.push(Entry<K, V> { key: k, value: v })
-        if self.entries.len() * 2 > self.slots.len() {
-            self.grow()
-        } else {
-            self.place(self.entries.len() - 1)
+        self.insert_new(h, sink k, sink v)
+    }
+
+    // Single-lookup insert or update: if k is present, runs f on its value; otherwise inserts init()
+    // using the already-computed hash.
+    pub fn update(inout self, sink k: K, init: scoped fn() -> V, f: scoped fn(inout V)) {
+        let h = k.hash()
+        match self.find_with_hash(k, h) {
+            Option.Some(p) => {
+                f(inout self.entries[p].value)
+                return
+            },
+            Option.None => {},
         }
+        let v = init()
+        self.insert_new(h, sink k, sink v)
     }
 
     // Removes k and its value, if it is there, and says whether it was.
@@ -165,7 +235,11 @@ impl<K: Eq + Hash, V> Map<K, V> {
         self.free_slot(self.slot_of(p))
         let last = self.entries.len() - 1
         if p != last {
-            self.slots[self.slot_of(last)] = p + 1
+            let last_slot = self.slot_of(last)
+            unsafe {
+                let last_h = self.hashes.as_ptr().add(last).read()
+                self.slots.as_ptr().add(last_slot).write(pack_slot(last_h, p))
+            }
             self.entries.swap(p, last)
             self.hashes.swap(p, last)
         }

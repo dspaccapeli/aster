@@ -19,8 +19,13 @@
 //     }
 
 extern "C" fn aster_str_copy(dst: Ptr<u8>, s: str)
+extern "C" fn aster_builder_push_u64(inout ptr: Ptr<u8>, inout count: usize, inout cap: usize, n: u64)
+extern "C" fn aster_builder_push_i64(inout ptr: Ptr<u8>, inout count: usize, inout cap: usize, n: i64)
 extern "C" fn aster_float_to_text(dst: Ptr<u8>, v: f64, single: bool) -> usize
 extern "C" fn aster_str_from_bytes(src: Ptr<u8>, len: usize) -> str
+extern "C" fn aster_builder_realloc(ptr: Ptr<u8>, cap: usize) -> Ptr<u8>
+extern "C" fn aster_builder_free(ptr: Ptr<u8>)
+extern "C" fn aster_builder_into_str(ptr: Ptr<u8>, len: usize) -> str
 
 // A value that can be written as text for people to read.
 pub trait Display {
@@ -35,7 +40,7 @@ pub struct Builder {
 
 impl Drop for Builder {
     fn drop(inout self) {
-        unsafe { self.ptr.free() }
+        unsafe { aster_builder_free(self.ptr) }
     }
 }
 
@@ -87,6 +92,19 @@ impl Builder {
         unsafe { return aster_str_from_bytes(self.ptr, self.count) }
     }
 
+    // Moves the builder's buffer into a str with no copy or second allocation.
+    pub fn into_str(sink self) -> str {
+        var b = self
+        unsafe {
+            let p = b.ptr
+            let n = b.count
+            b.ptr = ptr_null()
+            b.count = 0
+            b.cap = 0
+            return aster_builder_into_str(p, n)
+        }
+    }
+
     // The bytes so far, followed by a zero byte; null while nothing was allocated. They stay valid until the
     // builder changes or is dropped.
     pub unsafe fn as_ptr(self) -> Ptr<u8> {
@@ -109,7 +127,7 @@ impl Builder {
         if cap < 16 {
             cap = 16
         }
-        unsafe { self.ptr = self.ptr.realloc(cap) }
+        unsafe { self.ptr = aster_builder_realloc(self.ptr, cap) }
         self.cap = cap
     }
 
@@ -130,23 +148,11 @@ impl Builder {
     }
 
     fn push_i64(inout self, n: i64) {
-        if n < 0 {
-            self.push_str("-")
-            self.push_u64(0 - (n as u64)) // also right for the smallest i64, which has no positive
-        } else {
-            self.push_u64(n as u64)
-        }
+        unsafe { aster_builder_push_i64(inout self.ptr, inout self.count, inout self.cap, n) }
     }
 
     fn push_u64(inout self, n: u64) {
-        var unit: u64 = 1
-        while n / unit >= 10 {
-            unit *= 10
-        }
-        while unit > 0 {
-            unsafe { self.push_byte(48 + (n / unit % 10) as u8) }
-            unit /= 10
-        }
+        unsafe { aster_builder_push_u64(inout self.ptr, inout self.count, inout self.cap, n) }
     }
 
     // Appends the shortest decimal that reads back as the same number, as an f32 if `single`.
