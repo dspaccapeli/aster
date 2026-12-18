@@ -161,35 +161,6 @@ fn main() -> i32 { return 0 }`, `cannot move out of borrowed parameter "r"`},
 		{"capturing a slice", `fn main() -> i32 { let s: Slice<i32> = [1]
  let f: owned fn() -> i32 = [s] || s[0]
  return 0 }`, `cannot capture the slice "s"`},
-		{"returning an owned fn that mentions a type parameter", `fn g<T>(sink f: owned fn() -> T) -> owned fn() -> T { return f }
-fn main() -> i32 { return 0 }`, "owned fn() -> T cannot be used here yet"},
-		{"storing one in a field", `struct Lazy<T> { f: once fn() -> T }
-fn main() -> i32 { return 0 }`, "once fn() -> T cannot be used here yet"},
-		{"a parameter holding one", `fn g<T>(f: Option<owned fn(T)>) -> i32 { return 1 }
-fn main() -> i32 { return 0 }`, "cannot be used here yet"},
-		{"passing one where the type parameters differ", `fn inner<A, B>(sink a: A, sink f: once fn(sink A) -> B) -> B { return f(sink a) }
-fn outer<T>(sink x: T, sink f: once fn(sink T) -> i64) -> i64 { return inner(sink x, sink f) }
-fn main() -> i32 { return 0 }`, "their type parameters are in different places"},
-		{"forwarding a borrow fn where the type parameters differ", `fn inner<A, B>(a: A, f: borrow fn(A) -> B) -> B { return f(a) }
-fn outer<T>(x: T, f: borrow fn(T) -> i64) -> i64 { return inner(x, f) }
-fn main() -> i32 { return 0 }`, "their type parameters are in different places"},
-		{"a variable to a generic method", `struct B<T> { v: T }
-impl<T> B<T> { fn on(self, sink f: once fn(T) -> T) -> T { return f(self.v) } }
-fn main() -> i32 { let b = B<i64> { v: 1 }
- let f: once fn(i64) -> i64 = |x| x
- b.on(sink f)
- return 0 }`, "write a closure expression instead"},
-		{"a named function to a generic method", `struct B<T> { v: T }
-impl<T> B<T> { fn on(self, f: owned fn(T) -> i64) -> i64 { return f(self.v) } }
-fn inc(x: i64) -> i64 { return x + 1 }
-fn main() -> i32 { let b = B<i64> { v: 1 }
- b.on(inc)
- return 0 }`, "write a closure expression instead"},
-		{"a trait method with one that mentions Self", `trait Mk { fn mk(self) -> owned fn() -> Self }
-fn main() -> i32 { return 0 }`, "cannot take or return an owned fn or once fn type that mentions Self"},
-		{"a method returning one", `struct B<T> { v: T }
-impl<T> B<T> { fn f(sink self) -> once fn() -> T { return || panic("no") } }
-fn main() -> i32 { return 0 }`, "once fn() -> T cannot be used here yet"},
 		{"calling a once fn held in a field", `struct S { f: once fn() -> i32 }
 fn main() -> i32 { let s = S { f: || 1 }
  return s.f() }`, "partial move"},

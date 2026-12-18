@@ -1093,7 +1093,7 @@ void aster_task_yield(void) {
 }
 
 static void aster_call_scoped(AsterClosure c) {
-    ((void (*)(void*))c.fn)(c.env);
+    ((void (*)(void*, void*))c.fn)(c.env, NULL);
 }
 
 #if ASTER_TASK_SWITCH

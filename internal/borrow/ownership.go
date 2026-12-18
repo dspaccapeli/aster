@@ -486,7 +486,8 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 			c.moveIdent(e)
 			return
 		case ast.ExprField:
-			if _, isVariant := c.checked.VariantExprs[eid]; !isVariant {
+			_, isVariant := c.checked.VariantExprs[eid]
+			if !isVariant && c.checked.FnClosureExprs[eid] == nil {
 				c.diags.Add(e.Span, "partial move out of struct field %q is not allowed", e.Text)
 				return
 			}

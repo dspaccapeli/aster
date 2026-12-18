@@ -209,7 +209,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				c.checkAssignable(callee.LHS)
 			}
 			// Build a substituted signature with Self -> recvT for argument checking.
-			subSig := substituteSelf(mSig, recvT)
+			subSig := c.substituteSelf(mSig, recvT)
 			c.checkCallArgs(e, subSig, 1)
 			return subSig.Return
 		}
@@ -336,7 +336,7 @@ func (c *Checker) checkFnPtrCall(eid ast.ExprID, e ast.Expr, name string) *Type 
 		return Invalid
 	}
 	if ContainsTypeParam(ft) {
-		c.diags.Add(e.Span, "calling %q is not supported yet because its fn type mentions a type parameter; use borrow fn", name)
+		c.diags.Add(e.Span, "%q cannot be called here: its type %s mentions a type parameter, so how it is called depends on the type; use a borrow fn, owned fn or once fn", name, ft)
 		return Invalid
 	}
 	c.checked.FnPtrCalls[eid] = ft
@@ -359,24 +359,17 @@ func (c *Checker) requireUnsafe(sig *FnSig, span diag.Span) {
 	}
 }
 
-func substituteSelf(sig *FnSig, target *Type) *FnSig {
+func (c *Checker) substituteSelf(sig *FnSig, target *Type) *FnSig {
 	params := make([]ParamInfo, len(sig.Params))
 	for i, p := range sig.Params {
-		pt := p.Type
-		if pt == SelfType {
-			pt = target
-		}
-		params[i] = ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt, Span: p.Span}
-	}
-	ret := sig.Return
-	if ret == SelfType {
-		ret = target
+		p.Type = c.checked.SubstituteSelf(p.Type, target)
+		params[i] = p
 	}
 	return &FnSig{
 		Name:      sig.Name,
 		TraitName: sig.TraitName,
 		Params:    params,
-		Return:    ret,
+		Return:    c.checked.SubstituteSelf(sig.Return, target),
 		Span:      sig.Span,
 	}
 }
@@ -412,6 +405,19 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		}
 		c.argOK[a] = true
 		got := c.checkExpr(a, want)
+		if want == nil && got != nil && got.Kind != p.Type.Kind && (p.Type.Kind == KindClosure || p.Type.Kind == KindOwnedFn) {
+			// A named function, or an owned fn lent as a borrow fn, gives the type parameters that its type fixes.
+			_, named := c.checked.FnValExprs[a]
+			lent := got.Kind == KindOwnedFn && p.Type.Kind == KindClosure
+			as := &Type{Kind: p.Type.Kind, Once: p.Type.Once, FnParams: got.FnParams, FnReturn: got.FnReturn}
+			if (named || lent) && c.unify(p.Type, as, bindings) {
+				want = c.checked.Substitute(p.Type, bindings)
+				if named {
+					delete(c.checked.FnValExprs, a)
+					got = c.checkExpr(a, want)
+				}
+			}
+		}
 		argSpan := c.file.Exprs[a].Span
 		if got != nil && got.Kind == KindOwnedFn && want != nil && want.Kind == KindClosure {
 			got = c.ownedAsScoped(a, got, want, argSpan)
@@ -421,41 +427,11 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			c.diags.Add(argSpan, "a closure cannot be passed for the type parameter %s", p.Type.Name)
 			got = Invalid
 		}
-		gp := p.Type
-		if sig.Generic != nil {
-			gp = sig.Generic.Params[i+paramOffset].Type // the generic method's convention, as compiled
-		}
-		got = c.closureForGeneric(a, got, gp, sig.Name)
-		if _, named := c.checked.FnValExprs[a]; !named && p.Type.Kind == KindFn && ContainsTypeParam(p.Type) &&
-			got != nil && got.Kind == KindFn && !ContainsTypeParam(got) {
-			c.diags.Add(argSpan, "the generic fn parameter of %q needs a function name here, not a stored fn value", sig.Name)
-		}
 		if got != nil && got.Kind == KindFn && p.Type.Kind == KindTypeParam {
 			c.diags.Add(argSpan, "a function value cannot be passed for the type parameter %s yet", p.Type.Name)
 			got = Invalid
 		}
-		if p.Type.Kind == KindFn && got != nil && got.Kind == KindFn {
-			if len(p.Type.FnParams) != len(got.FnParams) {
-				c.diags.Add(argSpan, "function argument %d to %q has %d param(s), expected %d", i+1, sig.Name, len(got.FnParams), len(p.Type.FnParams))
-			} else {
-				for j, fp := range p.Type.FnParams {
-					gp := got.FnParams[j]
-					if fp.Type.Kind == KindTypeParam {
-						idx := fp.Type.TypeParamIndex
-						if bindings[idx] == nil {
-							bindings[idx] = gp.Type
-						} else if gp.Type != Invalid && bindings[idx] != Invalid && bindings[idx] != gp.Type {
-							c.diags.Add(argSpan, "function argument %d param %d has type %s, expected %s", i+1, j+1, gp.Type, bindings[idx])
-						}
-					} else if fp.Type != gp.Type {
-						c.diags.Add(argSpan, "function argument %d param %d has type %s, expected %s", i+1, j+1, gp.Type, fp.Type)
-					}
-				}
-				if p.Type.FnReturn != got.FnReturn {
-					c.diags.Add(argSpan, "function argument %d returns %s, expected %s", i+1, got.FnReturn, p.Type.FnReturn)
-				}
-			}
-		} else if got != nil && got != Invalid {
+		if got != nil && got != Invalid {
 			if !c.unify(p.Type, got, bindings) {
 				exp := c.checked.Substitute(p.Type, bindings)
 				c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, exp)
@@ -567,18 +543,8 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 			}
 			return true
 		}
-	case KindClosure:
-		if got.Kind != KindClosure || len(pt.FnParams) != len(got.FnParams) {
-			return false
-		}
-		for i, p := range pt.FnParams {
-			if p.Mode != got.FnParams[i].Mode || !c.unify(p.Type, got.FnParams[i].Type, bindings) {
-				return false
-			}
-		}
-		return c.unify(pt.FnReturn, got.FnReturn, bindings)
-	case KindOwnedFn:
-		if got.Kind != KindOwnedFn || pt.Once != got.Once || len(pt.FnParams) != len(got.FnParams) {
+	case KindClosure, KindFn, KindOwnedFn:
+		if got.Kind != pt.Kind || pt.Once != got.Once || len(pt.FnParams) != len(got.FnParams) {
 			return false
 		}
 		for i, p := range pt.FnParams {
@@ -608,9 +574,6 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 		argSpan := c.file.Exprs[a].Span
 		if got != nil && got.Kind == KindOwnedFn && want != nil && want.Kind == KindClosure {
 			got = c.ownedAsScoped(a, got, want, argSpan)
-		}
-		if sig.Generic != nil && i+paramOffset < len(sig.Params) {
-			got = c.closureForGeneric(a, got, sig.Generic.Params[i+paramOffset].Type, sig.Name)
 		}
 		if want != nil && want != Invalid && got != Invalid && got != want {
 			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
@@ -658,41 +621,6 @@ func (c *Checker) satisfies(t *Type, tr *TraitInfo) bool {
 		return t.HasBound(tr)
 	}
 	return c.implements(t, tr)
-}
-
-// closureForGeneric checks function value a, of type got, for a parameter of type gp of generic function or method name.
-// That one is compiled once and passes values of type parameters by pointer, so a closure expression is compiled with
-// gp's calling convention, and any other value must have it already.
-func (c *Checker) closureForGeneric(a ast.ExprID, got, gp *Type, name string) *Type {
-	isFn := func(t *Type) bool {
-		return t != nil && (t.Kind == KindClosure || t.Kind == KindOwnedFn || t.Kind == KindFn)
-	}
-	if !isFn(gp) || !ContainsTypeParam(gp) || !isFn(got) {
-		return got
-	}
-	span := c.file.Exprs[a].Span
-	if _, named := c.checked.FnClosureExprs[a]; named {
-		c.diags.Add(span, "a named function cannot be passed to the generic closure parameter of %q yet; write a closure expression instead", name)
-		return Invalid
-	}
-	if c.file.Exprs[a].Kind == ast.ExprLambda {
-		if info := c.checked.Lambdas[a]; info != nil {
-			info.ABI = gp
-		}
-		return got
-	}
-	if gp.Kind == KindFn {
-		return got
-	}
-	if !ContainsTypeParam(got) {
-		c.diags.Add(span, "a closure parameter with a concrete type cannot be forwarded to the generic parameter of %q; write a closure expression instead", name)
-		return Invalid
-	}
-	if !sameConvention(gp, got) {
-		c.diags.Add(span, "%s cannot be passed to the parameter of %q of type %s yet, since their type parameters are in different places; write a closure expression instead", got, name, gp)
-		return Invalid
-	}
-	return got
 }
 
 // onlyReturnUnbound reports whether closure type t has every parameter type bound, so that a closure expression can be

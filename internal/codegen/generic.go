@@ -14,7 +14,13 @@ import (
 
 // opaque reports whether generic code knows t only through a descriptor.
 func opaque(t *types.Type) bool {
-	return types.Opaque(t)
+	if t == nil {
+		return false
+	}
+	if t.Kind == types.KindTypeParam {
+		return true
+	}
+	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct) && types.ContainsTypeParam(t)
 }
 
 // descriptors are the descriptors a function computes on entry, for the types depending on its type parameters

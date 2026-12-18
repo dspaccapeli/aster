@@ -268,7 +268,11 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 						break
 					}
 					if sig, ok := ip.fns[e.Text]; ok && len(sig.TypeParams) == 0 {
-						t = c.fnValue(eid, e.Span, sig)
+						if expected != nil && (expected.Kind == KindClosure && c.argOK[eid] || expected.Kind == KindOwnedFn) {
+							t = c.checkNamedFnAsClosure(eid, e, sig, expected)
+						} else {
+							t = c.fnValue(eid, e.Span, sig)
+						}
 						break
 					}
 					c.diags.Add(e.Span, "package %q exports no constant or plain function %q", lhs.Text, e.Text)

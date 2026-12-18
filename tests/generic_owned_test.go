@@ -200,7 +200,7 @@ func TestGenericOwnedClosures(t *testing.T) {
 	}
 }
 
-// A closure expression passed to a generic method is compiled for the method's convention, where a T is a pointer.
+// Closure expressions passed to the methods of a generic type, whose parameters mention its T.
 const genericMethodClosures = `
 import "std/io"
 struct Reg<T> { v: T }

@@ -152,6 +152,8 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	case g.Return.Kind == types.KindSlice && e.cType(g.Return, false) != e.cType(s.Return, false):
 		ret = fmt.Sprintf("%s s = ", e.cType(g.Return, false))
 		post = append(post, fmt.Sprintf("return (%s){ .ptr = s.ptr, .len = s.len };", e.cType(s.Return, false)))
+	case genericFnPtr(g.Return):
+		ret = fmt.Sprintf("return (%s)", e.cType(s.Return, false))
 	case g.Return != types.Void:
 		ret = "return "
 	}
@@ -171,6 +173,9 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 			} else {
 				v = fmt.Sprintf("(%s){ .ptr = %s.ptr, .len = %s.len }", gct, v, v)
 			}
+		}
+		if genericFnPtr(gp.Type) {
+			v = fmt.Sprintf("(%s)%s", e.cParamType(gp, false), v)
 		}
 		args = append(args, v)
 	}
@@ -218,18 +223,8 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 			return e.renderGenericValueArg(arg, p), ct
 		case p.Type.Kind == types.KindSlice:
 			return e.renderGenericSliceArg(arg, p), ct
-		case p.Type.Kind == types.KindFn && len(p.Type.FnParams) == 1 && p.Type.FnParams[0].Type.Kind == types.KindTypeParam:
-			// A concrete fn(sink C) -> R passed for a generic fn(sink T) -> R gets a thunk that takes the value by
-			// pointer, unless C is itself a type parameter.
-			concParamT := targs[p.Type.FnParams[0].Type.TypeParamIndex]
-			if concParamT.Kind == types.KindTypeParam {
-				return e.renderExpr(arg), ct
-			}
-			fnSym := e.renderExpr(arg)
-			thunk := e.freshTmp("fnth")
-			cct := e.cType(concParamT, false)
-			fmt.Fprintf(&e.fnThunks, "static %s %s(void* _p) { return %s(*(%s*)_p); }\n", e.cType(p.Type.FnReturn, false), thunk, fnSym, cct)
-			return thunk, ct
+		case genericFnPtr(p.Type) && !e.paramIsPtr(p, false):
+			return fmt.Sprintf("((%s)%s)", ct, e.renderExpr(arg)), ct
 		}
 		return e.renderCallArg(arg, p, false), ct
 	})...)
@@ -246,7 +241,16 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 			return fmt.Sprintf("((%s){ .ptr = %s.ptr, .len = %s.len })", want, tmp, tmp)
 		}
 	}
+	if genericFnPtr(g.Return) {
+		return fmt.Sprintf("((%s)%s)", e.cType(e.checked.Substitute(g.Return, targs), false), call)
+	}
 	return call
+}
+
+// genericFnPtr reports whether t is a fn type that mentions a type parameter. Its C type in generic code is only a
+// name for the pointer, which such code passes along but never calls: it does not know the function's real C type.
+func genericFnPtr(t *types.Type) bool {
+	return t.Kind == types.KindFn && types.ContainsTypeParam(t)
 }
 
 // callsGeneric reports whether a call of s, a method of an instance, goes straight to the generic method: when the

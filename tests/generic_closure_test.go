@@ -178,12 +178,6 @@ fn main() -> i32 { run(f)
 fn run(g: borrow fn(i32)) {}
 fn main() -> i32 { run(f)
     return 0 }`, `does not match the expected type`},
-		{"named function for a generic closure parameter", `fn show(x: i32) {}
-fn each<T>(xs: Slice<T>, f: borrow fn(T)) {}
-fn main() -> i32 {
-    each([1, 2], show)
-    return 0
-}`, `named function cannot be passed to the generic closure parameter`},
 		{"closure uses the field the call passes inout", `struct P { a: i32, b: i32 }
 fn add_to(inout a: i32, f: borrow fn(i32) -> i32) { a = f(a) }
 fn main() -> i32 {

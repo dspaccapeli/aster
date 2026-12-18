@@ -203,7 +203,7 @@ the same name hides them. The compiler knows them only for `?` (§5.2). Other na
 ### 3.3 User-Defined Types
 - **`struct`**: Named product type. Fields are private to the defining package unless marked `pub`.
 - **`enum`**: Tagged union. Each variant has either no payload or a single payload type (use a struct for multiple fields).
-- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture. Closures that capture variables have their own type, `borrow fn(A, B) -> R` (§3.5).
+- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture. They use the function's own C convention, as C callbacks need, so generic code may keep and pass on a `fn(T) -> R` but not call it. Closures that capture variables have their own type, `borrow fn(A, B) -> R` (§3.5).
 - A type cannot contain itself by value, directly or through other types (`struct N { next: Option<N> }`), because it would
   have no finite size. A recursive type holds the next value behind a `Ptr` (§3.6), which its owner allocates and frees.
 
@@ -348,13 +348,16 @@ closure, `break`/`continue` cannot cross its boundary, and `?` returns from the 
 the closure's parameter types are taken from the type parameters already bound by the arguments before it,
 so the slice goes first: `for_each(xs, |x| ...)`. A `borrow fn` may return a type parameter
 (`fn lock<R>(self, f: borrow fn(inout T) -> R) -> R`): when no argument binds it, the closure's body does, from its
-expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `void`. A `borrow fn` may not
-return a type built from a type parameter (`Option<T>`) or a closure. Generic functions may return `T`, `Option<T>`, `Result<T, E>`, `Vec<T>`, `Ptr<T>`, etc. (only `Slice<T>` cannot be returned by any function). A concrete `borrow fn` parameter cannot
-be forwarded to a generic `borrow fn(T)` parameter, and named functions cannot be passed to one.
+expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `void`. It may also return
+a type built from one (`Option<U>`), but not another `borrow fn`. Generic functions may return `T`, `Option<T>`, `Result<T, E>`, `Vec<T>`, `Ptr<T>`, etc. (only `Slice<T>` cannot be returned by any function).
+Closures that exist already and named functions may be passed to a generic `borrow fn(T)` parameter too, and fix its type
+parameters: `map_all(xs, double)`.
 
 **Lowering.** The body becomes a `static` C function whose first parameter is an environment pointer. The
 environment is a stack struct in the creating function holding one pointer per captured variable. A closure
-value is `AsterClosure { fn, env }` (`runtime.h`), and a call casts `fn` back to its real type.
+value is `AsterClosure { fn, env }` (`runtime.h`). Every closure, borrowed or owned, is called by one C convention,
+`void fn(void* env, void* out_ret, void* param...)`, with a pointer to each argument and to storage for the result (`NULL`
+if there is none). So generic code and code that knows the types can call each other's closures.
 
 #### Owned closures
 
@@ -385,18 +388,12 @@ let h = thread.spawn([sink job] || work(sink job))
   be used where either type is expected.
 - **Lowering.** `AsterOwnedClosure { fn, env, drop_env }`: `env` is a heap block holding the captured values, and
   `drop_env` drops them and frees it. A `once fn` body moves its captures out of `env` and frees it first.
-
 - **Generic code.** An owned closure may be written in a generic function or method and capture values of its type
   parameters: `fn later<T>(sink x: T) -> once fn() -> i32 { return [sink x] || 1 }`. Its `env` then also holds the
   function's descriptors and witness tables (§8.2). Those that generic code built on its stack are copied first, once per
   type for the whole program, since the closure may outlive the call.
-
-> **Implementation note:** an `owned fn` or `once fn` type that mentions a type parameter, such as `once fn() -> T`, can
-> be the type of a parameter (as in `thread.spawn`) or of a variable in generic code, but not of a result or a field, nor
-> part of another type there, yet. A type parameter can stand for one, as in `Vec<owned fn(i32) -> i32>`.
-> A trait method's types cannot hold one that mentions `Self`. And to a parameter of such a type, or of a `borrow fn` type
-> that mentions a type parameter, pass a closure expression: a closure that exists already is accepted only from generic
-> code whose type has its type parameters in the same places, and a named function is not.
+  The types may mention them too, anywhere: `struct Lazy<T> { f: owned fn() -> T }`, `-> once fn() -> T`, and `Self` in a
+  trait's methods.
 
 ---
 

@@ -82,8 +82,14 @@ func (e *Emitter) renderNumber(eid ast.ExprID, neg bool) string {
 // isPlace reports whether an expression renders as a C lvalue. A constant does not, though it looks like a variable.
 func (e *Emitter) isPlace(eid ast.ExprID) bool {
 	switch ex := e.file.Exprs[eid]; ex.Kind {
-	case ast.ExprIdent, ast.ExprField:
+	case ast.ExprIdent:
 		return e.checked.ConstExprs[eid] == nil
+	case ast.ExprField:
+		// A field of what a call returned is a place only if the result is kept in a variable.
+		if e.file.Exprs[ex.LHS].Kind == ast.ExprCall {
+			return e.drops.Temps[ex.LHS] != ""
+		}
+		return e.checked.ConstExprs[eid] == nil && (e.file.Exprs[ex.LHS].Kind != ast.ExprField || e.isPlace(ex.LHS))
 	case ast.ExprIndex:
 		return e.file.Exprs[ex.RHS].Kind != ast.ExprRange && e.checked.ConstExprs[eid] == nil
 	}

@@ -291,14 +291,7 @@ func (c *Checker) registerGeneric(tm *Template) {
 		self[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i}
 	}
 	tm.Self = c.instantiate(tm, self, diag.Span{})
-	if tm.home == nil {
-		for _, f := range tm.Self.Fields {
-			c.noGenericOwned(f.Type, f.Span, false)
-		}
-		for _, v := range tm.Self.Variants {
-			c.noGenericOwned(v.Payload, v.Span, false)
-		}
-	}
+
 	tm.state = 2
 	for len(tm.waiting) > 0 {
 		inst := tm.waiting[0]

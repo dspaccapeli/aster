@@ -209,16 +209,13 @@ fn main() -> i32 {
     each([1, 2], |x| { total += x })
     return total
 }`, "cannot assign to immutable variable"},
-		{"closure return type built from a type parameter", `fn g<T>(x: T, f: borrow fn(T) -> Option<T>) {}
-fn main() -> i32 { return 0 }`, "a closure's return type can be a type parameter, but not"},
+		{"closure returning a borrow fn", closureHeader + `fn f(g: borrow fn() -> borrow fn()) {}
+fn main() -> i32 { return 0 }`, "are only allowed as parameter types"},
 		{"closure parameter types must be inferable before the closure", closureHeader + `fn g<T>(f: borrow fn(T), xs: Slice<T>) {}
 fn main() -> i32 {
     g(|x| { }, [1, 2])
     return 0
 }`, "cannot infer the closure's parameter types"},
-		{"concrete closure cannot be forwarded to a generic closure parameter", closureHeader + `fn g<T>(xs: Slice<T>, f: borrow fn(T)) {}
-fn h(xs: Slice<i32>, f: borrow fn(i32)) { g(xs, f) }
-fn main() -> i32 { return 0 }`, "cannot be forwarded to the generic parameter"},
 		{"generic slice element type must agree", closureHeader + `fn g<T>(xs: Slice<T>, f: borrow fn(T)) {}
 fn main() -> i32 {
     g([1, 2], |x: bool| { })

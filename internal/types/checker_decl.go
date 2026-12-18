@@ -26,7 +26,7 @@ func (c *Checker) registerTrait(d ast.Decl) {
 			if p.IsSelf {
 				pt = SelfType
 			} else {
-				pt = c.noOwnedSelf(c.resolveType(p.Type), p.Span)
+				pt = c.resolveType(p.Type)
 			}
 			params = append(params, ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt, Span: p.Span})
 		}
@@ -35,8 +35,7 @@ func (c *Checker) registerTrait(d ast.Decl) {
 		}
 		ret := Void
 		if md.ReturnType != ast.NoType {
-			span := c.file.Types[md.ReturnType].Span
-			ret = c.noOwnedSelf(c.noSlice(c.resolveType(md.ReturnType), span, "be returned"), span)
+			ret = c.noSlice(c.resolveType(md.ReturnType), c.file.Types[md.ReturnType].Span, "be returned")
 		}
 		methods = append(methods, &FnSig{
 			Name:      md.Name,
@@ -169,7 +168,6 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		pt := c.resolveType(p.Type)
 		c.allowClosureType = false
 		c.checkClosureParamMode(p, pt)
-		pt = c.noGenericOwned(pt, p.Span, p.Mode != ast.ModeInout)
 		if d.Kind == ast.DeclExternFn && p.Mode == ast.ModeInout && !strings.HasPrefix(d.Name, "aster_") {
 			c.diags.Add(p.Span, "extern \"C\" parameter %q cannot use inout; pass a Ptr<T> or rawptr instead", p.Name)
 		}
@@ -181,11 +179,6 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		if d.Kind == ast.DeclExternFn && ret == Str && !strings.HasPrefix(d.Name, "aster_") {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or rawptr and convert", d.Name)
 		}
-		if (ret.Kind == KindFn || ret.Kind == KindClosure) && ContainsTypeParam(ret) {
-			c.diags.Add(c.file.Types[d.ReturnType].Span, "a generic function cannot return a function type that mentions its type parameters, such as %s, yet", ret)
-			ret = Invalid
-		}
-		ret = c.noGenericOwned(ret, c.file.Types[d.ReturnType].Span, false)
 	}
 	c.typeParams = nil
 	sig := &FnSig{
@@ -362,7 +355,6 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				pt = c.resolveType(p.Type)
 				c.allowClosureType = false
 				c.checkClosureParamMode(p, pt)
-				pt = c.noGenericOwned(pt, p.Span, p.Mode != ast.ModeInout)
 				if pt == SelfType {
 					pt = target
 				}
@@ -381,7 +373,6 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			if !md.Borrow {
 				ret = c.noSlice(ret, c.file.Types[md.ReturnType].Span, "be returned")
 			}
-			ret = c.noGenericOwned(ret, c.file.Types[md.ReturnType].Span, false)
 			if ret == SelfType {
 				ret = target
 			}
@@ -558,10 +549,6 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		ret := Void
 		if te.ReturnType != ast.NoType {
 			ret = c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
-			if ret.Kind == KindClosure || ContainsTypeParam(ret) && ret.Kind != KindTypeParam {
-				c.diags.Add(te.Span, "a closure's return type can be a type parameter, but not a closure or a type built from one, such as Option<T>, yet")
-				return Invalid
-			}
 		}
 		for _, p := range params {
 			if p.Type == Invalid {

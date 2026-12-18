@@ -409,28 +409,6 @@ func ContainsTypeParam(t *Type) bool {
 	return false
 }
 
-// Opaque reports whether generic code knows t only through a descriptor, and so passes it by pointer.
-func Opaque(t *Type) bool {
-	if t == nil {
-		return false
-	}
-	return t.Kind == KindTypeParam || (t.Kind == KindEnum || t.Kind == KindStruct) && ContainsTypeParam(t)
-}
-
-// sameConvention reports whether function types a and b, equal but for type parameters, are called by the same C
-// convention: each parameter and the result is Opaque in both or in neither.
-func sameConvention(a, b *Type) bool {
-	if len(a.FnParams) != len(b.FnParams) || Opaque(a.FnReturn) != Opaque(b.FnReturn) {
-		return false
-	}
-	for i := range a.FnParams {
-		if Opaque(a.FnParams[i].Type) != Opaque(b.FnParams[i].Type) {
-			return false
-		}
-	}
-	return true
-}
-
 // typeParamKey distinguishes interned types that mention different functions' type parameters, which
 // all have the same display name ("T"). It is empty for types without type parameters.
 func typeParamKey(ts ...*Type) string {
@@ -584,7 +562,6 @@ type CaptureUse struct {
 // LambdaInfo is the checker's summary of one closure expression.
 type LambdaInfo struct {
 	Type     *Type // the borrow fn(...) -> R type the lambda was checked against
-	ABI      *Type // for a lambda passed to a generic function: the callee's declared borrow fn type, which mentions type parameters and fixes the C calling convention; nil otherwise
 	Params   []ParamInfo
 	Captures []*Capture     // in order of first use
 	Owned    bool           // an owned or once fn: its environment holds the values of List

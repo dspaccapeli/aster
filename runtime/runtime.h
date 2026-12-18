@@ -33,8 +33,9 @@ typedef struct {
     AsterTextBlock* block;
 } AsterStr;
 
-/* A non-escaping closure: `fn` is the lifted body (cast back to its real type at each call) and
-   `env` points at the creator's stack frame. See SPEC §3.5. */
+/* A non-escaping closure: `fn` is the lifted body and `env` points at the creator's stack frame. Every closure is called
+   as void fn(void* env, void* out_ret, void* param...), with a pointer to each argument and to storage for the result
+   (NULL if there is none). See SPEC §3.5. */
 typedef struct {
     void (*fn)(void);
     void* env;

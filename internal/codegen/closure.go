@@ -20,19 +20,16 @@ const (
 	lamOnce          // locals the body moved them into
 )
 
+// Every closure, borrow fn or owned, is called by one C convention, so that generic code, which knows a T only through a
+// descriptor, and code that knows the type can call and make the same ones:
+//
+//	void fn(void* env, void* out_ret, [const] void* param...)
+//
+// Each argument is a pointer to the value; that of a sink parameter is moved out by the closure. The result is written
+// to out_ret, storage of the result's size that the caller provides, or NULL for a closure that returns nothing.
+
 func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
-	ptypes := []string{"void*"}
-	retTmp := ""
-	if opaque(ct.FnReturn) {
-		// The result is written to storage the caller provides, as for a generic function.
-		retTmp = e.freshTmp("cret")
-		e.preStmts = append(e.preStmts, e.opaqueStorage(ct.FnReturn, retTmp))
-		ptypes = append(ptypes, "void*")
-	}
-	first := len(ptypes) // where the parameters' C types start
-	for _, p := range ct.FnParams {
-		ptypes = append(ptypes, e.cParamType(p, false))
-	}
+	ret := ct.FnReturn
 	all := append([]ast.ExprID{ex.LHS}, ex.Args...)
 	rendered := e.renderOrdered(all, func(i int) (string, string) {
 		if i == 0 {
@@ -40,11 +37,9 @@ func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 		}
 		p, a := ct.FnParams[i-1], ex.Args[i-1]
 		if opaque(p.Type) {
-			return e.renderGenericValueArg(a, p), ptypes[first+i-1]
-		} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
-			return e.renderGenericSliceArg(a, p), ptypes[first+i-1]
+			return e.renderGenericValueArg(a, p), e.cParamType(p, false)
 		}
-		return e.renderCallArg(a, p, false), ptypes[first+i-1]
+		return e.renderCallArg(a, p, false), e.cParamType(p, false)
 	})
 	fnVar := rendered[0]
 	// Avoid evaluating a non-variable callee twice when reading both .env and .fn.
@@ -53,16 +48,84 @@ func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(ct, false), tmp, fnVar))
 		fnVar = tmp
 	}
-	args := []string{fmt.Sprintf("(%s).env", fnVar)}
-	if retTmp != "" {
-		args = append(args, retTmp)
+	ptypes := []string{"void*", "void*"}
+	args := []string{fmt.Sprintf("(%s).env", fnVar), "NULL"}
+	for i, p := range ct.FnParams {
+		arg := rendered[i+1]
+		if !opaque(p.Type) && !e.paramIsPtr(p, false) {
+			tmp := e.freshTmp("ca")
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(p.Type, false), tmp, arg))
+			arg = "&" + tmp
+		}
+		ptypes = append(ptypes, closureParamType(p))
+		args = append(args, arg)
 	}
-	args = append(args, rendered[1:]...)
-	if retTmp != "" {
-		e.preStmts = append(e.preStmts, fmt.Sprintf("((void (*)(%s))(%s).fn)(%s);", strings.Join(ptypes, ", "), fnVar, strings.Join(args, ", ")))
-		return retTmp
+	fn := fmt.Sprintf("((void (*)(%s))(%s).fn)", strings.Join(ptypes, ", "), fnVar)
+	if ret == types.Void {
+		return fmt.Sprintf("%s(%s)", fn, strings.Join(args, ", "))
 	}
-	return fmt.Sprintf("((%s (*)(%s))(%s).fn)(%s)", e.cType(ct.FnReturn, false), strings.Join(ptypes, ", "), fnVar, strings.Join(args, ", "))
+	out := e.freshTmp("cret")
+	if opaque(ret) {
+		e.preStmts = append(e.preStmts, e.opaqueStorage(ret, out))
+		args[1] = out
+	} else {
+		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s;", e.cType(ret, false), out))
+		args[1] = "&" + out
+	}
+	e.preStmts = append(e.preStmts, fmt.Sprintf("%s(%s);", fn, strings.Join(args, ", ")))
+	return out
+}
+
+func closureParamType(p types.ParamInfo) string {
+	if p.Mode == ast.ModeLet {
+		return "const void*"
+	}
+	return "void*"
+}
+
+// closureParams gives the C parameters of a closure's function, and the lines that begin its body by reading those of
+// known types through their pointers into variables like a function's parameters.
+func (e *Emitter) closureParams(ps []types.ParamInfo) (params, prologue []string) {
+	params = []string{"void* _envp", "void* out_ret"}
+	for i, p := range ps {
+		name := MangleLocal(p.Name)
+		if opaque(p.Type) {
+			params = append(params, closureParamType(p)+" "+name)
+			continue
+		}
+		g := fmt.Sprintf("_g%d", i)
+		params = append(params, closureParamType(p)+" "+g)
+		ct := e.cParamType(p, false)
+		if e.paramIsPtr(p, false) {
+			prologue = append(prologue, fmt.Sprintf("%s %s = (%s)%s;", ct, name, ct, g))
+		} else {
+			prologue = append(prologue, fmt.Sprintf("%s %s = *(const %s*)%s;", ct, name, ct, g))
+		}
+	}
+	return params, prologue
+}
+
+// emitClosureBody emits the statements of closure eid, whose function returns ret through out_ret.
+func (e *Emitter) emitClosureBody(eid ast.ExprID, ex ast.Expr, ret *types.Type) {
+	if ex.IsBlock {
+		for _, child := range e.file.Stmts[ex.Body].Stmts {
+			e.emitStmt(child)
+		}
+		e.emitDropOps(e.drops.BlockExits[ex.Body])
+		e.emitDropOps(e.drops.LambdaDrops[eid])
+		return
+	}
+	val := e.renderExpr(ex.RHS)
+	e.flushPreStmts()
+	switch {
+	case ret == types.Void:
+		e.line("(void)(%s);", val)
+	case opaque(ret):
+		e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(ret))
+	default:
+		e.line("*(%s*)out_ret = %s;", e.cType(ret, false), val)
+	}
+	e.emitDropOps(e.drops.LambdaDrops[eid])
 }
 
 // captureRef renders the variable a capture refers to, as seen from the code that creates the closure.
@@ -140,56 +203,12 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		e.indent--
 		e.line("};")
 	}
-	// The C signature follows the callee's declared borrow fn type, which for a generic callee mentions
-	// type parameters (values of those types travel as void*). A concrete parameter type is
-	// converted from that form on entry.
-	abi := info.Type
-	if info.ABI != nil {
-		abi = info.ABI
-	}
-	params := []string{"void* _envp"}
-	retOut := opaque(abi.FnReturn) // the convention returns a type parameter: through out_ret
-	if retOut {
-		params = append(params, "void* out_ret")
-	}
-	var prologue []string
-	for i, p := range info.Params {
-		ap := abi.FnParams[i]
-		if opaque(ap.Type) && !opaque(p.Type) {
-			g := fmt.Sprintf("_g%d", i)
-			params = append(params, fmt.Sprintf("%s %s", e.cParamType(ap, false), g))
-			ct := e.cType(p.Type, false)
-			name := MangleLocal(p.Name)
-			switch {
-			case p.Mode == ast.ModeInout:
-				prologue = append(prologue, fmt.Sprintf("%s* %s = (%s*)%s;", ct, name, ct, g))
-			case p.Mode == ast.ModeSink:
-				prologue = append(prologue, fmt.Sprintf("%s %s = *(%s*)%s;", ct, name, ct, g))
-			case passByValue(p.Type):
-				prologue = append(prologue, fmt.Sprintf("%s %s = *(const %s*)%s;", ct, name, ct, g))
-			default:
-				prologue = append(prologue, fmt.Sprintf("const %s* %s = (const %s*)%s;", ct, name, ct, g))
-			}
-		} else if ap.Type.Kind == types.KindSlice && types.ContainsTypeParam(ap.Type) && !types.ContainsTypeParam(p.Type) {
-			g := fmt.Sprintf("_g%d", i)
-			params = append(params, fmt.Sprintf("%s %s", e.cParamType(ap, false), g))
-			ct := e.cType(p.Type, false)
-			if p.Mode == ast.ModeInout {
-				// The same layout with a typed pointer: changes to its elements reach the caller's slice.
-				prologue = append(prologue, fmt.Sprintf("%s* %s = (%s*)%s;", ct, MangleLocal(p.Name), ct, g))
-			} else {
-				prologue = append(prologue, fmt.Sprintf("%s %s = { .ptr = %s.ptr, .len = %s.len };", ct, MangleLocal(p.Name), g, g))
-			}
-		} else {
-			params = append(params, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
-		}
-	}
-	cret := e.cType(ret, false)
-	if retOut {
-		cret = "void"
-	}
-	e.line("static %s %s(%s) {", cret, fnName, strings.Join(params, ", "))
+	params, prologue := e.closureParams(info.Params)
+	e.line("static void %s(%s) {", fnName, strings.Join(params, ", "))
 	e.indent++
+	if ret == types.Void {
+		e.line("(void)out_ret;")
+	}
 	if hasEnv {
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
 		e.unpackHidden()
@@ -199,37 +218,11 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	for _, l := range prologue {
 		e.line("%s", l)
 	}
-	e.lamRetOut = retOut && !opaque(ret)
+	e.lamRetOut = !opaque(ret)
 	e.indent--
 	e.withDescriptors(e.sb.Len(), func() {
 		e.indent++
-		if ex.IsBlock {
-			for _, child := range e.file.Stmts[ex.Body].Stmts {
-				e.emitStmt(child)
-			}
-			e.emitDropOps(e.drops.BlockExits[ex.Body])
-			e.emitDropOps(e.drops.LambdaDrops[eid])
-		} else {
-			val := e.renderExpr(ex.RHS)
-			e.flushPreStmts()
-			if ret == types.Void {
-				e.line("(void)(%s);", val)
-				e.emitDropOps(e.drops.LambdaDrops[eid])
-			} else if retOut && opaque(ret) {
-				e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(ret))
-				e.emitDropOps(e.drops.LambdaDrops[eid])
-			} else if retOut {
-				e.line("*(%s*)out_ret = %s;", e.cType(ret, false), val)
-				e.emitDropOps(e.drops.LambdaDrops[eid])
-			} else if drops := e.drops.LambdaDrops[eid]; len(drops) > 0 {
-				tmp := e.freshTmp("ret")
-				e.line("%s %s = %s;", e.cType(ret, false), tmp, val)
-				e.emitDropOps(drops)
-				e.line("return %s;", tmp)
-			} else {
-				e.line("return %s;", val)
-			}
-		}
+		e.emitClosureBody(eid, ex, ret)
 		e.indent--
 	})
 	e.line("}")
@@ -257,24 +250,27 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	return fmt.Sprintf("((AsterClosure){ (void (*)(void))%s, %s })", fnName, envPtr)
 }
 
-// renderFnAsClosure wraps a plain function in a closure value: a lifted thunk that ignores its
-// environment and forwards its arguments, which already follow the closure calling convention.
-func (e *Emitter) renderFnAsClosure(sig *types.FnSig) string {
+// renderFnAsClosure wraps a plain function in a closure value of type t: a lifted function that ignores its environment
+// and calls it.
+func (e *Emitter) renderFnAsClosure(sig *types.FnSig, t *types.Type) string {
 	id := e.lamID
 	e.lamID++
 	name := fmt.Sprintf("aster_fnclo_%s_%d", SanitizePkgName(e.pkgName), id)
-	params := []string{"void* _envp"}
-	var args []string
+	ps := make([]types.ParamInfo, len(sig.Params))
+	args := make([]string, len(sig.Params))
 	for i, p := range sig.Params {
-		params = append(params, fmt.Sprintf("%s a%d", e.cParamType(p, false), i))
-		args = append(args, fmt.Sprintf("a%d", i))
+		ps[i] = types.ParamInfo{Mode: p.Mode, Name: fmt.Sprintf("a%d", i), Type: p.Type}
+		args[i] = MangleLocal(ps[i].Name)
 	}
+	params, prologue := e.closureParams(ps)
 	call := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
-	if sig.Return != types.Void {
-		call = "return " + call
+	if sig.Return == types.Void {
+		prologue = append(prologue, "(void)out_ret;", call+";")
+	} else {
+		prologue = append(prologue, fmt.Sprintf("*(%s*)out_ret = %s;", e.cType(sig.Return, false), call))
 	}
-	fmt.Fprintf(&e.lifted, "static %s %s(%s) {\n    (void)_envp;\n    %s;\n}\n\n", e.cType(sig.Return, false), name, strings.Join(params, ", "), call)
-	return fmt.Sprintf("((AsterClosure){ (void (*)(void))%s, NULL })", name)
+	fmt.Fprintf(&e.lifted, "static void %s(%s) {\n    (void)_envp;\n    %s\n}\n\n", name, strings.Join(params, ", "), strings.Join(prologue, "\n    "))
+	return fmt.Sprintf("((%s){ (void (*)(void))%s, NULL })", e.cType(t, false), name)
 }
 
 // renderOwnedLambda lowers a closure that owns its captures (an owned fn or once fn) to an AsterOwnedClosure: a lifted
@@ -302,40 +298,12 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	}
 	e.curFn = &types.FnSig{Name: "<closure>", Params: info.Params, Return: ret}
 	e.ptrParams = make(map[string]bool)
-	abi := info.Type
-	if info.ABI != nil {
-		abi = info.ABI
-	}
-	retOut := opaque(abi.FnReturn)
-	params := []string{"void* _envp"}
-	if retOut {
-		params = append(params, "void* out_ret")
-	}
-	var prologue []string
-	for i, p := range info.Params {
+	for _, p := range info.Params {
 		if e.paramIsPtr(p, false) {
 			e.ptrParams[p.Name] = true
 		}
-		ap := abi.FnParams[i]
-		if opaque(ap.Type) && !opaque(p.Type) {
-			g := fmt.Sprintf("_g%d", i)
-			params = append(params, fmt.Sprintf("%s %s", e.cParamType(ap, false), g))
-			ct := e.cType(p.Type, false)
-			name := MangleLocal(p.Name)
-			switch {
-			case p.Mode == ast.ModeInout:
-				prologue = append(prologue, fmt.Sprintf("%s* %s = (%s*)%s;", ct, name, ct, g))
-			case p.Mode == ast.ModeSink:
-				prologue = append(prologue, fmt.Sprintf("%s %s = *(%s*)%s;", ct, name, ct, g))
-			case passByValue(p.Type):
-				prologue = append(prologue, fmt.Sprintf("%s %s = *(const %s*)%s;", ct, name, ct, g))
-			default:
-				prologue = append(prologue, fmt.Sprintf("const %s* %s = (const %s*)%s;", ct, name, ct, g))
-			}
-		} else {
-			params = append(params, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
-		}
 	}
+	params, prologue := e.closureParams(info.Params)
 
 	if hasEnv {
 		e.line("%s {", envType)
@@ -376,12 +344,11 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 		e.indent--
 		e.line("}")
 	}
-	cret := e.cType(ret, false)
-	if retOut {
-		cret = "void"
-	}
-	e.line("static %s %s(%s) {", cret, fnName, strings.Join(params, ", "))
+	e.line("static void %s(%s) {", fnName, strings.Join(params, ", "))
 	e.indent++
+	if ret == types.Void {
+		e.line("(void)out_ret;")
+	}
 	if hasEnv {
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
 		e.unpackHidden()
@@ -391,7 +358,7 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	for _, l := range prologue {
 		e.line("%s", l)
 	}
-	e.lamRetOut = retOut && !opaque(ret)
+	e.lamRetOut = !opaque(ret)
 	e.indent--
 	e.withDescriptors(e.sb.Len(), func() {
 		e.indent++
@@ -407,33 +374,7 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 			}
 			e.line("aster_free(_env);")
 		}
-		if ex.IsBlock {
-			for _, child := range e.file.Stmts[ex.Body].Stmts {
-				e.emitStmt(child)
-			}
-			e.emitDropOps(e.drops.BlockExits[ex.Body])
-			e.emitDropOps(e.drops.LambdaDrops[eid])
-		} else {
-			val := e.renderExpr(ex.RHS)
-			e.flushPreStmts()
-			if ret == types.Void {
-				e.line("(void)(%s);", val)
-				e.emitDropOps(e.drops.LambdaDrops[eid])
-			} else if retOut && opaque(ret) {
-				e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(ret))
-				e.emitDropOps(e.drops.LambdaDrops[eid])
-			} else if retOut {
-				e.line("*(%s*)out_ret = %s;", e.cType(ret, false), val)
-				e.emitDropOps(e.drops.LambdaDrops[eid])
-			} else if drops := e.drops.LambdaDrops[eid]; len(drops) > 0 {
-				tmp := e.freshTmp("ret")
-				e.line("%s %s = %s;", e.cType(ret, false), tmp, val)
-				e.emitDropOps(drops)
-				e.line("return %s;", tmp)
-			} else {
-				e.line("return %s;", val)
-			}
-		}
+		e.emitClosureBody(eid, ex, ret)
 		e.indent--
 	})
 	e.line("}")

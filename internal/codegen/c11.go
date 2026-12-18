@@ -28,7 +28,6 @@ type Emitter struct {
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
 	loops     []*loopCtx      // enclosing loops, innermost last
-	fnThunks  strings.Builder // static void* thunks for concrete fn ptrs passed to generic fn(sink T) params
 	lifted    strings.Builder // closure bodies lifted to static C functions (and their environment structs)
 	lamID     int
 	descs     *descriptors  // descriptors the function being emitted computes on entry
@@ -42,7 +41,7 @@ type Emitter struct {
 	wrapProtos strings.Builder
 	wrapDefs   strings.Builder
 	lamMode    int             // how captures are reached in the closure body being emitted: lamScoped, lamOwned or lamOnce
-	lamRetOut  bool            // the closure being emitted returns through out_ret, its convention's return being a type parameter
+	lamRetOut  bool            // the code being emitted is a closure's, which returns a value of a known type through out_ret
 	witDefs    strings.Builder // witness tables of concrete instances, emitted on first use
 }
 
@@ -221,10 +220,6 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 	}
 	bodyStr := c.sb.String()
 	c.sb = savedSB
-	if c.fnThunks.Len() > 0 {
-		c.sb.WriteString(c.fnThunks.String())
-		c.sb.WriteByte('\n')
-	}
 	if c.lifted.Len() > 0 {
 		c.sb.WriteString(c.lifted.String())
 		c.sb.WriteByte('\n')
@@ -583,7 +578,6 @@ func (e *Emitter) emitFile() {
 		}
 	}
 	e.sb = savedSB
-	e.sb.WriteString(e.fnThunks.String())
 	e.sb.WriteString(e.lifted.String())
 	e.sb.WriteString(bodyBuf.String())
 	e.splice(mark)
@@ -1436,10 +1430,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return fmt.Sprintf("(*_env->%s)", MangleLocal(ex.Text))
 		}
 		if fnSig, ok := e.checked.FnClosureExprs[eid]; ok {
-			if e.checked.ExprTypes[eid].Kind == types.KindOwnedFn {
-				return strings.Replace(e.renderFnAsClosure(fnSig), "(AsterClosure){", "(AsterOwnedClosure){", 1)
-			}
-			return e.renderFnAsClosure(fnSig)
+			return e.renderFnAsClosure(fnSig, e.checked.ExprTypes[eid])
 		}
 		if fnSig, ok := e.checked.FnValExprs[eid]; ok {
 			return e.fnCSymbol(fnSig)
@@ -1484,6 +1475,9 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		return fmt.Sprintf("((%s){ .ptr = (%s[]){ %s }, .len = %d })", ct, elemCT, strings.Join(elems, ", "), len(elems))
 
 	case ast.ExprField:
+		if fnSig, ok := e.checked.FnClosureExprs[eid]; ok {
+			return e.renderFnAsClosure(fnSig, e.checked.ExprTypes[eid])
+		}
 		if fnSig, ok := e.checked.FnValExprs[eid]; ok {
 			return e.fnCSymbol(fnSig) // pkg.name used as a value
 		}

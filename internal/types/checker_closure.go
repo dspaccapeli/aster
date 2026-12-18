@@ -66,61 +66,6 @@ func (c *Checker) checkClosureParamMode(p ast.Param, t *Type) {
 	}
 }
 
-// noGenericOwned reports t, the type of a parameter, result, field or payload, if it holds an owned fn or once fn that
-// mentions a type parameter, returning Invalid for it. Generic code calls such a closure by another C convention than
-// code that knows the types (a T travels as a pointer), so one must not cross between them as a value. A parameter may
-// be one itself: a closure written as its argument is compiled for the generic convention (LambdaInfo.ABI).
-func (c *Checker) noGenericOwned(t *Type, span diag.Span, param bool) *Type {
-	bad := holdsGenericOwned(t)
-	if param && bad && (t.Kind == KindOwnedFn || t.Kind == KindClosure || t.Kind == KindFn) {
-		bad = holdsGenericOwned(t.FnReturn)
-		for _, p := range t.FnParams {
-			bad = bad || holdsGenericOwned(p.Type)
-		}
-	}
-	if !bad {
-		return t
-	}
-	c.diags.Add(span, "%s cannot be used here yet: an owned fn or once fn type that mentions a type parameter can only be the type of a parameter or of a variable in generic code", t)
-	return Invalid
-}
-
-func holdsGenericOwned(t *Type) bool {
-	return hasPart(t, func(p *Type) bool { return p.Kind == KindOwnedFn && ContainsTypeParam(p) })
-}
-
-// noOwnedSelf reports t, the type of a trait method's parameter or result, if it holds an owned fn or once fn that
-// mentions Self: the trait's callers know Self as a type parameter, and its implementations as a concrete type.
-func (c *Checker) noOwnedSelf(t *Type, span diag.Span) *Type {
-	isSelf := func(p *Type) bool { return p == SelfType }
-	if !hasPart(t, func(p *Type) bool { return p.Kind == KindOwnedFn && hasPart(p, isSelf) }) {
-		return t
-	}
-	c.diags.Add(span, "%s cannot be used here yet: a trait method cannot take or return an owned fn or once fn type that mentions Self", t)
-	return Invalid
-}
-
-// hasPart reports whether is holds for t or any type that t is built from.
-func hasPart(t *Type, is func(*Type) bool) bool {
-	if t == nil {
-		return false
-	}
-	if is(t) || hasPart(t.Elem, is) || hasPart(t.FnReturn, is) {
-		return true
-	}
-	for _, a := range t.InstArgs {
-		if hasPart(a, is) {
-			return true
-		}
-	}
-	for _, p := range t.FnParams {
-		if hasPart(p.Type, is) {
-			return true
-		}
-	}
-	return false
-}
-
 func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	if e.Owned || (expected != nil && expected.Kind == KindOwnedFn) {
 		return c.checkOwnedLambda(eid, e, expected)
@@ -284,10 +229,6 @@ func (c *Checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, expected *Type) *
 // expected. The function must have exactly the parameter modes, types and return type of the borrow fn type.
 // A named function captures nothing, so it needs no environment.
 func (c *Checker) checkNamedFnAsClosure(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type) *Type {
-	if ContainsTypeParam(expected) {
-		c.diags.Add(e.Span, "function %q cannot be passed for the generic closure type %s yet; write a closure expression instead", e.Text, expected)
-		return Invalid
-	}
 	if sig.IsExtern || sig.Unsafe {
 		c.diags.Add(e.Span, "unsafe function %q cannot be passed as a closure", e.Text)
 		return Invalid
@@ -310,10 +251,6 @@ func (c *Checker) checkNamedFnAsClosure(eid ast.ExprID, e ast.Expr, sig *FnSig, 
 func (c *Checker) ownedAsScoped(a ast.ExprID, got, want *Type, span diag.Span) *Type {
 	if got.Once {
 		c.diags.Add(span, "a once fn cannot be passed as a %s, which may be called more than once", want)
-		return Invalid
-	}
-	if ContainsTypeParam(want) {
-		c.diags.Add(span, "an owned fn cannot be passed to the generic closure parameter %s yet; write a closure expression instead", want)
 		return Invalid
 	}
 	if c.checked.InternClosure(got.FnParams, got.FnReturn) != want {
