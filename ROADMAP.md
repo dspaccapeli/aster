@@ -26,6 +26,8 @@
 | **20** | `std/net` | TCP over a kqueue/epoll poller that parks tasks | [20-net.md](docs/slices/20-net.md) |
 | **21** | Run queue per worker | Go's run queues and work stealing | [21-scheduler.md](docs/slices/21-scheduler.md) |
 | **22** | Lock-free channels | Rust's bounded channel; Go's wait before stealing a woken task | [22-channels.md](docs/slices/22-channels.md) |
+| **23** | Package management *(planned)* | `aster.pkg`/`aster.lock`, scoped `@org/pkg` imports, `allow_unsafe` auditing, global `.o` cache | [23-package-management.md](docs/slices/23-package-management.md) |
+| **24** | Official `@aster/` packages *(planned)* | Freeze minimal `std/`, `io.Reader`/`Writer`, extract `@aster/task` and `@aster/net` | [24-official-packages.md](docs/slices/24-official-packages.md) |
 
 ## Working Rules
 - **Always green:** Every slice ends with automated Go tests (`go test ./...`) covering both positive (compile + run + assert output/exit code) and negative (expected compile error) cases.
