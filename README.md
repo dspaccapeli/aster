@@ -5,8 +5,8 @@ memory safety **without lifetime annotations**. The compiler is written in Go an
 to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
 
 > **Status:** v0.1 prototype. Slices 01–22 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
-> including containers, compile-once generics, owned closures, `std/sync`, `std/task`, `std/net`, `std/os`, and `std/fs`,
-> though parts of the standard library (string slicing/parsing, `std/time`) are still minimal. Expect rough edges.
+> including containers, compile-once generics, owned closures, `std/sync`, `std/task`, `std/net`, `std/os`, `std/fs`, and `std/text`,
+> though parts of the standard library (such as `std/time`) are still minimal. Expect rough edges.
 
 ## The idea
 
@@ -119,7 +119,7 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 | `internal/codegen` | C11 emission, witness tables, name mangling |
 | `internal/driver` | Build orchestration, caching, C compiler invocation, end-to-end tests |
 | `runtime/` | Small C runtime: `runtime.h`, `task.c` (work-stealing task scheduler), `net.c` (kqueue/epoll TCP poller), `os.c` (OS/filesystem) |
-| `std/` | `core`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `task`, `net`, `os`, `fs` written in Aster |
+| `std/` | `core`, `text`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `task`, `net`, `os`, `fs` written in Aster |
 
 ## What works today
 
@@ -129,7 +129,7 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 - Non-escaping closures (`scoped fn(...)` parameters) and escaping owned closures (`owned fn`, `once fn` with explicit capture lists), including over generic element types (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
 - One compile-once generics model for generic functions, structs, enums, methods, and `@derive`, with `Option`/`Result` as ordinary prelude enums in `std/core`, `borrow` accessors (read-only `self` and writable `inout self`), `vec.Vec<T>`, and `map.Map<K, V>`.
 - Concurrency and networking: `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, lock-free bounded `Receiver<T>`/`Sender<T>`, `select` with timeouts), `std/thread` (`spawn` with closures, fork-join `thread.join` + `core.split_at`), `std/task` (work-stealing M:N stackful tasks), and `std/net` (non-blocking kqueue/epoll TCP).
-- One text type, `str`, which can be stored anywhere and is shared with a count; `core.Builder` puts text together, and anything implementing `core.Display` prints with `io.println`.
+- One text type, `str`, which can be stored anywhere and is shared with a count; `s[a..b]` sub-slices text, `std/text` provides splitting/trimming/searching/parsing, `core.Builder` puts text together, and anything implementing `core.Display` prints with `io.println`.
 - `unsafe` blocks and `unsafe fn`, required for `extern "C"` calls and for `Ptr<T>`, the typed-pointer
   primitive that user-level containers are built from.
 - `let`/`var`, `@copy` versus move, `let`/`inout`/`sink` parameters, deterministic `Drop`.
@@ -147,6 +147,6 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
   Taking part of a slice (`s[a..b]`) is not supported yet.
 - A `for` loop cannot change the elements it iterates over (loop over the indexes instead), and `match` bindings cannot mutate payloads in place (`match sink` moves them out).
 - `thread.spawn` and `task.spawn` currently return `i32` (non-generic `JoinHandle` / `Task`), and `select` supports `recv` and `timeout` cases (no `send` cases yet). See [std/README.md](std/README.md).
-- No `std/time`, string slicing/splitting/parsing, or generic `swap<T>` yet.
+- No `std/time` or generic `swap<T>` yet.
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
   is correct. Every such operation requires an `unsafe` block or `unsafe fn`.

@@ -1158,6 +1158,62 @@ static inline int32_t aster_io_read_byte(void) {
 
 // --- std/string ---
 
+/* A substring s[lo..hi], panicking if out of range. Returns a NUL-terminated str. */
+static inline AsterStr aster_str_slice(AsterStr s, size_t lo, size_t hi, const char* file, int line) {
+    if (lo > hi || hi > s.len) {
+        char msg[128];
+        snprintf(msg, sizeof msg, "string slice bounds %zu..%zu out of range for length %zu", lo, hi, s.len);
+        aster_panic(msg, file, line);
+    }
+    if (lo == hi) {
+        return aster_str_lit("", 0);
+    }
+    if (lo == 0 && hi == s.len) {
+        return aster_str_retain(s);
+    }
+    return aster_str_from_bytes((const uint8_t*)s.ptr + lo, hi - lo);
+}
+
+/* Parses a decimal floating-point number without leading/trailing whitespace. Returns true on success. */
+static inline bool aster_parse_f64(AsterStr s, double* out) {
+    if (s.len == 0 || memchr(s.ptr, '\0', s.len) != NULL) {
+        return false;
+    }
+    unsigned char first = (unsigned char)s.ptr[0];
+    if (first == ' ' || first == '\t' || first == '\n' || first == '\r' || first == '\v' || first == '\f') {
+        return false;
+    }
+    /* Reject hex floats (0x...) and nan/inf spellings; require a digit or leading sign + digit/dot. */
+    size_t i = (first == '+' || first == '-') ? 1 : 0;
+    if (i >= s.len) {
+        return false;
+    }
+    unsigned char c = (unsigned char)s.ptr[i];
+    if (!((c >= '0' && c <= '9') || c == '.')) {
+        return false;
+    }
+    if (c == '0' && i + 1 < s.len && (s.ptr[i + 1] == 'x' || s.ptr[i + 1] == 'X')) {
+        return false;
+    }
+    char stack_buf[128];
+    char* heap = NULL;
+    char* buf = stack_buf;
+    if (s.len >= sizeof stack_buf) {
+        heap = (char*)aster_alloc(s.len + 1);
+        buf = heap;
+    }
+    memcpy(buf, s.ptr, s.len);
+    buf[s.len] = '\0';
+    char* end = NULL;
+    double v = strtod(buf, &end);
+    bool ok = (end == buf + s.len) && (v == v) && (v != (1.0 / 0.0)) && (v != -(1.0 / 0.0));
+    free(heap);
+    if (ok) {
+        *out = v;
+    }
+    return ok;
+}
+
 static inline void aster_str_copy(uint8_t* dst, AsterStr s) {
     if (s.len > 0) {
         memcpy(dst, s.ptr, s.len);

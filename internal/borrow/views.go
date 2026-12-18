@@ -16,8 +16,10 @@ func (c *checker) isTextPlace(eid ast.ExprID) bool {
 		return false
 	}
 	switch e := c.file.Exprs[eid]; e.Kind {
-	case ast.ExprIdent, ast.ExprIndex:
+	case ast.ExprIdent:
 		return true
+	case ast.ExprIndex:
+		return c.file.Exprs[e.RHS].Kind != ast.ExprRange
 	case ast.ExprField:
 		_, isVariant := c.checked.VariantExprs[eid]
 		return !isVariant

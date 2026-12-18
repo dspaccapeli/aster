@@ -192,6 +192,7 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
     Counts are atomic, so threads can share text. Literals and constants have no count and are never freed.
   - A plain parameter `s: str` changes no count: the caller keeps the text for the call.
   - A `str` is not `@copy`, because copying one changes a count, so a `@copy` struct cannot contain one.
+  - `s[a..b]` returns an owned sub-slice `str` over byte range `[a, b)`, panicking if out of bounds or inverted (`0 <= a <= b <= s.len()`).
   - `core.Builder` puts text together, and a type implementing `core.Display` writes itself into one (§6.1).
 - **`Option<T>`**: `enum Option<T> { Some(T), None }`
 - **`Result<T, E>`**: `enum Result<T, E> { Ok(T), Err(E) }`

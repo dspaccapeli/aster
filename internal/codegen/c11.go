@@ -1497,6 +1497,17 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return fmt.Sprintf("(*%s(%s, %s, %s))", e.fnCSymbol(sig), parts[0], parts[1], e.panicLoc(eid))
 		}
 		recvT := e.checked.ExprTypes[ex.LHS]
+		if recvT == types.Str && e.file.Exprs[ex.RHS].Kind == ast.ExprRange {
+			rng := e.file.Exprs[ex.RHS]
+			ids := []ast.ExprID{ex.LHS, rng.LHS, rng.RHS}
+			args := e.renderOrdered(ids, func(i int) (string, string) {
+				if i == 0 {
+					return e.renderExpr(ex.LHS), "AsterStr"
+				}
+				return e.renderExpr(ids[i]), e.cType(e.checked.ExprTypes[ids[i]], false)
+			})
+			return fmt.Sprintf("aster_str_slice(%s, (size_t)(%s), (size_t)(%s), %s)", args[0], args[1], args[2], e.panicLoc(eid))
+		}
 		recvStr := e.renderExpr(ex.LHS)
 		if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent {
 			// recvStr is used twice below, so evaluate anything but a variable once, here.

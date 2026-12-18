@@ -56,6 +56,24 @@ impl core.Display for Point {
 | `to_str()` | A copy of the text so far, as a `str`. The builder can go on |
 | `push_byte(b)`, `as_ptr()` | `unsafe`: the caller keeps the text valid UTF-8; the pointer lasts until the builder changes |
 
+## `std/text`
+
+String slicing, searching, trimming, splitting, joining, replacement, and number parsing over `str` (byte-indexed).
+`str` also supports built-in sub-slicing `s[a..b]` (bounds-checked, returning an owned `str`).
+
+| Item | Description |
+| :--- | :--- |
+| `slice(s, start, end) -> str` | Byte sub-slice `s[start..end]` (panics out of bounds) |
+| `starts_with(s, prefix) -> bool`, `ends_with(s, suffix) -> bool` | Prefix and suffix checks |
+| `find(s, needle) -> Option<usize>`, `rfind(s, needle) -> Option<usize>` | First or last byte offset of `needle` |
+| `contains(s, needle) -> bool` | Whether `needle` occurs in `s` |
+| `trim_start(s)`, `trim_end(s)`, `trim(s)` | Strip leading/trailing ASCII whitespace (` `, `\t`, `\r`, `\n`) |
+| `split(s, sep) -> vec.Vec<str>` | Split `s` by `sep` (empty `sep` yields 1-byte chunks) |
+| `lines(s) -> vec.Vec<str>` | Split on `\n`, stripping optional `\r` and a single trailing newline |
+| `join(parts: Slice<str>, sep: str) -> str` | Concatenate `parts` with `sep` between them |
+| `replace(s, old, new) -> str` | Replace all non-overlapping occurrences of `old` with `new` |
+| `parse_i64(s) -> Option<i64>`, `parse_u64(s) -> Option<u64>`, `parse_f64(s) -> Option<f64>` | Strict decimal parsing (rejects whitespace, trailing characters, overflow, hex floats, and NaN/Inf) |
+
 ## `std/io`
 
 Length-aware output on top of the runtime, so it is correct for any `str`, not only NUL-terminated

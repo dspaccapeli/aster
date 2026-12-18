@@ -491,8 +491,10 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 				return
 			}
 		case ast.ExprIndex:
-			c.diags.Add(e.Span, "cannot move non-@copy value out of slice index")
-			return
+			if c.file.Exprs[e.RHS].Kind != ast.ExprRange {
+				c.diags.Add(e.Span, "cannot move non-@copy value out of slice index")
+				return
+			}
 		case ast.ExprTry:
 			c.checkTry(eid, e, true)
 			return

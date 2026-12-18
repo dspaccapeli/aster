@@ -29,9 +29,11 @@ func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
 	if t == nil || !t.NeedsDrop() {
 		return false
 	}
-	switch c.file.Exprs[eid].Kind {
+	switch e := c.file.Exprs[eid]; e.Kind {
 	case ast.ExprCall, ast.ExprStructLit:
 		return true
+	case ast.ExprIndex:
+		return c.file.Exprs[e.RHS].Kind == ast.ExprRange
 	case ast.ExprLambda:
 		info := c.checked.Lambdas[eid]
 		return info != nil && info.Owned
