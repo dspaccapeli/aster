@@ -82,7 +82,7 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 		fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[%d] = { %s };\n", n, len(parts), strings.Join(parts, ", "))
 	}
 	fmt.Fprintf(c, "size_t _go%d[1];\n", n)
-	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d };\n", n, len(t.Variants), n, n)
+	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d, 1, %d, false };\n", n, len(t.Variants), n, n, len(parts))
 	fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
 	fmt.Fprintf(c, "_gt%d.size = aster_layout_enum(_gp%d, %d, &_go%d[0], &_gt%d.align);\n", n, n, len(t.Variants), n, n)
 	fmt.Fprintf(c, "const AsterTypeInfo* %s = &_gt%d;\n", name, n)
@@ -241,12 +241,12 @@ func (e *Emitter) structDescriptor(t *types.Type) string {
 			}
 		}
 		fmt.Fprintf(c, "size_t _go%d[%d] = { %s };\n", n, nf, strings.Join(offs, ", "))
-		fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d };\n", n, len(t.Fields), n, n)
+		fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d, %d, %d, false };\n", n, len(t.Fields), n, n, len(t.Fields), len(args))
 		fmt.Fprintf(c, "AsterTypeInfo _gt%d = { sizeof(%s), _Alignof(%s), %s, &_gl%d };\n", n, ct, ct, drop, n)
 	} else {
 		fmt.Fprintf(c, "const AsterTypeInfo* _gf%d[%d] = { %s };\n", n, nf, strings.Join(fields, ", "))
 		fmt.Fprintf(c, "size_t _go%d[%d];\n", n, nf)
-		fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d };\n", n, len(t.Fields), n, n)
+		fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d, %d, %d, false };\n", n, len(t.Fields), n, n, len(t.Fields), len(args))
 		fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
 		fmt.Fprintf(c, "_gt%d.size = aster_layout_struct(_gf%d, %d, _go%d, &_gt%d.align);\n", n, n, len(t.Fields), n, n)
 	}

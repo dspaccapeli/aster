@@ -168,6 +168,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		pt := c.resolveType(p.Type)
 		c.allowClosureType = false
 		c.checkClosureParamMode(p, pt)
+		pt = c.noGenericOwned(pt, p.Span, p.Mode != ast.ModeInout)
 		if d.Kind == ast.DeclExternFn && p.Mode == ast.ModeInout && !strings.HasPrefix(d.Name, "aster_") {
 			c.diags.Add(p.Span, "extern \"C\" parameter %q cannot use inout; pass a Ptr<T> or rawptr instead", p.Name)
 		}
@@ -183,6 +184,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "a generic function cannot return a function type that mentions its type parameters, such as %s, yet", ret)
 			ret = Invalid
 		}
+		ret = c.noGenericOwned(ret, c.file.Types[d.ReturnType].Span, false)
 	}
 	c.typeParams = nil
 	sig := &FnSig{
@@ -359,6 +361,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				pt = c.resolveType(p.Type)
 				c.allowClosureType = false
 				c.checkClosureParamMode(p, pt)
+				pt = c.noGenericOwned(pt, p.Span, p.Mode != ast.ModeInout)
 				if pt == SelfType {
 					pt = target
 				}
@@ -377,6 +380,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			if !md.Borrow {
 				ret = c.noSlice(ret, c.file.Types[md.ReturnType].Span, "be returned")
 			}
+			ret = c.noGenericOwned(ret, c.file.Types[md.ReturnType].Span, false)
 			if ret == SelfType {
 				ret = target
 			}

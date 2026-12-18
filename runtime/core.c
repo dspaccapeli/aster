@@ -1,5 +1,5 @@
 /* Shared runtime fundamentals compiled once per program: monotonic clock, CPU count,
-   the OS-thread Parker with a registration hook for @aster/task's M:N scheduler, and
+   the copies of descriptors that outlive a call, the OS-thread Parker with a registration hook for @aster/task's M:N scheduler, and
    C-string / errno helpers shared by std/os, std/fs, and @aster/net. */
 
 #include "runtime.h"
@@ -73,6 +73,107 @@ void aster_cond_timedwait_ms(pthread_cond_t* cv, pthread_mutex_t* mu, int64_t le
     }
     pthread_cond_timedwait(cv, mu, &ts);
 #endif
+}
+
+/* --- Descriptors and witness tables that outlive the call that built them --- */
+
+enum { KEPT_BUCKETS = 256 };
+
+typedef struct KeptType {
+    struct KeptType* next;
+    AsterTypeInfo ti;
+    AsterLayout layout;
+} KeptType;
+
+typedef struct KeptWitness {
+    struct KeptWitness* next;
+    size_t size;
+    _Alignas(max_align_t) char table[];
+} KeptWitness;
+
+static pthread_mutex_t kept_mu = PTHREAD_MUTEX_INITIALIZER;
+static KeptType* kept_types[KEPT_BUCKETS];
+static KeptWitness* kept_witnesses[KEPT_BUCKETS];
+
+static size_t kept_bucket(const void* const* words, size_t n, uint64_t h) {
+    for (size_t i = 0; i < n; i++) {
+        h = aster_hash_fin(h * 31 + (uint64_t)(uintptr_t)words[i]);
+    }
+    return (size_t)(h % KEPT_BUCKETS);
+}
+
+const AsterTypeInfo* aster_type_keep(const AsterTypeInfo* ti) {
+    if (!ti || !ti->layout || ti->layout->kept) {
+        return ti;
+    }
+    const AsterLayout* l = ti->layout;
+    /* Its parts first, so that equal types have the same args and can be compared by them. */
+    const AsterTypeInfo** args = (const AsterTypeInfo**)aster_alloc(l->n_args * sizeof *args);
+    for (size_t i = 0; i < l->n_args; i++) {
+        args[i] = aster_type_keep(l->args[i]);
+    }
+    size_t b = kept_bucket((const void* const*)args, l->n_args, (uint64_t)ti->size);
+    pthread_mutex_lock(&kept_mu);
+    KeptType* k = kept_types[b];
+    for (; k; k = k->next) {
+        if (k->ti.size == ti->size && k->ti.align == ti->align && k->ti.drop == ti->drop && k->layout.n == l->n &&
+            k->layout.n_off == l->n_off && k->layout.n_args == l->n_args &&
+            (l->n_off == 0 || memcmp(k->layout.off, l->off, l->n_off * sizeof *l->off) == 0) &&
+            (l->n_args == 0 || memcmp(k->layout.args, args, l->n_args * sizeof *args) == 0)) {
+            break;
+        }
+    }
+    if (k) {
+        free(args);
+    } else {
+        size_t* off = (size_t*)aster_alloc(l->n_off * sizeof *off);
+        for (size_t i = 0; i < l->n_off; i++) {
+            off[i] = l->off[i];
+        }
+        k = (KeptType*)aster_alloc(sizeof *k);
+        k->ti = *ti;
+        k->layout = *l;
+        k->layout.off = off;
+        k->layout.args = args;
+        k->layout.kept = true;
+        k->ti.layout = &k->layout;
+        k->next = kept_types[b];
+        kept_types[b] = k;
+    }
+    pthread_mutex_unlock(&kept_mu);
+    return &k->ti;
+}
+
+const void* aster_witness_keep(const void* w) {
+    const AsterWitnessCtx* c = *(const AsterWitnessCtx* const*)w;
+    if (!c) {
+        return w;
+    }
+    /* A table is all pointers. The copy's first is NULL: it is as good as a constant. */
+    KeptWitness* k = (KeptWitness*)aster_alloc(sizeof *k + c->size);
+    k->size = c->size;
+    memcpy(k->table, w, c->size);
+    const void** words = (const void**)(void*)k->table;
+    words[0] = NULL;
+    const void** ctx = (const void**)(void*)(k->table + c->ctx_at);
+    for (size_t i = 0; i < c->n_ctx; i++) {
+        ctx[i] = c->kinds[i] == 't' ? (const void*)aster_type_keep((const AsterTypeInfo*)ctx[i]) : aster_witness_keep(ctx[i]);
+    }
+    size_t b = kept_bucket(words, c->size / sizeof *words, 0);
+    pthread_mutex_lock(&kept_mu);
+    KeptWitness* at = kept_witnesses[b];
+    while (at && (at->size != k->size || memcmp(at->table, k->table, k->size) != 0)) {
+        at = at->next;
+    }
+    if (at) {
+        free(k);
+    } else {
+        at = k;
+        k->next = kept_witnesses[b];
+        kept_witnesses[b] = k;
+    }
+    pthread_mutex_unlock(&kept_mu);
+    return at->table;
 }
 
 /* --- Parker seam: OS-thread condvar default + @aster/task M:N hook --- */

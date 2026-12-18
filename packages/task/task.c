@@ -1021,7 +1021,7 @@ void* aster_task_spawn_any(void* f_ptr, void* slot, void* ti) {
     memset(t, 0, sizeof *t);
     memcpy(&t->fn, f_ptr, sizeof(AsterOwnedClosure));
     t->result_slot = slot;
-    t->result_ti = (const AsterTypeInfo*)ti;
+    t->result_ti = aster_type_keep((const AsterTypeInfo*)ti); /* the task may outlive the caller */
     pthread_mutex_init(&t->mu, NULL);
     atomic_init(&t->refs, 2);
 #if ASTER_TASK_SWITCH

@@ -33,7 +33,7 @@ void* aster_thread_spawn_any(void* f_ptr, void* slot, void* ti) {
     AsterThread* t = (AsterThread*)aster_alloc(sizeof(AsterThread));
     memcpy(&t->fn_once, f_ptr, sizeof(AsterOwnedClosure));
     t->result_slot = slot;
-    t->result_ti = (const AsterTypeInfo*)ti;
+    t->result_ti = aster_type_keep((const AsterTypeInfo*)ti); /* the thread may outlive the caller */
     t->joined = false;
     t->taken = false;
     atomic_init(&t->refs, 2);

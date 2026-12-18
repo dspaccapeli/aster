@@ -192,11 +192,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	e.indent++
 	if hasEnv {
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
-		for _, tp := range e.tparams {
-			for _, h := range e.hiddenParams(tp) {
-				e.line("%s = _env->%s;", h.decl, h.name)
-			}
-		}
+		e.unpackHidden()
 	} else {
 		e.line("(void)_envp;")
 	}
@@ -283,7 +279,10 @@ func (e *Emitter) renderFnAsClosure(sig *types.FnSig) string {
 
 // renderOwnedLambda lowers a closure that owns its captures (an owned fn or once fn) to an AsterOwnedClosure: a lifted
 // function, a heap environment holding the captured values, and a function that drops them and frees it. The
-// environment is filled where the closure is created, moving or copying each variable of the capture list.
+// environment is filled where the closure is created, moving or copying each variable of the capture list. A value of a
+// type known only through a descriptor follows the environment in the same block, which points at it. Inside a generic
+// function the environment also holds the function's descriptors and witness tables, kept for good (aster_type_keep),
+// since the closure may outlive the call that they were built for.
 func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.LambdaInfo) string {
 	id := e.lamID
 	e.lamID++
@@ -291,7 +290,7 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	envType := "struct " + fnName + "_env"
 	ret := info.Type.FnReturn
 	once := info.Type.Once
-	hasEnv := len(info.List) > 0
+	hasEnv := len(info.List) > 0 || len(e.tparams) > 0
 
 	savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode, savedRetOut := e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode, e.lamRetOut
 	e.lamRetOut = false
@@ -342,7 +341,12 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 		e.line("%s {", envType)
 		e.indent++
 		for _, oc := range info.List {
-			e.line("%s %s;", e.cType(oc.Type, false), MangleLocal(oc.Name))
+			e.line("%s %s;", e.valCType(oc.Type), MangleLocal(oc.Name))
+		}
+		for _, tp := range e.tparams {
+			for _, h := range e.hiddenParams(tp) {
+				e.line("%s;", h.decl)
+			}
 		}
 		e.indent--
 		e.line("};")
@@ -350,11 +354,24 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 		e.line("static void %s_drop(void* _envp) {", fnName)
 		e.indent++
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
-		for i := len(info.List) - 1; i >= 0; i-- {
-			if oc := info.List[i]; oc.Type.NeedsDrop() {
-				e.line("%s", e.dropPlaceStmt(oc.Type, "&_env->"+MangleLocal(oc.Name)))
+		e.unpackHidden()
+		e.indent--
+		e.withDescriptors(e.sb.Len(), func() {
+			e.indent++
+			for i := len(info.List) - 1; i >= 0; i-- {
+				oc := info.List[i]
+				if !oc.Type.NeedsDrop() {
+					continue
+				}
+				at := "_env->" + MangleLocal(oc.Name)
+				if !opaque(oc.Type) {
+					at = "&" + at
+				}
+				e.line("%s", e.dropPlaceStmt(oc.Type, at))
 			}
-		}
+			e.indent--
+		})
+		e.indent++
 		e.line("aster_free(_env);")
 		e.indent--
 		e.line("}")
@@ -365,18 +382,11 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	}
 	e.line("static %s %s(%s) {", cret, fnName, strings.Join(params, ", "))
 	e.indent++
-	switch {
-	case !hasEnv:
+	if hasEnv {
+		e.line("%s* _env = (%s*)_envp;", envType, envType)
+		e.unpackHidden()
+	} else {
 		e.line("(void)_envp;")
-	case once:
-		// The body owns the captures from here on: move them out of the environment and free it.
-		e.line("%s* _env = (%s*)_envp;", envType, envType)
-		for _, oc := range info.List {
-			e.line("%s %s = _env->%s;", e.cType(oc.Type, false), MangleLocal(oc.Name), MangleLocal(oc.Name))
-		}
-		e.line("aster_free(_env);")
-	default:
-		e.line("%s* _env = (%s*)_envp;", envType, envType)
 	}
 	for _, l := range prologue {
 		e.line("%s", l)
@@ -385,6 +395,18 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	e.indent--
 	e.withDescriptors(e.sb.Len(), func() {
 		e.indent++
+		if once && hasEnv {
+			// The body owns the captures from here on: move them out of the environment and free it.
+			for _, oc := range info.List {
+				name := MangleLocal(oc.Name)
+				if opaque(oc.Type) {
+					e.line("%s", e.copyOutOf(oc.Type, name, "_env->"+name))
+				} else {
+					e.line("%s %s = _env->%s;", e.cType(oc.Type, false), name, name)
+				}
+			}
+			e.line("aster_free(_env);")
+		}
 		if ex.IsBlock {
 			for _, child := range e.file.Stmts[ex.Body].Stmts {
 				e.emitStmt(child)
@@ -423,17 +445,55 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	if !hasEnv {
 		return fmt.Sprintf("((AsterOwnedClosure){ (void (*)(void))%s, NULL, NULL })", fnName)
 	}
+	// The block: the environment, then each capture known only through a descriptor, at an offset aligned for any type.
 	envVar := e.freshTmp("oenv")
-	e.preStmts = append(e.preStmts, fmt.Sprintf("%s* %s = (%s*)aster_alloc(sizeof(%s));", envType, envVar, envType, envType))
-	for _, oc := range info.List {
+	size := fmt.Sprintf("sizeof(%s)", envType)
+	offs := make([]string, len(info.List))
+	for i, oc := range info.List {
+		if !opaque(oc.Type) {
+			continue
+		}
+		offs[i] = e.freshTmp("off")
+		e.preStmts = append(e.preStmts, fmt.Sprintf("size_t %s = aster_align_up(%s, _Alignof(max_align_t));", offs[i], size))
+		size = fmt.Sprintf("%s + %s->size", offs[i], e.typeInfoExpr(oc.Type))
+	}
+	e.preStmts = append(e.preStmts, fmt.Sprintf("%s* %s = (%s*)aster_alloc(%s);", envType, envVar, envType, size))
+	for i, oc := range info.List {
 		src := MangleLocal(oc.Name)
+		dst := envVar + "->" + src
+		if opaque(oc.Type) {
+			e.preStmts = append(e.preStmts,
+				fmt.Sprintf("%s = (char*)%s + %s;", dst, envVar, offs[i]),
+				fmt.Sprintf("memcpy(%s, %s, %s->size);", dst, src, e.typeInfoExpr(oc.Type)))
+			continue
+		}
 		if e.ptrParams[oc.Name] {
 			src = "(*" + src + ")"
 		}
 		if oc.Type.Kind == types.KindStr {
 			src = fmt.Sprintf("aster_str_retain(%s)", src) // a copy of the text: one more count
 		}
-		e.preStmts = append(e.preStmts, fmt.Sprintf("%s->%s = %s;", envVar, MangleLocal(oc.Name), src))
+		e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", dst, src))
+	}
+	for _, tp := range e.tparams {
+		for i, h := range e.hiddenParams(tp) {
+			keep := "aster_type_keep"
+			if i > 0 {
+				keep = "aster_witness_keep" // after the descriptor come the witness tables
+			}
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s->%s = %s(%s);", envVar, h.name, keep, h.name))
+		}
 	}
 	return fmt.Sprintf("((AsterOwnedClosure){ (void (*)(void))%s, %s, %s_drop })", fnName, envVar, fnName)
+}
+
+// unpackHidden gives a closure's function the descriptors and witness tables of the generic function it is written in,
+// from its environment _env.
+func (e *Emitter) unpackHidden() {
+	for _, tp := range e.tparams {
+		for _, h := range e.hiddenParams(tp) {
+			e.line("%s = _env->%s;", h.decl, h.name)
+			e.line("(void)%s;", h.name)
+		}
+	}
 }

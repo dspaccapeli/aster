@@ -48,9 +48,7 @@ func (e *Emitter) emitWitnessDecls(onlyLocal bool) {
 		}
 		e.line("typedef struct {")
 		e.indent++
-		if len(tr.Methods) == 0 {
-			e.line("uint8_t _empty;")
-		}
+		e.line("const AsterWitnessCtx* ctx;")
 		for _, m := range tr.Methods {
 			e.line("%s;", e.witnessMethodField(m))
 		}
@@ -394,7 +392,7 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl, linkage string) {
 		fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, MangleThunk(e.pkgName, tsym, impl.Trait.Name, tm.Name)))
 	}
 	if len(fields) == 0 {
-		fields = []string{"0"}
+		fields = []string{"NULL"}
 	}
 	e.line("%sconst %s %s = { %s };",
 		linkage,

@@ -367,12 +367,23 @@ struct AsterTypeInfo {
 
 /* Where the parts of a generic struct or enum instance are, for code that only knows its type arguments' descriptors.
    off[i] is field i of a struct; for an enum, off[0] is where every payload starts (the tag is at 0). args are the
-   descriptors of the fields (struct) or payloads (enum, NULL for a variant without one). */
+   type arguments (struct) or the payloads, NULL for a variant without one, and then for an enum with a Drop of its own
+   the type arguments. Generic code builds these on its stack, so what outlives the call needs aster_type_keep. */
 struct AsterLayout {
     size_t n;
     const size_t* off;
     const AsterTypeInfo* const* args;
+    size_t n_off, n_args;
+    bool kept; /* made by aster_type_keep */
 };
+
+/* The first member of every witness table. NULL for a constant one; a table that generic code builds on its stack is
+   followed by the n_ctx descriptors and tables its methods need, and kinds says which each is ('t' or 'w'). */
+typedef struct {
+    size_t n_ctx;
+    const char* kinds;
+    size_t ctx_at, size; /* where they start, and the size of it all */
+} AsterWitnessCtx;
 
 /* Descriptors of the types whose layout is the same whatever they point at or hold: pointers (and fn values), slices
    and closures. Generic code uses them to lay out a struct with such a field. */
@@ -448,6 +459,12 @@ static inline void aster_drop_any(const AsterTypeInfo* ti, void* ptr) {
 }
 
 /* --- Shared fundamentals (runtime/core.c) --- */
+
+/* A descriptor, or a witness table, equal to the one given and valid for good: itself if it is a constant, else a copy.
+   Equal ones share a copy, so there are only as many as the program has types. */
+const AsterTypeInfo* aster_type_keep(const AsterTypeInfo* ti);
+const void* aster_witness_keep(const void* w);
+
 
 extern int aster_argc;
 extern char** aster_argv;

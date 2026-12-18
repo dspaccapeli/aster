@@ -101,7 +101,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 - **Simple iteration and matching:** `for` reads elements (loop over indexes to mutate); `match` reads payloads or moves them out with `match sink`.
 - **Explicit `unsafe` boundary:** `rawptr`, `Ptr<T>`, and `extern "C"` require `unsafe`, and external packages using `unsafe` or `.c` files must be approved via `allow_unsafe` in the root `aster.pkg`.
 
-*(Current implementation gap: owned/once closures cannot yet be created inside generic functions.)*
+*(Current implementation gap: a generic function cannot yet return, or a generic struct store, an `owned fn` or `once fn` whose type mentions a type parameter, such as `once fn() -> T`.)*
 
 ---
 

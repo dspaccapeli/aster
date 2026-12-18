@@ -66,6 +66,48 @@ func (c *Checker) checkClosureParamMode(p ast.Param, t *Type) {
 	}
 }
 
+// noGenericOwned reports t, the type of a parameter, result, field or payload, if it holds an owned fn or once fn that
+// mentions a type parameter, returning Invalid for it. Generic code calls such a closure by another C convention than
+// code that knows the types (a T travels as a pointer), so one must not cross between them as a value. A parameter may
+// be one itself: a closure written as its argument is compiled for the generic convention (LambdaInfo.ABI).
+func (c *Checker) noGenericOwned(t *Type, span diag.Span, param bool) *Type {
+	bad := holdsGenericOwned(t)
+	if param && bad && (t.Kind == KindOwnedFn || t.Kind == KindClosure || t.Kind == KindFn) {
+		bad = holdsGenericOwned(t.FnReturn)
+		for _, p := range t.FnParams {
+			bad = bad || holdsGenericOwned(p.Type)
+		}
+	}
+	if !bad {
+		return t
+	}
+	c.diags.Add(span, "%s cannot be used here yet: an owned fn or once fn type that mentions a type parameter can only be the type of a parameter or of a variable in generic code", t)
+	return Invalid
+}
+
+func holdsGenericOwned(t *Type) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind == KindOwnedFn && ContainsTypeParam(t) || holdsGenericOwned(t.FnReturn) {
+		return true
+	}
+	if (t.Kind == KindSlice || t.Kind == KindPtr) && holdsGenericOwned(t.Elem) {
+		return true
+	}
+	for _, a := range t.InstArgs {
+		if holdsGenericOwned(a) {
+			return true
+		}
+	}
+	for _, p := range t.FnParams {
+		if holdsGenericOwned(p.Type) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	if e.Owned || (expected != nil && expected.Kind == KindOwnedFn) {
 		return c.checkOwnedLambda(eid, e, expected)
@@ -170,10 +212,6 @@ func (c *Checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, expected *Type) *
 		} else {
 			c.diags.Add(e.Span, "a closure with a capture list needs a known owned fn or once fn type here, such as `let f: owned fn(i32) -> i32 = ...`")
 		}
-		return Invalid
-	}
-	if c.curFn != nil && len(c.curFn.TypeParams) > 0 {
-		c.diags.Add(e.Span, "an owned closure cannot be created in generic code yet")
 		return Invalid
 	}
 	type listed struct {

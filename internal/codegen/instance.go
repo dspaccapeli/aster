@@ -273,24 +273,26 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 		return name
 	}
 	var ctx []string
+	kinds := "" // a 't' for each descriptor in ctx, a 'w' for each witness table
 	for _, m := range impl.Methods {
 		ctx = e.hiddenArgs(m.Generic, m.TypeArgs)
+		for _, tp := range m.Generic.TypeParams {
+			kinds += "t" + strings.Repeat("w", len(tp.Bounds))
+		}
 		break
 	}
 	if len(ctx) == 0 {
 		ctx = []string{"NULL"}
 	}
-	var fields []string
+	n := len(e.descs.names)
+	fields := []string{fmt.Sprintf(".ctx = &_gi%d", n)}
 	for _, m := range impl.Trait.Methods {
 		g := impl.Methods[m.Name].Generic
 		fields = append(fields, fmt.Sprintf(".m_%s = %s", m.Name, adapterName(g)))
 	}
-	if len(fields) == 0 {
-		fields = []string{"0"}
-	}
-	n := len(e.descs.names)
 	wt := e.witnessType(impl.Trait)
 	c := &e.descs.code
+	fmt.Fprintf(c, "static const AsterWitnessCtx _gi%d = { %d, \"%s\", sizeof(%s), sizeof(%s) + %d * sizeof(void*) };\n", n, len(kinds), kinds, wt, wt, len(ctx))
 	fmt.Fprintf(c, "struct { %s w; const void* ctx[%d]; } _gw%d = { { %s }, { %s } };\n", wt, len(ctx), n, strings.Join(fields, ", "), strings.Join(ctx, ", "))
 	name := fmt.Sprintf("(&_gw%d.w)", n)
 	e.descs.names[key] = name

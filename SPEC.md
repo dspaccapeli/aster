@@ -386,8 +386,14 @@ let h = thread.spawn([sink job] || work(sink job))
 - **Lowering.** `AsterOwnedClosure { fn, env, drop_env }`: `env` is a heap block holding the captured values, and
   `drop_env` drops them and frees it. A `once fn` body moves its captures out of `env` and frees it first.
 
-> **Implementation note:** an owned closure cannot be created in generic code yet, and an `owned fn` or `once fn` type
-> cannot mention a type parameter (a type parameter can stand for one, as in `Vec<owned fn(i32) -> i32>`).
+- **Generic code.** An owned closure may be written in a generic function or method and capture values of its type
+  parameters: `fn later<T>(sink x: T) -> once fn() -> i32 { return [sink x] || 1 }`. Its `env` then also holds the
+  function's descriptors and witness tables (§8.2). Those that generic code built on its stack are copied first, once per
+  type for the whole program, since the closure may outlive the call.
+
+> **Implementation note:** an `owned fn` or `once fn` type that mentions a type parameter, such as `once fn() -> T`, can
+> be the type of a parameter (as in `thread.spawn`) or of a variable in generic code, but not of a result or a field, nor
+> part of another type there, yet. A type parameter can stand for one, as in `Vec<owned fn(i32) -> i32>`.
 
 ---
 
@@ -640,6 +646,7 @@ Every trait emits a witness struct; each method takes the table it is called thr
 time (`Clone` for `Entry<K, V>` inside generic code) can carry the descriptors and tables its impl needs:
 ```c
 typedef struct {
+    const AsterWitnessCtx* ctx;  // NULL, or for a table built at run time, what follows it
     int32_t (*m_cmp)(const void* w, const void* self, const void* other);
 } Ord_Witness;
 ```
