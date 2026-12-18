@@ -2,6 +2,7 @@ package driver_test
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -170,9 +171,10 @@ func TestPositionsInMultiFilePackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out := runSanitized(t, rep.OutputBin)
-	if code == 0 || !strings.Contains(out, "b.aster:5: division by zero") {
-		t.Errorf("exit %d, want a panic at b.aster:5, got:\n%s", code, out)
+	outBytes, runErr := exec.Command(rep.OutputBin).CombinedOutput()
+	out := string(outBytes)
+	if runErr == nil || !strings.Contains(out, "b.aster:5: division by zero") {
+		t.Errorf("err=%v, want a panic at b.aster:5, got:\n%s", runErr, out)
 	}
 
 	files["app/b.aster"] = strings.Replace(files["app/b.aster"], "1 / n", "nope", 1)

@@ -116,7 +116,8 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 | `internal/borrow` | Call-site exclusivity, move states, drop schedule |
 | `internal/pkg` | Package graph discovery, `.iface` summaries |
 | `internal/codegen` | C11 emission, witness tables, name mangling |
-| `internal/driver` | Build orchestration, caching, C compiler invocation, end-to-end tests |
+| `internal/driver` | Build orchestration, caching, C compiler invocation, driver tests & build benchmarks |
+| `tests/` | End-to-end language, runtime, stdlib, and sanitizer integration tests |
 | `runtime/` | Minimal C language core: `runtime.h` + `core.c` (ABI types, safety checks, Parker hook, monotonic clock, C-string/errno helpers) |
 | `std/` | `core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `task`, `net`, `os`, `fs` written in Aster with package-owned `.c` backends |
 

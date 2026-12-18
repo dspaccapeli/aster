@@ -15,5 +15,5 @@ the user settles something new, add it to the decisions table.
 - Pipeline: lexer → parser → types → borrow → codegen (C11) → clang. Plans for each step are in `docs/slices/`, and the
   language is in `SPEC.md`; `ROADMAP.md` lists what's next.
 - Build the compiler: `go build -o <dir>/aster ./cmd/aster`. Run it from the repository root, which is how it finds `std/`.
-- Tests: `go test ./...`; with sanitizers: `CC=/usr/bin/clang ASTER_TEST_SANITIZERS=1 go test ./internal/driver`.
+- Tests: `go test ./...`; with sanitizers: `CC=/usr/bin/clang ASTER_TEST_SANITIZERS=1 go test ./tests`.
 - Every slice ends with both passing (P7).
