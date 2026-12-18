@@ -18,6 +18,28 @@ func (c *Checker) requireUnsafeOp(what string, span diag.Span) {
 
 func (c *Checker) checkPtrConstructor(eid ast.ExprID, e ast.Expr, callee ast.Expr, expected *Type) *Type {
 	name := callee.Text
+	if name == "ptr_mut" {
+		if len(e.Args) != 1 {
+			c.diags.Add(e.Span, "ptr_mut expects 1 argument, got %d", len(e.Args))
+			return Invalid
+		}
+		c.requireUnsafeOp("ptr_mut", callee.Span)
+		arg := e.Args[0]
+		argSpan := c.file.Exprs[arg].Span
+		if len(e.ArgModes) == 0 || e.ArgModes[0] != ast.ModeInout {
+			c.diags.Add(argSpan, "argument 1 to \"ptr_mut\" requires 'inout' at call site")
+		}
+		c.checkAssignable(arg)
+		at := c.checkExpr(arg, nil)
+		if at == Invalid {
+			return Invalid
+		}
+		if c.noSlice(at, argSpan, "be pointed to by Ptr") == Invalid {
+			return Invalid
+		}
+		c.checked.BuiltinMethods[eid] = "ptr_mut"
+		return c.checked.InternPtr(at)
+	}
 	want := 0
 	if name == "ptr_alloc" {
 		want = 1

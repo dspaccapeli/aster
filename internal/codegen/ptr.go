@@ -16,6 +16,13 @@ func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, meth
 	case "ptr_alloc", "ptr_null":
 		pt := e.checked.ExprTypes[eid]
 		return e.ptrOp(method, pt, "", eid, e.renderArgs(ex.Args))
+	case "ptr_mut":
+		pt := e.checked.ExprTypes[eid]
+		aStr := e.renderExpr(ex.Args[0])
+		if opaque(pt.Elem) {
+			return aStr
+		}
+		return fmt.Sprintf("(&(%s))", aStr)
 	}
 	pt := e.checked.ExprTypes[callee.LHS]
 	return e.ptrOp(method[len("ptr."):], pt, e.renderExpr(callee.LHS), eid, e.renderArgs(ex.Args))

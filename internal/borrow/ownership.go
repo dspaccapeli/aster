@@ -731,9 +731,16 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 			c.checkRead(callee.LHS)
 		}
 		for _, a := range e.Args {
-			// Ptr<T>.write(sink v) moves v into the pointed-to slot; every other argument is a read.
+			// Ptr<T>.write(sink v) moves v into the pointed-to slot; ptr_mut(inout x) writes x; others read.
 			if method == "ptr.write" {
 				c.checkValueUse(a)
+			} else if method == "ptr_mut" {
+				p := extractPath(c.checked, a, ast.ModeInout)
+				if p.root != "" {
+					sl, _ := c.lookup(p.root)
+					c.noteWrite(sl, p, ast.NoExpr, "change", p.span)
+				}
+				c.checkRead(a)
 			} else {
 				c.checkRead(a)
 			}

@@ -7,7 +7,7 @@ Some names you might expect to find here are built into the compiler instead:
 
 | Name | Where it lives |
 | :--- | :--- |
-| `Slice<T>`, `str`, `rawptr`, `Ptr<T>`, primitives | Built-in types. `Ptr<T>` and its operations (`ptr_alloc`, `.add`, `.take`, ...) need `unsafe`, see SPEC §3.6 |
+| `Slice<T>`, `str`, `rawptr`, `Ptr<T>`, primitives | Built-in types. `Slice<T>` has `.len()`, `.get(i) -> Option<T>` (for `T: Clone`), and unsafe `.as_ptr()`. `Ptr<T>` and its operations (`ptr_alloc`, `ptr_mut`, `.add`, `.take`, ...) need `unsafe`, see SPEC §3.6 |
 | `panic(msg)` | Compiler intrinsic, lowers to `aster_panic` |
 | `Drop` | Special-cased trait; `impl Drop for T` schedules `drop` at scope exit |
 | `Eq`, `Clone`, `Debug`, `Hash` | Built-in traits. `@derive(...)` synthesizes the methods, or a type implements them itself. `Hash` is seeded per run (SPEC §6.1) |
@@ -19,18 +19,16 @@ Some names you might expect to find here are built into the compiler instead:
 
 | Item | Description |
 | :--- | :--- |
-| `enum Option<T> { Some(T), None }` | A value that may be missing; `@copy` when `T` is, and derives `Eq`, `Clone`, `Hash`, `Debug` |
-| `enum Result<T, E> { Ok(T), Err(E) }` | A value or an error; likewise | 
-| `trait Ord { fn cmp(self, other: Self) -> i32 }` | Three-way comparison |
-| `max<T: Ord>(sink a: T, sink b: T) -> T` | Larger of two values |
+| `enum Option<T> { Some(T), None }` | A value that may be missing; `@copy` when `T` is, derives `Eq`, `Clone`, `Hash`, `Debug`, and provides `is_some`, `is_none`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `map` |
+| `enum Result<T, E> { Ok(T), Err(E) }` | A value or an error; likewise, with `is_ok`, `is_err`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `ok`, `err`, `map` |
+| `trait Ord { fn cmp(self, other: Self) -> i32 }` | Three-way comparison; implemented for all integer primitives, `bool`, and `str` |
+| `min<T: Ord>(sink a: T, sink b: T) -> T`, `max<T: Ord>(sink a: T, sink b: T) -> T` | Smaller / larger of two values |
 | `max_i32(a, b)` | Monomorphic convenience |
-| `swap_i32(inout a, inout b)` | Swap two `i32` places |
+| `swap<T>(inout a: T, inout b: T)`, `swap_i32(inout a, inout b)` | Swap two distinct mutable places of any type `T` without cloning or dropping |
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
 | `split_at<T>(inout s: Slice<T>, mid: usize, f: scoped fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`); your own type implements `core.Display` |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
-
-A generic `swap<T>` is not provided yet.
 
 ### `Builder`
 

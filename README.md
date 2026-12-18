@@ -146,6 +146,5 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
   Taking part of a slice (`s[a..b]`) is not supported yet.
 - A `for` loop cannot change the elements it iterates over (loop over the indexes instead), and `match` bindings cannot mutate payloads in place (`match sink` moves them out).
 - `thread.spawn` and `task.spawn` currently return `i32` (non-generic `JoinHandle` / `Task`), and `select` supports `recv` and `timeout` cases (no `send` cases yet). See [std/README.md](std/README.md).
-- No generic `swap<T>` yet.
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
   is correct. Every such operation requires an `unsafe` block or `unsafe fn`.

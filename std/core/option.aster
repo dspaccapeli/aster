@@ -9,10 +9,114 @@ pub enum Option<T> {
     None,
 }
 
+impl<T> Option<T> {
+    pub fn is_some(self) -> bool {
+        match self {
+            Option.Some(_) => { return true }
+            Option.None => { return false }
+        }
+    }
+
+    pub fn is_none(self) -> bool {
+        return !self.is_some()
+    }
+
+    pub fn expect(sink self, msg: str) -> T {
+        match sink self {
+            Option.Some(v) => { return v }
+            Option.None => { panic(msg) }
+        }
+    }
+
+    pub fn unwrap(sink self) -> T {
+        return self.expect("Option.unwrap: called on None")
+    }
+
+    pub fn unwrap_or(sink self, sink fallback: T) -> T {
+        match sink self {
+            Option.Some(v) => { return v }
+            Option.None => { return fallback }
+        }
+    }
+
+    pub fn unwrap_or_else(sink self, f: scoped fn() -> T) -> T {
+        match sink self {
+            Option.Some(v) => { return v }
+            Option.None => { return f() }
+        }
+    }
+
+    pub fn map<U>(sink self, f: scoped fn(sink T) -> U) -> Option<U> {
+        match sink self {
+            Option.Some(v) => { return Option.Some(f(sink v)) }
+            Option.None => { return Option.None }
+        }
+    }
+}
+
 // The result of something that can fail: a value, or an error of type E.
 @copy
 @derive(Eq, Clone, Hash, Debug)
 pub enum Result<T, E> {
     Ok(T),
     Err(E),
+}
+
+impl<T, E> Result<T, E> {
+    pub fn is_ok(self) -> bool {
+        match self {
+            Result.Ok(_) => { return true }
+            Result.Err(_) => { return false }
+        }
+    }
+
+    pub fn is_err(self) -> bool {
+        return !self.is_ok()
+    }
+
+    pub fn expect(sink self, msg: str) -> T {
+        match sink self {
+            Result.Ok(v) => { return v }
+            Result.Err(_) => { panic(msg) }
+        }
+    }
+
+    pub fn unwrap(sink self) -> T {
+        return self.expect("Result.unwrap: called on Err")
+    }
+
+    pub fn unwrap_or(sink self, sink fallback: T) -> T {
+        match sink self {
+            Result.Ok(v) => { return v }
+            Result.Err(_) => { return fallback }
+        }
+    }
+
+    pub fn unwrap_or_else(sink self, f: scoped fn(sink E) -> T) -> T {
+        match sink self {
+            Result.Ok(v) => { return v }
+            Result.Err(e) => { return f(sink e) }
+        }
+    }
+
+    pub fn ok(sink self) -> Option<T> {
+        match sink self {
+            Result.Ok(v) => { return Option.Some(v) }
+            Result.Err(_) => { return Option.None }
+        }
+    }
+
+    pub fn err(sink self) -> Option<E> {
+        match sink self {
+            Result.Ok(_) => { return Option.None }
+            Result.Err(e) => { return Option.Some(e) }
+        }
+    }
+
+    pub fn map<U>(sink self, f: scoped fn(sink T) -> U) -> Result<U, E> {
+        match sink self {
+            Result.Ok(v) => { return Result.Ok(f(sink v)) }
+            Result.Err(e) => { return Result.Err(e) }
+        }
+    }
 }

@@ -87,5 +87,6 @@ Goal: fill the highest-leverage gaps needed to write everyday CLI and server pro
 - [x] `std/fs` and `std/os`: file reading/writing/metadata, CLI `args`, environment variables, process exit/status.
 - [x] `str` operations: sub-slicing (`s[a..b]`), `split`, `trim`, `find`, `contains`, `starts_with`/`ends_with`, number parsing (`parse_i64`, `parse_f64`).
 - [x] `std/time`: monotonic `Instant` / `Duration`, wall clock.
-- [ ] Core ergonomics: generic `swap<T>`, `Ord` impls for primitives and `str`, `Option`/`Result` helper methods, `Slice.get(i) -> Option<T>` (**P4**), generic `JoinHandle<T>` / `Task<T>`.
+- [x] Core ergonomics: generic `swap<T>`, `Ord` impls for primitives and `str`, `Option`/`Result` helper methods, `Slice.get(i) -> Option<T>` (**P4**).
+- [ ] Generic `JoinHandle<T>` / `Task<T>` (`std/thread`, `std/task`).
 - [ ] `std/net` & concurrency polish: socket read/write/connect timeouts, `shutdown`, non-blocking DNS or worker handoff, `select` send cases, work-stealing pool under `thread.join`.

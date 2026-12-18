@@ -23,9 +23,8 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		return Void
 	}
 
-	// Built-in pointer constructors `ptr_alloc(n)` and `ptr_null()`: the element type comes from the
-	// type the result is used as.
-	if callee.Kind == ast.ExprIdent && (callee.Text == "ptr_alloc" || callee.Text == "ptr_null") {
+	// Built-in pointer constructors `ptr_alloc(n)`, `ptr_null()`, and `ptr_mut(inout x)`.
+	if callee.Kind == ast.ExprIdent && (callee.Text == "ptr_alloc" || callee.Text == "ptr_null" || callee.Text == "ptr_mut") {
 		if _, user := c.lookupFn(callee.Text); !user {
 			return c.checkPtrConstructor(eid, e, callee, expected)
 		}
@@ -130,6 +129,47 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			c.requireUnsafeOp(recvT.String()+".as_ptr()", callee.Span)
 			c.checked.BuiltinMethods[eid] = "slice.as_ptr"
 			return c.checked.InternPtr(recvT.Elem)
+		}
+		// `s.get(i)`: bounds-checked element access returning Option<T> (requires T: Clone).
+		if recvT.Kind == KindSlice && callee.Text == "get" {
+			var sig *FnSig
+			if c.prelude != nil {
+				sig = c.prelude.fns["slice_get"]
+			} else {
+				sig = c.checked.Fns["slice_get"]
+			}
+			if sig == nil {
+				c.diags.Add(callee.Span, "Slice.get is unavailable (prelude slice_get not found)")
+				return Invalid
+			}
+			if len(e.Args) != 1 {
+				c.diags.Add(e.Span, "get() expects 1 argument, got %d", len(e.Args))
+				for _, a := range e.Args {
+					c.checkExpr(a, nil)
+				}
+				return Invalid
+			}
+			arg := e.Args[0]
+			argSpan := c.file.Exprs[arg].Span
+			if len(e.ArgModes) > 0 && e.ArgModes[0] != ast.ModeLet {
+				c.diags.Add(argSpan, "argument 1 to \"get\" is a read-only 'let' parameter, cannot pass %s", e.ArgModes[0])
+			}
+			if at := c.checkExpr(arg, Usize); at != Invalid && at != Usize {
+				c.diags.Add(argSpan, "argument 1 to \"get\" has type %s, expected usize", at)
+			}
+			elem := recvT.Elem
+			if elem == Invalid {
+				return Invalid
+			}
+			for _, b := range sig.TypeParams[0].Bounds {
+				if !c.satisfies(elem, b) {
+					c.diags.Add(callee.Span, "type %s does not implement trait %q required by \"get\"", elem, b.Name)
+				}
+			}
+			bindings := []*Type{elem}
+			c.checked.MethodCalls[eid] = sig
+			c.checked.GenericCalls[eid] = bindings
+			return c.checked.Substitute(sig.Return, bindings)
 		}
 		// Operations on a typed pointer.
 		if recvT != nil && recvT.Kind == KindPtr {
