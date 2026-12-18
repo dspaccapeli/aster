@@ -15,7 +15,7 @@ fn clear(inout o: Option<R>) -> i32 {
 }
 fn eat(sink r: R) -> i32 { return r.id }
 fn two(r: R, n: i32) -> i32 { return r.id }
-fn call(f: scoped fn() -> i32) -> i32 { return f() }
+fn call(f: borrow fn() -> i32) -> i32 { return f() }
 `
 
 // `?` hands out the payload of its operand, so the operand must be moved or left alone meanwhile.

@@ -56,7 +56,7 @@ pub struct Select {
 //
 // body may run several times, so it should only call s's methods; one case's closure runs, once. Each call starts
 // with a different case, so no channel is starved. `timeout(0, f)` runs f if no value is ready now.
-pub fn select(body: scoped fn(inout Select)) -> bool {
+pub fn select(body: borrow fn(inout Select)) -> bool {
     var s = Select {
         mode: 0,
         index: 0,
@@ -138,7 +138,7 @@ impl Select {
     }
 
     // A case that takes a value from rx and runs f with it.
-    pub fn recv<T>(inout self, rx: Receiver<T>, f: scoped fn(sink T)) {
+    pub fn recv<T>(inout self, rx: Receiver<T>, f: borrow fn(sink T)) {
         let i = self.index
         self.index += 1
         if self.mode != 1 || self.done || !self.turn(i) {
@@ -159,7 +159,7 @@ impl Select {
     }
 
     // A case that sends the value returned by f into tx once tx has room. f only runs if the send is chosen.
-    pub fn send<T>(inout self, tx: Sender<T>, f: scoped fn() -> T) {
+    pub fn send<T>(inout self, tx: Sender<T>, f: borrow fn() -> T) {
         let i = self.index
         self.index += 1
         if self.mode != 1 || self.done || !self.turn(i) {
@@ -184,7 +184,7 @@ impl Select {
 
     // A case that runs f once ms milliseconds have passed since select began with no other case ready. The earliest
     // timeout of a select is the one that counts.
-    pub fn timeout(inout self, ms: u64, f: scoped fn()) {
+    pub fn timeout(inout self, ms: u64, f: borrow fn()) {
         let i = self.index
         self.index += 1
         if self.mode == 0 {

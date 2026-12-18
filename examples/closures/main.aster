@@ -1,4 +1,4 @@
-// Scoped and owned closures (slices 08 & 09): a `scoped fn` borrows the variables it uses for one
+// Scoped and owned closures (slices 08 & 09): a `borrow fn` borrows the variables it uses for one
 // call without lifetimes, while an `owned fn` or `once fn` owns its captures (listed in `[...]`) so
 // it can be stored, returned, or sent to another thread or task.
 
@@ -8,7 +8,7 @@ struct Report {
     lines: i32,
 }
 
-fn for_each(xs: Slice<i32>, f: scoped fn(i32)) {
+fn for_each(xs: Slice<i32>, f: borrow fn(i32)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
@@ -16,7 +16,7 @@ fn for_each(xs: Slice<i32>, f: scoped fn(i32)) {
     }
 }
 
-fn count_where(xs: Slice<i32>, pred: scoped fn(i32) -> bool) -> i32 {
+fn count_where(xs: Slice<i32>, pred: borrow fn(i32) -> bool) -> i32 {
     var n: i32 = 0
     for_each(xs, |x| {
         if pred(x) {
@@ -26,7 +26,7 @@ fn count_where(xs: Slice<i32>, pred: scoped fn(i32) -> bool) -> i32 {
     return n
 }
 
-fn sort_by(inout xs: Slice<i32>, before: scoped fn(i32, i32) -> bool) {
+fn sort_by(inout xs: Slice<i32>, before: borrow fn(i32, i32) -> bool) {
     // insertion sort; the comparison is whatever the caller's closure says
     var i: usize = 1
     while i < xs.len() {
@@ -42,7 +42,7 @@ fn sort_by(inout xs: Slice<i32>, before: scoped fn(i32, i32) -> bool) {
 }
 
 impl Report {
-    fn each_line(self, f: scoped fn(i32)) {
+    fn each_line(self, f: borrow fn(i32)) {
         var n: i32 = 0
         while n < self.lines {
             f(n)

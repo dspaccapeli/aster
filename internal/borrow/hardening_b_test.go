@@ -120,7 +120,7 @@ impl Bag {
 struct Wrap { pub bag: Bag, pub other: i32 }
 fn touch(x: i32, inout y: Ptr<Pair>) {}
 fn touch_other(x: i32, inout y: i32) {}
-fn run(inout y: Ptr<Pair>, f: scoped fn()) { f() }
+fn run(inout y: Ptr<Pair>, f: borrow fn()) { f() }
 `
 	t.Run("bag[0].a vs inout bag.items rejected", func(t *testing.T) {
 		src := prelude + `

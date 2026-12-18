@@ -16,7 +16,7 @@ impl Drop for R { fn drop(inout self) { unsafe { putchar(48 + self.id) } } }
 struct B<T> { v: T }
 fn mk(i: i32) -> R { return R { id: i } }
 fn mark() { unsafe { putchar(46) } }
-fn each(s: Slice<R>, f: scoped fn(R)) { for i in 0..s.len() { f(s[i]) } }
+fn each(s: Slice<R>, f: borrow fn(R)) { for i in 0..s.len() { f(s[i]) } }
 fn peek(r: R) -> i32 { return r.id }
 fn set(inout r: R, sink v: R) -> i32 {
     r = v
@@ -40,7 +40,7 @@ func TestSliceRejections(t *testing.T) {
 	body := func(b string) string { return "fn main() -> i32 {\n " + b + "\n return 0\n}" }
 	cases := []struct{ name, src, want string }{
 		{"returned", "fn f(s: Slice<i32>) -> Slice<i32> { return s }\n" + body(""), borrowed},
-		{"returned by a closure", "fn f(g: scoped fn() -> Slice<i32>) {}\n" + body(""), borrowed},
+		{"returned by a closure", "fn f(g: borrow fn() -> Slice<i32>) {}\n" + body(""), borrowed},
 		{"returned by a fn value", "fn f(g: fn() -> Slice<i32>) {}\n" + body(""), borrowed},
 		{"returned by a method", "impl R { fn f(self) -> Slice<i32> { return [1] } }\n" + body(""), borrowed},
 		{"returned by a trait method", "trait V { fn f(self) -> Slice<i32> }\n" + body(""), borrowed},

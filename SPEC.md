@@ -42,11 +42,11 @@ The principles behind these goals, and the decisions already settled, are listed
 ### 2.2 Keywords
 ```
 pub   import  struct  enum    trait   impl    fn      extern  unsafe
-let   var     inout   sink    borrow  scoped  owned   once    return
+let   var     inout   sink    borrow  owned   once    return
 if    else    while   for     in      match   break   continue
 true  false   void    self    Self    as      const
 ```
-*(Note: `borrow` is reserved for user-defined container accessors, and `scoped`/`owned`/`once` appear in closure types (§3.5).)*
+*(Note: `borrow` is used for user-defined container accessors and borrowing closure types (`borrow fn`, §3.5), alongside `owned`/`once`.)*
 
 **Operators**, from the tightest binding to the loosest. Binary operators group to the left:
 
@@ -109,7 +109,7 @@ ParamMode   = "let" | "inout" | "sink" ;          (* default is "let" *)
 
 Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
             | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
-            | ( "scoped" | "owned" | "once" ) "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
+            | ( "borrow" | "owned" | "once" ) "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
             | "void" ;
 
 ClosureExpr = [ "[" [ Capture { "," Capture } ] "]" ]
@@ -203,13 +203,13 @@ the same name hides them. The compiler knows them only for `?` (§5.2). Other na
 ### 3.3 User-Defined Types
 - **`struct`**: Named product type. Fields are private to the defining package unless marked `pub`.
 - **`enum`**: Tagged union. Each variant has either no payload or a single payload type (use a struct for multiple fields).
-- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture. Closures that capture variables have their own type, `scoped fn(A, B) -> R` (§3.5).
+- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture. Closures that capture variables have their own type, `borrow fn(A, B) -> R` (§3.5).
 - A type cannot contain itself by value, directly or through other types (`struct N { next: Option<N> }`), because it would
   have no finite size. A recursive type holds the next value behind a `Ptr` (§3.6), which its owner allocates and frees.
 
 A `fn` value can be stored in a local, field or slice, passed, returned and called, including across packages
 (`pkg.name` is a value too). `extern` and `unsafe` functions cannot be used as values, nor can functions that take a
-`scoped fn`.
+`borrow fn`.
 
 > **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded, not called, and a `fn` value cannot be passed for a type parameter `T` itself. (`thread.spawn` and `task.spawn` take `once fn() -> i32`, §3.5.)
 
@@ -292,14 +292,14 @@ Every parameter (including `self`) has one of three modes:
 ### 3.5 Closures (slices 08 & 09)
 
 A closure is an anonymous function that may use variables of the scope it is written in. Aster has two
-forms, neither needing lifetimes: **scoped closures** (`scoped fn`), which borrow what they use for one
+forms, neither needing lifetimes: **scoped closures** (`borrow fn`), which borrow what they use for one
 call and cannot outlive it, and **owned closures** (`owned fn` / `once fn`), which own their captures so
 they can be stored, returned, or sent across threads.
 
 #### Scoped (non-escaping) closures (slice 08)
 
 ```rust
-fn count_where(xs: Slice<i32>, pred: scoped fn(i32) -> bool) -> i32 { ... }
+fn count_where(xs: Slice<i32>, pred: borrow fn(i32) -> bool) -> i32 { ... }
 
 var total = 0
 for_each(xs, |x| { total += x })                  // borrows `total` mutably, for this call
@@ -307,15 +307,15 @@ let n = count_where(xs, |x| x > limit)            // borrows `limit`, read-only
 ```
 
 **Syntax.** `|a, b| expr`, `|a| { statements }`, `|| expr`. Parameter types are optional and come from the
-expected `scoped fn(...)` type; parameter modes (`let`/`inout`/`sink`) come from that type too and are not
+expected `borrow fn(...)` type; parameter modes (`let`/`inout`/`sink`) come from that type too and are not
 written on the closure. A block body returns with `return`; an expression body is the result (for a
-`void` closure its value is discarded). `scoped fn(A, inout B) -> R` is the closure type; each parameter may
+`void` closure its value is discarded). `borrow fn(A, inout B) -> R` is the closure type; each parameter may
 carry a mode, and the return type may be omitted for `void`.
 
 **Where closures may appear.**
-- A closure expression may only be written as a direct argument of a call whose parameter has a `scoped fn`
+- A closure expression may only be written as a direct argument of a call whose parameter has a `borrow fn`
   type. It cannot be bound to a variable, stored in a field or payload, returned, or placed in a literal.
-- A `scoped fn` type may only be the type of a parameter of a function or inherent method, and that parameter
+- A `borrow fn` type may only be the type of a parameter of a function or inherent method, and that parameter
   must be a plain `let` parameter. It is not allowed in struct fields, enum payloads, return types,
   `let` annotations, trait methods, or as a type argument. An `extern "C"` function may take one: calling it is unsafe
   (§4.7), and the C side must not keep the closure past the call.
@@ -341,16 +341,16 @@ parameters and locals; captured variables are dropped by their owner as usual. `
 closure, `break`/`continue` cannot cross its boundary, and `?` returns from the closure.
 
 **Named functions.** A plain function whose parameter modes, types and return type are exactly those of the
-`scoped fn` type may be passed by name: `apply(v, double)`. `extern`, `unsafe` and generic functions cannot.
+`borrow fn` type may be passed by name: `apply(v, double)`. `extern`, `unsafe` and generic functions cannot.
 
-**Generic code.** A `scoped fn` type may mention the enclosing function's type parameters in its parameters
-(`fn for_each<T>(xs: Slice<T>, f: scoped fn(T))`), and closures may be written inside generic functions. At a call
+**Generic code.** A `borrow fn` type may mention the enclosing function's type parameters in its parameters
+(`fn for_each<T>(xs: Slice<T>, f: borrow fn(T))`), and closures may be written inside generic functions. At a call
 the closure's parameter types are taken from the type parameters already bound by the arguments before it,
-so the slice goes first: `for_each(xs, |x| ...)`. A `scoped fn` may return a type parameter
-(`fn lock<R>(self, f: scoped fn(inout T) -> R) -> R`): when no argument binds it, the closure's body does, from its
-expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `void`. A `scoped fn` may not
-return a type built from a type parameter (`Option<T>`) or a closure. Generic functions may return `T`, `Option<T>`, `Result<T, E>`, `Vec<T>`, `Ptr<T>`, etc. (only `Slice<T>` cannot be returned by any function). A concrete `scoped fn` parameter cannot
-be forwarded to a generic `scoped fn(T)` parameter, and named functions cannot be passed to one.
+so the slice goes first: `for_each(xs, |x| ...)`. A `borrow fn` may return a type parameter
+(`fn lock<R>(self, f: borrow fn(inout T) -> R) -> R`): when no argument binds it, the closure's body does, from its
+expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `void`. A `borrow fn` may not
+return a type built from a type parameter (`Option<T>`) or a closure. Generic functions may return `T`, `Option<T>`, `Result<T, E>`, `Vec<T>`, `Ptr<T>`, etc. (only `Slice<T>` cannot be returned by any function). A concrete `borrow fn` parameter cannot
+be forwarded to a generic `borrow fn(T)` parameter, and named functions cannot be passed to one.
 
 **Lowering.** The body becomes a `static` C function whose first parameter is an environment pointer. The
 environment is a stack struct in the creating function holding one pointer per captured variable. A closure
@@ -373,14 +373,14 @@ let h = thread.spawn([sink job] || work(sink job))
   `let`, passed with `sink`, and bound to a type parameter. Dropping one drops what it captured.
 - **Capture list.** `[sink a, b]` before the parameters. `sink a` moves `a` in, so `a` cannot be used afterwards;
   `b` copies a `@copy` value or a `str`. The list must name every variable the body uses; a closure that uses none
-  may leave it out (`thread.spawn(|| work())`). A slice or a `scoped fn` cannot be captured, since they only borrow.
+  may leave it out (`thread.spawn(|| work())`). A slice or a `borrow fn` cannot be captured, since they only borrow.
 - **Expected type.** The closure is checked against an `owned fn` or `once fn` type from where it is written: a call
   argument, field initializer, `return` or annotated `let`.
 - **Body.** A `once fn` owns its captures while it runs: it may move them out, and drops the rest. An `owned fn`
   keeps them for its next call, so it may only read them; the error for a move suggests a `once fn`, and state
   that changes between calls belongs in a `Mutex` or atomic it captures.
 - **Calls.** `f(x)` calls either kind; calling a `once fn` moves `f`, so it cannot be called twice, and one held in
-  a field cannot be called (that would move part of the struct). An `owned fn` can be lent where a `scoped fn` of
+  a field cannot be called (that would move part of the struct). An `owned fn` can be lent where a `borrow fn` of
   the same signature is expected; a `once fn` cannot, because the callee may call it again. A plain function can
   be used where either type is expected.
 - **Lowering.** `AsterOwnedClosure { fn, env, drop_env }`: `env` is a heap block holding the captured values, and
@@ -724,10 +724,10 @@ tx.send(sink job)                          // waits while 64 are queued
 jobs.each(|job| run(sink job))             // until every sender is gone
 ```
 
-- `Mutex<T>.lock<R>(self, f: scoped fn(inout T) -> R) -> R` runs `f` with the lock held. `f` cannot keep the value
+- `Mutex<T>.lock<R>(self, f: borrow fn(inout T) -> R) -> R` runs `f` with the lock held. `f` cannot keep the value
   (it is `inout`, §3.2), so no guard outlives the lock. Locking the same mutex again inside `f` panics rather than
   deadlocks. A panic aborts (D2), so there is no poisoning.
-- `Shared<T>.read<R>(self, f: scoped fn(T) -> R) -> R` reads a value nobody changes.
+- `Shared<T>.read<R>(self, f: borrow fn(T) -> R) -> R` reads a value nobody changes.
 - `Atomic` holds an `i64`: `load`, `store`, `add` (returns the new value), `compare_exchange`.
 - `Receiver<T>.new(capacity)` makes a channel; `sender()` adds a sender. `send(sink v) -> Option<T>` waits while the
   channel is full and gives `v` back, as `Some(v)`, if no receiver is left. `recv() -> Option<T>` waits for a value and
@@ -753,7 +753,7 @@ while sync.select(|s| {
 
 ### 10.2 Fork-join
 
-`thread.join(f, g)` runs two `scoped fn()` closures at the same time, `f` on the calling thread and `g` on another, and
+`thread.join(f, g)` runs two `borrow fn()` closures at the same time, `f` on the calling thread and `g` on another, and
 returns when both are done. Because neither outlives the call, they may borrow the caller's variables, which `spawn`'s
 closures cannot. The rule for two closures in one call (§3.5) is what makes this safe: if either closure changes a
 variable, the other cannot use it. Results come back through captured variables.

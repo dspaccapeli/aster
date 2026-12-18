@@ -25,7 +25,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `max_i32(a, b)` | Monomorphic convenience |
 | `swap<T>(inout a: T, inout b: T)`, `swap_i32(inout a, inout b)` | Swap two distinct mutable places of any type `T` without cloning or dropping |
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
-| `split_at<T>(inout s: Slice<T>, mid: usize, f: scoped fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
+| `split_at<T>(inout s: Slice<T>, mid: usize, f: borrow fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`); your own type implements `core.Display` |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
 
@@ -148,7 +148,7 @@ and threads share through `std/sync`, whose waits park a task instead of blockin
 | :--- | :--- |
 | `spawn<T>(sink f: once fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(sink job))` |
 | `Task<T>.join(sink self) -> T` | Waits for the task and returns its result; dropping a `Task<T>` without joining lets it finish on its own and drops its result |
-| `join(f: scoped fn(), g: scoped fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
+| `join(f: borrow fn(), g: borrow fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
 | `sleep(ms: i64)` | Waits `ms` milliseconds while other tasks run |
 | `yield()` | Lets other tasks run first |
 
@@ -180,18 +180,18 @@ move to threads with `sink`, and what they share is freed with the last one. See
 | Item | Description |
 | :--- | :--- |
 | `Mutex<T>.new(sink v)` | A value threads change one at a time |
-| `m.lock<R>(f: scoped fn(inout T) -> R) -> R` | Runs `f` with the lock held and returns its result: `m.lock(\|n\| { n += 1 })`, `let v = m.lock(\|n\| n)`. Locking it again inside `f` panics. |
-| `Shared<T>.new(sink v)`, `s.read<R>(f: scoped fn(T) -> R) -> R` | A value threads read and nobody changes |
+| `m.lock<R>(f: borrow fn(inout T) -> R) -> R` | Runs `f` with the lock held and returns its result: `m.lock(\|n\| { n += 1 })`, `let v = m.lock(\|n\| n)`. Locking it again inside `f` panics. |
+| `Shared<T>.new(sink v)`, `s.read<R>(f: borrow fn(T) -> R) -> R` | A value threads read and nobody changes |
 | `Atomic.new(v: i64)` | `load`, `store`, `add` (returns the new value), `compare_exchange(expected, desired) -> bool` |
 | `Receiver<T>.new(capacity)` | A bounded channel, seen from its receiving end |
 | `rx.sender() -> Sender<T>` | A sender for it; clone either end for more |
 | `tx.send(sink v) -> Option<T>` | Queues `v`, waiting while the channel is full; `Some(v)` gives it back if no receiver is left |
 | `rx.recv() -> Option<T>` | The next value, waiting for one; `None` once every sender is gone and the queue is empty |
-| `rx.each(f: scoped fn(sink T))` | Runs `f` on each value until the stream ends |
-| `select(body: scoped fn(inout Select)) -> bool` | Waits until one case named in `body` can run, runs it and returns `true`; `false` once every channel ended and there is no timeout. `body` may run several times, so it should only name cases. |
-| `s.recv<T>(rx: Receiver<T>, f: scoped fn(sink T))` | A case: a value from `rx` |
-| `s.send<T>(tx: Sender<T>, f: scoped fn() -> T)` | A case: sends the value returned by `f` once `tx` has room (`f` only runs if this case is chosen; pair with `Option.take()` for non-`@copy` values) |
-| `s.timeout(ms: u64, f: scoped fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
+| `rx.each(f: borrow fn(sink T))` | Runs `f` on each value until the stream ends |
+| `select(body: borrow fn(inout Select)) -> bool` | Waits until one case named in `body` can run, runs it and returns `true`; `false` once every channel ended and there is no timeout. `body` may run several times, so it should only name cases. |
+| `s.recv<T>(rx: Receiver<T>, f: borrow fn(sink T))` | A case: a value from `rx` |
+| `s.send<T>(tx: Sender<T>, f: borrow fn() -> T)` | A case: sends the value returned by `f` once `tx` has room (`f` only runs if this case is chosen; pair with `Option.take()` for non-`@copy` values) |
+| `s.timeout(ms: u64, f: borrow fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
 
 `core.drop(sink x)` drops a handle early, as in `core.drop(sink tx)` to end a stream.
 

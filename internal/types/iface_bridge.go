@@ -151,7 +151,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 
 		var resolveIfaceType func(name string, tparams map[string]*Type) *Type
 		resolveIfaceType = func(name string, tparams map[string]*Type) *Type {
-			scopedName, scoped := strings.CutPrefix(name, "scoped ")
+			scopedName, scoped := strings.CutPrefix(name, "borrow ")
 			ownedName, owned := strings.CutPrefix(scopedName, "owned ")
 			onceName, once := strings.CutPrefix(ownedName, "once ")
 			if inner, retName, ok := splitFnName(onceName); ok {

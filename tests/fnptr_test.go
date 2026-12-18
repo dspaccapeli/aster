@@ -25,7 +25,7 @@ fn pick(first: bool) -> fn(i32) -> i32 {
 }
 fn compose(g: fn(fn(i32) -> i32, i32) -> i32) -> i32 { return g(inc, 1) }
 fn first_of(fs: Slice<fn(i32) -> i32>) -> fn(i32) -> i32 { return fs[0] }
-fn each(f: scoped fn(i32)) { f(1) }
+fn each(f: borrow fn(i32)) { f(1) }
 
 fn main() -> i32 {
     let f = double
@@ -58,7 +58,7 @@ fn main() -> i32 {
 func TestFnValueRejections(t *testing.T) {
 	const pre = `extern "C" fn abs(x: i32) -> i32
 fn inc(x: i32) -> i32 { return x + 1 }
-fn takes_scoped(f: scoped fn()) {}
+fn takes_scoped(f: borrow fn()) {}
 struct R { v: i32 }
 fn eat(sink r: R) {}
 `
@@ -76,7 +76,7 @@ fn main() -> i32 {
     unsafe { let f = abs }
     return 0
 }`, "cannot be used as a function value"},
-		{"function with a scoped fn parameter", `fn main() -> i32 {
+		{"function with a borrow fn parameter", `fn main() -> i32 {
     let f = takes_scoped
     return 0
 }`, "cannot be used as a function value"},

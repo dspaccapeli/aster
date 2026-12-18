@@ -49,7 +49,7 @@ struct Button {
     on_click: owned fn(i32) -> i32,
 }
 
-fn twice(f: scoped fn(i32) -> i32, x: i32) -> i32 {
+fn twice(f: borrow fn(i32) -> i32, x: i32) -> i32 {
     return f(f(x))
 }
 
@@ -147,7 +147,7 @@ func TestOwnedClosureErrors(t *testing.T) {
  let f: owned fn() -> i32 = [n] || { n += 1
  return n }
  return 0 }`, "an owned fn cannot change what it captured"},
-		{"a once fn as a scoped fn", `fn call(f: scoped fn() -> i32) -> i32 { return f() }
+		{"a once fn as a borrow fn", `fn call(f: borrow fn() -> i32) -> i32 { return f() }
 fn main() -> i32 { let f: once fn() -> i32 = || 1
  return call(f) }`, "may be called more than once"},
 		{"copying a closure", `fn main() -> i32 { let f: owned fn() -> i32 = || 1

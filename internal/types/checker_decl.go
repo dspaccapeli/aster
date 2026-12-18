@@ -532,7 +532,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	}
 	if te.Kind == ast.TypeClosure {
 		if !c.allowClosureType {
-			c.diags.Add(te.Span, "scoped fn(...) closure types are only allowed as parameter types of functions and inherent methods")
+			c.diags.Add(te.Span, "borrow fn(...) closure types are only allowed as parameter types of functions and inherent methods")
 			return Invalid
 		}
 		c.allowClosureType = false // closures cannot take closures

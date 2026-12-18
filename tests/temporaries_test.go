@@ -28,8 +28,8 @@ fn pk2(r: R, n: i32) -> i32 { return r.id + n }
 fn eat(sink r: R, n: i32) -> i32 { return r.id + n }
 fn gen<T: Sh>(x: T) -> i32 { return x.sh() }
 fn pair(sink a: R, sink b: R) -> P { return P { a: a, b: b } }
-fn ap(f: scoped fn() -> i32) -> i32 { return f() }
-fn apv(f: scoped fn()) { f() }
+fn ap(f: borrow fn() -> i32) -> i32 { return f() }
+fn apv(f: borrow fn()) { f() }
 fn dot() { unsafe { putchar(46) } }
 fn wrap(sink p: P) -> R { return R { id: p.a.id } }
 fn fr() -> Result<i32, R> { return Result.Ok(res(1)? + res(2)?) }

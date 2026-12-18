@@ -58,7 +58,7 @@ fn call_owned(f: owned fn() -> i32) -> i32 {
 }
 
 // 3. OwnedAsScoped temporary must be evaluated once and dropped.
-fn call_scoped(f: scoped fn() -> i32) -> i32 {
+fn call_scoped(f: borrow fn() -> i32) -> i32 {
     return f()
 }
 
@@ -84,7 +84,7 @@ fn make_adder(calls: sync.Atomic) -> once fn(i32) -> i32 {
 }
 
 // 6. ExprTry (?) inside a closure returning generic R (lamRetOut).
-fn with_fallback<R>(sink fallback: R, f: scoped fn() -> R) -> R {
+fn with_fallback<R>(sink fallback: R, f: borrow fn() -> R) -> R {
     return f()
 }
 
@@ -99,7 +99,7 @@ fn lock_try(ok_flag: bool) -> Result<i32, i32> {
 }
 
 // 7. Generic scoped closure capturing and receiving opaque Option<T>.
-fn map_opt<T>(sink o: Option<T>, f: scoped fn(Option<T>) -> i32) -> i32 {
+fn map_opt<T>(sink o: Option<T>, f: borrow fn(Option<T>) -> i32) -> i32 {
     let held = o
     return call_scoped(|| f(held))
 }

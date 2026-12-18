@@ -463,7 +463,7 @@ func (c *Checker) fnValue(eid ast.ExprID, span diag.Span, sig *FnSig) *Type {
 	}
 	for _, p := range sig.Params {
 		if p.Type != nil && p.Type.Kind == KindClosure {
-			c.diags.Add(span, "function %q takes a scoped fn parameter and cannot be used as a function value", sig.Name)
+			c.diags.Add(span, "function %q takes a borrow fn parameter and cannot be used as a function value", sig.Name)
 			break
 		}
 	}

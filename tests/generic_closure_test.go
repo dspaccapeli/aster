@@ -11,7 +11,7 @@ import (
 )
 
 // genericClosuresProgram exercises closures over generic element types: Slice<T> parameters,
-// scoped fn(T) parameters, closures written inside generic functions (which capture the function's type
+// borrow fn(T) parameters, closures written inside generic functions (which capture the function's type
 // information), trait-bounded T, and move-only Drop elements. It returns 42 when every check holds.
 const genericClosuresProgram = `
 import "std/mem"
@@ -31,7 +31,7 @@ impl Drop for Owner {
     fn drop(inout self) {}
 }
 
-fn for_each<T>(xs: Slice<T>, f: scoped fn(T)) {
+fn for_each<T>(xs: Slice<T>, f: borrow fn(T)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
@@ -39,13 +39,13 @@ fn for_each<T>(xs: Slice<T>, f: scoped fn(T)) {
     }
 }
 
-fn count_if<T>(xs: Slice<T>, pred: scoped fn(T) -> bool) -> i32 {
+fn count_if<T>(xs: Slice<T>, pred: borrow fn(T) -> bool) -> i32 {
     var n: i32 = 0
     for_each(xs, |x| { if pred(x) { n += 1 } })
     return n
 }
 
-fn index_of<T>(xs: Slice<T>, pred: scoped fn(T) -> bool) -> i32 {
+fn index_of<T>(xs: Slice<T>, pred: borrow fn(T) -> bool) -> i32 {
     var i: usize = 0
     while i < xs.len() {
         if pred(xs[i]) {
@@ -63,7 +63,7 @@ fn count_ge<T: Ord>(xs: Slice<T>, pivot: T) -> i32 {
     return n
 }
 
-fn visit_owners(xs: Slice<Owner>, f: scoped fn(Owner)) {
+fn visit_owners(xs: Slice<Owner>, f: borrow fn(Owner)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
@@ -126,13 +126,13 @@ fn double(x: i32) -> i32 { return x * 2 }
 fn bump(inout x: i32) { x += 5 }
 fn eat(sink r: R) {}
 
-fn apply(a: i32, f: scoped fn(i32) -> i32) -> i32 { return f(a) }
-fn twice(inout a: i32, f: scoped fn(inout i32)) {
+fn apply(a: i32, f: borrow fn(i32) -> i32) -> i32 { return f(a) }
+fn twice(inout a: i32, f: borrow fn(inout i32)) {
     f(inout a)
     f(inout a)
 }
-fn use_r(f: scoped fn(sink R)) { f(R { id: 1 }) }
-fn add_to(inout a: i32, f: scoped fn(i32) -> i32) { a = f(a) }
+fn use_r(f: borrow fn(sink R)) { f(R { id: 1 }) }
+fn add_to(inout a: i32, f: borrow fn(i32) -> i32) { a = f(a) }
 
 fn main() -> i32 {
     var v: i32 = 1
@@ -171,21 +171,21 @@ func TestNamedFunctionsAndFieldCapturesRun(t *testing.T) {
 func TestNamedFunctionAndFieldCaptureRejections(t *testing.T) {
 	cases := []struct{ name, src, wantErr string }{
 		{"named function with the wrong signature", `fn f(x: i32) -> i32 { return x }
-fn run(g: scoped fn(i32)) {}
+fn run(g: borrow fn(i32)) {}
 fn main() -> i32 { run(f)
     return 0 }`, `does not match the expected type`},
 		{"named function with the wrong mode", `fn f(inout x: i32) {}
-fn run(g: scoped fn(i32)) {}
+fn run(g: borrow fn(i32)) {}
 fn main() -> i32 { run(f)
     return 0 }`, `does not match the expected type`},
 		{"named function for a generic closure parameter", `fn show(x: i32) {}
-fn each<T>(xs: Slice<T>, f: scoped fn(T)) {}
+fn each<T>(xs: Slice<T>, f: borrow fn(T)) {}
 fn main() -> i32 {
     each([1, 2], show)
     return 0
 }`, `named function cannot be passed to the generic closure parameter`},
 		{"closure uses the field the call passes inout", `struct P { a: i32, b: i32 }
-fn add_to(inout a: i32, f: scoped fn(i32) -> i32) { a = f(a) }
+fn add_to(inout a: i32, f: borrow fn(i32) -> i32) { a = f(a) }
 fn main() -> i32 {
     var p = P { a: 1, b: 2 }
     add_to(inout p.a, |x| x + p.a)
@@ -193,14 +193,14 @@ fn main() -> i32 {
 }`, `aliasing violation`},
 		{"closure uses the whole struct while a field is passed inout", `struct P { a: i32, b: i32 }
 fn read(p: P) -> i32 { return p.a }
-fn add_to(inout a: i32, f: scoped fn(i32) -> i32) { a = f(a) }
+fn add_to(inout a: i32, f: borrow fn(i32) -> i32) { a = f(a) }
 fn main() -> i32 {
     var p = P { a: 1, b: 2 }
     add_to(inout p.a, |x| x + read(p))
     return 0
 }`, `aliasing violation`},
 		{"closure writes a field the call reads", `struct P { a: i32, b: i32 }
-fn two(a: i32, f: scoped fn()) {}
+fn two(a: i32, f: borrow fn()) {}
 fn main() -> i32 {
     var p = P { a: 1, b: 2 }
     two(p.a, || { p.a = 5 })

@@ -13,7 +13,7 @@ extern "C" fn aster_task_join_any(t: rawptr)
 extern "C" fn aster_task_release(t: rawptr)
 extern "C" fn aster_task_sleep_ms(ms: i64)
 extern "C" fn aster_task_yield()
-extern "C" fn aster_task_join_both(f: scoped fn(), g: scoped fn())
+extern "C" fn aster_task_join_both(f: borrow fn(), g: borrow fn())
 
 // A running task returning a value of type T. Dropping it without join lets the task finish on its own
 // and drops its result.
@@ -63,6 +63,6 @@ pub fn yield() {
 // Runs f and g at the same time, f here and g on the work-stealing task pool, and returns when both are done.
 // Unlike spawn, they may borrow this function's variables, since neither outlives the call; the usual rule for
 // two closures in one call keeps them from changing the same variable. Under heavy nesting, g runs here after f.
-pub fn join(f: scoped fn(), g: scoped fn()) {
+pub fn join(f: borrow fn(), g: borrow fn()) {
     unsafe { aster_task_join_both(f, g) }
 }

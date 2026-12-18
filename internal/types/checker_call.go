@@ -336,7 +336,7 @@ func (c *Checker) checkFnPtrCall(eid ast.ExprID, e ast.Expr, name string) *Type 
 		return Invalid
 	}
 	if ContainsTypeParam(ft) {
-		c.diags.Add(e.Span, "calling %q is not supported yet because its fn type mentions a type parameter; use scoped fn", name)
+		c.diags.Add(e.Span, "calling %q is not supported yet because its fn type mentions a type parameter; use borrow fn", name)
 		return Invalid
 	}
 	c.checked.FnPtrCalls[eid] = ft

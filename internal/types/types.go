@@ -624,7 +624,7 @@ func (cf *CheckedFile) internClosureKind(params []ParamInfo, ret *Type, kind Kin
 			parts[i] = p.Type.String()
 		}
 	}
-	prefix := "scoped"
+	prefix := "borrow"
 	if kind == KindOwnedFn {
 		prefix = "owned"
 		if once {

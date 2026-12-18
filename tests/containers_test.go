@@ -228,7 +228,7 @@ struct P { name: str }
 enum Named { Name(str), Nobody }
 struct Two { a: str, b: str }
 fn pair(a: str, sink o: Option<str>) -> Option<Two> { return Option.Some(Two { a: a, b: o? }) }
-fn with(s: str, f: scoped fn(str)) { f(s) }
+fn with(s: str, f: borrow fn(str)) { f(s) }
 fn tags() -> vec.Vec<str> { var v = vec.Vec<str>.new()
  v.push(text("a"))
  return v }

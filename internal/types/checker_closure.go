@@ -75,7 +75,7 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		return Invalid
 	}
 	if expected == nil || expected.Kind != KindClosure {
-		c.diags.Add(e.Span, "a closure can only be passed where a parameter has a scoped fn(...) type")
+		c.diags.Add(e.Span, "a closure can only be passed where a parameter has a borrow fn(...) type")
 		return Invalid
 	}
 	info := c.checkLambdaBody(eid, e, expected)
@@ -199,7 +199,7 @@ func (c *Checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, expected *Type) *
 			c.diags.Add(lc.Span, "an owned closure cannot capture the slice %q: a slice only borrows its elements", lc.Name)
 			return Invalid
 		case v.typ.Kind == KindClosure:
-			c.diags.Add(lc.Span, "an owned closure cannot capture %q: a scoped fn is only borrowed for the call it is passed to", lc.Name)
+			c.diags.Add(lc.Span, "an owned closure cannot capture %q: a borrow fn is only borrowed for the call it is passed to", lc.Name)
 			return Invalid
 		case !lc.Sink && !v.typ.IsCopy && v.typ.Kind != KindStr:
 			c.diags.Add(lc.Span, "%q is not @copy: write `sink %s` to move it into the closure", lc.Name, lc.Name)

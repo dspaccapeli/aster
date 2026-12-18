@@ -21,7 +21,7 @@ impl Drop for Res { fn drop(inout self) { unsafe { putchar(65) } } }
 pub trait Show { fn show(self) -> i32 }
 impl Show for i32 { fn show(self) -> i32 { return 1 } }
 pub fn show<T: Show>(v: T) -> i32 { return v.show() }
-pub fn each(f: scoped fn(Pt) -> i32) -> i32 { return f(Pt { x: 1 }) }
+pub fn each(f: borrow fn(Pt) -> i32) -> i32 { return f(Pt { x: 1 }) }
 pub fn call(f: fn(Pt) -> i32) -> i32 { return f(Pt { x: 1 }) }
 `
 
@@ -36,7 +36,7 @@ pub trait Show { fn extra(self) -> i32
 impl Show for i32 { fn extra(self) -> i32 { return 100 }
     fn show(self) -> i32 { return 2 } }
 pub fn show<T: Show>(v: T) -> i32 { return v.show() }
-pub fn each(f: scoped fn(Pt) -> i32) -> i32 { return f(Pt { p: 9, q: 2 }) }
+pub fn each(f: borrow fn(Pt) -> i32) -> i32 { return f(Pt { p: 9, q: 2 }) }
 pub fn call(f: fn(Pt) -> i32) -> i32 { return f(Pt { p: 9, q: 2 }) }
 `
 
@@ -67,7 +67,7 @@ func TestSameNamedTypesFromTwoPackages(t *testing.T) {
 		name, src string
 		want      int
 	}{
-		{"scoped fn", `fn main() -> i32 { return a.each(|v| v.x) * 10 + b.each(|v| v.q) }`, 12},
+		{"borrow fn", `fn main() -> i32 { return a.each(|v| v.x) * 10 + b.each(|v| v.q) }`, 12},
 		{"fn", `fn fa(v: a.Pt) -> i32 { return v.x }
 fn fb(v: b.Pt) -> i32 { return v.q }
 fn main() -> i32 { return a.call(fa) * 10 + b.call(fb) }`, 12},
@@ -122,8 +122,8 @@ fn main() -> i32 {
 func TestSameNamedTypesAreNotInterchangeable(t *testing.T) {
 	const imports = "import \"a\"\nimport \"b\"\n"
 	cases := []struct{ name, src, wantErr string }{
-		{"scoped fn", `fn fwd(f: scoped fn(a.Pt) -> i32) -> i32 { return b.each(f) }
-fn main() -> i32 { return fwd(|v| v.x) }`, "has type scoped fn(a.Pt) -> i32, expected scoped fn(b.Pt) -> i32"},
+		{"borrow fn", `fn fwd(f: borrow fn(a.Pt) -> i32) -> i32 { return b.each(f) }
+fn main() -> i32 { return fwd(|v| v.x) }`, "has type borrow fn(a.Pt) -> i32, expected borrow fn(b.Pt) -> i32"},
 		{"ptr", `fn main() -> i32 {
     let s: Ptr<a.Pt> = ptr_null()
     let t: Ptr<b.Pt> = s
