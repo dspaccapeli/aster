@@ -1,6 +1,12 @@
 .aster-cache/
 .DS_Store
 CLAUDE.md
+ROADMAP.md
+docs/DEVLOG.md
+docs/HARDENING_PLAN.md
+docs/concurrency-options.md
+docs/concurrency-examples.md
+docs/slices/
 *.o
 *.out
 /aster

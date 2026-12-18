@@ -4,8 +4,7 @@ Aster is an experimental systems language with no garbage collector, determinist
 memory safety **without lifetime annotations**. The compiler is written in Go and compiles each package
 to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
 
-> **Status:** v0.0.1 (pre-alpha). Slices 01–24 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
-> including containers, compile-once generics, owned closures, minimal portable `std/` (with `io.Reader`/`Writer`), `aster.pkg`/`aster.lock` package management with `allow_unsafe` auditing, and official `@aster/task` and `@aster/net` packages. Expect rough edges.
+> **Status:** v0.0.1 (pre-alpha). Core language, containers, compile-once generics, owned closures, minimal portable `std/` (with `io.Reader`/`Writer`), `aster.pkg`/`aster.lock` package management with `allow_unsafe` auditing, and official `@aster/task` and `@aster/net` packages are all working. Expect rough edges.
 
 ## The idea
 
@@ -19,9 +18,7 @@ to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
 - **Separate compilation.** Packages form an acyclic DAG. Each compiles once to a `.iface` summary,
   a `.h` header and a cached `.o`. Generics are compiled once per package using witness tables.
 
-The full design is in [SPEC.md](SPEC.md); each slice has a short design note under [docs/slices](docs/slices).
-The principles every design is checked against, and the decisions already settled, are in
-[docs/PRINCIPLES.md](docs/PRINCIPLES.md).
+The full language design is in [SPEC.md](SPEC.md). The principles every design is checked against, and the decisions already settled, are in [docs/PRINCIPLES.md](docs/PRINCIPLES.md).
 
 ## A taste
 
