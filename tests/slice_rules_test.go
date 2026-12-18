@@ -53,7 +53,7 @@ func TestSliceRejections(t *testing.T) {
 		{"as a type argument", body(ints + "let n = id(s)"), borrowed},
 		{"copied", body(ints + "var t = s"), "cannot be copied into another variable"},
 		{"reassigned", body("var s: Slice<i32> = [1]\n if true { s = [2, 3] }"), "cannot be reassigned"},
-		{"part of a slice", body(ints + "let t = s[0..1]"), "not supported"},
+		{"part of a slice stored in a variable", body(ints + "let t = s[0..1]"), "cannot be copied into another variable"},
 		{"element used twice", body("let r = mk(1)\n let s: Slice<R> = [r, r]"), `use of moved value "r"`},
 		{"element used after", body("let r = mk(1)\n let s: Slice<R> = [r]\n let n = r.id"), `use of moved value "r"`},
 		{"element out of a parameter", "fn f(r: R) { let s: Slice<R> = [r] }\n" + body(""), "cannot move out of borrowed"},

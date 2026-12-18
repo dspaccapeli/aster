@@ -594,6 +594,12 @@ func (c *checker) visit(eid ast.ExprID) {
 		c.checkRead(e.LHS)
 
 	case ast.ExprBinary, ast.ExprRange:
+		if e.Kind == ast.ExprBinary {
+			if _, isTrait := c.checked.TraitMethodCalls[eid]; isTrait || c.checked.MethodCalls[eid] != nil {
+				c.checkOperands([]operand{{expr: e.LHS, ref: true}, {expr: e.RHS}})
+				break
+			}
+		}
 		c.checkRead(e.LHS)
 		if e.Op == lexer.AndAnd || e.Op == lexer.OrOr {
 			c.checkLazy(eid, e.RHS)

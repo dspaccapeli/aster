@@ -83,6 +83,16 @@ static inline size_t aster_bounds_check(size_t idx, size_t len, const char* file
     return idx;
 }
 
+/* Checks slice sub-range lo..hi against len, returning hi - lo. */
+static inline size_t aster_slice_range_check(size_t lo, size_t hi, size_t len, const char* file, int line) {
+    if (lo > hi || hi > len) {
+        fflush(stdout);
+        fprintf(stderr, "panic at %s:%d: slice bounds %zu..%zu out of range for length %zu\n", file, line, lo, hi, len);
+        abort();
+    }
+    return hi - lo;
+}
+
 /* Integer division. C leaves x / 0 and MIN / -1 undefined: the first panics, the second wraps like the
    rest of Aster's integer arithmetic. */
 #define ASTER_DIV_COMMON(T, name, MINUS_ONE_DIV, MINUS_ONE_REM) \

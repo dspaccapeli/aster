@@ -160,8 +160,7 @@ A number literal, or an operation on literals only, has no type of its own. It t
 the place it goes to, and is otherwise `i32`, or `f64` if it has a fraction or exponent. So `x / 2` works for a float `x`, and
 `let m: u32 = 1 << 31` is a `u32`. A literal that does not fit its type is a compile error.
 
-`==` and `!=` compare numbers, `bool`, `str` (by content), pointers and plain functions. Structs and enums are compared with `a.eq(b)`,
-from `@derive(Eq)`.
+`==` and `!=` compare numbers, `bool`, `str` (by content), pointers, plain functions, and any struct, enum, or type parameter implementing `Eq` (via `Eq.eq`, e.g. from `@derive(Eq)`).
 
 Integer arithmetic wraps on overflow, including `MIN / -1` (which is `MIN`, with remainder 0). Dividing by zero, or taking a
 remainder by zero, panics; a literal or constant zero divisor is a compile error.
@@ -179,7 +178,7 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
 `const N: usize = 8` to use it as a `usize`. A constant whose value overflows its type is a compile error.
 
 ### 3.2 Built-in Compound Types
-- **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` (panics on out-of-bounds). It is a borrowed view, so like a closure value it can only be used (`s[i]`, `s.len()`) or passed to a call:
+- **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` and sub-slicing `slice[a..b]` (both panic on out-of-bounds or inverted ranges). It is a borrowed view, so like a closure value it can only be used (`s[i]`, `s[a..b]`, `s.len()`) or passed to a call:
   - It cannot be returned, copied into another variable, reassigned, or stored in a struct, enum, `Option`, `Result`, `Ptr` or another slice, and it cannot be bound to a type parameter (so it cannot be sent to a thread).
   - A slice variable is therefore always a parameter or a literal, no slice outlives its elements, and only read-only parameters can share elements.
   - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. A literal whose elements need dropping must initialize a variable.

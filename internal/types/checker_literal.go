@@ -157,7 +157,7 @@ func (c *Checker) checkOperandPair(e ast.Expr, expected *Type) (lt, rt *Type) {
 	return lt, c.checkExpr(e.RHS, lt)
 }
 
-func (c *Checker) checkBinary(e ast.Expr, expected *Type) *Type {
+func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	if e.Op == lexer.Shl || e.Op == lexer.Shr {
 		var want *Type
 		if c.isLiteral(e.LHS) {
@@ -206,8 +206,23 @@ func (c *Checker) checkBinary(e ast.Expr, expected *Type) *Type {
 		switch {
 		case lt.IsNumeric(), lt == Bool, lt == Str, lt.Kind == KindRawPtr, lt.Kind == KindPtr, lt.Kind == KindFn:
 			return Bool
-		case lt.Kind == KindStruct || lt.Kind == KindEnum || lt.Kind == KindTypeParam:
-			c.diags.Add(e.Span, "operator %s does not work on %s; compare with a.eq(b), which needs Eq (as in @derive(Eq))", e.Op, lt)
+		case lt.Kind == KindTypeParam:
+			eqTrait := c.checked.Traits["Eq"]
+			if eqTrait != nil && lt.HasBound(eqTrait) {
+				c.checked.TraitMethodCalls[eid] = TraitMethodRef{
+					TypeParam: lt,
+					Trait:     eqTrait,
+					Method:    eqTrait.Methods[0],
+				}
+				return Bool
+			}
+			c.diags.Add(e.Span, "operator %s does not work on %s: type parameter does not implement Eq", e.Op, lt)
+		case lt.Kind == KindStruct || lt.Kind == KindEnum:
+			if impl := c.checked.LookupTraitImpl("Eq", lt); impl != nil {
+				c.checked.MethodCalls[eid] = impl.Methods["eq"]
+				return Bool
+			}
+			c.diags.Add(e.Span, "operator %s does not work on %s: type does not implement Eq (add @derive(Eq) or impl Eq)", e.Op, lt)
 		default:
 			c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, lt)
 		}

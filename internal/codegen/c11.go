@@ -1520,6 +1520,32 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			})
 			return fmt.Sprintf("aster_str_slice(%s, (size_t)(%s), (size_t)(%s), %s)", args[0], args[1], args[2], e.panicLoc(eid))
 		}
+		if recvT.Kind == types.KindSlice && e.file.Exprs[ex.RHS].Kind == ast.ExprRange {
+			rng := e.file.Exprs[ex.RHS]
+			ids := []ast.ExprID{ex.LHS, rng.LHS, rng.RHS}
+			sliceCT := e.cType(recvT, false)
+			args := e.renderOrdered(ids, func(i int) (string, string) {
+				if i == 0 {
+					return e.renderExpr(ex.LHS), sliceCT
+				}
+				return e.renderExpr(ids[i]), e.cType(e.checked.ExprTypes[ids[i]], false)
+			})
+			slTmp := e.freshTmp("sl")
+			loTmp := e.freshTmp("lo")
+			hiTmp := e.freshTmp("hi")
+			lenTmp := e.freshTmp("len")
+			e.preStmts = append(e.preStmts,
+				fmt.Sprintf("%s %s = %s;", sliceCT, slTmp, args[0]),
+				fmt.Sprintf("size_t %s = (size_t)(%s);", loTmp, args[1]),
+				fmt.Sprintf("size_t %s = (size_t)(%s);", hiTmp, args[2]),
+				fmt.Sprintf("size_t %s = aster_slice_range_check(%s, %s, %s.len, %s);", lenTmp, loTmp, hiTmp, slTmp, e.panicLoc(eid)),
+			)
+			ptrExpr := fmt.Sprintf("(%s == 0 ? %s.ptr : %s.ptr + %s)", loTmp, slTmp, slTmp, loTmp)
+			if opaque(recvT.Elem) {
+				ptrExpr = fmt.Sprintf("(%s == 0 ? %s.ptr : (void*)((char*)%s.ptr + %s * %s->size))", loTmp, slTmp, slTmp, loTmp, e.typeInfoExpr(recvT.Elem))
+			}
+			return fmt.Sprintf("((%s){ .ptr = %s, .len = %s })", sliceCT, ptrExpr, lenTmp)
+		}
 		recvStr := e.renderExpr(ex.LHS)
 		if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent {
 			// recvStr is used twice below, so evaluate anything but a variable once, here.
@@ -1585,6 +1611,35 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s%s)", op, e.renderExpr(ex.LHS)))
 
 	case ast.ExprBinary:
+		if tmRef, ok := e.checked.TraitMethodCalls[eid]; ok {
+			wName := witnessName(tmRef.TypeParam, tmRef.Trait)
+			ids := []ast.ExprID{ex.LHS, ex.RHS}
+			args := append([]string{wName}, e.renderOrdered(ids, func(i int) (string, string) {
+				return e.renderExpr(ids[i]), "void*"
+			})...)
+			call := fmt.Sprintf("%s->m_%s(%s)", wName, tmRef.Method.Name, strings.Join(args, ", "))
+			if ex.Op == lexer.NotEq {
+				return fmt.Sprintf("(!(%s))", call)
+			}
+			return call
+		}
+		if mSig, ok := e.checked.MethodCalls[eid]; ok {
+			ids := []ast.ExprID{ex.LHS, ex.RHS}
+			var call string
+			if callsGeneric(mSig) {
+				call = e.genericCall(mSig.Generic, mSig.TypeArgs, ids)
+			} else {
+				args := e.renderOrdered(ids, func(i int) (string, string) {
+					p := sigParam(mSig, i)
+					return e.renderCallArg(ids[i], p, false), e.cParamType(p, false)
+				})
+				call = fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(args, ", "))
+			}
+			if ex.Op == lexer.NotEq {
+				return fmt.Sprintf("(!(%s))", call)
+			}
+			return call
+		}
 		op := ex.Op.String()
 		if op != "&&" && op != "||" {
 			ids := []ast.ExprID{ex.LHS, ex.RHS}

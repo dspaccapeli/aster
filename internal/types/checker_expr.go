@@ -302,21 +302,23 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 	case ast.ExprIndex:
 		recvT := c.checkExpr(e.LHS, nil)
 		if c.file.Exprs[e.RHS].Kind == ast.ExprRange {
-			if recvT == Str {
-				rng := c.file.Exprs[e.RHS]
-				loT := c.checkExpr(rng.LHS, Usize)
-				if loT != Invalid && !loT.IsInt() {
-					c.diags.Add(c.file.Exprs[rng.LHS].Span, "range start must be integer type, got %s", loT)
-				}
-				hiT := c.checkExpr(rng.RHS, Usize)
-				if hiT != Invalid && !hiT.IsInt() {
-					c.diags.Add(c.file.Exprs[rng.RHS].Span, "range end must be integer type, got %s", hiT)
-				}
-				t = Str
-				break
+			rng := c.file.Exprs[e.RHS]
+			loT := c.checkExpr(rng.LHS, Usize)
+			if loT != Invalid && !loT.IsInt() {
+				c.diags.Add(c.file.Exprs[rng.LHS].Span, "range start must be integer type, got %s", loT)
 			}
-			c.diags.Add(e.Span, "taking part of a slice with a range is not supported; pass the bounds along with the slice")
-			t = Invalid
+			hiT := c.checkExpr(rng.RHS, Usize)
+			if hiT != Invalid && !hiT.IsInt() {
+				c.diags.Add(c.file.Exprs[rng.RHS].Span, "range end must be integer type, got %s", hiT)
+			}
+			if recvT == Invalid {
+				t = Invalid
+			} else if recvT == Str || recvT.Kind == KindSlice {
+				t = recvT
+			} else {
+				c.diags.Add(e.Span, "cannot sub-slice type %s (only Slice<T> and str support s[a..b])", recvT)
+				t = Invalid
+			}
 			break
 		}
 		if recvT.Kind == KindStruct && recvT.Methods["borrow[]"] != nil {
@@ -431,7 +433,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		}
 
 	case ast.ExprBinary:
-		t = c.checkBinary(e, expected)
+		t = c.checkBinary(eid, e, expected)
 
 	case ast.ExprCall:
 		t = c.checkCall(eid, e, expected)

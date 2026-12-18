@@ -46,7 +46,9 @@ func (e *Emitter) calls(id ast.ExprID) bool {
 		case ast.ExprTry, ast.ExprIndex:
 			return true
 		case ast.ExprBinary:
-			return x.Op == lexer.Slash || x.Op == lexer.Percent || x.Op == lexer.Shl || x.Op == lexer.Shr
+			_, isTrait := e.checked.TraitMethodCalls[id]
+			return x.Op == lexer.Slash || x.Op == lexer.Percent || x.Op == lexer.Shl || x.Op == lexer.Shr ||
+				e.checked.MethodCalls[id] != nil || isTrait
 		}
 		return false
 	})

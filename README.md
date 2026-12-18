@@ -123,7 +123,7 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 
 ## What works today
 
-- Integer, float and bitwise arithmetic, `0xFF`-style literals, `const`, and `==` on numbers and text.
+- Integer, float and bitwise arithmetic, `0xFF`-style literals, `const`, and `==`/`!=` on numbers, `str`, pointers, and any type implementing `Eq`.
 - Primitives, `struct`, tagged-union `enum`, shallow exhaustive `match`, `?`, `Slice<T>`, `str`, `for`
   over ranges and over the elements of slices, vectors and maps, function pointers, `panic`.
 - Non-escaping closures (`scoped fn(...)` parameters) and escaping owned closures (`owned fn`, `once fn` with explicit capture lists), including over generic element types (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
@@ -143,8 +143,7 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
 
 - No stored or returned references, partial moves, unwinding panics, or macros.
 - Owned/once closures cannot yet be created inside generic functions.
-- `Slice<T>` is a borrowed view: it can be used or passed to a call, but not returned, copied, stored or sent to a thread.
-  Taking part of a slice (`s[a..b]`) is not supported yet.
+- `Slice<T>` is a borrowed view: it can be used (`s[i]`, `s[a..b]`, `s.len()`) or passed to a call, but not returned, copied, stored or sent to a thread.
 - A `for` loop cannot change the elements it iterates over (loop over the indexes instead), and `match` bindings cannot mutate payloads in place (`match sink` moves them out).
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
   is correct. Every such operation requires an `unsafe` block or `unsafe fn`.
