@@ -9,15 +9,18 @@ import (
 	"strings"
 
 	"aster-lang/internal/driver"
+	"aster-lang/internal/pkg"
 )
 
 const version = "aster v0.1-dev"
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  aster build <file.aster|pkg-dir> [-o <output>] [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
-	fmt.Fprintln(w, "  aster run   <file.aster|pkg-dir> [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined] [-- args...]")
-	fmt.Fprintln(w, "  aster check <file.aster|pkg-dir>")
+	fmt.Fprintln(w, "  aster build  <file.aster|pkg-dir> [-o <output>] [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster run    <file.aster|pkg-dir> [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined] [-- args...]")
+	fmt.Fprintln(w, "  aster check  <file.aster|pkg-dir>")
+	fmt.Fprintln(w, "  aster fetch  [project-dir]")
+	fmt.Fprintln(w, "  aster vendor [project-dir]")
 	fmt.Fprintln(w, "  aster --help | --version")
 }
 
@@ -131,6 +134,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, version)
 		return 0
 	case "check", "build", "run":
+	case "fetch", "vendor":
+		return runPkgCmd(cmd, args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "error: unknown command %q\n", cmd)
 		usage(stderr)
@@ -232,6 +237,46 @@ func runDir(target string, opts driver.Options, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
 	}
+	return 0
+}
+
+func runPkgCmd(cmd string, args []string, stdout, stderr io.Writer) int {
+	target := "."
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			usage(stdout)
+			return 0
+		}
+		if strings.HasPrefix(arg, "-") {
+			fmt.Fprintf(stderr, "error: unknown flag %q for %q\n", arg, cmd)
+			return 2
+		}
+		if target != "." {
+			fmt.Fprintf(stderr, "error: unexpected extra argument %q\n", arg)
+			return 2
+		}
+		target = arg
+	}
+	root, ok := pkg.FindProjectRoot(target)
+	if !ok {
+		fmt.Fprintf(stderr, "error: no %s found in %s or any parent directory\n", pkg.ManifestFile, target)
+		return 1
+	}
+	if cmd == "fetch" {
+		lf, err := pkg.Fetch(root, "")
+		if err != nil {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "fetched %d package(s) into %s\n", len(lf.Packages), filepath.Join(root, pkg.LockFile))
+		return 0
+	}
+	n, err := pkg.Vendor(root, "")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "vendored %d package(s) into %s\n", n, filepath.Join(root, "vendor"))
 	return 0
 }
 

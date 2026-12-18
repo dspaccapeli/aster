@@ -41,7 +41,8 @@ func TestCacheNoticesToolchainChanges(t *testing.T) {
 	cc := filepath.Join(t.TempDir(), "mycc")
 	write(cc, "#!/bin/sh\n"+command, 0755)
 
-	opts := driver.Options{RuntimeDir: rt, Output: filepath.Join(root, "bin")}
+	globalCache := t.TempDir()
+	opts := driver.Options{RuntimeDir: rt, GlobalCacheDir: globalCache, Output: filepath.Join(root, "bin")}
 	build := func(step string, wantRebuild bool) {
 		t.Helper()
 		rep, err := driver.BuildProject(root, "app", opts)
@@ -77,8 +78,12 @@ func TestCacheNoticesToolchainChanges(t *testing.T) {
 	if _, err := driver.BuildProject(root, "app", opts); err == nil {
 		t.Fatal("the broken C compiler was not used")
 	}
-	matches, _ := filepath.Glob(filepath.Join(root, ".aster-cache", "*", "std_score.meta.json"))
+	matches, _ := filepath.Glob(filepath.Join(globalCache, "build", "*", "std_score.meta.json"))
 	if len(matches) == 0 {
-		t.Fatal("expected prior toolchain cache entries to exist")
+		t.Fatal("expected prior toolchain cache entries for std/core to exist in global cache")
+	}
+	appMatches, _ := filepath.Glob(filepath.Join(root, ".aster-cache", "*", "app.meta.json"))
+	if len(appMatches) == 0 {
+		t.Fatal("expected prior toolchain cache entries for app to exist in project cache")
 	}
 }

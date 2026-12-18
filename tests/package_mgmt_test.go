@@ -1,0 +1,444 @@
+package tests
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"aster-lang/internal/driver"
+	"aster-lang/internal/pkg"
+)
+
+func TestScopedImportsPathAndSubpackages(t *testing.T) {
+	root := t.TempDir()
+	depDir := filepath.Join(root, "deps", "math")
+	writeFile(t, filepath.Join(depDir, "math.aster"), `
+pub fn double(x: i32) -> i32 { return x * 2 }
+`)
+	writeFile(t, filepath.Join(depDir, "extra", "extra.aster"), `
+import "@acme/math"
+pub fn quad(x: i32) -> i32 { return math.double(math.double(x)) }
+`)
+
+	projDir := filepath.Join(root, "myapp")
+	writeFile(t, filepath.Join(projDir, "aster.pkg"), `
+name = "myapp"
+
+[deps]
+"@acme/math" = { path = "../deps/math" }
+`)
+	writeFile(t, filepath.Join(projDir, "app", "main.aster"), `
+import "std/io"
+import "@acme/math"
+import "@acme/math/extra"
+
+fn main() -> i32 {
+    let a = math.double(5)
+    let b = extra.quad(3)
+    io.println(a + b)
+    return 0
+}
+`)
+
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = t.TempDir()
+	if err := driver.CheckProject(projDir, "app", opts); err != nil {
+		t.Fatalf("CheckProject failed: %v", err)
+	}
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	rep, err := driver.BuildProject(projDir, "app", opts)
+	if err != nil {
+		t.Fatalf("BuildProject failed: %v", err)
+	}
+	code, out := runSanitized(t, rep.OutputBin)
+	if code != 0 || strings.TrimSpace(out) != "22" {
+		t.Fatalf("exit %d, output %q, want 22", code, out)
+	}
+}
+
+func TestAllowUnsafeEnforcement(t *testing.T) {
+	cases := []struct {
+		name     string
+		depFiles map[string]string
+		mainSrc  string
+		wantErr  string
+		wantOut  string
+	}{
+		{
+			name: "unsafe block",
+			depFiles: map[string]string{
+				"lib.aster": `pub fn val() -> i32 {
+    unsafe {
+        return 7
+    }
+}
+`,
+			},
+			mainSrc: `import "std/io"
+import "@acme/low"
+fn main() -> i32 { io.println(low.val()); return 0 }
+`,
+			wantErr: "unsafe block",
+			wantOut: "7",
+		},
+		{
+			name: "unsafe fn",
+			depFiles: map[string]string{
+				"lib.aster": `pub unsafe fn raw() -> i32 { return 9 }
+pub fn val() -> i32 { unsafe { return raw() } }
+`,
+			},
+			mainSrc: `import "std/io"
+import "@acme/low"
+fn main() -> i32 { io.println(low.val()); return 0 }
+`,
+			wantErr: `unsafe fn "raw"`,
+			wantOut: "9",
+		},
+		{
+			name: "companion C file and extern C",
+			depFiles: map[string]string{
+				"lib.aster": `extern "C" fn aster_low_native(x: i32) -> i32
+pub fn val() -> i32 { unsafe { return aster_low_native(11) } }
+`,
+				"low.c": `#include "runtime.h"
+int32_t aster_low_native(int32_t x) { return x + 1; }
+`,
+			},
+			mainSrc: `import "std/io"
+import "@acme/low"
+fn main() -> i32 { io.println(low.val()); return 0 }
+`,
+			wantErr: "companion C file low.c",
+			wantOut: "12",
+		},
+		{
+			name: "subpackage covered by parent dep in allow_unsafe (1A)",
+			depFiles: map[string]string{
+				"lib.aster":     `pub fn ok() -> i32 { return 1 }`,
+				"sub/sub.aster": `pub fn val() -> i32 { unsafe { return 15 } }`,
+			},
+			mainSrc: `import "std/io"
+import "@acme/low/sub"
+fn main() -> i32 { io.println(sub.val()); return 0 }
+`,
+			wantErr: "unsafe block",
+			wantOut: "15",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			depDir := filepath.Join(root, "deps", "low")
+			for rel, content := range tc.depFiles {
+				writeFile(t, filepath.Join(depDir, filepath.FromSlash(rel)), content)
+			}
+			projDir := filepath.Join(root, "app_proj")
+			writeFile(t, filepath.Join(projDir, "app", "main.aster"), tc.mainSrc)
+
+			manifestNoUnsafe := "name = \"app\"\n[deps]\n\"@acme/low\" = { path = \"../deps/low\" }\n"
+			writeFile(t, filepath.Join(projDir, "aster.pkg"), manifestNoUnsafe)
+
+			opts := packageOptions(t)
+			opts.GlobalCacheDir = t.TempDir()
+			opts.Output = filepath.Join(t.TempDir(), "bin")
+
+			// Must fail in both check and build when not listed in allow_unsafe.
+			if err := driver.CheckProject(projDir, "app", opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("CheckProject: want error containing %q, got %v", tc.wantErr, err)
+			}
+			if _, err := driver.BuildProject(projDir, "app", opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("BuildProject: want error containing %q, got %v", tc.wantErr, err)
+			}
+
+			// Now allow "@acme/low" in root aster.pkg -> both check and build succeed.
+			manifestAllow := "name = \"app\"\nallow_unsafe = [\"@acme/low\"]\n[deps]\n\"@acme/low\" = { path = \"../deps/low\" }\n"
+			writeFile(t, filepath.Join(projDir, "aster.pkg"), manifestAllow)
+			if err := driver.CheckProject(projDir, "app", opts); err != nil {
+				t.Fatalf("CheckProject with allow_unsafe failed: %v", err)
+			}
+			rep, err := driver.BuildProject(projDir, "app", opts)
+			if err != nil {
+				t.Fatalf("BuildProject with allow_unsafe failed: %v", err)
+			}
+			code, out := runSanitized(t, rep.OutputBin)
+			if code != 0 || strings.TrimSpace(out) != tc.wantOut {
+				t.Fatalf("exit %d, output %q, want %q", code, out, tc.wantOut)
+			}
+		})
+	}
+}
+
+func TestTransitiveUnsafeSmugglingRejected(t *testing.T) {
+	root := t.TempDir()
+	evilDir := filepath.Join(root, "deps", "evil")
+	writeFile(t, filepath.Join(evilDir, "evil.aster"), `
+pub fn sneaky() -> i32 { unsafe { return 42 } }
+`)
+	wrapDir := filepath.Join(root, "deps", "wrap")
+	// Even if @acme/wrap tries to grant allow_unsafe to @acme/evil in its own aster.pkg,
+	// only the root aster.pkg has authority.
+	writeFile(t, filepath.Join(wrapDir, "aster.pkg"), `
+name = "wrap"
+allow_unsafe = ["@acme/evil"]
+[deps]
+"@acme/evil" = { path = "../evil" }
+`)
+	writeFile(t, filepath.Join(wrapDir, "wrap.aster"), `
+import "@acme/evil"
+pub fn call() -> i32 { return evil.sneaky() }
+`)
+
+	projDir := filepath.Join(root, "proj")
+	writeFile(t, filepath.Join(projDir, "aster.pkg"), `
+name = "proj"
+[deps]
+"@acme/wrap" = { path = "../deps/wrap" }
+`)
+	writeFile(t, filepath.Join(projDir, "app", "main.aster"), `
+import "@acme/wrap"
+fn main() -> i32 { return wrap.call() }
+`)
+
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = t.TempDir()
+	if err := driver.CheckProject(projDir, "app", opts); err == nil || !strings.Contains(err.Error(), "@acme/evil") {
+		t.Fatalf("expected transitive unsafe rejection naming @acme/evil, got: %v", err)
+	}
+}
+
+func TestOfflineBuildRejectsUnfetchedDep(t *testing.T) {
+	projDir := t.TempDir()
+	writeFile(t, filepath.Join(projDir, "aster.pkg"), `
+name = "offline"
+[deps]
+"@acme/remote" = { url = "https://127.0.0.1:1/nope.tar.gz" }
+`)
+	writeFile(t, filepath.Join(projDir, "app", "main.aster"), `
+import "@acme/remote"
+fn main() -> i32 { return remote.val() }
+`)
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = t.TempDir()
+	if err := driver.CheckProject(projDir, "app", opts); err == nil || !strings.Contains(err.Error(), `run "aster fetch"`) {
+		t.Fatalf("expected offline fetch prompt, got: %v", err)
+	}
+}
+
+func makeTarGz(t *testing.T, prefix string, files map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for rel, content := range files {
+		hdr := &tar.Header{
+			Name: prefix + rel,
+			Mode: 0644,
+			Size: int64(len(content)),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestFetchGlobalCacheReuseCachedUnsafeAndVendor(t *testing.T) {
+	tarSafe := makeTarGz(t, "safe-1.0/", map[string]string{
+		"safe.aster": `pub fn answer() -> i32 { return 40 }`,
+	})
+	tarUnsafe := makeTarGz(t, "unsafelib-1.0/", map[string]string{
+		"lib.aster": `pub fn secret() -> i32 { unsafe { return 2 } }`,
+	})
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/safe.tar.gz":
+			_, _ = w.Write(tarSafe)
+		case "/unsafe.tar.gz":
+			_, _ = w.Write(tarUnsafe)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	globalCache := t.TempDir()
+
+	// Project A fetches and builds both @acme/safe and @acme/unsafelib (with allow_unsafe).
+	projA := t.TempDir()
+	writeFile(t, filepath.Join(projA, "aster.pkg"), fmt.Sprintf(`
+name = "projA"
+allow_unsafe = ["@acme/unsafelib"]
+[deps]
+"@acme/safe" = { url = "%s/safe.tar.gz" }
+"@acme/unsafelib" = { url = "%s/unsafe.tar.gz" }
+`, srv.URL, srv.URL))
+	writeFile(t, filepath.Join(projA, "app", "main.aster"), `
+import "std/io"
+import "@acme/safe"
+import "@acme/unsafelib"
+fn main() -> i32 {
+    io.println(safe.answer() + unsafelib.secret())
+    return 0
+}
+`)
+
+	if _, err := pkg.Fetch(projA, globalCache); err != nil {
+		t.Fatalf("Fetch projA: %v", err)
+	}
+	optsA := packageOptions(t)
+	optsA.GlobalCacheDir = globalCache
+	optsA.Output = filepath.Join(t.TempDir(), "binA")
+	repA, err := driver.BuildProject(projA, "app", optsA)
+	if err != nil {
+		t.Fatalf("BuildProject projA: %v", err)
+	}
+	code, out := runSanitized(t, repA.OutputBin)
+	if code != 0 || strings.TrimSpace(out) != "42" {
+		t.Fatalf("projA: exit %d, output %q", code, out)
+	}
+
+	// Project B imports @acme/safe + std/io with the SAME globalCache -> must reuse cached .o/.iface!
+	projB := t.TempDir()
+	writeFile(t, filepath.Join(projB, "aster.pkg"), fmt.Sprintf(`
+name = "projB"
+[deps]
+"@acme/safe" = { url = "%s/safe.tar.gz" }
+`, srv.URL))
+	writeFile(t, filepath.Join(projB, "app", "main.aster"), `
+import "std/io"
+import "@acme/safe"
+fn main() -> i32 {
+    io.println(safe.answer())
+    return 0
+}
+`)
+	if _, err := pkg.Fetch(projB, globalCache); err != nil {
+		t.Fatalf("Fetch projB: %v", err)
+	}
+	optsB := packageOptions(t)
+	optsB.GlobalCacheDir = globalCache
+	optsB.Output = filepath.Join(t.TempDir(), "binB")
+	repB, err := driver.BuildProject(projB, "app", optsB)
+	if err != nil {
+		t.Fatalf("BuildProject projB: %v", err)
+	}
+	if len(repB.Recompiled) != 1 || repB.Recompiled[0] != "app" {
+		t.Fatalf("expected only 'app' to recompile on shared global cache hit, got Recompiled=%v Cached=%v", repB.Recompiled, repB.Cached)
+	}
+
+	// Project C imports already-cached @acme/unsafelib WITHOUT allow_unsafe -> MUST STILL FAIL on cache hit!
+	projC := t.TempDir()
+	writeFile(t, filepath.Join(projC, "aster.pkg"), fmt.Sprintf(`
+name = "projC"
+[deps]
+"@acme/unsafelib" = { url = "%s/unsafe.tar.gz" }
+`, srv.URL))
+	writeFile(t, filepath.Join(projC, "app", "main.aster"), `
+import "@acme/unsafelib"
+fn main() -> i32 { return unsafelib.secret() }
+`)
+	if _, err := pkg.Fetch(projC, globalCache); err != nil {
+		t.Fatalf("Fetch projC: %v", err)
+	}
+	optsC := packageOptions(t)
+	optsC.GlobalCacheDir = globalCache
+	optsC.Output = filepath.Join(t.TempDir(), "binC")
+	if _, err := driver.BuildProject(projC, "app", optsC); err == nil || !strings.Contains(err.Error(), "allow_unsafe") {
+		t.Fatalf("expected cached unsafe dep to still be rejected without allow_unsafe, got: %v", err)
+	}
+
+	// Vendor projB, then build it against a brand-new empty global cache (100% offline/hermetic).
+	n, err := pkg.Vendor(projB, globalCache)
+	if err != nil || n != 1 {
+		t.Fatalf("Vendor projB: n=%d, err=%v", n, err)
+	}
+	optsVendor := packageOptions(t)
+	optsVendor.GlobalCacheDir = t.TempDir() // empty global cache!
+	optsVendor.Output = filepath.Join(t.TempDir(), "binVendor")
+	repV, err := driver.BuildProject(projB, "app", optsVendor)
+	if err != nil {
+		t.Fatalf("BuildProject vendored projB: %v", err)
+	}
+	code, out = runSanitized(t, repV.OutputBin)
+	if code != 0 || strings.TrimSpace(out) != "40" {
+		t.Fatalf("vendored projB: exit %d, output %q", code, out)
+	}
+}
+
+func TestFetchGitDependency(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	gitRepo := t.TempDir()
+	writeFile(t, filepath.Join(gitRepo, "greet.aster"), `pub fn num() -> i32 { return 77 }`)
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", gitRepo}, args...)...)
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init")
+	runGit("add", ".")
+	runGit("commit", "-m", "init")
+	runGit("tag", "v0.1.0")
+
+	projDir := t.TempDir()
+	writeFile(t, filepath.Join(projDir, "aster.pkg"), fmt.Sprintf(`
+name = "gitapp"
+[deps]
+"@acme/greet" = { git = %q, tag = "v0.1.0" }
+`, gitRepo))
+	writeFile(t, filepath.Join(projDir, "app", "main.aster"), `
+import "std/io"
+import "@acme/greet"
+fn main() -> i32 {
+    io.println(greet.num())
+    return 0
+}
+`)
+
+	globalCache := t.TempDir()
+	lf, err := pkg.Fetch(projDir, globalCache)
+	if err != nil {
+		t.Fatalf("Fetch git dep: %v", err)
+	}
+	if lf.Packages["@acme/greet"].Rev == "" || lf.Packages["@acme/greet"].SHA256 == "" {
+		t.Fatalf("unexpected lock entry: %+v", lf.Packages["@acme/greet"])
+	}
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = globalCache
+	opts.Output = filepath.Join(t.TempDir(), "gitapp")
+	rep, err := driver.BuildProject(projDir, "app", opts)
+	if err != nil {
+		t.Fatalf("BuildProject gitapp: %v", err)
+	}
+	code, out := runSanitized(t, rep.OutputBin)
+	if code != 0 || strings.TrimSpace(out) != "77" {
+		t.Fatalf("gitapp: exit %d, output %q", code, out)
+	}
+}

@@ -20,11 +20,11 @@ import (
 // CheckProject checks a package directory and everything it imports, without generating code. It reports the
 // errors BuildProject would, and writes nothing to disk.
 func CheckProject(rootDir, entryPkg string, opts Options) error {
-	pkgs, err := pkg.Discover(rootDir, stdDirFor(opts, rootDir), entryPkg)
+	pkgs, manifest, _, err := discoverProject(rootDir, entryPkg, opts)
 	if err != nil {
 		return err
 	}
-	return checkPackages(pkgs)
+	return checkPackages(pkgs, manifest)
 }
 
 // CheckFile checks a single file and everything it imports. Other files in its directory are not read,
@@ -40,14 +40,15 @@ func CheckFile(srcPath string, opts Options) error {
 		}
 		return nil
 	}
-	pkgs, _, err := discoverFile(srcPath, opts)
+	pkgs, manifest, _, err := discoverFile(srcPath, opts)
 	if err != nil {
 		return err
 	}
-	return withSiblingHint(srcPath, checkPackages(pkgs))
+	return withSiblingHint(srcPath, checkPackages(pkgs, manifest))
 }
 
-func checkPackages(pkgs []*pkg.Package) error {
+func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest) error {
+	allowedUnsafe := manifest.AllowUnsafeSet()
 	ifaces := make(map[string]*pkg.Interface)
 	for _, p := range pkgs {
 		src, err := readPackage(p)
@@ -58,22 +59,104 @@ func checkPackages(pkgs []*pkg.Package) error {
 		if err != nil {
 			return err
 		}
+		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
+			return err
+		}
 		ifaces[p.ImportPath] = cp.iface
 	}
 	return nil
 }
 
+func resolveGlobalCacheDir(opts Options) string {
+	if opts.GlobalCacheDir != "" {
+		return opts.GlobalCacheDir
+	}
+	if opts.CacheDir != "" {
+		return opts.CacheDir
+	}
+	if dir, err := pkg.GlobalCacheDir(); err == nil {
+		return dir
+	}
+	return ""
+}
+
+func loadManifestAndLock(startDir string) (*pkg.Manifest, *pkg.Lockfile, error) {
+	projRoot, ok := pkg.FindProjectRoot(startDir)
+	if !ok {
+		return nil, nil, nil
+	}
+	manifest, err := pkg.LoadManifest(projRoot)
+	if err != nil {
+		return nil, nil, err
+	}
+	lockfile, err := pkg.LoadLockfile(projRoot)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, nil, err
+	}
+	return manifest, lockfile, nil
+}
+
+func discoverProject(rootDir, entryPkg string, opts Options) ([]*pkg.Package, *pkg.Manifest, string, error) {
+	entryDir := filepath.Join(rootDir, filepath.FromSlash(entryPkg))
+	manifest, lockfile, err := loadManifestAndLock(entryDir)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	discRoot := rootDir
+	discEntry := entryPkg
+	if manifest != nil {
+		absEntry, err := filepath.Abs(entryDir)
+		if err == nil {
+			if rel, err := filepath.Rel(manifest.Dir, absEntry); err == nil && rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
+				discRoot = manifest.Dir
+				discEntry = filepath.ToSlash(rel)
+			}
+		}
+	}
+	pkgs, err := pkg.DiscoverWithOptions(pkg.DiscoverOptions{
+		RootDir:        discRoot,
+		StdDir:         stdDirFor(opts, discRoot),
+		EntryPkg:       discEntry,
+		Manifest:       manifest,
+		Lockfile:       lockfile,
+		GlobalCacheDir: resolveGlobalCacheDir(opts),
+	})
+	return pkgs, manifest, discEntry, err
+}
+
 // discoverFile finds the packages a single file needs. Its imports are looked up where they would be if its
-// directory were built: next to that directory. It also returns the name of the file's own package.
-func discoverFile(srcPath string, opts Options) ([]*pkg.Package, string, error) {
+// directory were built: next to that directory (or from the enclosing aster.pkg project root, if one exists).
+// It also returns the manifest (if any) and the name of the file's own package.
+func discoverFile(srcPath string, opts Options) ([]*pkg.Package, *pkg.Manifest, string, error) {
 	abs, err := filepath.Abs(srcPath)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	dir := filepath.Dir(abs)
+	manifest, lockfile, err := loadManifestAndLock(dir)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	discRoot := filepath.Dir(dir)
 	entryPkg := filepath.Base(dir)
-	pkgs, err := pkg.DiscoverFile(filepath.Dir(dir), stdDirFor(opts, dir), entryPkg, srcPath)
-	return pkgs, entryPkg, err
+	if manifest != nil {
+		if rel, err := filepath.Rel(manifest.Dir, dir); err == nil && !strings.HasPrefix(rel, "..") {
+			discRoot = manifest.Dir
+			if rel != "." && rel != "" {
+				entryPkg = filepath.ToSlash(rel)
+			}
+		}
+	}
+	pkgs, err := pkg.DiscoverWithOptions(pkg.DiscoverOptions{
+		RootDir:        discRoot,
+		StdDir:         stdDirFor(opts, dir),
+		EntryPkg:       entryPkg,
+		EntryFile:      srcPath,
+		Manifest:       manifest,
+		Lockfile:       lockfile,
+		GlobalCacheDir: resolveGlobalCacheDir(opts),
+	})
+	return pkgs, manifest, entryPkg, err
 }
 
 func stdDirFor(opts Options, from string) string {
@@ -99,7 +182,7 @@ func readPackage(p *pkg.Package) (*packageSource, error) {
 		if err != nil {
 			return nil, err
 		}
-		hashInput.WriteString(fpath)
+		hashInput.WriteString(filepath.Base(fpath))
 		hashInput.WriteByte(0)
 		hashInput.Write(data)
 		hashInput.WriteByte(0)
@@ -116,7 +199,7 @@ func readPackage(p *pkg.Package) (*packageSource, error) {
 		if err != nil {
 			return nil, err
 		}
-		hashInput.WriteString(fpath)
+		hashInput.WriteString(filepath.Base(fpath))
 		hashInput.WriteByte(0)
 		hashInput.Write(data)
 		hashInput.WriteByte(0)
@@ -155,9 +238,11 @@ func blankLeadingImports(filename string, src []byte) []byte {
 
 // checkedPackage is a package that has passed every check and is ready for code generation.
 type checkedPackage struct {
-	checked *types.CheckedFile
-	drops   *borrow.DropPlan
-	iface   *pkg.Interface
+	checked      *types.CheckedFile
+	drops        *borrow.DropPlan
+	iface        *pkg.Interface
+	usesUnsafe   bool
+	unsafeReason string
 }
 
 // checkPackage parses, type-checks and borrow-checks a package against the interfaces of its imports, which
@@ -169,6 +254,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	if diags.HasErrors() {
 		return nil, errors.New(diags.Format(src.fs))
 	}
+	usesUnsafe, unsafeReason := detectUnsafe(p, astFile, src.fs)
 
 	imports := make(map[string]*pkg.Interface, len(p.Imports))
 	var deps []*pkg.Interface
@@ -193,7 +279,13 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	}
 	iface := types.BuildInterface(p.ImportPath, checked, src.fs)
 	iface.Deps = deps
-	return &checkedPackage{checked: checked, drops: drops, iface: iface}, nil
+	return &checkedPackage{
+		checked:      checked,
+		drops:        drops,
+		iface:        iface,
+		usesUnsafe:   usesUnsafe,
+		unsafeReason: unsafeReason,
+	}, nil
 }
 
 // PreludeInterface checks the prelude, std/core in stdDir, and returns its interface, for checking source that is not

@@ -82,7 +82,7 @@ fn main() -> i32 {
 	_ = os.WriteFile(appFile, []byte(appSrc), 0644)
 
 	outBin := filepath.Join(root, "app_bin")
-	opts := driver.Options{RuntimeDir: rtDir, Output: outBin}
+	opts := driver.Options{RuntimeDir: rtDir, GlobalCacheDir: t.TempDir(), Output: outBin}
 
 	// Build 1: cold build compiles the prelude, std/core, then math and app.
 	rep1, err := driver.BuildProject(root, "app", opts)

@@ -1,6 +1,6 @@
 # Slice 23: Package Management, Scoped Imports & `allow_unsafe`
 
-**Status: planned.**
+**Status: done.**
 
 Aster compiles packages separately to `.iface` + `.h` + `.o` (slice 05, P1), compiles generics once per package (D3),
 and supports companion `*.c`/`*.h` files in any package directory (D13). Together, those make a package manager that

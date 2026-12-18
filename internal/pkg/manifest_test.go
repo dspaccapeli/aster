@@ -1,0 +1,124 @@
+package pkg
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestParseManifest(t *testing.T) {
+	src := `
+# Example manifest
+name = "myapp"
+allow_unsafe = [
+    "@aster/task",
+    "@aster/net",
+]
+
+[deps]
+"@aster/task" = { git = "https://example.com/task.git", tag = "v0.1.0" }
+"@aster/net"  = { git = "https://example.com/net.git", rev = "abc1234" }
+"@alice/json" = { url = "https://example.com/json-1.0.tar.gz" }
+"@local/util" = { path = "../util" }
+`
+	m, err := ParseManifest([]byte(src), "/proj")
+	if err != nil {
+		t.Fatalf("ParseManifest: %v", err)
+	}
+	if m.Name != "myapp" {
+		t.Fatalf("Name = %q, want myapp", m.Name)
+	}
+	if len(m.AllowUnsafe) != 2 || m.AllowUnsafe[0] != "@aster/task" || m.AllowUnsafe[1] != "@aster/net" {
+		t.Fatalf("AllowUnsafe = %v", m.AllowUnsafe)
+	}
+	if got := m.Deps["@aster/task"]; got.Git != "https://example.com/task.git" || got.Tag != "v0.1.0" {
+		t.Fatalf("@aster/task = %+v", got)
+	}
+	if got := m.Deps["@aster/net"]; got.Rev != "abc1234" {
+		t.Fatalf("@aster/net = %+v", got)
+	}
+	if got := m.Deps["@alice/json"]; got.URL != "https://example.com/json-1.0.tar.gz" {
+		t.Fatalf("@alice/json = %+v", got)
+	}
+	if got := m.Deps["@local/util"]; got.Path != "../util" {
+		t.Fatalf("@local/util = %+v", got)
+	}
+}
+
+func TestParseManifestErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"unscoped dep", "[deps]\n\"foo\" = { path = \"../foo\" }\n", "must start with '@'"},
+		{"bad dep segment", "[deps]\n\"@org/..\" = { path = \"../foo\" }\n", "invalid scoped dependency"},
+		{"git without ref", "[deps]\n\"@a/b\" = { git = \"https://x\" }\n", "must specify tag or rev"},
+		{"git tag and rev", "[deps]\n\"@a/b\" = { git = \"https://x\", tag = \"v1\", rev = \"abc\" }\n", "cannot specify both"},
+		{"multiple sources", "[deps]\n\"@a/b\" = { path = \"x\", url = \"https://x\" }\n", "exactly one"},
+		{"unknown section", "[other]\nname = \"x\"\n", "unknown section"},
+		{"bad allow_unsafe", "allow_unsafe = [\"std/io\"]\n", "must start with '@'"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseManifest([]byte(tc.src), "/proj")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want error containing %q, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestLockfileRoundTrip(t *testing.T) {
+	lf := &Lockfile{
+		Packages: map[string]LockedDep{
+			"@z/pkg": {Source: "url+https://example.com/z.tar.gz", SHA256: "deadbeef"},
+			"@a/pkg": {Source: "git+https://example.com/a.git#v1.0.0", Rev: "123456", SHA256: "cafebabe"},
+		},
+	}
+	encoded := FormatLockfile(lf)
+	got, err := ParseLockfile(encoded)
+	if err != nil {
+		t.Fatalf("ParseLockfile: %v", err)
+	}
+	if len(got.Packages) != 2 || got.Packages["@a/pkg"] != lf.Packages["@a/pkg"] || got.Packages["@z/pkg"] != lf.Packages["@z/pkg"] {
+		t.Fatalf("round-trip mismatch:\ngot:  %+v\nwant: %+v", got.Packages, lf.Packages)
+	}
+}
+
+func TestSplitScopedImport(t *testing.T) {
+	dep, sub, ok := SplitScopedImport("@aster/task")
+	if !ok || dep != "@aster/task" || sub != "" {
+		t.Fatalf("got (%q, %q, %v)", dep, sub, ok)
+	}
+	dep, sub, ok = SplitScopedImport("@aster/task/sched/queue")
+	if !ok || dep != "@aster/task" || sub != "sched/queue" {
+		t.Fatalf("got (%q, %q, %v)", dep, sub, ok)
+	}
+	for _, bad := range []string{"std/io", "@onlyorg", "@org/pkg/../escape", "@org//pkg"} {
+		if _, _, ok := SplitScopedImport(bad); ok {
+			t.Fatalf("expected %q to be rejected", bad)
+		}
+	}
+}
+
+func TestHashDirIgnoresVCSAndCache(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "lib.aster"), []byte("pub fn f() -> i32 { return 1 }\n"), 0644)
+	h1, err := HashDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(dir, ".git"), 0755)
+	_ = os.WriteFile(filepath.Join(dir, ".git", "HEAD"), []byte("ref: refs/heads/main\n"), 0644)
+	_ = os.MkdirAll(filepath.Join(dir, ".aster-cache"), 0755)
+	_ = os.WriteFile(filepath.Join(dir, ".aster-cache", "junk"), []byte("x"), 0644)
+	h2, err := HashDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h1 != h2 {
+		t.Fatalf("HashDir changed after adding ignored dirs: %s != %s", h1, h2)
+	}
+}

@@ -21,14 +21,15 @@ import (
 )
 
 type Options struct {
-	RuntimeDir string
-	StdDir     string
-	CacheDir   string
-	Output     string
-	Release    bool
-	CC         string
-	Sanitizer  string
-	Args       []string // program arguments forwarded by RunFile / `aster run -- ...`
+	RuntimeDir     string
+	StdDir         string
+	CacheDir       string
+	GlobalCacheDir string // shared machine-wide cache for std/*, runtime/, and locked deps
+	Output         string
+	Release        bool
+	CC             string
+	Sanitizer      string
+	Args           []string // program arguments forwarded by RunFile / `aster run -- ...`
 }
 
 type BuildReport struct {
@@ -43,6 +44,8 @@ type pkgMeta struct {
 	IfaceHash      string            `json:"iface_hash"`
 	Toolchain      string            `json:"toolchain"` // see toolchainKey
 	IsMain         bool              `json:"is_main,omitempty"`
+	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
+	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
 }
 
 // CheckSource runs lexer -> parser -> type checker on in-memory source and returns emitted C11 on success.
@@ -90,14 +93,14 @@ func BuildFile(srcPath string, opts Options) (string, error) {
 
 	// Every file depends on the prelude, std/core, so it is built as a package even when it imports nothing.
 	if _, err := os.Stat(filepath.Join(stdDirFor(opts, srcPath), "core")); err == nil || len(pkg.ScanImports(srcPath, src)) > 0 {
-		pkgs, entryPkg, err := discoverFile(srcPath, opts)
+		pkgs, manifest, entryPkg, err := discoverFile(srcPath, opts)
 		if err != nil {
 			return "", err
 		}
 		// The cache sits next to the file; its own artifacts live under a per-file subdirectory so sibling
 		// standalone files share std/library objects without colliding with each other.
 		opts.Output = outBin
-		if _, err := buildPackages(pkgs, filepath.Dir(srcPath), entryPkg, filepath.Base(srcPath), opts); err != nil {
+		if _, err := buildPackages(pkgs, manifest, filepath.Dir(srcPath), entryPkg, filepath.Base(srcPath), opts); err != nil {
 			return "", withSiblingHint(srcPath, err)
 		}
 		return outBin, nil
@@ -215,17 +218,22 @@ func findStdDir(srcPath string) string {
 
 // BuildProject compiles a multi-package project in topological order using `.iface` + `.h` + `.o` caching.
 func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) {
-	pkgs, err := pkg.Discover(rootDir, stdDirFor(opts, rootDir), entryPkg)
+	pkgs, manifest, resolvedEntry, err := discoverProject(rootDir, entryPkg, opts)
 	if err != nil {
 		return nil, err
 	}
-	return buildPackages(pkgs, rootDir, entryPkg, "", opts)
+	buildRoot := rootDir
+	if manifest != nil {
+		buildRoot = manifest.Dir
+	}
+	return buildPackages(pkgs, manifest, buildRoot, resolvedEntry, "", opts)
 }
 
-// buildPackages compiles and links packages listed dependencies first. Unless opts say otherwise, the cache
-// and the program go in dir. When singleFile is non-empty, the entry package's own cached artifacts are
-// isolated by filename so sibling standalone files never overwrite each other.
-func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts Options) (*BuildReport, error) {
+// buildPackages compiles and links packages listed dependencies first. Unless opts say otherwise, the local cache
+// and the program go in dir, while immutable std/*, runtime/, and locked dependencies share the global cache.
+// When singleFile is non-empty, the entry package's own cached artifacts are isolated by filename so sibling
+// standalone files never overwrite each other.
+func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, singleFile string, opts Options) (*BuildReport, error) {
 	runtimeDir := opts.RuntimeDir
 	if runtimeDir == "" {
 		runtimeDir = findRuntimeDir(dir)
@@ -243,13 +251,24 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 	if err != nil {
 		return nil, err
 	}
-	// Key the cache directory by toolchain so toggling --release, --cc, or sanitizers reuses prior builds.
+	// Key both local and shared global cache directories by toolchain so toggling --release, --cc, or sanitizers reuses prior builds.
 	cacheDir := filepath.Join(baseCacheDir, toolchain[:16])
 	incDir := filepath.Join(cacheDir, "include")
 	if err := os.MkdirAll(incDir, 0755); err != nil {
 		return nil, err
 	}
 
+	globDir := cacheDir
+	globIncDir := incDir
+	if gBase := resolveGlobalCacheDir(opts); gBase != "" && gBase != opts.CacheDir {
+		globDir = filepath.Join(gBase, "build", toolchain[:16])
+		globIncDir = filepath.Join(globDir, "include")
+		if err := os.MkdirAll(globIncDir, 0755); err != nil {
+			return nil, err
+		}
+	}
+
+	allowedUnsafe := manifest.AllowUnsafeSet()
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
 	allDepHashes := make(map[string]map[string]string) // package -> interface+header hashes of all it depends on
@@ -263,7 +282,10 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 		stem := codegen.SanitizePkgName(p.ImportPath)
 		pkgCacheDir := cacheDir
 		pkgIncDir := incDir
-		if isMain && singleFile != "" {
+		if p.Immutable && !isMain {
+			pkgCacheDir = globDir
+			pkgIncDir = globIncDir
+		} else if isMain && singleFile != "" {
 			pkgCacheDir = filepath.Join(cacheDir, "files", codegen.SanitizePkgName(singleFile))
 			pkgIncDir = pkgCacheDir
 			if err := os.MkdirAll(pkgCacheDir, 0755); err != nil {
@@ -313,6 +335,9 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 			meta.IsMain == isMain &&
 			mapsEqual(meta.DepIfaceHashes, depHashes) &&
 			allObjsExist && fileExists(ifacePath) && fileExists(headerPath) {
+			if err := checkAllowUnsafe(p, meta.UsesUnsafe, meta.UnsafeReason, allowedUnsafe); err != nil {
+				return nil, err
+			}
 			ifaceBytes, err := os.ReadFile(ifacePath)
 			if err == nil {
 				if decoded, err := pkg.DecodeInterface(ifaceBytes); err == nil {
@@ -330,6 +355,9 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 		// Cache miss: check against the imported interfaces, emit .h/.c, compile .o.
 		cp, err := checkPackage(p, src, ifaces)
 		if err != nil {
+			return nil, err
+		}
+		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
 		}
 		var depHeaders []string
@@ -365,9 +393,13 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 			return nil, err
 		}
 
-		incDirs := []string{runtimeDir, incDir}
-		if pkgIncDir != incDir {
-			incDirs = []string{pkgIncDir, runtimeDir, incDir}
+		var incDirs []string
+		if pkgIncDir != incDir && pkgIncDir != globIncDir {
+			incDirs = append(incDirs, pkgIncDir)
+		}
+		incDirs = append(incDirs, runtimeDir, incDir)
+		if globIncDir != incDir {
+			incDirs = append(incDirs, globIncDir)
 		}
 
 		meta := pkgMeta{
@@ -376,6 +408,8 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 			IfaceHash:      ifaceHash,
 			Toolchain:      toolchain,
 			IsMain:         isMain,
+			UsesUnsafe:     cp.usesUnsafe,
+			UnsafeReason:   cp.unsafeReason,
 		}
 		metaBytes, err := json.MarshalIndent(meta, "", "  ")
 		if err != nil {
@@ -400,7 +434,7 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 
 	for _, src := range runtimeSources(runtimeDir) {
 		stem := strings.TrimSuffix(filepath.Base(src), ".c")
-		obj := filepath.Join(cacheDir, "runtime_"+stem+".o")
+		obj := filepath.Join(globDir, "runtime_"+stem+".o")
 		keyPath := obj + ".key"
 		if key, err := os.ReadFile(keyPath); err != nil || string(key) != toolchain || !fileExists(obj) {
 			_ = os.Remove(keyPath)

@@ -4,8 +4,8 @@ Aster is an experimental systems language with no garbage collector, determinist
 memory safety **without lifetime annotations**. The compiler is written in Go and compiles each package
 to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
 
-> **Status:** v0.1 prototype. Slices 01–22 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
-> including containers, compile-once generics, owned closures, `std/sync`, `std/task`, `std/net`, `std/os`, `std/fs`, `std/text`, and `std/time`. Expect rough edges.
+> **Status:** v0.1 prototype. Slices 01–23 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
+> including containers, compile-once generics, owned closures, `std/sync`, `std/task`, `std/net`, `std/os`, `std/fs`, `std/text`, `std/time`, and `aster.pkg`/`aster.lock` package management with `allow_unsafe` auditing. Expect rough edges.
 
 ## The idea
 
@@ -74,7 +74,9 @@ go build -o aster ./cmd/aster
 ./aster build examples/hello.aster -o hello   # produce a binary
 ./aster build examples/hello.aster --release  # clang -O2 -flto
 ./aster build examples/hello.aster --cc=tcc   # tcc dev backend
-./aster check examples/pipeline               # report errors in a package and its imports, without building
+./aster check  examples/pipeline              # report errors in a package and its imports, without building
+./aster fetch  [project-dir]                  # fetch & SHA-256 pin deps from aster.pkg into aster.lock
+./aster vendor [project-dir]                  # copy locked deps into vendor/ for offline builds
 ```
 
 A program's exit code is the return value of `fn main() -> i32`. For package directories the
@@ -82,8 +84,7 @@ standard library in [std/](std) is discovered automatically by walking up from t
 `build`, `run` and `check` take a package directory or a single file. Imports of a single file are resolved as if
 its directory had been passed, but the other files in that directory are not read.
 
-Build artifacts are cached under `.aster-cache/` (keyed by toolchain): beside a package's directory, or in the directory of a single file
-that has imports. `aster check` writes nothing. Cached packages are rebuilt when their sources (including any companion `.c`/`.h` files), the Aster compiler, the C compiler, the
+Build artifacts are cached per-project under `.aster-cache/` (for local packages) and machine-wide under `~/.cache/aster/` (`$ASTER_CACHE_DIR`, for `runtime/`, `std/*`, and locked external dependencies), both keyed by toolchain. `aster check` writes nothing. Cached packages are rebuilt when their sources (including any companion `.c`/`.h` files), the Aster compiler, the C compiler, the
 flags, or `runtime/` (`runtime.h`, `core.c`) change.
 
 Run the test suite with `go test ./...`. The tests compile and execute real programs, and include

@@ -1,0 +1,56 @@
+package driver
+
+import (
+	"fmt"
+	"path/filepath"
+
+	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
+	"aster-lang/internal/pkg"
+)
+
+// detectUnsafe reports whether package p uses any unsafe capability (companion .c files,
+// extern "C" declarations, unsafe fn, or unsafe blocks) and returns a human-readable reason.
+func detectUnsafe(p *pkg.Package, astFile *ast.File, fs *diag.FileSet) (bool, string) {
+	if len(p.CFiles) > 0 {
+		return true, fmt.Sprintf("companion C file %s", filepath.Base(p.CFiles[0]))
+	}
+	if astFile == nil {
+		return false, ""
+	}
+	for _, d := range astFile.Decls {
+		if d.Kind == ast.DeclExternFn {
+			return true, fmt.Sprintf("%s: extern %q declaration %q", formatPos(fs, d.Span), d.ABI, d.Name)
+		}
+		if d.Unsafe {
+			return true, fmt.Sprintf("%s: unsafe fn %q", formatPos(fs, d.Span), d.Name)
+		}
+	}
+	for _, s := range astFile.Stmts {
+		if s.Unsafe {
+			return true, fmt.Sprintf("%s: unsafe block", formatPos(fs, s.Span))
+		}
+	}
+	return false, ""
+}
+
+func formatPos(fs *diag.FileSet, span diag.Span) string {
+	if fs == nil {
+		return "<unknown>"
+	}
+	pos := fs.Position(span)
+	return fmt.Sprintf("%s:%d:%d", filepath.Base(pos.File), pos.Line, pos.Col)
+}
+
+// checkAllowUnsafe verifies that an external dependency using unsafe is explicitly listed in the
+// root aster.pkg's allow_unsafe list (1A: dependency-level "@org/pkg" covers subpackages too).
+func checkAllowUnsafe(p *pkg.Package, usesUnsafe bool, reason string, allowed map[string]bool) error {
+	if p.DepName == "" || !usesUnsafe {
+		return nil
+	}
+	if allowed[p.DepName] {
+		return nil
+	}
+	return fmt.Errorf("external package %q (from %s) uses unsafe (%s), which is not allowed; add %q to allow_unsafe in %s",
+		p.ImportPath, p.DepName, reason, p.DepName, pkg.ManifestFile)
+}

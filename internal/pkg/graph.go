@@ -23,42 +23,198 @@ type Package struct {
 	// ImplicitPrelude says that the prelude is among Imports only because every package depends on it: the source
 	// does not import it, so it has no alias there.
 	ImplicitPrelude bool
+	// DepName is "@org/pkg" when this package (or a subpackage of it) comes from an external dependency,
+	// or "" for local project packages and compiler-shipped std/* packages.
+	DepName string
+	// Immutable is true for std/* and content-addressed locked dependencies (git/url), which may be
+	// cached in the machine-wide shared build cache.
+	Immutable bool
 }
 
 // Prelude is the package whose Option and Result every package sees without importing it.
 const Prelude = "std/core"
 
+// DiscoverOptions configures package graph discovery.
+type DiscoverOptions struct {
+	RootDir        string
+	StdDir         string
+	EntryPkg       string
+	EntryFile      string
+	Manifest       *Manifest
+	Lockfile       *Lockfile
+	GlobalCacheDir string
+}
+
 // Discover walks the package dependency graph starting at entryPkg, rejects import cycles,
 // and returns all reachable packages in topological order (dependencies before dependents).
 func Discover(rootDir, stdDir, entryPkg string) ([]*Package, error) {
-	return discover(rootDir, stdDir, entryPkg, "")
+	return DiscoverWithOptions(DiscoverOptions{
+		RootDir:  rootDir,
+		StdDir:   stdDir,
+		EntryPkg: entryPkg,
+	})
 }
 
 // DiscoverFile is Discover for an entry package that consists of a single file.
 func DiscoverFile(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
-	return discover(rootDir, stdDir, entryPkg, entryFile)
+	return DiscoverWithOptions(DiscoverOptions{
+		RootDir:   rootDir,
+		StdDir:    stdDir,
+		EntryPkg:  entryPkg,
+		EntryFile: entryFile,
+	})
 }
 
-func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
+// DiscoverWithOptions resolves the package DAG using 3-way resolution:
+//  1. std/<name> -> compiler-shipped standard library
+//  2. @<org>/<name>[/<subpkg>] -> vendor/, aster.pkg path dep, or locked global cache
+//  3. bare path -> local package relative to RootDir
+func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	pkgs := make(map[string]*Package)
 	state := make(map[string]int) // 0=unvisited, 1=visiting, 2=visited
 	var stack []string
 	var order []*Package
 
-	resolveDir := func(impPath string) (string, error) {
-		if strings.HasPrefix(impPath, "std/") && stdDir != "" {
-			sub := strings.TrimPrefix(impPath, "std/")
-			cand := filepath.Join(stdDir, filepath.FromSlash(sub))
-			if info, err := os.Stat(cand); err == nil && info.IsDir() {
-				return cand, nil
+	type resolved struct {
+		dir       string
+		depName   string
+		immutable bool
+	}
+
+	// Track path-based dependency manifests so transitive path deps also resolve.
+	depDirs := make(map[string]string)
+
+	resolveScoped := func(impPath string) (resolved, error) {
+		depName, subPath, ok := SplitScopedImport(impPath)
+		if !ok {
+			return resolved{}, fmt.Errorf("invalid scoped import %q (expected @org/pkg or @org/pkg/subpkg)", impPath)
+		}
+		subRel := filepath.FromSlash(subPath)
+
+		// 1. Check vendor/@org/pkg when a project manifest is present.
+		if opts.Manifest != nil {
+			vendorBase := filepath.Join(opts.Manifest.Dir, "vendor", filepath.FromSlash(depName))
+			if info, err := os.Stat(vendorBase); err == nil && info.IsDir() {
+				cand := vendorBase
+				if subRel != "" {
+					cand = filepath.Join(vendorBase, subRel)
+				}
+				if info, err := os.Stat(cand); err == nil && info.IsDir() {
+					return resolved{dir: cand, depName: depName, immutable: false}, nil
+				}
+				return resolved{}, fmt.Errorf("package %q not found in vendored %s (looked in %s)", impPath, depName, cand)
 			}
 		}
-		cand := filepath.Join(rootDir, filepath.FromSlash(impPath))
+
+		// 2. Check root manifest [deps] for a path dependency.
+		if opts.Manifest != nil {
+			if spec, ok := opts.Manifest.Deps[depName]; ok && spec.Path != "" {
+				base := spec.Path
+				if !filepath.IsAbs(base) {
+					base = filepath.Join(opts.Manifest.Dir, filepath.FromSlash(base))
+				}
+				base = filepath.Clean(base)
+				depDirs[depName] = base
+				cand := base
+				if subRel != "" {
+					cand = filepath.Join(base, subRel)
+				}
+				if info, err := os.Stat(cand); err == nil && info.IsDir() {
+					return resolved{dir: cand, depName: depName, immutable: false}, nil
+				}
+				return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
+			}
+		}
+
+		// 3. Check transitive path dependencies from already-resolved path deps.
+		if base, ok := depDirs[depName]; ok {
+			cand := base
+			if subRel != "" {
+				cand = filepath.Join(base, subRel)
+			}
+			if info, err := os.Stat(cand); err == nil && info.IsDir() {
+				return resolved{dir: cand, depName: depName, immutable: false}, nil
+			}
+			return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
+		}
+
+		// 4. Check locked remote dependency (git / url) in aster.lock + global cache (strictly offline).
+		if opts.Manifest == nil {
+			return resolved{}, fmt.Errorf("scoped import %q requires an %s manifest in the project root", impPath, ManifestFile)
+		}
+		if opts.Lockfile != nil {
+			if locked, ok := opts.Lockfile.Packages[depName]; ok && locked.SHA256 != "" {
+				cacheDir := opts.GlobalCacheDir
+				if cacheDir == "" {
+					var err error
+					if cacheDir, err = GlobalCacheDir(); err != nil {
+						return resolved{}, err
+					}
+				}
+				base := filepath.Join(cacheDir, "src", locked.SHA256)
+				if info, err := os.Stat(base); err != nil || !info.IsDir() {
+					return resolved{}, fmt.Errorf("dependency %q is locked (sha256 %s) but not in the local cache; run \"aster fetch\"", depName, locked.SHA256[:min(12, len(locked.SHA256))])
+				}
+				cand := base
+				if subRel != "" {
+					cand = filepath.Join(base, subRel)
+				}
+				if info, err := os.Stat(cand); err == nil && info.IsDir() {
+					return resolved{dir: cand, depName: depName, immutable: true}, nil
+				}
+				return resolved{}, fmt.Errorf("package %q not found in %s (looked in %s)", impPath, depName, cand)
+			}
+		}
+
+		if _, declared := opts.Manifest.Deps[depName]; declared {
+			return resolved{}, fmt.Errorf("dependency %q is declared in %s but not fetched; run \"aster fetch\"", depName, ManifestFile)
+		}
+		return resolved{}, fmt.Errorf("dependency %q is not declared in %s", depName, ManifestFile)
+	}
+
+	// Register transitive path deps declared inside a resolved path dependency's aster.pkg.
+	loadTransitivePathDeps := func(depDir string) {
+		m, err := LoadManifest(depDir)
+		if err != nil {
+			return
+		}
+		for name, spec := range m.Deps {
+			if spec.Path == "" {
+				continue
+			}
+			if opts.Manifest != nil {
+				if _, overridden := opts.Manifest.Deps[name]; overridden {
+					continue
+				}
+			}
+			if _, seen := depDirs[name]; seen {
+				continue
+			}
+			base := spec.Path
+			if !filepath.IsAbs(base) {
+				base = filepath.Join(depDir, filepath.FromSlash(base))
+			}
+			depDirs[name] = filepath.Clean(base)
+		}
+	}
+
+	resolveDir := func(impPath string) (resolved, error) {
+		if strings.HasPrefix(impPath, "std/") && opts.StdDir != "" {
+			sub := strings.TrimPrefix(impPath, "std/")
+			cand := filepath.Join(opts.StdDir, filepath.FromSlash(sub))
+			if info, err := os.Stat(cand); err == nil && info.IsDir() {
+				return resolved{dir: cand, immutable: true}, nil
+			}
+		}
+		if strings.HasPrefix(impPath, "@") {
+			return resolveScoped(impPath)
+		}
+		cand := filepath.Join(opts.RootDir, filepath.FromSlash(impPath))
 		info, err := os.Stat(cand)
 		if err != nil || !info.IsDir() {
-			return "", fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
+			return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
 		}
-		return cand, nil
+		return resolved{dir: cand}, nil
 	}
 
 	var visit func(impPath string) error
@@ -67,7 +223,6 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 		case 2:
 			return nil
 		case 1:
-			// Build readable cycle path.
 			cycle := append([]string{}, stack...)
 			cycle = append(cycle, impPath)
 			for i, s := range cycle {
@@ -79,20 +234,25 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 			return fmt.Errorf("import cycle detected: %s", strings.Join(cycle, " -> "))
 		}
 
-		var dir string
+		var res resolved
 		var files []string
 		var cFiles []string
 		var hFiles []string
-		if impPath == entryPkg && entryFile != "" {
-			dir, files = filepath.Dir(entryFile), []string{entryFile}
+		if impPath == opts.EntryPkg && opts.EntryFile != "" {
+			res.dir, files = filepath.Dir(opts.EntryFile), []string{opts.EntryFile}
 		} else {
 			var err error
-			if dir, err = resolveDir(impPath); err != nil {
+			if res, err = resolveDir(impPath); err != nil {
 				return err
 			}
-			entries, err := os.ReadDir(dir)
+			if res.depName != "" && !res.immutable {
+				if base, ok := depDirs[res.depName]; ok {
+					loadTransitivePathDeps(base)
+				}
+			}
+			entries, err := os.ReadDir(res.dir)
 			if err != nil {
-				return fmt.Errorf("read package dir %s: %w", dir, err)
+				return fmt.Errorf("read package dir %s: %w", res.dir, err)
 			}
 			for _, e := range entries {
 				if e.IsDir() {
@@ -101,18 +261,18 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 				name := e.Name()
 				switch {
 				case strings.HasSuffix(name, ".aster"):
-					files = append(files, filepath.Join(dir, name))
+					files = append(files, filepath.Join(res.dir, name))
 				case strings.HasSuffix(name, ".c"):
-					cFiles = append(cFiles, filepath.Join(dir, name))
+					cFiles = append(cFiles, filepath.Join(res.dir, name))
 				case strings.HasSuffix(name, ".h"):
-					hFiles = append(hFiles, filepath.Join(dir, name))
+					hFiles = append(hFiles, filepath.Join(res.dir, name))
 				}
 			}
 			sort.Strings(files)
 			sort.Strings(cFiles)
 			sort.Strings(hFiles)
 			if len(files) == 0 {
-				return fmt.Errorf("package %q in %s has no .aster files", impPath, dir)
+				return fmt.Errorf("package %q in %s has no .aster files", impPath, res.dir)
 			}
 		}
 
@@ -126,7 +286,7 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 			for _, ref := range ScanImports(fpath, src) {
 				imp := ref.Path
 				if !impSet[imp] {
-					if _, err := resolveDir(imp); err != nil && state[imp] == 0 && imp != entryPkg {
+					if _, err := resolveDir(imp); err != nil && state[imp] == 0 && imp != opts.EntryPkg {
 						return ref.errorf("%v", err)
 					}
 					impSet[imp] = true
@@ -144,12 +304,14 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 
 		p := &Package{
 			ImportPath:      impPath,
-			Dir:             dir,
+			Dir:             res.dir,
 			Files:           files,
 			CFiles:          cFiles,
 			HFiles:          hFiles,
 			Imports:         imports,
 			ImplicitPrelude: implicit,
+			DepName:         res.depName,
+			Immutable:       res.immutable,
 		}
 		pkgs[impPath] = p
 		state[impPath] = 1
@@ -159,6 +321,9 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 			if err := visit(dep); err != nil {
 				return err
 			}
+			if !pkgs[dep].Immutable {
+				p.Immutable = false
+			}
 		}
 
 		stack = stack[:len(stack)-1]
@@ -167,7 +332,7 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 		return nil
 	}
 
-	if err := visit(entryPkg); err != nil {
+	if err := visit(opts.EntryPkg); err != nil {
 		return nil, err
 	}
 	return order, nil

@@ -26,7 +26,7 @@
 | **20** | `std/net` | TCP over a kqueue/epoll poller that parks tasks, with read/write/connect/accept timeouts | [20-net.md](docs/slices/20-net.md) |
 | **21** | Run queue per worker | Go's run queues and work stealing | [21-scheduler.md](docs/slices/21-scheduler.md) |
 | **22** | Lock-free channels | Rust's bounded channel; Go's wait before stealing a woken task | [22-channels.md](docs/slices/22-channels.md) |
-| **23** | Package management *(planned)* | `aster.pkg`/`aster.lock`, scoped `@org/pkg` imports, `allow_unsafe` auditing, global `.o` cache | [23-package-management.md](docs/slices/23-package-management.md) |
+| **23** | Package management | `aster.pkg`/`aster.lock`, scoped `@org/pkg` imports, `allow_unsafe` auditing, global `.o` cache | [23-package-management.md](docs/slices/23-package-management.md) |
 | **24** | Official `@aster/` packages *(planned)* | Freeze minimal `std/`, `io.Reader`/`Writer`, extract `@aster/task` and `@aster/net` | [24-official-packages.md](docs/slices/24-official-packages.md) |
 
 ## Working Rules
@@ -36,8 +36,7 @@
 
 ## Next steps
 
-Slices 01–22, the hardening & stdlib plan ([docs/HARDENING_PLAN.md](docs/HARDENING_PLAN.md): UBSan, borrow/type soundness, cache soundness, `std/fs`, `std/os`, `std/time`, `std/text`, `swap<T>`, generic `JoinHandle<T>`/`Task<T>`, `select` send cases, socket timeouts, Linux CI), the minimal `runtime/` + package-owned C layout (**D13**, **D14**), parallel C compilation, `==`/`!=` via `Eq`, and `Slice<T>` sub-slicing (`s[a..b]`) have all landed.
+Slices 01–23, the hardening & stdlib plan ([docs/HARDENING_PLAN.md](docs/HARDENING_PLAN.md): UBSan, borrow/type soundness, cache soundness, `std/fs`, `std/os`, `std/time`, `std/text`, `swap<T>`, generic `JoinHandle<T>`/`Task<T>`, `select` send cases, socket timeouts, Linux CI), the minimal `runtime/` + package-owned C layout (**D13**, **D14**), parallel C compilation, `==`/`!=` via `Eq`, and `Slice<T>` sub-slicing (`s[a..b]`) have all landed.
 
 ### Planned major slices
-1. **Slice 23 — Package management, scoped imports & `allow_unsafe`** ([23-package-management.md](docs/slices/23-package-management.md)): `aster.pkg`/`aster.lock`, `@org/pkg` imports, `aster fetch`/`aster vendor`, compiler-enforced `allow_unsafe`, and a shared machine-wide build cache (`~/.cache/aster/`).
-2. **Slice 24 — Official `@aster/` packages & minimal `std/`** ([24-official-packages.md](docs/slices/24-official-packages.md)): freeze `std/` to 11 portable core packages, add `io.Reader`/`io.Writer`, and extract `@aster/task` and `@aster/net`.
+1. **Slice 24 — Official `@aster/` packages & minimal `std/`** ([24-official-packages.md](docs/slices/24-official-packages.md)): freeze `std/` to 11 portable core packages, add `io.Reader`/`io.Writer`, and extract `@aster/task` and `@aster/net`.
