@@ -1,4 +1,4 @@
-// Same algorithm with pthreads, at most one extra thread per CPU, as Aster's thread.join does.
+// Same algorithm with pthreads, at most one extra thread per CPU, as Aster's task.join does.
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>

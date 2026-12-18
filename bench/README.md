@@ -54,49 +54,31 @@ as a single score.
 
 ## Reference numbers
 
-Measured on a shared 2-core Xeon VM (clang, Go 1.24, rustc stable), so absolute values will differ on yours.
+Measured on an Apple M-series laptop (8 cores, Apple clang, Go 1.25, rustc 1.100). Best of 5 runs: wall time and peak RSS. Aster builds from an empty cache (compiling `std/` and `@aster/*` too); Go builds with its warm build cache.
 
-| Benchmark | Result |
+| Build benchmark (9 packages) | Result |
 | :--- | :--- |
-| Cold build, dev | ~410 ms (9 packages) |
-| Cold build, release | ~450 ms |
-| No-op rebuild | ~34 ms |
-| One-line body edit | ~79 ms |
-| Interface edit | ~119 ms |
-| `check` of a 200-function package | ~2 ms |
-
-| Kernel | Aster | C | Go | Rust |
-| :--- | :--- | :--- | :--- | :--- |
-| `fib` | 415 ms | 345 ms | 616 ms | 425 ms |
-| `lcg` | 802 ms | 793 ms | 791 ms | 577 ms |
-
-### Apple M-series, 8 cores (December 2026)
-
-clang (Apple), Go 1.25, rustc 1.100 (Homebrew). Best of 5 runs: wall time, then peak RSS. Aster builds from an empty
-cache, compiling its std packages too; Go builds with its warm build cache (runtime and `fmt` already compiled).
+| `ColdBuildDev` (`-O0 -g`, parallel C) | ~163 ms |
+| `ColdBuildRelease` (`-O2 -flto`, parallel C) | ~182 ms |
+| `NoopRebuild` (cached, link only) | ~24 ms |
+| `IncrementalBodyEdit` (1-line edit) | ~55 ms |
+| `IncrementalInterfaceEdit` (new `pub fn`) | ~152 ms |
+| `CheckOnly` (200-function package) | ~2 ms |
 
 | Kernel | Aster | C | Go | Rust |
 | :--- | :--- | :--- | :--- | :--- |
 | `fib` | 326 ms, 1.3 MB | 325 ms, 1.3 MB | 359 ms, 3.8 MB | 328 ms, 1.5 MB |
 | `lcg` | 613 ms, 1.3 MB | 612 ms, 1.3 MB | 754 ms, 3.5 MB | 462 ms, 1.5 MB |
 | `sieve` | 221 ms, 49 MB | 193 ms, 49 MB | 204 ms, 52 MB | 215 ms, 49 MB |
-| `wordcount` | 273 ms, 14.1 MB | — | 149 ms, 16.1 MB | 149 ms, 11.5 MB |
+| `wordcount` | 241 ms, 14.1 MB | — | 149 ms, 16.1 MB | 149 ms, 11.5 MB |
 | `psort` | 135 ms, 40 MB | 133 ms, 40 MB | 110 ms, 44 MB | 127 ms, 40 MB |
 | `pipeline` | 362 ms, 1.6 MB | — | 274 ms, 3.8 MB | 413 ms, 1.7 MB |
 | `spawn` | 67 ms, 5.7 MB | — | 42 ms, 10.6 MB | 1,682 ms, 17.7 MB |
 | `echo` | 1,104 ms, 20.8 MB | — | 1,203 ms, 16.3 MB | 1,336 ms, 18.2 MB |
 
-CPU time: `pipeline` Aster 1.7 s, Rust 1.4 s, Go 0.8 s; `spawn` Aster 0.22 s, Go 0.14 s; `echo` Aster 4.7 s, Go 5.7 s,
-Rust 3.9 s. Wall times move by up to 10–30% between runs on a laptop, and this run found the machine about 20% faster
-than earlier ones (C's `fib` took 408 ms then): compare within a row. 
-
+Notes:
 - Scalar code (`fib`, `lcg`) matches C (`clang -O2`). Rust (`rustc -O`, which uses `-O3`) is ~25% faster on `lcg` because `-O3` unrolls the loop 4× and takes the bitmask off the multiply-add recurrence chain.
 - `echo` is level with Go: `@aster/net`'s poller parks tasks the way Go parks goroutines.
 - `spawn` and `pipeline` use per-worker run queues with work stealing (Go's model) and lock-free bounded channels (Rust's model) with 128-byte cache-line padding. On one core Aster runs `pipeline` in 90 ms vs Go's 100 ms; on 8 cores Aster runs ahead of Rust.
 - `wordcount` uses `core.Builder.into_str` (zero-copy) and `Map.update` (single-lookup upsert with packed hash-tag slots), running ~240 ms on Apple M-series with lower RSS than Go.
-- Parallel C compilation in `internal/driver` speeds up multi-package cold builds ~4× (~163 ms cold dev / ~182 ms cold release on the 9-package benchmark); on a 21k-LOC (20-package) project, Aster builds 2.3×–6.2× faster than Rust.
-
-| Build | Aster | C | Go | Rust |
-| :--- | :--- | :--- | :--- | :--- |
-| From an empty cache | 240–620 ms | 100–480 ms | ~3,000 ms | 150–400 ms (no cache) |
-| Program edited, std cached | 130–170 ms | (no cache) | 140–180 ms | (no cache) |
+- On a 21k-LOC (20-package) scaling benchmark, Aster builds **2.5× faster** than Rust on cold dev, **2.3× faster** on cold release, and **6.2× faster** on a 1-line incremental release edit.

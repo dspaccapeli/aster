@@ -1,4 +1,4 @@
-// 500 TCP connections over loopback at once, each 200 echo round trips of 64 bytes: client and server tasks on std/net.
+// 500 TCP connections over loopback at once, each 200 echo round trips of 64 bytes: client and server tasks on @aster/net.
 import "std/core"
 import "std/io"
 import "@aster/net"

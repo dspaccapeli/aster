@@ -1,4 +1,4 @@
-// Same algorithm with scoped threads, at most one extra thread per CPU, as Aster's thread.join does.
+// Same algorithm with scoped threads, at most one extra thread per CPU, as Aster's task.join does.
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
