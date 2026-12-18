@@ -24,7 +24,7 @@ func (e *Emitter) renderOrdered(ids []ast.ExprID, render func(i int) (expr, ctyp
 	runs, writes := false, false // whether a later operand calls something, or may change a variable
 	for i := n - 1; i >= 0; i-- {
 		hoisted := len(e.preStmts) > marks[i+1] // something later already runs before this statement
-		if (runs || hoisted) && e.calls(ids[i]) || writes && e.readsVar(ids[i]) && e.checked.ExprTypes[ids[i]].IsCopy {
+		if (runs || hoisted) && e.calls(ids[i]) || writes && e.readsVar(ids[i]) && passByValue(e.checked.ExprTypes[ids[i]]) {
 			tmp := e.freshTmp("op")
 			rest := append([]string{fmt.Sprintf("%s %s = %s;", ctypes[i], tmp, out[i])}, e.preStmts[marks[i+1]:]...)
 			e.preStmts = append(e.preStmts[:marks[i+1]:marks[i+1]], rest...)

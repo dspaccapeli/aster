@@ -741,6 +741,7 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 
 	var sig *types.FnSig
 	var paths []accessPath
+	var calleeOp *operand
 	paramOffset := 0
 
 	if pSig, ok := c.checked.PkgFnCalls[eid]; ok {
@@ -754,13 +755,18 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		sig = mSig
 		paramOffset = 1
 		recvMode := sig.Params[0].Mode
+		if mSig.View {
+			recvMode = ast.ModeLet
+		}
 		paths = append(paths, extractPath(c.checked, callee.LHS, recvMode))
 	} else if ct, ok := c.checked.ClosureCalls[eid]; ok {
-		switch {
-		case ct.Kind == types.KindOwnedFn && ct.Once:
-			c.checkValueUse(e.LHS) // a once fn is used up by its call
-		case ct.Kind == types.KindOwnedFn:
-			c.checkRead(e.LHS)
+		if ct.Kind == types.KindOwnedFn {
+			mode := ast.ModeLet
+			if ct.Once {
+				mode = ast.ModeSink
+			}
+			paths = append(paths, extractPath(c.checked, e.LHS, mode))
+			calleeOp = &operand{expr: e.LHS, move: ct.Once, ref: !ct.Once}
 		}
 		sig = &types.FnSig{Name: callee.Text, Params: ct.FnParams, Return: ct.FnReturn}
 	} else if ft, ok := c.checked.FnPtrCalls[eid]; ok {
@@ -824,8 +830,13 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 
 	// 2. Check receiver & arguments for liveness / moves.
 	var ops []operand
+	if calleeOp != nil {
+		ops = append(ops, *calleeOp)
+	}
 	if paramOffset == 1 {
-		ops = append(ops, operand{callee.LHS, sig.Params[0].Mode == ast.ModeSink, true})
+		rt := c.checked.ExprTypes[callee.LHS]
+		recvRef := (sig.Params[0].Mode == ast.ModeInout && !sig.View) || (rt != nil && !rt.IsCopy)
+		ops = append(ops, operand{callee.LHS, sig.Params[0].Mode == ast.ModeSink, recvRef})
 	}
 	for i, a := range e.Args {
 		move := i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeSink

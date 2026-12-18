@@ -42,22 +42,22 @@ Goal: add UndefinedBehaviorSanitizer to the test harness (**P7**) and fix verifi
 Goal: close verified safe-code compiler soundness holes (**P2**, **P3**) and start building direct unit tests for `internal/types` and `internal/codegen`.
 
 ### Borrow Checker & Safety (`internal/borrow`, `internal/types`)
-- [ ] Track by-reference operand holds across call and index arguments so `f(r, take(sink r))`, `r.method(take(sink r))`, `a[take(sink a)]`, and `f(s[0], overwrite(inout s))` are rejected.
-- [ ] Stop appending field projections past `ExprIndex` and `borrow` views in `extractPath` (`internal/borrow/exclusivity.go`) and `noteFieldChain` (`internal/types/checker_closure.go`) so `f(bag[0].a, inout bag.items)` is rejected.
-- [ ] Enforce `@copy` + `impl<T> Drop` mutual exclusion on generic struct/enum templates (`internal/types/checker_decl.go`, `checker_generic.go`).
-- [ ] Fix resource leaks: include `ExprLambda` and `ExprField` in `isOwnedRvalue` (`internal/borrow/temps.go`), drop `let _ = <opaque>` in `internal/codegen/c11.go`, and fix `ClosureCalls` ordering/pending-temp tracking in `internal/borrow/ownership.go`.
-- [ ] Close `unsafe` boundary leaks: forbid `unsafe fn` in trait impls / `Drop.drop`, and decide/enforce whether escaping `owned fn`/`once fn` inherit `unsafeDepth` (`SPEC.md` §4.7).
-- [ ] Protect `Map.as_slice` / `Entry.key` from safe-code mutation (e.g., read-only `borrow` views or read-only `for` protocol without breaking `for e in m { e.key }`).
+- [x] Track by-reference operand holds across call and index arguments so `f(r, take(sink r))`, `r.method(take(sink r))`, `a[take(sink a)]`, and `f(s[0], overwrite(inout s))` are rejected.
+- [x] Stop appending field projections past `ExprIndex` and `borrow` views in `extractPath` (`internal/borrow/exclusivity.go`) and `noteFieldChain` (`internal/types/checker_closure.go`) so `f(bag[0].a, inout bag.items)` is rejected.
+- [x] Enforce `@copy` + `impl<T> Drop` mutual exclusion on generic struct/enum templates (`internal/types/checker_decl.go`, `checker_generic.go`).
+- [x] Fix resource leaks: include `ExprLambda` and `ExprField` in `isOwnedRvalue` (`internal/borrow/temps.go`), drop `let _ = <opaque>` in `internal/codegen/c11.go`, and fix `ClosureCalls` ordering/pending-temp tracking in `internal/borrow/ownership.go`.
+- [x] Close `unsafe` boundary leaks: forbid `unsafe fn` in trait impls / `Drop.drop`, and decide/enforce whether escaping `owned fn`/`once fn` inherit `unsafeDepth` (`SPEC.md` §4.7).
+- [x] Protect `Map.as_slice` / `Entry.key` from safe-code mutation (e.g., read-only `borrow` views or read-only `for` protocol without breaking `for e in m { e.key }`).
 
 ### Type Checker & Codegen Bugs
-- [ ] Enforce trait bounds declared on generic structs/enums (`struct S<T: Ord>`) or reject them explicitly if unsupported.
-- [ ] Resolve `Self` inside compound types (`Option<Self>`, `Slice<Self>`) and method bodies.
-- [ ] Align trait coherence and `impl<T> Trait for pkg.Box<T>` parsing with **D11**.
-- [ ] Fix local-variable shadowing by package aliases in method calls (`vec.push(x)` when `import "std/vec"` is in scope).
-- [ ] Fix `OwnedAsScoped` temporary double-eval / C compile error, `renderClosureCall` callee double-eval, and `ExprTry` (`?`) with `e.lamRetOut`.
-- [ ] Fix `opaque(t)` handling in generic scoped closures (`internal/codegen/closure.go`) and slice literals (`internal/types/checker_slice.go`, `internal/codegen/c11.go`).
-- [ ] Fix empty traits (`trait Marker {}`) and empty generic enums, private `@derive` / private generic drop forward prototypes, `ast.Cloner.Type` (`TypeOwned`/`TypeOnce`), and `extern "C"` `str` return / `inout` / `pub extern "C"`.
-- [ ] Add unit tests in `internal/types` and `internal/borrow` for all soundness regressions.
+- [x] Enforce trait bounds declared on generic structs/enums (`struct S<T: Ord>`) or reject them explicitly if unsupported.
+- [x] Resolve `Self` inside compound types (`Option<Self>`, `Slice<Self>`) and method bodies.
+- [x] Align trait coherence and `impl<T> Trait for pkg.Box<T>` parsing with **D11**.
+- [x] Fix local-variable shadowing by package aliases in method calls (`vec.push(x)` when `import "std/vec"` is in scope).
+- [x] Fix `OwnedAsScoped` temporary double-eval / C compile error, `renderClosureCall` callee double-eval, and `ExprTry` (`?`) with `e.lamRetOut`.
+- [x] Fix `opaque(t)` handling in generic scoped closures (`internal/codegen/closure.go`) and slice literals (`internal/types/checker_slice.go`, `internal/codegen/c11.go`).
+- [x] Fix empty traits (`trait Marker {}`) and empty generic enums, private `@derive` / private generic drop forward prototypes, `ast.Cloner.Type` (`TypeOwned`/`TypeOnce`), and `extern "C"` `str` return / `inout` / `pub extern "C"`.
+- [x] Add unit tests in `internal/types` and `internal/borrow` for all soundness regressions.
 
 ---
 

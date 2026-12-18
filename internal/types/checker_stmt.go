@@ -42,6 +42,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	c.curFn = sig
+	c.curSelf = sig.OwnerType
 	c.unsafeDepth = 0
 	if d.Unsafe {
 		c.unsafeDepth = 1
@@ -56,7 +57,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 	for _, p := range sig.Params {
 		c.defineVar(p.Name, localVar{
 			typ:     p.Type,
-			mutable: p.Mode == ast.ModeInout,
+			mutable: p.Mode == ast.ModeInout && !(sig.View && p.IsSelf),
 			span:    p.Span,
 		})
 	}
@@ -66,7 +67,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 	}
 	c.popScope()
 	c.typeParams, c.home = nil, nil
-	c.curFn = nil
+	c.curFn, c.curSelf = nil, nil
 }
 
 func (c *Checker) checkStmt(sid ast.StmtID) {
@@ -262,9 +263,13 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string) {
 		}
 		c.checkAssignableAt(e.LHS, fields)
 	case ast.ExprCall:
-		// A view's elements can be changed where what it was taken from can be, as with a `borrow [i]` accessor:
-		// `sort(inout v.as_slice())` needs a mutable v. A Ptr's view is unchecked, like every Ptr operation.
+		// A view's elements can be changed only if the accessor declared `inout self` and the receiver is mutable.
+		// A Ptr's view is unchecked, like every Ptr operation.
 		if sig := c.checked.MethodCalls[target]; sig != nil && sig.View {
+			if sig.Params[0].Mode != ast.ModeInout {
+				c.diags.Add(e.Span, "cannot mutate through read-only borrow accessor %q", sig.Name)
+				return
+			}
 			c.checkAssignableAt(c.file.Exprs[e.LHS].LHS, nil)
 			return
 		}

@@ -60,19 +60,21 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	// Enum payload constructor OR cross-package function call (e.g. math.dot(a, b)).
 	if callee.Kind == ast.ExprField {
 		if recvIdent := c.file.Exprs[callee.LHS]; recvIdent.Kind == ast.ExprIdent {
-			if ip, isPkg := c.lookupImport(recvIdent.Text); isPkg {
-				sig, ok := ip.fns[callee.Text]
-				if !ok {
-					c.diags.Add(callee.Span, "function %q is not exported by package %q", callee.Text, recvIdent.Text)
-					return Invalid
+			if _, _, isLocal := c.resolveLocal(recvIdent.Text); !isLocal {
+				if ip, isPkg := c.lookupImport(recvIdent.Text); isPkg {
+					sig, ok := ip.fns[callee.Text]
+					if !ok {
+						c.diags.Add(callee.Span, "function %q is not exported by package %q", callee.Text, recvIdent.Text)
+						return Invalid
+					}
+					c.checked.PkgFnCalls[eid] = sig
+					c.requireUnsafe(sig, callee.Span)
+					if len(sig.TypeParams) > 0 {
+						return c.checkGenericCall(eid, e, sig, 0)
+					}
+					c.checkCallArgs(e, sig, 0)
+					return sig.Return
 				}
-				c.checked.PkgFnCalls[eid] = sig
-				c.requireUnsafe(sig, callee.Span)
-				if len(sig.TypeParams) > 0 {
-					return c.checkGenericCall(eid, e, sig, 0)
-				}
-				c.checkCallArgs(e, sig, 0)
-				return sig.Return
 			}
 		}
 		if enumT := c.resolveEnumQualifier(c.file.Exprs[callee.LHS], expected); enumT != nil {
@@ -181,7 +183,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 					c.diags.Add(callee.Span, "method %q does not take self", callee.Text)
 					return Invalid
 				}
-				if mSig.Params[0].Mode == ast.ModeInout {
+				if mSig.Params[0].Mode == ast.ModeInout && !mSig.View {
 					c.checkAssignable(callee.LHS)
 				}
 				if len(mSig.TypeParams) > 0 && (mSig.Generic == nil || len(mSig.Generic.TypeParams) > len(mSig.TypeArgs)) {

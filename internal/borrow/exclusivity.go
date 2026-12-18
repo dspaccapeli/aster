@@ -12,6 +12,9 @@ type accessPath struct {
 	fields []string
 	mode   ast.ParamMode
 	span   diag.Span
+	// truncated is set once extraction passes through an index, `?`, or borrow view: trailing
+	// fields belong to the element/payload, not to the container, so they must not narrow root.
+	truncated bool
 	// captured is set when the access comes from a closure argument capturing the variable rather
 	// than from an argument that names it, so diagnostics can say so.
 	captured bool
@@ -28,24 +31,29 @@ func extractPath(checked *types.CheckedFile, eid ast.ExprID, mode ast.ParamMode)
 	case ast.ExprField:
 		p := extractPath(checked, e.LHS, mode)
 		if p.root != "" {
-			p.fields = append(p.fields, e.Text)
+			if !p.truncated {
+				p.fields = append(p.fields, e.Text)
+			}
 			p.span = e.Span
 		}
 		return p
 	case ast.ExprIndex:
 		// Dynamic index aliases the entire base container/slice.
 		p := extractPath(checked, e.LHS, mode)
+		p.truncated = true
 		p.span = e.Span
 		return p
 	case ast.ExprTry:
 		// The payload of `o?` is part of o.
 		p := extractPath(checked, e.LHS, mode)
+		p.truncated = true
 		p.span = e.Span
 		return p
 	case ast.ExprCall:
 		// A view is part of what it was taken from.
 		if sig := checked.MethodCalls[eid]; sig != nil && sig.View {
 			p := extractPath(checked, checked.File.Exprs[e.LHS].LHS, mode)
+			p.truncated = true
 			p.span = e.Span
 			return p
 		}

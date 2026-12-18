@@ -69,9 +69,16 @@ func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	seen := map[string]bool{}
+	what := "generic struct"
+	if d.Kind == ast.DeclEnum {
+		what = "generic enum"
+	}
 	for _, tp := range d.TypeParams {
 		if seen[tp.Name] {
 			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
+		}
+		if len(tp.Bounds()) > 0 {
+			c.diags.Add(tp.Span, "trait bounds belong on impl blocks, not on %s %q", what, d.Name)
 		}
 		seen[tp.Name] = true
 	}
@@ -240,6 +247,10 @@ func (c *Checker) registerGeneric(tm *Template) {
 			continue
 		}
 		traits[gi.Trait] = gi.Trait != nil
+		if gi.Drop && tm.Copy {
+			c.diags.Add(gi.Span, "type %q cannot be @copy because it implements Drop", tm.Name)
+			tm.Copy = false
+		}
 		drop = drop || gi.Drop
 		if gi.Trait == nil && !gi.Drop {
 			for _, m := range gi.Methods {

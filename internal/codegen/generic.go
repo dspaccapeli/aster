@@ -76,7 +76,11 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	n := len(e.descs.names)
 	name := fmt.Sprintf("ti_g%d", n)
 	c := &e.descs.code
-	fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[%d] = { %s };\n", n, len(parts), strings.Join(parts, ", "))
+	if len(parts) == 0 {
+		fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[1] = { NULL };\n", n)
+	} else {
+		fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[%d] = { %s };\n", n, len(parts), strings.Join(parts, ", "))
+	}
 	fmt.Fprintf(c, "size_t _go%d[1];\n", n)
 	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d };\n", n, len(t.Variants), n, n)
 	fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
@@ -184,9 +188,17 @@ func (e *Emitter) renderOpaqueTry(eid ast.ExprID, ex ast.Expr) string {
 	} else {
 		rct := e.cType(retT, false)
 		if opT.IsResult {
-			fail.WriteString(fmt.Sprintf("%s _r = { .tag = 1 }; memcpy(&_r.%s, %s, sizeof(_r.%s)); return _r;", rct, MangleField("Err"), errAt, MangleField("Err")))
+			if e.lamRetOut {
+				fail.WriteString(fmt.Sprintf("%s _r = { .tag = 1 }; memcpy(&_r.%s, %s, sizeof(_r.%s)); memcpy(out_ret, &_r, sizeof(_r)); return;", rct, MangleField("Err"), errAt, MangleField("Err")))
+			} else {
+				fail.WriteString(fmt.Sprintf("%s _r = { .tag = 1 }; memcpy(&_r.%s, %s, sizeof(_r.%s)); return _r;", rct, MangleField("Err"), errAt, MangleField("Err")))
+			}
 		} else {
-			fail.WriteString(fmt.Sprintf("return (%s){ .tag = 1 };", rct))
+			if e.lamRetOut {
+				fail.WriteString(fmt.Sprintf("%s _r = { .tag = 1 }; memcpy(out_ret, &_r, sizeof(_r)); return;", rct))
+			} else {
+				fail.WriteString(fmt.Sprintf("return (%s){ .tag = 1 };", rct))
+			}
 		}
 	}
 	e.preStmts = append(e.preStmts, fmt.Sprintf("if (%s == 1) { %s }", tag, fail.String()))

@@ -1,6 +1,8 @@
 package types
 
 import (
+	"strings"
+
 	"aster-lang/internal/ast"
 )
 
@@ -166,11 +168,17 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		pt := c.resolveType(p.Type)
 		c.allowClosureType = false
 		c.checkClosureParamMode(p, pt)
+		if d.Kind == ast.DeclExternFn && p.Mode == ast.ModeInout && !strings.HasPrefix(d.Name, "aster_") {
+			c.diags.Add(p.Span, "extern \"C\" parameter %q cannot use inout; pass a Ptr<T> or rawptr instead", p.Name)
+		}
 		params = append(params, ParamInfo{Mode: p.Mode, Name: p.Name, Type: pt, Span: p.Span})
 	}
 	ret := Void
 	if d.ReturnType != ast.NoType {
 		ret = c.noSlice(c.resolveType(d.ReturnType), c.file.Types[d.ReturnType].Span, "be returned")
+		if d.Kind == ast.DeclExternFn && ret == Str && !strings.HasPrefix(d.Name, "aster_") {
+			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or rawptr and convert", d.Name)
+		}
 		if (ret.Kind == KindFn || ret.Kind == KindClosure) && ContainsTypeParam(ret) {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "a generic function cannot return a function type that mentions its type parameters, such as %s, yet", ret)
 			ret = Invalid
@@ -195,13 +203,42 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 }
 
 func (c *Checker) registerImpl(d ast.Decl) {
-	// Coherence rule: cannot implement a trait for a foreign type (e.g. `impl Trait for other.Type`).
-	// An instance such as `Box<other.Type>` is this package's own type, whatever its arguments are.
-	if path, _ := splitQualified(d.Name); path != "" {
-		c.diags.Add(d.Span, "coherence violation: cannot implement trait %q for foreign type %q (must be in the type's defining package)", d.TraitName, d.Name)
+	// Coherence rule (D11): an impl lives in the type's package or the trait's package.
+	// Inherent impls and Drop always live in the type's own package.
+	var target *Type
+	var ok bool
+	if path, name := splitQualified(d.Name); path != "" {
+		if d.TraitName == "" {
+			c.diags.Add(d.Span, "coherence violation: cannot add inherent methods to foreign type %q (must be in the type's defining package)", d.Name)
+			return
+		}
+		if d.TraitName == "Drop" {
+			c.diags.Add(d.Span, "coherence violation: cannot implement Drop for foreign type %q (must be in the type's defining package)", d.Name)
+			return
+		}
+		tr := c.lookupTrait(d.TraitName)
+		if tr == nil {
+			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
+			return
+		}
+		if tr.PkgPath != c.pkgPath {
+			c.diags.Add(d.Span, "coherence violation: cannot implement foreign trait %q for foreign type %q (either the trait or the type must be defined in this package)", d.TraitName, d.Name)
+			return
+		}
+		ip, found := c.lookupImport(path)
+		if !found {
+			c.diags.Add(d.Span, "unknown imported package %q", path)
+			return
+		}
+		target, ok = ip.types[name]
+		if !ok {
+			c.diags.Add(d.Span, "type %q is not exported by package %q", name, path)
+			return
+		}
+		c.registerMethods(d, target)
 		return
 	}
-	target, ok := c.checked.NamedTypes[d.Name]
+	target, ok = c.checked.NamedTypes[d.Name]
 	if !ok {
 		if pt := LookupPrimitive(d.Name); pt != nil && d.TraitName != "" && d.TraitName != "Drop" {
 			// A built-in type belongs to no package, so only the trait's own package may implement the trait for it.
@@ -265,6 +302,10 @@ func (c *Checker) registerMethods(d ast.Decl, target *Type) {
 // addMethods checks the method signatures of impl block d for target. Without gi it adds them to target; with gi, the
 // impl block of a generic struct, it collects them there, generic over gi's type parameters.
 func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
+	savedSelf := c.curSelf
+	c.curSelf = target
+	defer func() { c.curSelf = savedSelf }()
+
 	var tparams []*Type
 	if gi != nil {
 		tparams = gi.Params
@@ -368,8 +409,8 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			if ret.Kind != KindSlice && ret != Invalid {
 				c.diags.Add(md.Span, "borrow accessor %q must return a Slice<T>. A method that gives text returns a str, which is shared, not borrowed", md.Name)
 			}
-			if len(params) == 0 || !params[0].IsSelf || params[0].Mode != ast.ModeLet {
-				c.diags.Add(md.Span, "borrow accessor %q must take `self` first, read-only", md.Name)
+			if len(params) == 0 || !params[0].IsSelf || (params[0].Mode != ast.ModeLet && params[0].Mode != ast.ModeInout) {
+				c.diags.Add(md.Span, "borrow accessor %q must take `self` or `inout self` first", md.Name)
 				continue
 			}
 			sig.View = true
@@ -390,6 +431,11 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			if gi != nil {
 				gi.Methods = append(gi.Methods, sig)
 			}
+			continue
+		}
+
+		if d.TraitName != "" && md.Unsafe {
+			c.diags.Add(md.Span, "trait method %q cannot be unsafe", md.Name)
 			continue
 		}
 
@@ -423,19 +469,13 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				c.diags.Add(md.Span, "method %q in impl %s for %s has %d param(s), trait expects %d", md.Name, traitInfo.Name, target.Name, len(params), len(expected.Params))
 			} else {
 				for i, ep := range expected.Params {
-					wantT := ep.Type
-					if wantT == SelfType {
-						wantT = target
-					}
+					wantT := c.checked.SubstituteSelf(ep.Type, target)
 					if params[i].Mode != ep.Mode || params[i].Type != wantT {
 						c.diags.Add(params[i].Span, "parameter %d of %q has (%s %s), trait %s expects (%s %s)", i+1, md.Name, params[i].Mode, params[i].Type, traitInfo.Name, ep.Mode, wantT)
 					}
 				}
 			}
-			wantRet := expected.Return
-			if wantRet == SelfType {
-				wantRet = target
-			}
+			wantRet := c.checked.SubstituteSelf(expected.Return, target)
 			if ret != wantRet {
 				c.diags.Add(md.Span, "method %q returns %s, trait %s expects %s", md.Name, ret, traitInfo.Name, wantRet)
 			}
@@ -594,6 +634,9 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		return Invalid
 	}
 	if te.Name == "Self" {
+		if c.curSelf != nil {
+			return c.curSelf
+		}
 		return SelfType
 	}
 	if c.typeParams != nil {

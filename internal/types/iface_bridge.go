@@ -497,7 +497,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		if k := cf.Consts[d.Name]; d.Kind == ast.DeclConst && d.Pub && k != nil {
 			iface.Consts = append(iface.Consts, pkg.EncodeConst(d.Name, k.Type.Name, k.Value))
 		}
-		if d.Kind != ast.DeclFn || !d.Pub {
+		if (d.Kind != ast.DeclFn && d.Kind != ast.DeclExternFn) || !d.Pub {
 			continue
 		}
 		if sig := cf.DeclSigs[did]; sig != nil {

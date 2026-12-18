@@ -33,6 +33,9 @@ func (c *Checker) checkSliceLit(eid ast.ExprID, e ast.Expr, elem *Type) *Type {
 	case elem.Kind == KindTypeParam:
 		c.diags.Add(e.Span, "a slice literal of type parameter %s is not supported yet", elem)
 		return Invalid
+	case ContainsTypeParam(elem):
+		c.diags.Add(e.Span, "a slice literal of generic element type %s is not supported yet", elem)
+		return Invalid
 	case len(e.Args) > 0 && elem.NeedsDrop() && !c.sliceInit[eid] && !c.allConst(e.Args):
 		c.diags.Add(e.Span, "bind this slice to a variable first: its %s elements must be dropped", elem)
 		return Invalid

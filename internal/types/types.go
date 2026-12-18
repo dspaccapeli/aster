@@ -442,6 +442,67 @@ func typeParamKey(ts ...*Type) string {
 
 // Substitute replaces type parameters by their bindings (indexed by TypeParamIndex). A parameter
 // with no binding is left alone.
+// SubstituteSelf replaces every occurrence of SelfType inside t with target.
+func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
+	if t == nil || target == nil {
+		return t
+	}
+	if t == SelfType {
+		return target
+	}
+	switch t.Kind {
+	case KindSlice:
+		elem := cf.SubstituteSelf(t.Elem, target)
+		if elem != t.Elem {
+			return cf.InternSlice(elem)
+		}
+	case KindPtr:
+		elem := cf.SubstituteSelf(t.Elem, target)
+		if elem != t.Elem {
+			return cf.InternPtr(elem)
+		}
+	case KindStruct, KindEnum:
+		if t.InstArgs != nil && cf.instantiate != nil {
+			changed := false
+			args := make([]*Type, len(t.InstArgs))
+			for i, a := range t.InstArgs {
+				args[i] = cf.SubstituteSelf(a, target)
+				if args[i] != a {
+					changed = true
+				}
+			}
+			if changed {
+				return cf.instantiate(t, args)
+			}
+		}
+	case KindClosure, KindFn, KindOwnedFn:
+		changed := false
+		ps := make([]ParamInfo, len(t.FnParams))
+		for i, p := range t.FnParams {
+			pt := cf.SubstituteSelf(p.Type, target)
+			if pt != p.Type {
+				changed = true
+			}
+			ps[i] = ParamInfo{Mode: p.Mode, Type: pt}
+		}
+		ret := cf.SubstituteSelf(t.FnReturn, target)
+		if ret != t.FnReturn {
+			changed = true
+		}
+		if !changed {
+			return t
+		}
+		if t.Kind == KindFn {
+			return cf.InternFn(ps, ret)
+		}
+		if t.Kind == KindOwnedFn {
+			return cf.InternOwned(ps, ret, t.Once)
+		}
+		return cf.InternClosure(ps, ret)
+	}
+	return t
+}
+
 func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 	if t == nil || !ContainsTypeParam(t) {
 		return t

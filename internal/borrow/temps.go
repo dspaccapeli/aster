@@ -26,8 +26,20 @@ func MatchValueName(sid ast.StmtID) string { return strconv.Itoa(int(sid)) + "m"
 // isOwnedRvalue reports whether an expression creates a value that nothing else owns.
 func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
 	t := c.checked.ExprTypes[eid]
-	k := c.file.Exprs[eid].Kind
-	return t != nil && t.NeedsDrop() && (k == ast.ExprCall || k == ast.ExprStructLit)
+	if t == nil || !t.NeedsDrop() {
+		return false
+	}
+	switch c.file.Exprs[eid].Kind {
+	case ast.ExprCall, ast.ExprStructLit:
+		return true
+	case ast.ExprLambda:
+		info := c.checked.Lambdas[eid]
+		return info != nil && info.Owned
+	case ast.ExprField:
+		_, isVariant := c.checked.VariantExprs[eid]
+		return isVariant
+	}
+	return false
 }
 
 func (c *checker) addTemp(eid ast.ExprID) *varSlot {
@@ -70,9 +82,9 @@ func (c *checker) checkOperands(ops []operand) {
 	for i, op := range ops {
 		if !op.move {
 			c.checkRead(op.expr)
-			if op.ref && i < len(ops)-1 && c.isElementPlace(op.expr) {
+			if op.ref && i < len(ops)-1 {
 				if sl, path := c.holdPath(op.expr); sl != nil {
-					c.holds = append(c.holds, hold{slot: sl, path: path, owner: op.expr, element: true})
+					c.holds = append(c.holds, hold{slot: sl, path: path, owner: op.expr, element: true, place: !c.isElementPlace(op.expr)})
 					elements = append(elements, c.holds[len(c.holds)-1])
 				}
 			}

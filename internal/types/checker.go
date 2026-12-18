@@ -21,6 +21,7 @@ type Checker struct {
 	scopes     []map[string]localVar
 	typeParams map[string]*Type // active generic type params inside current fn
 	curFn      *FnSig
+	curSelf    *Type // target type inside an impl block or method body, for resolving Self
 	loopDepth  int
 
 	lambdas          []*lambdaCtx            // enclosing closure bodies, innermost last

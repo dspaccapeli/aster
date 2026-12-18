@@ -96,12 +96,16 @@ func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *L
 	info := &LambdaInfo{Type: expected}
 	ctx := &lambdaCtx{base: len(c.scopes), info: info, byName: make(map[string]*Capture)}
 	c.lambdas = append(c.lambdas, ctx)
-	savedFn, savedLoop := c.curFn, c.loopDepth
+	savedFn, savedLoop, savedUnsafe := c.curFn, c.loopDepth, c.unsafeDepth
 	c.curFn = &FnSig{Name: "<closure>", Params: expected.FnParams, Return: ret}
 	if savedFn != nil {
 		c.curFn.TypeParams = savedFn.TypeParams
 	}
 	c.loopDepth = 0
+	if expected.Kind == KindOwnedFn {
+		// An owned/once closure can escape the unsafe block that created it, so its body must declare its own unsafe.
+		c.unsafeDepth = 0
+	}
 	c.pushScope()
 
 	for i, lp := range e.LParams {
@@ -138,7 +142,7 @@ func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *L
 	if expected.FnReturn == inferReturn {
 		if ret == Invalid {
 			c.popScope()
-			c.curFn, c.loopDepth = savedFn, savedLoop
+			c.curFn, c.loopDepth, c.unsafeDepth = savedFn, savedLoop, savedUnsafe
 			c.lambdas = c.lambdas[:len(c.lambdas)-1]
 			return nil
 		}
@@ -146,7 +150,7 @@ func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *L
 	}
 
 	c.popScope()
-	c.curFn, c.loopDepth = savedFn, savedLoop
+	c.curFn, c.loopDepth, c.unsafeDepth = savedFn, savedLoop, savedUnsafe
 	c.lambdas = c.lambdas[:len(c.lambdas)-1]
 	c.checked.Lambdas[eid] = info
 	return info
@@ -285,7 +289,8 @@ func (cp *Capture) noteUse(fields []string, write bool) {
 }
 
 // noteFieldChain records, for the root identifier of the field chain e (s.a.b), which fields are
-// accessed through it, so a capture of `s` can be narrowed to `s.a.b`. Indexing is transparent.
+// accessed through it, so a capture of `s` can be narrowed to `s.a.b`. Fields past an index or
+// borrow view belong to the element rather than the container, so the chain stops before them.
 func (c *Checker) noteFieldChain(eid ast.ExprID) {
 	if len(c.lambdas) == 0 {
 		return
@@ -300,8 +305,15 @@ func (c *Checker) noteFieldChain(eid ast.ExprID) {
 			cur = e.LHS
 			continue
 		case ast.ExprIndex:
+			rev = rev[:0]
 			cur = e.LHS
 			continue
+		case ast.ExprCall:
+			if sig := c.checked.MethodCalls[cur]; sig != nil && sig.View {
+				rev = rev[:0]
+				cur = c.file.Exprs[e.LHS].LHS
+				continue
+			}
 		case ast.ExprIdent:
 			fields := make([]string, len(rev))
 			for i, f := range rev {

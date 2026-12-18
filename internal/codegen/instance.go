@@ -125,7 +125,7 @@ func (e *Emitter) witnessExpr(t *types.Type, tr *types.TraitInfo) string {
 	if t.InstArgs != nil {
 		return e.instanceWitness(impl)
 	}
-	return "(&" + MangleWitnessInst(e.pkgOf(impl.PkgPath), t.Name, tr.Name) + ")"
+	return "(&" + MangleWitnessInst(e.pkgOf(impl.PkgPath), targetSym(e.pkgOf(impl.PkgPath), t), tr.Name) + ")"
 }
 
 // instanceFn names the C function for method s of a concrete instance, emitting it on first use: a wrapper with the
@@ -155,8 +155,9 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	case g.Return != types.Void:
 		ret = "return "
 	}
-	for i, p := range s.Params {
-		gp := g.Params[i]
+	for i := range s.Params {
+		p := sigParam(s, i)
+		gp := sigParam(g, i)
 		v := MangleLocal(p.Name)
 		switch {
 		case opaque(gp.Type):
@@ -210,7 +211,7 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 		}
 	}
 	cargs = append(cargs, e.renderOrdered(args, func(i int) (string, string) {
-		arg, p := args[i], g.Params[i]
+		arg, p := args[i], sigParam(g, i)
 		ct := e.cParamType(p, false)
 		switch {
 		case opaque(p.Type):
@@ -271,12 +272,11 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 	if name, ok := e.descs.names[key]; ok {
 		return name
 	}
-	var m0 *types.FnSig // the methods of one impl block share its type parameters
+	var ctx []string
 	for _, m := range impl.Methods {
-		m0 = m
+		ctx = e.hiddenArgs(m.Generic, m.TypeArgs)
 		break
 	}
-	ctx := e.hiddenArgs(m0.Generic, m0.TypeArgs)
 	if len(ctx) == 0 {
 		ctx = []string{"NULL"}
 	}
@@ -284,6 +284,9 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 	for _, m := range impl.Trait.Methods {
 		g := impl.Methods[m.Name].Generic
 		fields = append(fields, fmt.Sprintf(".m_%s = %s", m.Name, adapterName(g)))
+	}
+	if len(fields) == 0 {
+		fields = []string{"0"}
 	}
 	n := len(e.descs.names)
 	wt := e.witnessType(impl.Trait)
@@ -392,7 +395,7 @@ func dropGName(pkg, base string) string {
 // emitTemplateDrops emits, for each generic struct declared here, the function that drops an instance known through its
 // descriptor: the struct's Drop, then its fields in reverse order. The descriptor's layout gives the type arguments and
 // the fields' offsets.
-func (e *Emitter) emitTemplateDrops(header bool) {
+func (e *Emitter) emitTemplateDrops(header, privProtos bool) {
 	for _, tm := range e.checked.Templates {
 		self := tm.Self
 		if self == nil || self == types.Invalid || (tm.Enum && self.DropFn == nil) {
@@ -405,6 +408,12 @@ func (e *Emitter) emitTemplateDrops(header bool) {
 		proto := fmt.Sprintf("%svoid %s(const AsterTypeInfo* _ti, void* self)", linkage, dropGName(e.pkgName, tm.Name))
 		if header {
 			if tm.Pub {
+				e.line("%s;", proto)
+			}
+			continue
+		}
+		if privProtos {
+			if !tm.Pub {
 				e.line("%s;", proto)
 			}
 			continue

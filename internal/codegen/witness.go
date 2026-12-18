@@ -48,6 +48,9 @@ func (e *Emitter) emitWitnessDecls(onlyLocal bool) {
 		}
 		e.line("typedef struct {")
 		e.indent++
+		if len(tr.Methods) == 0 {
+			e.line("uint8_t _empty;")
+		}
 		for _, m := range tr.Methods {
 			e.line("%s;", e.witnessMethodField(m))
 		}
@@ -321,7 +324,7 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 // instanceWitness names the witness table of impl, a trait impl of a concrete instance of a generic type, emitting it
 // on first use. Every package that uses it has its own.
 func (e *Emitter) instanceWitness(impl *types.TraitImpl) string {
-	name := MangleWitnessInst(e.pkgName, impl.Target.Name, impl.Trait.Name)
+	name := MangleWitnessInst(e.pkgName, targetSym(e.pkgName, impl.Target), impl.Trait.Name)
 	if !e.tiDone[name] {
 		e.tiDone[name] = true
 		saved, savedIndent := e.sb, e.indent
@@ -337,9 +340,10 @@ func (e *Emitter) instanceWitness(impl *types.TraitImpl) string {
 func (e *Emitter) emitWitnessTable(impl *types.TraitImpl, linkage string) {
 	t := impl.Target
 	ct := e.cType(t, false)
+	tsym := targetSym(e.pkgName, t)
 	for _, tm := range impl.Trait.Methods {
 		sig := impl.Methods[tm.Name]
-		thunkName := MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)
+		thunkName := MangleThunk(e.pkgName, tsym, impl.Trait.Name, tm.Name)
 		retC := e.cType(tm.Return, false)
 		thunkParams := []string{"const void* _w"}
 		var callArgs []string
@@ -387,12 +391,15 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl, linkage string) {
 
 	var fields []string
 	for _, tm := range impl.Trait.Methods {
-		fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, MangleThunk(e.pkgName, t.Name, impl.Trait.Name, tm.Name)))
+		fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, MangleThunk(e.pkgName, tsym, impl.Trait.Name, tm.Name)))
+	}
+	if len(fields) == 0 {
+		fields = []string{"0"}
 	}
 	e.line("%sconst %s %s = { %s };",
 		linkage,
 		e.witnessType(impl.Trait),
-		MangleWitnessInst(e.pkgName, t.Name, impl.Trait.Name),
+		MangleWitnessInst(e.pkgName, tsym, impl.Trait.Name),
 		strings.Join(fields, ", "))
 	e.sb.WriteByte('\n')
 }

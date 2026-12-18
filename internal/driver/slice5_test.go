@@ -168,12 +168,14 @@ func TestSlice05VisibilityAndCoherenceRejected(t *testing.T) {
 	t.Run("orphan trait impl rejected (coherence)", func(t *testing.T) {
 		root := t.TempDir()
 		_ = os.MkdirAll(filepath.Join(root, "lib"), 0755)
+		_ = os.MkdirAll(filepath.Join(root, "iface"), 0755)
 		_ = os.MkdirAll(filepath.Join(root, "app"), 0755)
 		_ = os.WriteFile(filepath.Join(root, "lib", "lib.aster"), []byte("pub struct Item { pub v: i32 }\n"), 0644)
+		_ = os.WriteFile(filepath.Join(root, "iface", "iface.aster"), []byte("pub trait Show { fn show(self) -> i32 }\n"), 0644)
 		_ = os.WriteFile(filepath.Join(root, "app", "main.aster"), []byte(`
 import "lib"
-trait Show { fn show(self) -> i32 }
-impl Show for lib.Item {
+import "iface"
+impl iface.Show for lib.Item {
     fn show(self) -> i32 { return self.v }
 }
 fn main() -> i32 { return 0 }

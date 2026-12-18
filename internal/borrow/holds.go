@@ -17,7 +17,8 @@ type hold struct {
 	owner   ast.ExprID // the `?` expression, or NoExpr for a match binding
 	binding string     // the match binding; empty for the others
 	view    string     // the accessor that made a view; empty for the others
-	element bool       // an element of a container, passed earlier in the same call
+	element bool       // an operand or element passed by pointer earlier in the same call
+	place   bool       // true when element holds a direct variable/field rather than a borrow[i] element
 	loop    string     // the variable of a for loop over the container; empty for the others
 }
 
@@ -71,7 +72,9 @@ func (c *checker) checkHolds(slot *varSlot, path accessPath, owner ast.ExprID, v
 		if h.slot != slot || (owner != ast.NoExpr && h.owner == owner) || !pathsOverlap(h.path, path) {
 			continue
 		}
-		if h.element {
+		if h.element && h.place {
+			c.diags.Add(span, "cannot %s %q here: it is already in use in the same call", verb, path.root)
+		} else if h.element {
 			c.diags.Add(span, "cannot %s %q here: an element of it is already in use in the same call", verb, path.root)
 		} else if h.view != "" {
 			c.diags.Add(span, "cannot %s %q in the same statement as %s() on it, which refers to its contents; split the statement in two", verb, path.root, h.view)

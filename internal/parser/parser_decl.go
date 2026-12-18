@@ -155,12 +155,6 @@ func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
 		traitName = targetName
 		targetName = tTok.Text
 		targetArgs = nil
-		if p.cur().Kind == lexer.Lt {
-			targetArgs, ok = p.parseTypeArgs()
-			if !ok {
-				return ast.NoDecl
-			}
-		}
 		if p.cur().Kind == lexer.Dot {
 			p.advance()
 			subTok, ok := p.expect(lexer.Ident)
@@ -168,6 +162,12 @@ func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
 				return ast.NoDecl
 			}
 			targetName = tTok.Text + "." + subTok.Text
+		}
+		if p.cur().Kind == lexer.Lt {
+			targetArgs, ok = p.parseTypeArgs()
+			if !ok {
+				return ast.NoDecl
+			}
 		}
 	}
 	if _, ok := p.expect(lexer.LBrace); !ok {

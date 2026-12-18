@@ -141,8 +141,8 @@ impl<T> Vec<T> {
         unsafe { return self.ptr.add(i) }
     }
 
-    // All elements, as a view to pass to a function.
-    pub borrow as_slice(self) -> Slice<T> {
+    // All elements, as a view to pass to a function (writable when the vector is mutable).
+    pub borrow as_slice(inout self) -> Slice<T> {
         unsafe { return self.ptr.as_slice(self.count) }
     }
 

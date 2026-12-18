@@ -21,30 +21,43 @@ const (
 )
 
 func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
-	fnVar := e.renderExpr(ex.LHS)
 	ptypes := []string{"void*"}
-	args := []string{fmt.Sprintf("(%s).env", fnVar)}
 	retTmp := ""
 	if opaque(ct.FnReturn) {
 		// The result is written to storage the caller provides, as for a generic function.
 		retTmp = e.freshTmp("cret")
 		e.preStmts = append(e.preStmts, e.opaqueStorage(ct.FnReturn, retTmp))
 		ptypes = append(ptypes, "void*")
-		args = append(args, retTmp)
 	}
 	first := len(ptypes) // where the parameters' C types start
 	for _, p := range ct.FnParams {
 		ptypes = append(ptypes, e.cParamType(p, false))
 	}
-	args = append(args, e.renderOrdered(ex.Args, func(i int) (string, string) {
-		p, a := ct.FnParams[i], ex.Args[i]
-		if opaque(p.Type) {
-			return e.renderGenericValueArg(a, p), ptypes[first+i]
-		} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
-			return e.renderGenericSliceArg(a, p), ptypes[first+i]
+	all := append([]ast.ExprID{ex.LHS}, ex.Args...)
+	rendered := e.renderOrdered(all, func(i int) (string, string) {
+		if i == 0 {
+			return e.renderExpr(ex.LHS), e.cType(ct, false)
 		}
-		return e.renderCallArg(a, p, false), ptypes[first+i]
-	})...)
+		p, a := ct.FnParams[i-1], ex.Args[i-1]
+		if opaque(p.Type) {
+			return e.renderGenericValueArg(a, p), ptypes[first+i-1]
+		} else if p.Type.Kind == types.KindSlice && types.ContainsTypeParam(p.Type) {
+			return e.renderGenericSliceArg(a, p), ptypes[first+i-1]
+		}
+		return e.renderCallArg(a, p, false), ptypes[first+i-1]
+	})
+	fnVar := rendered[0]
+	// Avoid evaluating a non-variable callee twice when reading both .env and .fn.
+	if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent && e.drops.Temps[ex.LHS] == "" && !strings.HasPrefix(fnVar, "_op") {
+		tmp := e.freshTmp("cl")
+		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(ct, false), tmp, fnVar))
+		fnVar = tmp
+	}
+	args := []string{fmt.Sprintf("(%s).env", fnVar)}
+	if retTmp != "" {
+		args = append(args, retTmp)
+	}
+	args = append(args, rendered[1:]...)
 	if retTmp != "" {
 		e.preStmts = append(e.preStmts, fmt.Sprintf("((void (*)(%s))(%s).fn)(%s);", strings.Join(ptypes, ", "), fnVar, strings.Join(args, ", ")))
 		return retTmp
@@ -70,8 +83,8 @@ func (e *Emitter) captureRef(cp *types.Capture) string {
 
 // captureAddr renders a pointer to the storage of a captured variable, for the environment.
 func (e *Emitter) captureAddr(cp *types.Capture) string {
-	if cp.Type.Kind == types.KindTypeParam {
-		// A T value is already represented as a pointer to its storage.
+	if opaque(cp.Type) {
+		// An opaque value is already represented as a pointer to its storage.
 		if cp.FromOuterCapture {
 			return fmt.Sprintf("_env->%s", MangleLocal(cp.Name))
 		}
@@ -112,7 +125,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		e.line("%s {", envType)
 		e.indent++
 		for _, cp := range info.Captures {
-			if cp.Type.Kind == types.KindTypeParam {
+			if opaque(cp.Type) {
 				e.line("void* %s;", MangleLocal(cp.Name))
 			} else {
 				e.line("%s* %s;", e.cType(cp.Type, false), MangleLocal(cp.Name))
@@ -142,7 +155,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	var prologue []string
 	for i, p := range info.Params {
 		ap := abi.FnParams[i]
-		if ap.Type.Kind == types.KindTypeParam && p.Type.Kind != types.KindTypeParam {
+		if opaque(ap.Type) && !opaque(p.Type) {
 			g := fmt.Sprintf("_g%d", i)
 			params = append(params, fmt.Sprintf("%s %s", e.cParamType(ap, false), g))
 			ct := e.cType(p.Type, false)
