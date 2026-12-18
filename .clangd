@@ -1,0 +1,11 @@
+CompileFlags:
+  Add:
+    - -std=c11
+    - -fwrapv
+    - -fno-strict-aliasing
+---
+If:
+  PathMatch: std/[^/]+/.*\.[ch]
+CompileFlags:
+  Add:
+    - -I../../runtime
