@@ -204,6 +204,7 @@ func TestExamplesRunCleanUnderSanitizers(t *testing.T) {
 		{"../../examples/generics_traits", 0},
 		{"../../examples/closures", 0},
 		{"../../examples/parallel_workers/app", 0},
+		{"../../examples/tasks_net", 0},
 	}
 	for _, san := range modes {
 		for _, ex := range examples {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,48 +11,134 @@ import (
 	"aster-lang/internal/driver"
 )
 
-func usage() {
-	fmt.Fprintf(os.Stderr, "Usage:\n")
-	fmt.Fprintf(os.Stderr, "  aster build <file.aster|pkg-dir> [-o <output>] [--release] [--cc=clang|tcc]\n")
-	fmt.Fprintf(os.Stderr, "  aster run   <file.aster|pkg-dir> [--release] [--cc=clang|tcc]\n")
-	fmt.Fprintf(os.Stderr, "  aster check <file.aster|pkg-dir>\n")
+const version = "aster v0.1-dev"
+
+func usage(w io.Writer) {
+	fmt.Fprintln(w, "Usage:")
+	fmt.Fprintln(w, "  aster build <file.aster|pkg-dir> [-o <output>] [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster run   <file.aster|pkg-dir> [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster check <file.aster|pkg-dir>")
+	fmt.Fprintln(w, "  aster --help | --version")
 }
 
-func main() {
-	if len(os.Args) < 3 {
-		usage()
-		os.Exit(2)
-	}
+func parseArgs(cmd string, args []string) (string, driver.Options, error) {
+	var target string
+	var opts driver.Options
+	allowBuildFlags := cmd == "build" || cmd == "run"
+	allowOutput := cmd == "build"
 
-	cmd := os.Args[1]
-	target := os.Args[2]
-	opts := driver.Options{}
-
-	for i := 3; i < len(os.Args); i++ {
-		arg := os.Args[i]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		switch {
+		case arg == "-h" || arg == "--help":
+			return "", opts, errShowHelp
 		case arg == "--release":
+			if !allowBuildFlags {
+				return "", opts, fmt.Errorf("flag %q is not valid for %q", arg, cmd)
+			}
 			opts.Release = true
 		case strings.HasPrefix(arg, "--cc="):
+			if !allowBuildFlags {
+				return "", opts, fmt.Errorf("flag \"--cc\" is not valid for %q", cmd)
+			}
 			opts.CC = strings.TrimPrefix(arg, "--cc=")
+			if opts.CC == "" {
+				return "", opts, fmt.Errorf("--cc requires a value")
+			}
 		case arg == "--cc":
-			if i+1 >= len(os.Args) {
-				fmt.Fprintln(os.Stderr, "error: --cc requires an argument")
-				os.Exit(2)
+			if !allowBuildFlags {
+				return "", opts, fmt.Errorf("flag \"--cc\" is not valid for %q", cmd)
+			}
+			if i+1 >= len(args) {
+				return "", opts, fmt.Errorf("--cc requires an argument")
 			}
 			i++
-			opts.CC = os.Args[i]
+			opts.CC = args[i]
+		case strings.HasPrefix(arg, "--sanitizer="):
+			if !allowBuildFlags {
+				return "", opts, fmt.Errorf("flag \"--sanitizer\" is not valid for %q", cmd)
+			}
+			opts.Sanitizer = strings.TrimPrefix(arg, "--sanitizer=")
+		case arg == "--sanitizer":
+			if !allowBuildFlags {
+				return "", opts, fmt.Errorf("flag \"--sanitizer\" is not valid for %q", cmd)
+			}
+			if i+1 >= len(args) {
+				return "", opts, fmt.Errorf("--sanitizer requires an argument")
+			}
+			i++
+			opts.Sanitizer = args[i]
 		case arg == "-o":
-			if i+1 >= len(os.Args) {
-				fmt.Fprintln(os.Stderr, "error: -o requires an argument")
-				os.Exit(2)
+			if !allowOutput {
+				return "", opts, fmt.Errorf("flag \"-o\" is only valid for \"build\"")
+			}
+			if i+1 >= len(args) {
+				return "", opts, fmt.Errorf("-o requires an argument")
 			}
 			i++
-			opts.Output = os.Args[i]
+			opts.Output = args[i]
+		case strings.HasPrefix(arg, "-o="):
+			if !allowOutput {
+				return "", opts, fmt.Errorf("flag \"-o\" is only valid for \"build\"")
+			}
+			opts.Output = strings.TrimPrefix(arg, "-o=")
+			if opts.Output == "" {
+				return "", opts, fmt.Errorf("-o requires a value")
+			}
+		case strings.HasPrefix(arg, "-"):
+			return "", opts, fmt.Errorf("unknown flag %q", arg)
 		default:
-			fmt.Fprintf(os.Stderr, "error: unknown flag %q\n", arg)
-			os.Exit(2)
+			if target != "" {
+				return "", opts, fmt.Errorf("unexpected extra argument %q", arg)
+			}
+			target = arg
 		}
+	}
+
+	if opts.Sanitizer != "" {
+		switch opts.Sanitizer {
+		case "address", "thread", "undefined":
+		default:
+			return "", opts, fmt.Errorf("unknown sanitizer %q (expected address, thread, or undefined)", opts.Sanitizer)
+		}
+	}
+	if target == "" {
+		return "", opts, fmt.Errorf("%s requires a <file.aster|pkg-dir> target", cmd)
+	}
+	return target, opts, nil
+}
+
+var errShowHelp = fmt.Errorf("help")
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) < 1 {
+		usage(stderr)
+		return 2
+	}
+
+	cmd := args[0]
+	switch cmd {
+	case "-h", "--help", "help":
+		usage(stdout)
+		return 0
+	case "-v", "--version", "version":
+		fmt.Fprintln(stdout, version)
+		return 0
+	case "check", "build", "run":
+	default:
+		fmt.Fprintf(stderr, "error: unknown command %q\n", cmd)
+		usage(stderr)
+		return 2
+	}
+
+	target, opts, err := parseArgs(cmd, args[1:])
+	if err == errShowHelp {
+		usage(stdout)
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
 	}
 
 	info, statErr := os.Stat(target)
@@ -61,69 +148,87 @@ func main() {
 	case "check":
 		var err error
 		if isDir {
-			absDir, _ := filepath.Abs(target)
+			absDir, absErr := filepath.Abs(target)
+			if absErr != nil {
+				fmt.Fprintf(stderr, "error: %v\n", absErr)
+				return 1
+			}
 			err = driver.CheckProject(filepath.Dir(absDir), filepath.Base(absDir), opts)
 		} else {
 			err = driver.CheckFile(target, opts)
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, strings.TrimRight(err.Error(), "\n"))
-			os.Exit(1)
+			fmt.Fprintln(stderr, strings.TrimRight(err.Error(), "\n"))
+			return 1
 		}
+		return 0
 
 	case "build":
 		if isDir {
-			absDir, _ := filepath.Abs(target)
-			rootDir := filepath.Dir(absDir)
-			entryPkg := filepath.Base(absDir)
-			if _, err := driver.BuildProject(rootDir, entryPkg, opts); err != nil {
-				fmt.Fprintf(os.Stderr, "%v\n", err)
-				os.Exit(1)
+			absDir, absErr := filepath.Abs(target)
+			if absErr != nil {
+				fmt.Fprintf(stderr, "error: %v\n", absErr)
+				return 1
+			}
+			if _, err := driver.BuildProject(filepath.Dir(absDir), filepath.Base(absDir), opts); err != nil {
+				fmt.Fprintf(stderr, "%v\n", err)
+				return 1
 			}
 		} else {
 			if _, err := driver.BuildFile(target, opts); err != nil {
-				fmt.Fprintf(os.Stderr, "%v\n", err)
-				os.Exit(1)
+				fmt.Fprintf(stderr, "%v\n", err)
+				return 1
 			}
 		}
+		return 0
 
 	case "run":
 		if isDir {
-			tmpDir, err := os.MkdirTemp("", "aster-run-*")
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "error: %v\n", err)
-				os.Exit(1)
-			}
-			defer os.RemoveAll(tmpDir)
-			opts.Output = filepath.Join(tmpDir, "app")
-			absDir, _ := filepath.Abs(target)
-			rep, err := driver.BuildProject(filepath.Dir(absDir), filepath.Base(absDir), opts)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "%v\n", err)
-				os.Exit(1)
-			}
-			c := exec.Command(rep.OutputBin)
-			c.Stdout = os.Stdout
-			c.Stderr = os.Stderr
-			c.Stdin = os.Stdin
-			if err := c.Run(); err != nil {
-				if exitErr, ok := err.(*exec.ExitError); ok {
-					os.Exit(exitErr.ExitCode())
-				}
-				fmt.Fprintf(os.Stderr, "error: %v\n", err)
-				os.Exit(1)
-			}
-		} else {
-			code, err := driver.RunFile(target, opts)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "%v\n", err)
-				os.Exit(1)
-			}
-			os.Exit(code)
+			return runDir(target, opts, stderr)
 		}
-
-	default:
-		usage()
-		os.Exit(2)
+		code, err := driver.RunFile(target, opts)
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		return code
 	}
+	return 2
+}
+
+func runDir(target string, opts driver.Options, stderr io.Writer) int {
+	tmpDir, err := os.MkdirTemp("", "aster-run-*")
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	defer os.RemoveAll(tmpDir)
+
+	opts.Output = filepath.Join(tmpDir, "app")
+	absDir, absErr := filepath.Abs(target)
+	if absErr != nil {
+		fmt.Fprintf(stderr, "error: %v\n", absErr)
+		return 1
+	}
+	rep, err := driver.BuildProject(filepath.Dir(absDir), filepath.Base(absDir), opts)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	c := exec.Command(rep.OutputBin)
+	c.Stdout = os.Stdout
+	c.Stderr = os.Stderr
+	c.Stdin = os.Stdin
+	if err := c.Run(); err != nil {
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			return exitErr.ExitCode()
+		}
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }

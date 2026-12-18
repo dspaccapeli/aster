@@ -1,8 +1,8 @@
-// Non-escaping closures (slice 08): a closure borrows the variables it uses for the duration of one
-// call. It can be passed straight to a function that takes a scoped fn(...) parameter, but not stored,
-// returned or bound to a variable, so no lifetimes are needed.
+// Scoped and owned closures (slices 08 & 09): a `scoped fn` borrows the variables it uses for one
+// call without lifetimes, while an `owned fn` or `once fn` owns its captures (listed in `[...]`) so
+// it can be stored, returned, or sent to another thread or task.
 
-extern "C" fn puts(s: str) -> i32
+import "std/io"
 
 struct Report {
     lines: i32,
@@ -51,6 +51,10 @@ impl Report {
     }
 }
 
+fn make_adder(n: i32) -> owned fn(i32) -> i32 {
+    return [n] |x| x + n
+}
+
 fn main() -> i32 {
     var xs: Slice<i32> = [5, 3, 9, 1, 7]
 
@@ -72,8 +76,11 @@ fn main() -> i32 {
     let r = Report { lines: 4 }
     r.each_line(|i| { acc += i * 10 })             // 0 + 10 + 20 + 30
 
-    unsafe { puts("closures ok") }
-    if total == 25 && big == 3 && xs[0] == 9 && xs[4] == 1 && acc == 60 {
+    let add10 = make_adder(10)
+    let sum = add10(32)                            // 42 (owned closure outlives make_adder)
+
+    io.println("closures ok")
+    if total == 25 && big == 3 && xs[0] == 9 && xs[4] == 1 && acc == 60 && sum == 42 {
         return 0
     }
     return 1

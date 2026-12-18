@@ -39,6 +39,7 @@ type pkgMeta struct {
 	DepIfaceHashes map[string]string `json:"dep_iface_hashes"`
 	IfaceHash      string            `json:"iface_hash"`
 	Toolchain      string            `json:"toolchain"` // see toolchainKey
+	IsMain         bool              `json:"is_main,omitempty"`
 }
 
 // CheckSource runs lexer -> parser -> type checker on in-memory source and returns emitted C11 on success.
@@ -90,9 +91,10 @@ func BuildFile(srcPath string, opts Options) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		// The cache sits next to the file, apart from the one its whole package would use.
+		// The cache sits next to the file; its own artifacts live under a per-file subdirectory so sibling
+		// standalone files share std/library objects without colliding with each other.
 		opts.Output = outBin
-		if _, err := buildPackages(pkgs, filepath.Dir(srcPath), entryPkg, opts); err != nil {
+		if _, err := buildPackages(pkgs, filepath.Dir(srcPath), entryPkg, filepath.Base(srcPath), opts); err != nil {
 			return "", withSiblingHint(srcPath, err)
 		}
 		return outBin, nil
@@ -214,23 +216,20 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 	if err != nil {
 		return nil, err
 	}
-	return buildPackages(pkgs, rootDir, entryPkg, opts)
+	return buildPackages(pkgs, rootDir, entryPkg, "", opts)
 }
 
 // buildPackages compiles and links packages listed dependencies first. Unless opts say otherwise, the cache
-// and the program go in dir.
-func buildPackages(pkgs []*pkg.Package, dir, entryPkg string, opts Options) (*BuildReport, error) {
+// and the program go in dir. When singleFile is non-empty, the entry package's own cached artifacts are
+// isolated by filename so sibling standalone files never overwrite each other.
+func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts Options) (*BuildReport, error) {
 	runtimeDir := opts.RuntimeDir
 	if runtimeDir == "" {
 		runtimeDir = findRuntimeDir(dir)
 	}
-	cacheDir := opts.CacheDir
-	if cacheDir == "" {
-		cacheDir = filepath.Join(dir, ".aster-cache")
-	}
-	incDir := filepath.Join(cacheDir, "include")
-	if err := os.MkdirAll(incDir, 0755); err != nil {
-		return nil, err
+	baseCacheDir := opts.CacheDir
+	if baseCacheDir == "" {
+		baseCacheDir = filepath.Join(dir, ".aster-cache")
 	}
 
 	ccCfg := ResolveCC(opts.CC)
@@ -241,20 +240,36 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg string, opts Options) (*Bu
 	if err != nil {
 		return nil, err
 	}
+	// Key the cache directory by toolchain so toggling --release, --cc, or sanitizers reuses prior builds.
+	cacheDir := filepath.Join(baseCacheDir, toolchain[:16])
+	incDir := filepath.Join(cacheDir, "include")
+	if err := os.MkdirAll(incDir, 0755); err != nil {
+		return nil, err
+	}
 
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
-	allDepHashes := make(map[string]map[string]string) // package -> interface hashes of all it depends on
+	allDepHashes := make(map[string]map[string]string) // package -> interface+header hashes of all it depends on
 	var objFiles []string
 	report := &BuildReport{}
 
 	for _, p := range pkgs {
+		isMain := p.ImportPath == entryPkg
 		stem := codegen.SanitizePkgName(p.ImportPath)
-		ifacePath := filepath.Join(cacheDir, stem+".iface")
-		metaPath := filepath.Join(cacheDir, stem+".meta.json")
-		headerPath := filepath.Join(incDir, stem+".h")
-		cPath := filepath.Join(cacheDir, stem+".c")
-		objPath := filepath.Join(cacheDir, stem+".o")
+		pkgCacheDir := cacheDir
+		pkgIncDir := incDir
+		if isMain && singleFile != "" {
+			pkgCacheDir = filepath.Join(cacheDir, "files", codegen.SanitizePkgName(singleFile))
+			pkgIncDir = pkgCacheDir
+			if err := os.MkdirAll(pkgCacheDir, 0755); err != nil {
+				return nil, err
+			}
+		}
+		ifacePath := filepath.Join(pkgCacheDir, stem+".iface")
+		metaPath := filepath.Join(pkgCacheDir, stem+".meta.json")
+		headerPath := filepath.Join(pkgIncDir, stem+".h")
+		cPath := filepath.Join(pkgCacheDir, stem+".c")
+		objPath := filepath.Join(pkgCacheDir, stem+".o")
 
 		src, err := readPackage(p)
 		if err != nil {
@@ -278,6 +293,7 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg string, opts Options) (*Bu
 		if meta, ok := readPkgMeta(metaPath); ok &&
 			meta.SourceHash == src.hash &&
 			meta.Toolchain == toolchain &&
+			meta.IsMain == isMain &&
 			mapsEqual(meta.DepIfaceHashes, depHashes) &&
 			fileExists(objPath) && fileExists(ifacePath) && fileExists(headerPath) {
 			ifaceBytes, err := os.ReadFile(ifacePath)
@@ -306,25 +322,36 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg string, opts Options) (*Bu
 		if err != nil {
 			return nil, err
 		}
-		ifaceHash := pkg.HashBytes(ifaceBytes)
 
-		headerC, sourceC := codegen.EmitPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders, p.ImportPath == entryPkg)
+		headerC, sourceC := codegen.EmitPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders, isMain)
+		// Hash both the .iface and the emitted .h: editing a private struct embedded in a pub struct
+		// changes the C layout in .h without changing .iface, and dependents must recompile.
+		depSig := make([]byte, 0, len(ifaceBytes)+1+len(headerC))
+		depSig = append(depSig, ifaceBytes...)
+		depSig = append(depSig, 0)
+		depSig = append(depSig, headerC...)
+		ifaceHash := pkg.HashBytes(depSig)
+
 		// The record vouches for the files replaced below. Remove it first, so that a build that fails
 		// halfway does not leave an old record next to new files.
 		if err := os.Remove(metaPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
-		if err := os.WriteFile(ifacePath, ifaceBytes, 0644); err != nil {
+		if err := writeFileAtomic(ifacePath, ifaceBytes, 0644); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(headerPath, []byte(headerC), 0644); err != nil {
+		if err := writeFileAtomic(headerPath, []byte(headerC), 0644); err != nil {
 			return nil, err
 		}
-		if err := os.WriteFile(cPath, []byte(sourceC), 0644); err != nil {
+		if err := writeFileAtomic(cPath, []byte(sourceC), 0644); err != nil {
 			return nil, err
 		}
 
-		if err := CompileToObject(ccCfg, cPath, []string{runtimeDir, incDir}, objPath); err != nil {
+		incDirs := []string{runtimeDir, incDir}
+		if pkgIncDir != incDir {
+			incDirs = []string{pkgIncDir, runtimeDir, incDir}
+		}
+		if err := compileToObjectAtomic(ccCfg, cPath, incDirs, objPath); err != nil {
 			return nil, err
 		}
 
@@ -333,9 +360,14 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg string, opts Options) (*Bu
 			DepIfaceHashes: depHashes,
 			IfaceHash:      ifaceHash,
 			Toolchain:      toolchain,
+			IsMain:         isMain,
 		}
-		if metaBytes, err := json.MarshalIndent(meta, "", "  "); err == nil {
-			_ = os.WriteFile(metaPath, metaBytes, 0644)
+		metaBytes, err := json.MarshalIndent(meta, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if err := writeFileAtomic(metaPath, metaBytes, 0644); err != nil {
+			return nil, err
 		}
 
 		ifaces[p.ImportPath] = cp.iface
@@ -387,4 +419,51 @@ func mapsEqual(a, b map[string]string) bool {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// writeFileAtomic writes data to a temporary file in the same directory and renames it into place.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
+		f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// compileToObjectAtomic compiles cFile into a temp object in outObj's directory and renames it into place.
+func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs []string, outObj string) error {
+	f, err := os.CreateTemp(filepath.Dir(outObj), ".tmp-*.o")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_ = f.Close()
+	if err := CompileToObject(cfg, cFile, includeDirs, tmp); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, outObj); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }

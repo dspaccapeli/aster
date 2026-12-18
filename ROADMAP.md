@@ -9,14 +9,14 @@
 | **03** | Ownership, Exclusivity & `Drop` | `@copy` vs move, `let`/`inout`/`sink`, call-site aliasing, deterministic `Drop` | [03-ownership-and-drop.md](docs/slices/03-ownership-and-drop.md) |
 | **04** | Flat Traits & Witness Generics | `trait`/`impl`, `AsterTypeInfo`, witness tables, destination-passing generics, `@derive` | [04-traits-and-generics.md](docs/slices/04-traits-and-generics.md) |
 | **05** | Packages & Incremental Builds | Acyclic package DAG, `pub`/`import`, `.iface` + `.h` + `.o` caching, coherence | [05-packages-and-incremental.md](docs/slices/05-packages-and-incremental.md) |
-| **06** | Stdlib & OS-Thread Parallelism | `std/core`, `std/thread`, `thread.spawn`, `Mutex`, `Channel`, `Atomic` | [06-std-and-parallelism.md](docs/slices/06-std-and-parallelism.md) |
+| **06** | Stdlib & OS-Thread Parallelism | `std/core`, `std/thread`, `thread.spawn`, function pointers, pthread parallelism | [06-std-and-parallelism.md](docs/slices/06-std-and-parallelism.md) |
 | **07** | Release Mode & Polish | `--release` (`-O2 -flto`), `tcc` dev mode, `aster check`, diagnostics, benchmarks | [07-release-and-polish.md](docs/slices/07-release-and-polish.md) |
 | **08** | Non-escaping Closures *(post-v0.1)* | `scoped fn(...)` parameters, `\|x\| ...` closures borrowing their captures for one call, capture-aware exclusivity | [08-closures.md](docs/slices/08-closures.md) |
 | **09** | Owned Closures *(done)* | Closures that own their environment: stored callbacks, returned closures, `thread.spawn` taking a closure | [09-owned-closures.md](docs/slices/09-owned-closures.md) |
-| **10** | Generic Structs & Containers *(built in slice 12, except `Map`)* | `struct Vec<T>`, `impl<T>`, `borrow` accessors, `Vec<T>`, `Map<K, V>` | [10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md) |
+| **10** | Generic Structs & Containers *(done via slices 12 & 14)* | `struct Vec<T>`, `impl<T>`, `borrow` accessors, `Vec<T>`, `Map<K, V>` | [10-generic-structs-and-containers.md](docs/slices/10-generic-structs-and-containers.md) |
 | **11** | `aster check` on Packages | `check` on directories and imports; single files with imports for `check`, `build` and `run` | [11-check-packages.md](docs/slices/11-check-packages.md) |
-| **12** | `Vec<T>` and `String` | Generic structs across packages, borrowed `str` parameters, named accessors, `std/vec`, `std/string` | [12-vec-and-string.md](docs/slices/12-vec-and-string.md) |
-| **13** | One text type | `str` stored anywhere, shared with a count; `string.Builder` | [13-one-text-type.md](docs/slices/13-one-text-type.md) |
+| **12** | `Vec<T>` and `String` | Generic structs across packages, named accessors, `std/vec` (text unified in slice 13) | [12-vec-and-string.md](docs/slices/12-vec-and-string.md) |
+| **13** | One text type | `str` stored anywhere, shared with a count; `core.Builder` (originally `string.Builder`) | [13-one-text-type.md](docs/slices/13-one-text-type.md) |
 | **14** | Loops over containers and `Map` | `for x in v`, `Hash`, `Map<K, V>` | [14-loops-and-map.md](docs/slices/14-loops-and-map.md) |
 | **15** | Compile generic code once (done) | One generics model: functions and generic struct methods checked and compiled once | [15-compile-generics-once.md](docs/slices/15-compile-generics-once.md) |
 | **16** | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic`, bounded channels (D12, option A) | [16-sync.md](docs/slices/16-sync.md) |

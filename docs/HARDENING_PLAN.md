@@ -66,17 +66,17 @@ Goal: close verified safe-code compiler soundness holes (**P2**, **P3**) and sta
 Goal: ensure incremental builds never link stale/corrupt objects (**P1**), tighten CLI behavior, and align all docs with slices 09–22.
 
 ### Build Driver & CLI (`internal/driver`, `cmd/aster`)
-- [ ] Propagate transitive `NeedsDrop` in `.iface` and hash emitted `.h` in dependency invalidation so private-field layout/drop edits inside `pub struct`s always recompile dependents cleanly.
-- [ ] Include `isMainPkg` in `pkgMeta` so switching a package between library and entry binary never reuses the wrong `.o`.
-- [ ] Prevent cache stem collisions across sibling standalone files (`BuildFile`) and `"a/b"` vs `"a_b"` package names; key cache by toolchain; use atomic temp+rename writes.
-- [ ] Replace line-prefix `import ` blanking in `internal/driver/check.go` with lexer-based import skipping.
-- [ ] Fix `aster run <pkg-dir>` `/tmp/aster-run-*` leak on error/non-zero exit (`cmd/aster/main.go`), allow flexible flag placement, reject invalid flags per subcommand, and add `--help`/`--version`/`--sanitizer`.
-- [ ] Add a Linux CI workflow running `go test ./...` + ASan/LSan + TSan + UBSan.
+- [x] Propagate transitive `NeedsDrop` in `.iface` and hash emitted `.h` in dependency invalidation so private-field layout/drop edits inside `pub struct`s always recompile dependents cleanly.
+- [x] Include `isMainPkg` in `pkgMeta` so switching a package between library and entry binary never reuses the wrong `.o`.
+- [x] Prevent cache stem collisions across sibling standalone files (`BuildFile`) and `"a/b"` vs `"a_b"` package names; key cache by toolchain; use atomic temp+rename writes.
+- [x] Replace line-prefix `import ` blanking in `internal/driver/check.go` with lexer-based import skipping.
+- [x] Fix `aster run <pkg-dir>` `/tmp/aster-run-*` leak on error/non-zero exit (`cmd/aster/main.go`), allow flexible flag placement, reject invalid flags per subcommand, and add `--help`/`--version`/`--sanitizer`.
+- [x] Add a Linux CI workflow running `go test ./...` + ASan/LSan + TSan + UBSan.
 
 ### Documentation & Examples Sync
-- [ ] Update `README.md` (slices 01–22, `std/` table, `runtime/` table, remove stale limitations on owned closures, generic functions over generic structs, and `select`).
-- [ ] Update `CLAUDE.md` (`D1–D12`), `ROADMAP.md` (accurate slice descriptions), `std/README.md`, and `SPEC.md` (`owned`/`once` keywords, EBNF, `std/map`, `net.c`, section 3.5/4 ordering, ABI note, remove non-existent `char`/`swap` claims or mark planned).
-- [ ] Refresh `examples/closures/main.aster` and add examples covering containers, tasks, channels/`select`, and `std/net`.
+- [x] Update `README.md` (slices 01–22, `std/` table, `runtime/` table, remove stale limitations on owned closures, generic functions over generic structs, and `select`).
+- [x] Update `CLAUDE.md` (`D1–D12`), `ROADMAP.md` (accurate slice descriptions), `std/README.md`, and `SPEC.md` (`owned`/`once` keywords, EBNF, `std/map`, `net.c`, section 3.5/4 ordering, ABI note, remove non-existent `char`/`swap` claims or mark planned).
+- [x] Refresh `examples/closures/main.aster` and add examples covering containers, tasks, channels/`select`, and `std/net`.
 
 ---
 

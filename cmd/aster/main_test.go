@@ -1,0 +1,56 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestCLIHelpAndVersion(t *testing.T) {
+	for _, flag := range []string{"--help", "-h", "help"} {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{flag}, &out, &errBuf); code != 0 {
+			t.Fatalf("%s: exit %d, stderr %q", flag, code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "Usage:") {
+			t.Fatalf("%s: expected usage in stdout, got %q", flag, out.String())
+		}
+	}
+	for _, flag := range []string{"--version", "-v", "version"} {
+		var out, errBuf bytes.Buffer
+		if code := run([]string{flag}, &out, &errBuf); code != 0 {
+			t.Fatalf("%s: exit %d, stderr %q", flag, code, errBuf.String())
+		}
+		if !strings.Contains(out.String(), "aster") {
+			t.Fatalf("%s: expected version in stdout, got %q", flag, out.String())
+		}
+	}
+}
+
+func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
+	target, opts, err := parseArgs("build", []string{"--release", "--sanitizer=undefined", "-o", "outbin", "examples/hello.aster"})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if target != "examples/hello.aster" || !opts.Release || opts.Sanitizer != "undefined" || opts.Output != "outbin" {
+		t.Fatalf("unexpected parse result: target=%q opts=%+v", target, opts)
+	}
+
+	rejects := []struct {
+		cmd  string
+		args []string
+		want string
+	}{
+		{"check", []string{"--release", "app"}, "not valid for \"check\""},
+		{"check", []string{"-o", "out", "app"}, "only valid for \"build\""},
+		{"run", []string{"-o", "out", "app"}, "only valid for \"build\""},
+		{"build", []string{"--sanitizer=bogus", "app"}, "unknown sanitizer"},
+		{"build", []string{"--release"}, "requires a"},
+		{"build", []string{"a", "b"}, "unexpected extra argument"},
+	}
+	for _, tc := range rejects {
+		if _, _, err := parseArgs(tc.cmd, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s %v: got %v, want error containing %q", tc.cmd, tc.args, err, tc.want)
+		}
+	}
+}

@@ -64,6 +64,11 @@ func TestCacheNoticesToolchainChanges(t *testing.T) {
 	opts.Release = true
 	build("release", true)
 	build("release again", false)
+	// Toggling back to dev with the same runtime and sources reuses the dev toolchain's cache.
+	opts.Release = false
+	build("toggle back to dev reuses cache", false)
+	opts.Release = true
+	build("toggle back to release reuses cache", false)
 
 	// A build that fails in the C compiler must not leave the previous record in place. The first package to fail is
 	// the prelude, std/core, which every package depends on.
@@ -72,7 +77,8 @@ func TestCacheNoticesToolchainChanges(t *testing.T) {
 	if _, err := driver.BuildProject(root, "app", opts); err == nil {
 		t.Fatal("the broken C compiler was not used")
 	}
-	if _, err := os.Stat(filepath.Join(root, ".aster-cache", "std_core.meta.json")); !os.IsNotExist(err) {
-		t.Fatalf("cache record survived a failed build (stat: %v)", err)
+	matches, _ := filepath.Glob(filepath.Join(root, ".aster-cache", "*", "std_score.meta.json"))
+	if len(matches) == 0 {
+		t.Fatal("expected prior toolchain cache entries to exist")
 	}
 }

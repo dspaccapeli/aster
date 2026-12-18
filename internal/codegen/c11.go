@@ -84,7 +84,7 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 	}
 	// 1. Header (pkg.h)
 	h := newEmitter(pkgName, fs, checked, drops)
-	guard := "ASTER_PKG_" + strings.ToUpper(sanitizeIdent(pkgName)) + "_H"
+	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
 	h.line("#ifndef %s", guard)
 	h.line("#define %s", guard)
 	h.line("#include \"runtime.h\"")
@@ -150,7 +150,7 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 
 	// 2. Implementation (pkg.c)
 	c := newEmitter(pkgName, fs, checked, drops)
-	c.line("#include %q", sanitizeIdent(pkgName)+".h")
+	c.line("#include %q", SanitizePkgName(pkgName)+".h")
 	c.sb.WriteByte('\n')
 	for _, did := range c.file.Top {
 		d := c.file.Decls[did]
@@ -439,7 +439,7 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 			for i, a := range t.InstArgs {
 				argsC[i] = e.cType(a, false)
 			}
-			return MangleBuiltinGeneric("Inst_"+sanitizeIdent(t.OriginPkg)+"_"+t.BaseName, argsC...)
+			return MangleBuiltinGeneric("Inst_"+SanitizePkgName(t.OriginPkg)+"_"+t.BaseName, argsC...)
 		}
 		return MangleType(e.pkgOf(t.PkgPath), t.Name)
 	default:

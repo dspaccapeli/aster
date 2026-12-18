@@ -299,7 +299,7 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 
 // adapterName names the function through which a witness table built at run time calls generic trait method g.
 func adapterName(g *types.FnSig) string {
-	return "aster_" + sanitizeIdent(g.PkgPath) + "_WA_" + sanitizeIdent(g.OwnerType.BaseName) + "_" + sanitizeIdent(g.TraitName) + "_" + sanitizeIdent(g.Name)
+	return "aster_" + SanitizePkgName(g.PkgPath) + "_WA_" + sanitizeIdent(g.OwnerType.BaseName) + "_" + sanitizeIdent(g.TraitName) + "_" + sanitizeIdent(g.Name)
 }
 
 // emitAdapters emits, for each trait method of a generic struct declared here, the function that a witness table built
@@ -389,7 +389,7 @@ func (e *Emitter) witnessFnProto(m *types.FnSig, name string) string {
 
 // dropGName names the function that drops any instance of generic struct base of package pkg, given its descriptor.
 func dropGName(pkg, base string) string {
-	return "aster_" + sanitizeIdent(pkg) + "_DG_" + sanitizeIdent(base)
+	return "aster_" + SanitizePkgName(pkg) + "_DG_" + sanitizeIdent(base)
 }
 
 // emitTemplateDrops emits, for each generic struct declared here, the function that drops an instance known through its

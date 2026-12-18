@@ -4,8 +4,9 @@ Aster is an experimental systems language with no garbage collector, determinist
 memory safety **without lifetime annotations**. The compiler is written in Go and compiles each package
 to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
 
-> **Status:** v0.1 prototype. All seven roadmap slices have landed (see [ROADMAP.md](ROADMAP.md)), but the
-> language is small and the standard library is minimal. Expect rough edges.
+> **Status:** v0.1 prototype. Slices 01–22 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
+> including containers, compile-once generics, owned closures, `std/sync`, `std/task`, and `std/net`, though the standard
+> library is still small (no `std/fs` or `std/os` yet). Expect rough edges.
 
 ## The idea
 
@@ -58,7 +59,8 @@ fn main() -> i32 {
 ```
 
 More in [examples/](examples): `hello.aster`, `pipeline` (enums, `match`, `?`, `Drop`),
-`generics_traits`, and `parallel_workers` (multi-package, OS threads).
+`generics_traits`, `closures` (scoped and owned closures), `parallel_workers` (multi-package, OS threads),
+and `tasks_net` (`Vec`, `Map`, tasks, channels/`select`, and TCP `std/net`).
 
 ## Build and run
 
@@ -81,17 +83,17 @@ standard library in [std/](std) is discovered automatically by walking up from t
 `build`, `run` and `check` take a package directory or a single file. Imports of a single file are resolved as if
 its directory had been passed, but the other files in that directory are not read.
 
-Build artifacts are cached under `.aster-cache/`: beside a package's directory, or in the directory of a single file
+Build artifacts are cached under `.aster-cache/` (keyed by toolchain): beside a package's directory, or in the directory of a single file
 that has imports. `aster check` writes nothing. Cached packages are rebuilt when the sources, the Aster compiler, the C compiler, the
-flags or `runtime.h` change.
+flags, or `runtime/` (`runtime.h`, `task.c`, `net.c`) change.
 
 Run the test suite with `go test ./...`. The tests compile and execute real programs, and include
 negative cases that assert on compile errors.
 
 ### Sanitizer runs
 
-The compiler promises memory safety, so its generated C and the hand-written `runtime/runtime.h` are also
-checked with AddressSanitizer (leaks, double frees, use after free) and ThreadSanitizer (data races). These
+The compiler promises memory safety, so its generated C and the hand-written `runtime/` (`runtime.h`, `task.c`, `net.c`) are also
+checked with AddressSanitizer (leaks, double frees, use after free), ThreadSanitizer (data races), and UndefinedBehaviorSanitizer. These
 runs are opt-in because they need a C toolchain with the sanitizer runtimes and are slower:
 
 ```sh
@@ -116,17 +118,17 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 | `internal/pkg` | Package graph discovery, `.iface` summaries |
 | `internal/codegen` | C11 emission, witness tables, name mangling |
 | `internal/driver` | Build orchestration, caching, C compiler invocation, end-to-end tests |
-| `runtime/runtime.h` | The small C runtime included by generated code |
-| `std/` | `core`, `io`, `mem`, `thread` written in Aster |
+| `runtime/` | Small C runtime: `runtime.h`, `task.c` (work-stealing task scheduler), `net.c` (kqueue/epoll TCP poller) |
+| `std/` | `core`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `task`, `net` written in Aster |
 
 ## What works today
 
 - Integer, float and bitwise arithmetic, `0xFF`-style literals, `const`, and `==` on numbers and text.
 - Primitives, `struct`, tagged-union `enum`, shallow exhaustive `match`, `?`, `Slice<T>`, `str`, `for`
   over ranges and over the elements of slices, vectors and maps, function pointers, `panic`.
-- Non-escaping closures (`scoped fn(...)` parameters), including over generic element types
-  (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
-- Generic structs and `borrow` accessors, and with them `vec.Vec<T>` and `map.Map<K, V>` in the standard library.
+- Non-escaping closures (`scoped fn(...)` parameters) and escaping owned closures (`owned fn`, `once fn` with explicit capture lists), including over generic element types (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
+- One compile-once generics model for generic functions, structs, enums, methods, and `@derive`, with `Option`/`Result` as ordinary prelude enums in `std/core`, `borrow` accessors (read-only `self` and writable `inout self`), `vec.Vec<T>`, and `map.Map<K, V>`.
+- Concurrency and networking: `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, lock-free bounded `Receiver<T>`/`Sender<T>`, `select` with timeouts), `std/thread` (`spawn` with closures, fork-join `thread.join` + `core.split_at`), `std/task` (work-stealing M:N stackful tasks), and `std/net` (non-blocking kqueue/epoll TCP).
 - One text type, `str`, which can be stored anywhere and is shared with a count; `core.Builder` puts text together, and anything implementing `core.Display` prints with `io.println`.
 - `unsafe` blocks and `unsafe fn`, required for `extern "C"` calls and for `Ptr<T>`, the typed-pointer
   primitive that user-level containers are built from.
@@ -139,14 +141,12 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 
 These are deliberate v0.1 scope cuts or open gaps, not bugs:
 
-- Closures are non-escaping only: they can be passed to a call but not stored, returned or sent to another
-  thread. See [docs/slices/08-closures.md](docs/slices/08-closures.md).
 - No stored or returned references, partial moves, unwinding panics, or macros.
+- Owned/once closures cannot yet be created inside generic functions or mention type parameters directly in their signature.
 - `Slice<T>` is a borrowed view: it can be used or passed to a call, but not returned, copied, stored or sent to a thread.
-  Taking part of a slice (`s[a..b]`) is not supported.
-- There is no generic function over a generic struct (`fn f<T>(v: Vec<T>)`), and a `for` loop cannot change the
-  elements it goes over (loop over the indexes instead).
-- Threads share state through `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, channels); there is no `select` yet, and a
-  thread function returns `i32`. See [std/README.md](std/README.md).
+  Taking part of a slice (`s[a..b]`) is not supported yet.
+- A `for` loop cannot change the elements it iterates over (loop over the indexes instead), and `match` bindings cannot mutate payloads in place (`match sink` moves them out).
+- `thread.spawn` and `task.spawn` currently return `i32` (non-generic `JoinHandle` / `Task`), and `select` supports `recv` and `timeout` cases (no `send` cases yet). See [std/README.md](std/README.md).
+- No `std/fs`, `std/os` (files, CLI args, env), `std/time`, or generic `swap<T>` yet.
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
-  is correct. The compiler now makes that code visible: every such operation needs an `unsafe` block or `unsafe fn`.
+  is correct. Every such operation requires an `unsafe` block or `unsafe fn`.

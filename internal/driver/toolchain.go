@@ -79,10 +79,10 @@ func runtimeObjects(cfg CCConfig, runtimeDir, cacheDir, toolchain string) ([]str
 		keyPath := obj + ".key"
 		if key, err := os.ReadFile(keyPath); err != nil || string(key) != toolchain || !fileExists(obj) {
 			_ = os.Remove(keyPath)
-			if err := CompileToObject(cfg, src, []string{runtimeDir}, obj); err != nil {
+			if err := compileToObjectAtomic(cfg, src, []string{runtimeDir}, obj); err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(keyPath, []byte(toolchain), 0644); err != nil {
+			if err := writeFileAtomic(keyPath, []byte(toolchain), 0644); err != nil {
 				return nil, err
 			}
 		}

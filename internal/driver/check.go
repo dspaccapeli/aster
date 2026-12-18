@@ -1,7 +1,6 @@
 package driver
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -105,21 +104,43 @@ func readPackage(p *pkg.Package) (*packageSource, error) {
 		hashInput.Write(data)
 		hashInput.WriteByte(0)
 
-		// Imports must come first, and p.Imports already lists those of every file. Blank them in the
-		// later files, keeping the line so that positions stay right.
+		// Imports must come first, and p.Imports already lists those of every file. Blank valid leading
+		// import statements in the later files using the lexer, preserving newlines so positions stay exact.
 		if i > 0 {
-			lines := bytes.Split(data, []byte("\n"))
-			for j, line := range lines {
-				if bytes.HasPrefix(bytes.TrimSpace(line), []byte("import ")) {
-					lines[j] = nil
-				}
-			}
-			data = bytes.Join(lines, []byte("\n"))
+			data = blankLeadingImports(fpath, data)
 		}
 		srcs = append(srcs, data)
 	}
 	fs := diag.NewFileSet()
 	return &packageSource{fs: fs, file: fs.AddFiles(p.Files, srcs), hash: pkg.HashBytes([]byte(hashInput.String()))}, nil
+}
+
+// blankLeadingImports replaces leading `import "..."` tokens with spaces (preserving newlines) so
+// secondary package files can be concatenated without altering line/column positions or corrupting
+// strings or comments that happen to contain lines starting with "import ".
+func blankLeadingImports(filename string, src []byte) []byte {
+	fs := diag.NewFileSet()
+	f := fs.AddFile(filename, src)
+	toks := lexer.Scan(f, &diag.Bag{})
+	out := append([]byte(nil), src...)
+	i := 0
+	for i < len(toks) {
+		for i < len(toks) && toks[i].Kind == lexer.Semi {
+			i++
+		}
+		if i+1 >= len(toks) || toks[i].Kind != lexer.KwImport || toks[i+1].Kind != lexer.StrLit {
+			break
+		}
+		start := toks[i].Span.Start
+		end := toks[i+1].Span.End
+		for k := start; k < end && k < len(out); k++ {
+			if out[k] != '\n' {
+				out[k] = ' '
+			}
+		}
+		i += 2
+	}
+	return out
 }
 
 // checkedPackage is a package that has passed every check and is ready for code generation.

@@ -103,7 +103,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	}
 	id := e.lamID
 	e.lamID++
-	fnName := fmt.Sprintf("aster_lam_%s_%d", sanitizeIdent(e.pkgName), id)
+	fnName := fmt.Sprintf("aster_lam_%s_%d", SanitizePkgName(e.pkgName), id)
 	envType := "struct " + fnName + "_env"
 	ret := info.Type.FnReturn
 
@@ -266,7 +266,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 func (e *Emitter) renderFnAsClosure(sig *types.FnSig) string {
 	id := e.lamID
 	e.lamID++
-	name := fmt.Sprintf("aster_fnclo_%s_%d", sanitizeIdent(e.pkgName), id)
+	name := fmt.Sprintf("aster_fnclo_%s_%d", SanitizePkgName(e.pkgName), id)
 	params := []string{"void* _envp"}
 	var args []string
 	for i, p := range sig.Params {
@@ -287,7 +287,7 @@ func (e *Emitter) renderFnAsClosure(sig *types.FnSig) string {
 func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.LambdaInfo) string {
 	id := e.lamID
 	e.lamID++
-	fnName := fmt.Sprintf("aster_lam_%s_%d", sanitizeIdent(e.pkgName), id)
+	fnName := fmt.Sprintf("aster_lam_%s_%d", SanitizePkgName(e.pkgName), id)
 	envType := "struct " + fnName + "_env"
 	ret := info.Type.FnReturn
 	once := info.Type.Once

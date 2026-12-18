@@ -96,7 +96,7 @@ them in that order on every run.
 | `m[k]` | The value, to read or change (`m[k] += 1`). Panics if `k` is missing; `m[k] = v` does not add a key |
 | `contains(k)`, `remove(k) -> bool` | `remove` says whether `k` was there. The last entry takes the removed one's place |
 | `get(k) -> Option<V>` | A copy of the value, or `None`. Needs `V: Clone` |
-| `for e in m` | `e.key` and `e.value`, read-only |
+| `for e in m` | `e.key` and `e.value`, read-only (`as_slice()` returns a read-only `Slice<Entry<K, V>>`) |
 | `eq`, `clone` | The same keys with equal values, in any order; a copy |
 
 ## `std/mem`
@@ -143,7 +143,7 @@ serve many thousands of connections on a few threads; a thread just waits.
 | `Listener.accept(self) -> Result<Conn, Error>` | Waits for the next connection |
 | `Listener.port(self) -> u16` | The port it listens on |
 | `connect(host: str, port: u16) -> Result<Conn, Error>` | Connects, trying each address the name resolves to |
-| `Conn.read(inout self, max: usize) -> Result<str, Error>` | What has arrived, up to `max` bytes; `""` once the peer closed |
+| `Conn.read(inout self, max: usize) -> Result<str, Error>` | What has arrived, up to `max` bytes (raw bytes, not required to be valid UTF-8); `""` once the peer closed |
 | `Conn.write(inout self, data: str) -> Result<usize, Error>` | Writes all of `data` |
 | `Error` | `op()` (an `Op`: `Listen`, `Accept`, `Connect`, `Read`, `Write`) and `code()`; prints as `connect: Connection refused` |
 

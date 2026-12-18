@@ -42,11 +42,11 @@ The principles behind these goals, and the decisions already settled, are listed
 ### 2.2 Keywords
 ```
 pub   import  struct  enum    trait   impl    fn      extern  unsafe
-let   var     inout   sink    borrow  scoped  return  if      else
-while for     in      match   break   continue true   false
-void  self    Self    as      const
+let   var     inout   sink    borrow  scoped  owned   once    return
+if    else    while   for     in      match   break   continue
+true  false   void    self    Self    as      const
 ```
-*(Note: `borrow` is reserved for user-defined container accessors, and `scoped` only appears as `scoped fn` (§3.5).)*
+*(Note: `borrow` is reserved for user-defined container accessors, and `scoped`/`owned`/`once` appear in closure types (§3.5).)*
 
 **Operators**, from the tightest binding to the loosest. Binary operators group to the left:
 
@@ -93,15 +93,15 @@ EnumDecl    = "enum" Ident [ TypeParams ] "{" { VariantDecl } "}" ;
 VariantDecl = Ident [ "(" Type ")" ] [ "," ] ;
 
 TraitDecl   = "trait" Ident "{" { FnSig } "}" ;
-ImplDecl    = "impl" [ TypeParams ] [ Ident "for" ] Type "{" { FnDecl | BorrowDecl } "}" ;
+ImplDecl    = "impl" [ TypeParams ] [ [ Ident "." ] Ident "for" ] Type "{" { FnDecl | BorrowDecl } "}" ;
 BorrowDecl  = [ "pub" ] "borrow" ( "[" Ident ":" Type "]" "(" [ ParamMode ] "self" ")" | Ident "(" ParamList ")" ) "->" Type Block ;   (* §4.6 *)
 
-FnDecl      = FnSig Block ;
+FnDecl      = [ "unsafe" ] FnSig Block ;
 ExternFnDecl= "extern" StringLit FnSig ;
 FnSig       = "fn" Ident [ TypeParams ] "(" [ ParamList ] ")" [ "->" Type ] ;
 
 TypeParams  = "<" TypeParam { "," TypeParam } ">" ;
-TypeParam   = Ident [ ":" Ident { "+" Ident } ] ;  (* several bounds only on an impl block in v0.1 *)
+TypeParam   = Ident [ ":" [ Ident "." ] Ident { "+" [ Ident "." ] Ident } ] ;  (* bounds belong on functions and impl blocks *)
 
 ParamList   = Param { "," Param } ;
 Param       = [ ParamMode ] ( "self" | Ident ":" Type ) ;
@@ -109,17 +109,19 @@ ParamMode   = "let" | "inout" | "sink" ;          (* default is "let" *)
 
 Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
             | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
-            | "scoped" "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
+            | ( "scoped" | "owned" | "once" ) "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
             | "void" ;
 
-ClosureExpr = "|" [ ClosureParam { "," ClosureParam } ] "|" ( Expr | Block )
-            | "||" ( Expr | Block ) ;
+ClosureExpr = [ "[" [ Capture { "," Capture } ] "]" ]
+              ( "|" [ ClosureParam { "," ClosureParam } ] "|" | "||" ) ( Expr | Block ) ;
+Capture     = [ "sink" ] Ident ;
 ClosureParam= Ident [ ":" Type ] ;
 
 Block       = "{" { Stmt } [ Expr ] "}" ;
 
 Stmt        = LetStmt | VarStmt | ReturnStmt | BreakStmt | ContinueStmt
-            | WhileStmt | ForStmt | AssignStmt | ExprStmt ;
+            | IfStmt | MatchExpr | WhileStmt | ForStmt | UnsafeStmt | Block
+            | AssignStmt | ExprStmt ;
 
 LetStmt     = "let" Ident [ ":" Type ] "=" Expr ;
 VarStmt     = "var" Ident [ ":" Type ] "=" Expr ;
@@ -144,8 +146,8 @@ Pattern     = "_"
 - Signed integers: `i8`, `i16`, `i32`, `i64`, `isize`
 - Unsigned integers: `u8`, `u16`, `u32`, `u64`, `usize`
 - Floating point: `f32`, `f64`
-- `char` (32-bit Unicode scalar value)
-- `void` (zero-sized unit type)
+- `char` *(planned; not yet implemented in v0.1)*
+- `void` (unit type; lowered to 1 byte in generic type descriptors so every type has size `>= 1`)
 - `rawptr`: an untyped pointer, also `@copy`. It exists to interface with `extern "C"` code and to build the runtime-backed
   parts of the standard library. The compiler does not track what it points to or who frees it. It has no operations.
 - `Ptr<T>`: an unchecked typed pointer, also `@copy`, the primitive that library types such as vectors are built from.
@@ -183,7 +185,7 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
   - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. A literal whose elements need dropping must initialize a variable.
   - Assigning to an element, or to a struct field, drops the old value.
   - `s.as_ptr()` is the pointer to its first element, a `Ptr<T>`; like every pointer operation it is unsafe (§3.6).
-- **`str`**: UTF-8 text that never changes, as a pointer, a length in bytes and the block that holds it. String literals have
+- **`str`**: Immutable byte-counted text (typically UTF-8, though raw byte APIs like `io.read_line` and `net.Conn.read` may return arbitrary bytes) as a pointer, a length in bytes, and the block that holds it. String literals have
   type `str`. A `str` can be stored, returned, put in containers and sent to threads, like a number:
   - Copying is implicit: `let b = a` and storing `a` in a struct make a copy and leave `a` usable. A copy does not copy the
     text: text made at run time keeps a count of the values that point at it, and is freed when the last one is dropped.
@@ -209,8 +211,7 @@ A `fn` value can be stored in a local, field or slice, passed, returned and call
 (`pkg.name` is a value too). `extern` and `unsafe` functions cannot be used as values, nor can functions that take a
 `scoped fn`.
 
-> **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded (as `thread.spawn` does,
-> given a function by name), not called, and a `fn` value cannot be passed for a type parameter `T` itself.
+> **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded, not called, and a `fn` value cannot be passed for a type parameter `T` itself. (`thread.spawn` and `task.spawn` take `once fn() -> i32`, §3.5.)
 
 #### Generic structs and enums
 
@@ -288,11 +289,14 @@ Every parameter (including `self`) has one of three modes:
    ```
 3. **`sink`:** Ownership transfer. Caller must write `sink` at the call site for move-only values (`consume(sink buf)`). Caller’s variable becomes `Moved`; callee is responsible for dropping it.
 
-### 3.5 Non-escaping closures (slice 08)
+### 3.5 Closures (slices 08 & 09)
 
-A closure is an anonymous function that may use variables of the scope it is written in. Aster has one
-kind in this version: a closure **borrows** what it uses, for the duration of one call, and can never
-outlive that call. That needs no lifetimes, because there is no way to name or store the borrow.
+A closure is an anonymous function that may use variables of the scope it is written in. Aster has two
+forms, neither needing lifetimes: **scoped closures** (`scoped fn`), which borrow what they use for one
+call and cannot outlive it, and **owned closures** (`owned fn` / `once fn`), which own their captures so
+they can be stored, returned, or sent across threads.
+
+#### Scoped (non-escaping) closures (slice 08)
 
 ```rust
 fn count_where(xs: Slice<i32>, pred: scoped fn(i32) -> bool) -> i32 { ... }
@@ -344,9 +348,8 @@ closure, `break`/`continue` cannot cross its boundary, and `?` returns from the 
 the closure's parameter types are taken from the type parameters already bound by the arguments before it,
 so the slice goes first: `for_each(xs, |x| ...)`. A `scoped fn` may return a type parameter
 (`fn lock<R>(self, f: scoped fn(inout T) -> R) -> R`): when no argument binds it, the closure's body does, from its
-expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `void`. It may not
-return a type built from one (`Option<T>`) or a closure. A generic function may return `T` but not a type built from it
-(`Slice<T>`), a concrete `scoped fn` parameter cannot
+expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `void`. A `scoped fn` may not
+return a type built from a type parameter (`Option<T>`) or a closure. Generic functions may return `T`, `Option<T>`, `Result<T, E>`, `Vec<T>`, `Ptr<T>`, etc. (only `Slice<T>` cannot be returned by any function). A concrete `scoped fn` parameter cannot
 be forwarded to a generic `scoped fn(T)` parameter, and named functions cannot be passed to one.
 
 **Lowering.** The body becomes a `static` C function whose first parameter is an environment pointer. The
@@ -401,7 +404,7 @@ Because references cannot be stored in variables/structs or returned from functi
 - A closure argument contributes one access per variable, or field of a variable, it captures (§3.5): `f(inout s, |x| s.n + x)` is an error, `f(inout s.a, |x| s.b + x)` is fine.
 
 ### 4.5 Whole-Value Moves & Deterministic `Drop`
-- **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. Use `swap(inout s.field, inout replacement)` instead.
+- **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. (Reassigning or mutating the field in place is allowed; generic `swap<T>` is planned for replacing a field while keeping the old value.)
 - **No conditional moves:** At any control-flow merge (`if`/`else`, loop back-edge), every local variable must have the **same** ownership state (`Alive` or `Moved`) along all incoming paths. Moving a variable in only one branch is a compile error.
   - *Result:* Zero runtime drop flags. Every variable's liveness is known statically at every program point.
 - **Drop order:** On block exit, `return`, `break`, or `continue`, the compiler emits `Drop.drop(inout x)` in **reverse declaration order** for every `Alive`, non-`Copy` local variable leaving scope.
@@ -414,7 +417,8 @@ Because references cannot be stored in variables/structs or returned from functi
 A type can give access to what it holds with `borrow` accessors in an inherent `impl`:
 ```rust
 pub borrow [i: usize](self) -> T { ... }          // v[i]
-pub borrow as_slice(self) -> Slice<T> { ... }     // v.as_slice()
+pub borrow as_slice(inout self) -> Slice<T> { ... } // v.as_slice() (writable when v is mutable)
+pub borrow as_slice(self) -> Slice<T> { ... }       // m.as_slice() (read-only view)
 ```
 - **`borrow [i: I]`** makes `value[i]` a place: it can be read, assigned, changed in part (`v[i].n += 1`) and passed as `inout`. Its body
   returns a `Ptr<T>` to the element, or the element itself as a field or element reached from `self`
@@ -422,8 +426,9 @@ pub borrow as_slice(self) -> Slice<T> { ... }     // v.as_slice()
 - **`borrow name`** is called like a method and returns a *view*, a `Slice<T>`, of something `self` holds. The caller may use the
   view or pass it to a call, but not keep it (§3.2). Its body must return a view of `self`: another accessor's result on `self` or a
   part of it, or `p.as_slice(n)`. A method that gives text returns a `str`, which is shared rather than borrowed.
-- As with `value[i]`, a view's elements can be changed where what it came from can: `sort(inout v.as_slice())` and
-  `v.as_slice()[0] = x` need a mutable `v`, and borrow it as `inout` for that call (§4.4).
+- A view declared with `(self)` is **read-only** (as `Map.as_slice()` is, so keys cannot be mutated in place). A view declared with
+  `(inout self)` (as `Vec.as_slice()` is) may be called on any receiver to read, and its elements can be changed where what it came
+  from is mutable: `sort(inout v.as_slice())` and `v.as_slice()[0] = x` need a mutable `v`, and borrow it as `inout` for that call (§4.4).
 - While a view is in use, until the end of the statement, the value it came from cannot be changed or moved:
   `f(v.as_slice(), grow(inout v))` is an error. In one call the exclusivity rule applies to it (`v.extend(v.as_slice())`).
 
@@ -433,9 +438,9 @@ pub borrow as_slice(self) -> Slice<T> { ... }     // v.as_slice()
 The compiler cannot check what foreign code or a raw pointer operation does, so it makes the caller say that it
 takes responsibility:
 - Calling an `extern "C"` function, calling an `unsafe fn`, using one as a function value, and every `Ptr<T>`
-  operation except `is_null()` are errors outside an *unsafe context*.
-- An unsafe context is an `unsafe { ... }` block or the body of an `unsafe fn` (and closures written inside one).
-  An `unsafe fn` may be `pub`, may be an inherent method, and keeps its marker across packages; callers still need an
+  operation except `is_null()` and `ptr_null()` are errors outside an *unsafe context*.
+- An unsafe context is an `unsafe { ... }` block or the body of an `unsafe fn` (and scoped closures written inside one; escaping `owned fn`/`once fn` closures must declare their own `unsafe` block).
+  An `unsafe fn` may be `pub`, may be an inherent method (not a trait or `Drop` method), and keeps its marker across packages; callers still need an
   unsafe context. Wrapping the call in `unsafe` in a *safe* `fn` is how a library offers a checked API over an unchecked one.
 - `unsafe` does not switch off any other check: types, ownership, exclusivity and drops apply inside the block.
 
@@ -592,7 +597,7 @@ need to import those packages unless they name the types, but are rebuilt when a
 | `Ptr<T>` | `T*` (`void*` in generic code) |
 | `struct Point { x: f64, y: f64 }` | `typedef struct { double x; double y; } pkg_Point;` |
 | `enum Res { Ok(i32), Err(u8) }` | `typedef struct { uint32_t tag; union { int32_t Ok; uint8_t Err; }; } pkg_Res;` |
-| `let x: T` param | `const T* x` (or `T x` if `@copy` and `<= 16` bytes) |
+| `let x: T` param | `const T* x` (or `T x` if `@copy` or `str`) |
 | `inout x: T` param | `T* x` |
 | `sink x: T` param | `T x` (or `T* x` moved into callee) |
 
@@ -625,9 +630,8 @@ Inside generic code, a value whose layout depends on a type parameter is a point
 instance, such as `Vec<i32>.push`, is called through a small wrapper with the instance's C types, which passes the
 descriptors to the one compiled body.
 
-### 8.3 Minimal Runtime (`runtime.h` and `task.c`)
-`runtime.h` is included by every generated `.c` file. What must exist once per program, the task scheduler, is in
-`runtime/task.c`, which the driver compiles once per build (cached like a package) and links in. `runtime.h` has:
+### 8.3 Minimal Runtime (`runtime.h`, `task.c`, and `net.c`)
+`runtime.h` is included by every generated `.c` file. Process-wide state — the task scheduler and timers (`runtime/task.c`) and the kqueue/epoll network poller (`runtime/net.c`) — is compiled once per toolchain (cached like a package) and linked in. `runtime.h` has:
 - `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
 - `aster_alloc` / `aster_realloc` / `aster_free` (checked `malloc` wrappers), plus zero-initializing and copy/fill helpers used by `std/mem`
@@ -690,10 +694,11 @@ design promises versus what ships.
 
 | Package | Design | Shipped |
 | :--- | :--- | :--- |
-| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`, `drop`, `split_at`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug` come from `@derive`. No generic `swap<T>` yet. |
+| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `Hash`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`, `drop`, `split_at`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug`, `Hash` come from `@derive`. No generic `swap<T>` yet. |
 | `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line` |
 | `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
+| `std/map` | (an example of a library type) | `Map<K, V>`, an insertion-ordered hash map (`Eq + Hash` keys) |
 | `std/thread` | `JoinHandle<T>`, `spawn` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`), and `join(f, g)` (§10.2) |
 | `std/sync` | `Mutex<T>`, `Channel<T>`, `AtomicI64` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/task` | (D12, option B) | `spawn(f: once fn() -> i32)`, `Task.join`, `sleep(ms)`, `yield()` (§10.3) |

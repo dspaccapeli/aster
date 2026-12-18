@@ -438,7 +438,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			si := pkg.StructIface{
 				Name:    t.Name,
 				IsCopy:  t.IsCopy,
-				HasDrop: t.HasDrop,
+				HasDrop: t.NeedsDrop(),
 			}
 			for _, f := range t.Fields {
 				si.Fields = append(si.Fields, pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: f.Type.String()})
@@ -458,7 +458,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			ei := pkg.EnumIface{
 				Name:    t.Name,
 				IsCopy:  t.IsCopy,
-				HasDrop: t.HasDrop,
+				HasDrop: t.NeedsDrop(),
 			}
 			for _, v := range t.Variants {
 				pName := ""
