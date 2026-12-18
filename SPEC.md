@@ -880,7 +880,8 @@ while true {
   connection, and it moves to another with `sink`.
 - `accept_timeout`, `connect_timeout`, `read_timeout` and `write_timeout` take a limit in milliseconds; the error's
   `is_timeout()` says that it passed. `Conn.shutdown_read`, `shutdown_write` and `shutdown` close one or both directions.
-- In a task, a call that would block parks the task until the socket is ready. A thread just waits.
+- In a task, a call that would block parks the task until the socket is ready. A thread just waits. Any number of
+  tasks may wait on one socket, such as several accepting on a `Shared<net.Listener>`.
 
 > **Implementation note:** sockets are non-blocking and registered once, edge-triggered, with kqueue (macOS, BSD) or
 > epoll (Linux); a poller thread wakes the parked tasks. Host names resolve through `getaddrinfo`, which holds the

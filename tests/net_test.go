@@ -196,3 +196,103 @@ func TestNetUnderSanitizers(t *testing.T) {
 		}
 	}
 }
+
+// manyAcceptorsProgram has far more tasks waiting on one listener than there are workers. If waiting held a worker, as
+// it once did for all but one of them, the clients would never run. Tasks whose timeout passes leave the others waiting.
+const manyAcceptorsProgram = `
+import "std/core"
+import "std/io"
+import "std/sync"
+import "std/vec"
+import "@aster/net"
+import "@aster/task"
+
+fn serve(l: net.Listener) -> i32 {
+    match l.accept() {
+        Result.Ok(conn) => {
+            var c = conn
+            match c.write("ok") {
+                Result.Ok(n) => return n as i32
+                Result.Err(e) => return -1
+            }
+        }
+        Result.Err(e) => return -2
+    }
+}
+
+fn gives_up(l: net.Listener) -> i32 {
+    match l.accept_timeout(20) {
+        Result.Ok(conn) => return -100
+        Result.Err(e) => {
+            if e.is_timeout() { return 1 }
+            return -200
+        }
+    }
+}
+
+fn ask(port: u16) -> i32 {
+    match net.connect("127.0.0.1", port) {
+        Result.Ok(conn) => {
+            var c = conn
+            match c.read(16) {
+                Result.Ok(s) => return s.len() as i32
+                Result.Err(e) => return -3
+            }
+        }
+        Result.Err(e) => return -4
+    }
+}
+
+fn join_all(inout ts: vec.Vec<task.Task<i32>>) -> i32 {
+    var sum = 0
+    while true {
+        match ts.pop() {
+            Option.Some(t) => { sum += t.join() }
+            Option.None => { break }
+        }
+    }
+    return sum
+}
+
+fn run() -> Result<i32, net.Error> {
+    let l = net.listen("127.0.0.1", 0)?
+    let port = l.port()
+    let shared = sync.Shared<net.Listener>.new(sink l)
+    var servers = vec.Vec<task.Task<i32>>.new()
+    var impatient = vec.Vec<task.Task<i32>>.new()
+    for i in 0..300 {
+        let a = shared.clone()
+        servers.push(task.spawn([sink a] || a.read(|l| serve(l))))
+        let b = shared.clone()
+        impatient.push(task.spawn([sink b] || b.read(|l| gives_up(l))))
+    }
+    io.println(join_all(inout impatient))
+    var clients = vec.Vec<task.Task<i32>>.new()
+    for i in 0..300 {
+        clients.push(task.spawn([port] || ask(port)))
+    }
+    io.println(join_all(inout clients))
+    io.println(join_all(inout servers))
+    return Result.Ok(0)
+}
+
+fn main() -> i32 {
+    match run() {
+        Result.Ok(n) => return n
+        Result.Err(e) => {
+            io.println(e)
+            return 1
+        }
+    }
+}
+`
+
+func TestManyTasksAcceptOnOneListener(t *testing.T) {
+	const want = "300\n600\n600\n"
+	for _, san := range append([]string{""}, sanitizerModes()...) {
+		code, out := runSanitized(t, sanitizedProgram(t, manyAcceptorsProgram, san))
+		if code != 0 || out != want {
+			t.Fatalf("sanitizer %q: exit %d, output %q, want %q", san, code, out, want)
+		}
+	}
+}

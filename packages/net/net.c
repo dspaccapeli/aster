@@ -2,10 +2,10 @@
    task.c, since the poller exists once.
 
    Sockets are non-blocking, and each is registered once, edge-triggered, with kqueue or epoll for both reading and
-   writing, as Go does. Each fd has a descriptor whose rg and wg say, for reading and for writing, whether nothing has
-   happened (IDLE), the socket became ready with nobody waiting (READY), or which parker waits. A call that would block
-   puts its parker there and parks; the poller thread swaps in READY, or takes the parker and unparks it. So a wait
-   costs no system call beyond the one that would have blocked. A plain thread waits in poll() instead.
+   writing, as Go does. Each fd has a descriptor that holds, for reading and for writing, how many events it has had and
+   a list of the tasks waiting for the next. A call that would block puts its parker on the list and parks; the poller
+   thread counts the event and unparks them all. So a wait costs no system call beyond the one that would have blocked.
+   A plain thread waits in poll() instead.
 
    Functions return a value >= 0, or a negative error code: -errno, or -(NET_GAI_BASE + a getaddrinfo error). */
 
@@ -32,11 +32,15 @@ enum { NET_GAI_BASE = 200000 };
 
 /* --- Descriptors: one per fd, in a two-level table that is never freed --- */
 
-enum { NET_IDLE = 0, NET_READY = 1 };
+typedef struct {
+    _Atomic uint32_t events; /* changed holding mu */
+    AsterParker* waiting;    /* guarded by mu */
+} NetDir;
 
 typedef struct {
-    _Atomic(uintptr_t) rg, wg; /* NET_IDLE, NET_READY, or the AsterParker* waiting */
-    atomic_bool polled;        /* registered with the poller; if not, waits use poll() */
+    pthread_mutex_t mu;
+    NetDir rd, wr;
+    atomic_bool polled; /* registered with the poller; if not, waits use poll() */
 } NetDesc;
 
 enum { DESC_CHUNK = 1024, DESC_CHUNKS = 1024 }; /* fds up to about a million; beyond, waits use poll() */
@@ -60,6 +64,9 @@ static NetDesc* desc_of(int fd) {
             if (!chunk) {
                 aster_panic("out of memory", __FILE__, __LINE__);
             }
+            for (int i = 0; i < DESC_CHUNK; i++) {
+                pthread_mutex_init(&chunk[i].mu, NULL);
+            }
             atomic_store(slot, chunk);
         }
         pthread_mutex_unlock(&desc_mu);
@@ -72,20 +79,20 @@ static NetDesc* desc_of(int fd) {
 static int poller_fd = -1;
 static pthread_once_t poller_once = PTHREAD_ONCE_INIT;
 
-/* The socket is ready for one direction: wake its waiter, or leave READY for the next one. */
-static void ready(_Atomic(uintptr_t)* g) {
-    uintptr_t v = atomic_load(g);
-    for (;;) {
-        if (v == NET_READY) {
-            return;
-        }
-        if (atomic_compare_exchange_weak(g, &v, v == NET_IDLE ? NET_READY : NET_IDLE)) {
-            if (v != NET_IDLE) {
-                aster_unpark((AsterParker*)v);
-            }
-            return;
-        }
+/* Something happened in one direction: count it and wake every waiter. One edge may stand for several connections, so
+   waking a single task could leave the rest asleep; those that find nothing wait again. */
+static void ready(NetDesc* d, NetDir* dir) {
+    pthread_mutex_lock(&d->mu);
+    atomic_fetch_add(&dir->events, 1);
+    AsterParker* p = dir->waiting;
+    dir->waiting = NULL;
+    while (p) {
+        AsterParker* next = p->next; /* p may be gone once it is unparked and mu is free */
+        p->listed = false;
+        aster_unpark(p);
+        p = next;
     }
+    pthread_mutex_unlock(&d->mu);
 }
 
 static void* poller_main(void* arg) {
@@ -97,10 +104,10 @@ static void* poller_main(void* arg) {
         for (int i = 0; i < n; i++) {
             NetDesc* d = (NetDesc*)evs[i].udata;
             if (evs[i].filter == EVFILT_READ || (evs[i].flags & (EV_EOF | EV_ERROR))) {
-                ready(&d->rg);
+                ready(d, &d->rd);
             }
             if (evs[i].filter == EVFILT_WRITE || (evs[i].flags & (EV_EOF | EV_ERROR))) {
-                ready(&d->wg);
+                ready(d, &d->wr);
             }
         }
 #elif NET_EPOLL
@@ -110,10 +117,10 @@ static void* poller_main(void* arg) {
             NetDesc* d = (NetDesc*)evs[i].data.ptr;
             uint32_t e = evs[i].events;
             if (e & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR)) {
-                ready(&d->rg);
+                ready(d, &d->rd);
             }
             if (e & (EPOLLOUT | EPOLLHUP | EPOLLERR)) {
-                ready(&d->wg);
+                ready(d, &d->wr);
             }
         }
 #else
@@ -154,8 +161,6 @@ static void poller_register(int fd) {
     if (!d) {
         return;
     }
-    atomic_store(&d->rg, NET_IDLE);
-    atomic_store(&d->wg, NET_IDLE);
     pthread_once(&poller_once, start_poller);
     bool ok = false;
 #if NET_KQUEUE
@@ -182,8 +187,8 @@ static void poller_unregister(int fd) {
     if (d) {
         atomic_store(&d->polled, false);
         /* Wake any task still parked on this fd so closing a socket cannot strand it forever. */
-        ready(&d->rg);
-        ready(&d->wg);
+        ready(d, &d->rd);
+        ready(d, &d->wr);
     }
 #if NET_EPOLL
     if (poller_fd >= 0) {
@@ -206,51 +211,46 @@ static int64_t deadline_from_ms(int64_t timeout_ms) {
     return now + timeout_ms;
 }
 
+/* How many events fd has had in one direction. Read it before a call that may block, and give it to wait_fd. */
+static uint32_t events_seen(int fd, bool for_write) {
+    NetDesc* d = desc_of(fd);
+    return d ? atomic_load(for_write ? &d->wr.events : &d->rd.events) : 0;
+}
+
 /* Waits until fd may be ready to read (or write), or until deadline (aster_now_ms; -1 for none).
-   Returns false if the deadline expired. A task parks until the poller wakes it; a thread waits in poll(). */
-static bool wait_fd(int fd, bool for_write, int64_t deadline) {
+   Returns false if the deadline expired. A task parks until the poller wakes it, unless there has been an event since
+   seen: any number of tasks may wait on one fd. A thread waits in poll(). */
+static bool wait_fd(int fd, bool for_write, uint32_t seen, int64_t deadline) {
     if (deadline >= 0 && aster_now_ms() >= deadline) {
         return false;
     }
     NetDesc* d = aster_in_task() ? desc_of(fd) : NULL;
     if (d && atomic_load(&d->polled)) {
-        _Atomic(uintptr_t)* g = for_write ? &d->wg : &d->rg;
-        uintptr_t v = NET_READY;
-        if (atomic_compare_exchange_strong(g, &v, NET_IDLE)) {
-            return true; /* became ready since the call that would have blocked */
+        NetDir* dir = for_write ? &d->wr : &d->rd;
+        pthread_mutex_lock(&d->mu);
+        /* poller_unregister clears polled before its last events, so this cannot strand a task on a closed fd. */
+        if (atomic_load(&dir->events) != seen || !atomic_load(&d->polled)) {
+            pthread_mutex_unlock(&d->mu);
+            return true;
         }
         AsterParker p;
         aster_parker_init(&p);
-        v = NET_IDLE;
-        /* Publishing the parker is the release the poller's exchange acquires: it sees p initialized. */
-        bool parked = atomic_compare_exchange_strong(g, &v, (uintptr_t)&p);
-        bool ok = true;
-        if (parked) {
-            /* Pairs with poller_unregister setting polled=false then calling ready(): if close raced with parking,
-               unpark ourselves cleanly so we never strand on a closed fd. */
-            if (!atomic_load(&d->polled)) {
-                ready(g);
+        p.next = dir->waiting;
+        p.listed = true;
+        dir->waiting = &p;
+        aster_park(&p, &d->mu, deadline);
+        pthread_mutex_lock(&d->mu);
+        bool expired = p.listed; /* else an event took it off the list */
+        if (expired) {
+            AsterParker** at = &dir->waiting;
+            while (*at != &p) {
+                at = &(*at)->next;
             }
-            ok = aster_park(&p, NULL, deadline);
-            if (!ok) {
-                /* Timed out: retract &p before destroying it. If the poller already claimed &p, wait for its unpark. */
-                uintptr_t expected = (uintptr_t)&p;
-                if (!atomic_compare_exchange_strong(g, &expected, NET_IDLE)) {
-                    aster_park(&p, NULL, -1);
-                }
-            }
-        } else if (v == NET_READY) {
-            /* Only clear NET_READY if it is still NET_READY; another waiter may already have installed its parker. */
-            atomic_compare_exchange_strong(g, &v, NET_IDLE);
+            *at = p.next;
         }
+        pthread_mutex_unlock(&d->mu);
         aster_parker_destroy(&p);
-        if (parked) {
-            return ok;
-        }
-        if (v == NET_READY) {
-            return true;
-        }
-        /* Another waiter holds the slot: two threads accepting on one Listener lent to both. Wait in poll(). */
+        return !expired;
     }
     struct pollfd pf;
     pf.fd = fd;
@@ -364,13 +364,14 @@ int32_t aster_net_listen(AsterStr host, uint16_t port) {
 int32_t aster_net_accept_timeout(int32_t lfd, int64_t timeout_ms) {
     int64_t deadline = deadline_from_ms(timeout_ms);
     for (;;) {
+        uint32_t seen = events_seen(lfd, false);
         int fd = accept(lfd, NULL, NULL);
         if (fd >= 0) {
             prepare(fd);
             return fd;
         }
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            if (!wait_fd(lfd, false, deadline)) {
+            if (!wait_fd(lfd, false, seen, deadline)) {
                 return -ETIMEDOUT;
             }
         } else if (errno != EINTR && errno != ECONNABORTED) {
@@ -408,14 +409,16 @@ int32_t aster_net_connect_timeout(AsterStr host, uint16_t port, int64_t timeout_
         if (errno == EINPROGRESS) {
             /* Register after connect() moves the socket out of unconnected state, so EVFILT_WRITE/EPOLLOUT only fires
                when the handshake finishes or fails. Loop if a stale event wakes wait_fd before connect completes. */
+            uint32_t seen = events_seen(fd, true);
             poller_register(fd);
             registered = true;
             for (;;) {
-                if (!wait_fd(fd, true, deadline)) {
+                if (!wait_fd(fd, true, seen, deadline)) {
                     err = ETIMEDOUT;
                     r = -1;
                     break;
                 }
+                seen = events_seen(fd, true);
                 socklen_t len = sizeof err;
                 err = 0;
                 if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) {
@@ -466,12 +469,13 @@ int32_t aster_net_connect(AsterStr host, uint16_t port) {
 int64_t aster_net_read_timeout(int32_t fd, void* buf, size_t n, int64_t timeout_ms) {
     int64_t deadline = deadline_from_ms(timeout_ms);
     for (;;) {
+        uint32_t seen = events_seen(fd, false);
         ssize_t r = read(fd, buf, n);
         if (r >= 0) {
             return (int64_t)r;
         }
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            if (!wait_fd(fd, false, deadline)) {
+            if (!wait_fd(fd, false, seen, deadline)) {
                 return -ETIMEDOUT;
             }
         } else if (errno != EINTR) {
@@ -489,6 +493,7 @@ int64_t aster_net_write_timeout(int32_t fd, AsterStr s, int64_t timeout_ms) {
     int64_t deadline = deadline_from_ms(timeout_ms);
     size_t done = 0;
     while (done < s.len) {
+        uint32_t seen = events_seen(fd, true);
 #ifdef MSG_NOSIGNAL
         ssize_t r = send(fd, s.ptr + done, s.len - done, MSG_NOSIGNAL);
 #else
@@ -499,7 +504,7 @@ int64_t aster_net_write_timeout(int32_t fd, AsterStr s, int64_t timeout_ms) {
         } else if (r == 0) {
             return -EPIPE;
         } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            if (!wait_fd(fd, true, deadline)) {
+            if (!wait_fd(fd, true, seen, deadline)) {
                 return -ETIMEDOUT;
             }
         } else if (errno != EINTR) {
