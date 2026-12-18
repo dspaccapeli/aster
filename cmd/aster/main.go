@@ -16,7 +16,7 @@ const version = "aster v0.1-dev"
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  aster build <file.aster|pkg-dir> [-o <output>] [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
-	fmt.Fprintln(w, "  aster run   <file.aster|pkg-dir> [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster run   <file.aster|pkg-dir> [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check <file.aster|pkg-dir>")
 	fmt.Fprintln(w, "  aster --help | --version")
 }
@@ -30,6 +30,12 @@ func parseArgs(cmd string, args []string) (string, driver.Options, error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
+		case arg == "--":
+			if cmd != "run" {
+				return "", opts, fmt.Errorf("\"--\" argument passthrough is only valid for \"run\"")
+			}
+			opts.Args = append([]string(nil), args[i+1:]...)
+			i = len(args)
 		case arg == "-h" || arg == "--help":
 			return "", opts, errShowHelp
 		case arg == "--release":
@@ -215,7 +221,7 @@ func runDir(target string, opts driver.Options, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
-	c := exec.Command(rep.OutputBin)
+	c := exec.Command(rep.OutputBin, opts.Args...)
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
 	c.Stdin = os.Stdin

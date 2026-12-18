@@ -576,6 +576,38 @@ int32_t aster_net_local_port(int32_t fd);
 AsterStr aster_net_error_text(int32_t code);
 AsterStr aster_net_bytes(const void* buf, size_t n);
 
+/* --- OS and filesystem (runtime/os.c) --- */
+
+extern int aster_argc;
+extern char** aster_argv;
+size_t aster_os_argc(void);
+AsterStr aster_os_arg(size_t i);
+uint8_t* aster_os_env_fetch(AsterStr name);
+int32_t aster_os_env_set(AsterStr name, AsterStr value);
+int32_t aster_os_env_unset(AsterStr name);
+uint8_t* aster_os_cwd_fetch(void);
+int32_t aster_os_chdir(AsterStr path);
+void aster_os_exit(int32_t code);
+AsterStr aster_os_take_cstr(uint8_t* p);
+int32_t aster_os_last_error(void);
+AsterStr aster_os_error_text(int32_t code);
+
+int32_t aster_fs_open(AsterStr path, int32_t mode);
+int64_t aster_fs_read(int32_t fd, void* buf, size_t n);
+int64_t aster_fs_write(int32_t fd, AsterStr s);
+int64_t aster_fs_seek(int32_t fd, int64_t offset, int32_t whence);
+int32_t aster_fs_sync(int32_t fd);
+void aster_fs_close(int32_t fd);
+int32_t aster_fs_stat(AsterStr path, int64_t* out);
+int32_t aster_fs_fstat(int32_t fd, int64_t* out);
+int32_t aster_fs_remove(AsterStr path);
+int32_t aster_fs_remove_dir(AsterStr path);
+int32_t aster_fs_rename(AsterStr from, AsterStr to);
+int32_t aster_fs_mkdir(AsterStr path);
+void* aster_fs_dir_open(AsterStr path);
+uint8_t* aster_fs_dir_next(void* dir);
+void aster_fs_dir_close(void* dir);
+
 // --- std/sync: shared blocks behind Mutex<T>, Shared<T>, Atomic and channel handles ---
 //
 // Each block starts with the count of handles that reach it. A handle's clone adds one; dropping a handle takes one

@@ -170,3 +170,36 @@ move to threads with `sink`, and what they share is freed with the last one. See
 | `s.timeout(ms: u64, f: scoped fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
 
 `core.drop(sink x)` drops a handle early, as in `core.drop(sink tx)` to end a stream.
+
+## `std/os`
+
+Process arguments, environment variables, working directory, and exit.
+
+| Item | Description |
+| :--- | :--- |
+| `args() -> vec.Vec<str>` | Command-line arguments (`args[0]` is the program name) |
+| `env(name: str) -> Option<str>` | Value of environment variable `name`, or `None` if unset |
+| `set_env(name, value) -> Result<bool, Error>` | Sets an environment variable |
+| `unset_env(name) -> Result<bool, Error>` | Removes an environment variable |
+| `cwd() -> Result<str, Error>` | Current working directory |
+| `chdir(path: str) -> Result<bool, Error>` | Changes the current working directory |
+| `exit(code: i32)` | Flushes stdio and terminates immediately with `code` |
+| `Error` | `op()` (`Cwd`, `Chdir`, `SetEnv`, `UnsetEnv`) and `code()`, implements `core.Display` |
+
+## `std/fs`
+
+Files, directories, and metadata. Dropping a `File` closes it.
+
+| Item | Description |
+| :--- | :--- |
+| `open`, `create`, `open_append`, `open_rw` | Open a `File` for reading, truncating write, append, or read-write |
+| `File.read(inout self, max: usize) -> Result<str, Error>` | Up to `max` raw bytes; `""` at EOF |
+| `File.read_all(inout self) -> Result<str, Error>` | Reads from current offset until EOF |
+| `File.write(inout self, data: str) -> Result<usize, Error>` | Writes all of `data` |
+| `File.seek(inout self, offset: i64, whence: i32) -> Result<u64, Error>` | Moves offset using `SEEK_START`, `SEEK_CURRENT`, or `SEEK_END` |
+| `File.sync(inout self) -> Result<bool, Error>` | Flushes file data and metadata to disk (`fsync`) |
+| `File.metadata(self) -> Result<Metadata, Error>` | Metadata for an open file |
+| `read_file`, `write_file`, `append_file` | Whole-file convenience functions |
+| `metadata(path)`, `exists(path)` | Entry metadata (`size`, `mode`, `is_file`, `is_dir`, `is_symlink`, `mtime_ms`) |
+| `remove`, `remove_dir`, `rename`, `mkdir`, `mkdir_all`, `read_dir` | Directory and path operations (`read_dir` excludes `.` and `..`) |
+| `Error` | `op()` and `code()`, implements `core.Display` |

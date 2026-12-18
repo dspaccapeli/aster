@@ -236,8 +236,12 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 		if mainSig, ok := c.checked.Fns["main"]; ok && !mainSig.IsExtern {
 			mangled := MangleFn(pkgName, "main")
 			c.line("uint64_t aster_hash_seed;")
-			c.line("int main(void) {")
+			c.line("int aster_argc;")
+			c.line("char** aster_argv;")
+			c.line("int main(int argc, char** argv) {")
 			c.indent++
+			c.line("aster_argc = argc;")
+			c.line("aster_argv = argv;")
 			c.line("aster_hash_init();")
 			if mainSig.Return == types.Void {
 				c.line("%s();", mangled)
@@ -579,8 +583,12 @@ func (e *Emitter) emitFile() {
 	if mainSig, ok := e.checked.Fns["main"]; ok && !mainSig.IsExtern {
 		mangled := MangleFn(e.pkgName, "main")
 		e.line("uint64_t aster_hash_seed;")
-		e.line("int main(void) {")
+		e.line("int aster_argc;")
+		e.line("char** aster_argv;")
+		e.line("int main(int argc, char** argv) {")
 		e.indent++
+		e.line("aster_argc = argc;")
+		e.line("aster_argv = argv;")
 		e.line("aster_hash_init();")
 		if mainSig.Return == types.Void {
 			e.line("%s();", mangled)

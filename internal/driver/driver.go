@@ -26,6 +26,7 @@ type Options struct {
 	Release    bool
 	CC         string
 	Sanitizer  string
+	Args       []string // program arguments forwarded by RunFile / `aster run -- ...`
 }
 
 type BuildReport struct {
@@ -144,7 +145,7 @@ func RunFile(srcPath string, opts Options) (int, error) {
 		return 1, err
 	}
 
-	cmd := exec.Command(binPath)
+	cmd := exec.Command(binPath, opts.Args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Stdin = os.Stdin

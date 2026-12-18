@@ -1,0 +1,136 @@
+// std/os: command-line arguments, environment variables, working directory, and process exit.
+//
+//     let argv = os.args()
+//     match os.env("HOME") {
+//         Option.Some(home) => io.println(home)
+//         Option.None => {}
+//     }
+
+import "std/core"
+import "std/vec"
+
+extern "C" fn aster_os_argc() -> usize
+extern "C" fn aster_os_arg(i: usize) -> str
+extern "C" fn aster_os_env_fetch(name: str) -> Ptr<u8>
+extern "C" fn aster_os_env_set(name: str, value: str) -> i32
+extern "C" fn aster_os_env_unset(name: str) -> i32
+extern "C" fn aster_os_cwd_fetch() -> Ptr<u8>
+extern "C" fn aster_os_chdir(path: str) -> i32
+extern "C" fn aster_os_exit(code: i32)
+extern "C" fn aster_os_take_cstr(p: Ptr<u8>) -> str
+extern "C" fn aster_os_last_error() -> i32
+extern "C" fn aster_os_error_text(code: i32) -> str
+
+@copy
+@derive(Eq, Debug)
+pub enum Op {
+    Cwd,
+    Chdir,
+    SetEnv,
+    UnsetEnv,
+}
+
+@copy
+@derive(Eq)
+pub struct Error {
+    op: Op,
+    code: i32,
+}
+
+impl Error {
+    pub fn op(self) -> Op {
+        return self.op
+    }
+
+    pub fn code(self) -> i32 {
+        return self.code
+    }
+}
+
+impl core.Display for Error {
+    fn write(self, inout b: core.Builder) {
+        match self.op {
+            Op.Cwd => b.push("cwd: ")
+            Op.Chdir => b.push("chdir: ")
+            Op.SetEnv => b.push("set_env: ")
+            Op.UnsetEnv => b.push("unset_env: ")
+        }
+        unsafe { b.push(aster_os_error_text(self.code)) }
+    }
+}
+
+fn fail(op: Op, rc: i32) -> Error {
+    return Error { op: op, code: 0 - rc }
+}
+
+// Command-line arguments passed to the program (args[0] is the program name).
+pub fn args() -> vec.Vec<str> {
+    var out = vec.Vec<str>.new()
+    var n: usize = 0
+    unsafe { n = aster_os_argc() }
+    out.reserve(n)
+    for i in 0..n {
+        unsafe { out.push(aster_os_arg(i)) }
+    }
+    return out
+}
+
+// The value of environment variable `name`, or None if it is not set.
+pub fn env(name: str) -> Option<str> {
+    unsafe {
+        let p = aster_os_env_fetch(name)
+        if p.is_null() {
+            return Option.None
+        }
+        return Option.Some(aster_os_take_cstr(p))
+    }
+}
+
+// Sets environment variable `name` to `value`.
+pub fn set_env(name: str, value: str) -> Result<bool, Error> {
+    unsafe {
+        let rc = aster_os_env_set(name, value)
+        if rc < 0 {
+            return Result.Err(fail(Op.SetEnv, rc))
+        }
+        return Result.Ok(true)
+    }
+}
+
+// Removes environment variable `name`.
+pub fn unset_env(name: str) -> Result<bool, Error> {
+    unsafe {
+        let rc = aster_os_env_unset(name)
+        if rc < 0 {
+            return Result.Err(fail(Op.UnsetEnv, rc))
+        }
+        return Result.Ok(true)
+    }
+}
+
+// The current working directory.
+pub fn cwd() -> Result<str, Error> {
+    unsafe {
+        let p = aster_os_cwd_fetch()
+        if p.is_null() {
+            return Result.Err(Error { op: Op.Cwd, code: aster_os_last_error() })
+        }
+        return Result.Ok(aster_os_take_cstr(p))
+    }
+}
+
+// Changes the current working directory.
+pub fn chdir(path: str) -> Result<bool, Error> {
+    unsafe {
+        let rc = aster_os_chdir(path)
+        if rc < 0 {
+            return Result.Err(fail(Op.Chdir, rc))
+        }
+        return Result.Ok(true)
+    }
+}
+
+// Flushes stdio and terminates the process immediately with `code`.
+pub fn exit(code: i32) {
+    unsafe { aster_os_exit(code) }
+}

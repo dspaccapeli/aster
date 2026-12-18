@@ -1,0 +1,444 @@
+// std/fs: files, directories, and metadata.
+//
+//     let text = fs.read_file("notes.txt")?
+//     let _ = fs.write_file("copy.txt", text)?
+//
+// Errors are values: every operation returns Result<..., fs.Error> whose Error prints as
+// e.g. `open: No such file or directory`. Dropping a File closes it deterministically.
+
+import "std/core"
+import "std/vec"
+
+extern "C" fn aster_fs_open(path: str, mode: i32) -> i32
+extern "C" fn aster_fs_read(fd: i32, buf: Ptr<u8>, n: usize) -> i64
+extern "C" fn aster_fs_write(fd: i32, s: str) -> i64
+extern "C" fn aster_fs_seek(fd: i32, offset: i64, whence: i32) -> i64
+extern "C" fn aster_fs_sync(fd: i32) -> i32
+extern "C" fn aster_fs_close(fd: i32)
+extern "C" fn aster_fs_stat(path: str, out: Ptr<i64>) -> i32
+extern "C" fn aster_fs_fstat(fd: i32, out: Ptr<i64>) -> i32
+extern "C" fn aster_fs_remove(path: str) -> i32
+extern "C" fn aster_fs_remove_dir(path: str) -> i32
+extern "C" fn aster_fs_rename(from: str, to: str) -> i32
+extern "C" fn aster_fs_mkdir(path: str) -> i32
+extern "C" fn aster_fs_dir_open(path: str) -> Ptr<u8>
+extern "C" fn aster_fs_dir_next(dir: Ptr<u8>) -> Ptr<u8>
+extern "C" fn aster_fs_dir_close(dir: Ptr<u8>)
+extern "C" fn aster_os_take_cstr(p: Ptr<u8>) -> str
+extern "C" fn aster_os_last_error() -> i32
+extern "C" fn aster_os_error_text(code: i32) -> str
+extern "C" fn aster_str_from_bytes(src: Ptr<u8>, len: usize) -> str
+
+pub const SEEK_START: i32 = 0
+pub const SEEK_CURRENT: i32 = 1
+pub const SEEK_END: i32 = 2
+
+const MAX_READ_CHUNK: usize = 1048576
+
+@copy
+@derive(Eq, Debug)
+pub enum Op {
+    Open,
+    Create,
+    Read,
+    Write,
+    Seek,
+    Sync,
+    Stat,
+    Remove,
+    Rename,
+    Mkdir,
+    ReadDir,
+}
+
+@copy
+@derive(Eq)
+pub struct Error {
+    op: Op,
+    code: i32,
+}
+
+impl Error {
+    pub fn op(self) -> Op {
+        return self.op
+    }
+
+    pub fn code(self) -> i32 {
+        return self.code
+    }
+}
+
+impl core.Display for Error {
+    fn write(self, inout b: core.Builder) {
+        match self.op {
+            Op.Open => b.push("open: ")
+            Op.Create => b.push("create: ")
+            Op.Read => b.push("read: ")
+            Op.Write => b.push("write: ")
+            Op.Seek => b.push("seek: ")
+            Op.Sync => b.push("sync: ")
+            Op.Stat => b.push("stat: ")
+            Op.Remove => b.push("remove: ")
+            Op.Rename => b.push("rename: ")
+            Op.Mkdir => b.push("mkdir: ")
+            Op.ReadDir => b.push("read_dir: ")
+        }
+        unsafe { b.push(aster_os_error_text(self.code)) }
+    }
+}
+
+fn fail(op: Op, rc: i64) -> Error {
+    return Error { op: op, code: (0 - rc) as i32 }
+}
+
+// Metadata for a filesystem entry.
+@copy
+@derive(Eq, Debug)
+pub struct Metadata {
+    size_bytes: u64,
+    mode_bits: u32,
+    kind: i32, // 1 = file, 2 = dir, 3 = symlink, 0 = other
+    mtime: i64,
+}
+
+impl Metadata {
+    pub fn size(self) -> u64 {
+        return self.size_bytes
+    }
+
+    pub fn mode(self) -> u32 {
+        return self.mode_bits
+    }
+
+    pub fn is_file(self) -> bool {
+        return self.kind == 1
+    }
+
+    pub fn is_dir(self) -> bool {
+        return self.kind == 2
+    }
+
+    pub fn is_symlink(self) -> bool {
+        return self.kind == 3
+    }
+
+    // Last modification time, in Unix milliseconds.
+    pub fn mtime_ms(self) -> i64 {
+        return self.mtime
+    }
+}
+
+fn metadata_from_buf(p: Ptr<i64>) -> Metadata {
+    unsafe {
+        return Metadata {
+            size_bytes: p.read() as u64,
+            mode_bits: p.add(1).read() as u32,
+            kind: p.add(2).read() as i32,
+            mtime: p.add(3).read(),
+        }
+    }
+}
+
+// An open file descriptor. Dropping it closes it.
+pub struct File {
+    fd: i32,
+}
+
+impl Drop for File {
+    fn drop(inout self) {
+        unsafe { aster_fs_close(self.fd) }
+    }
+}
+
+// Opens an existing file for reading.
+pub fn open(path: str) -> Result<File, Error> {
+    unsafe {
+        let fd = aster_fs_open(path, 0)
+        if fd < 0 {
+            return Result.Err(fail(Op.Open, fd as i64))
+        }
+        return Result.Ok(File { fd: fd })
+    }
+}
+
+// Creates a file for writing, truncating it if it already exists.
+pub fn create(path: str) -> Result<File, Error> {
+    unsafe {
+        let fd = aster_fs_open(path, 1)
+        if fd < 0 {
+            return Result.Err(fail(Op.Create, fd as i64))
+        }
+        return Result.Ok(File { fd: fd })
+    }
+}
+
+// Opens or creates a file for appending.
+pub fn open_append(path: str) -> Result<File, Error> {
+    unsafe {
+        let fd = aster_fs_open(path, 2)
+        if fd < 0 {
+            return Result.Err(fail(Op.Open, fd as i64))
+        }
+        return Result.Ok(File { fd: fd })
+    }
+}
+
+// Opens or creates a file for reading and writing without truncating.
+pub fn open_rw(path: str) -> Result<File, Error> {
+    unsafe {
+        let fd = aster_fs_open(path, 3)
+        if fd < 0 {
+            return Result.Err(fail(Op.Open, fd as i64))
+        }
+        return Result.Ok(File { fd: fd })
+    }
+}
+
+impl File {
+    // Reads up to `max` bytes (raw bytes, not required to be valid UTF-8); returns "" at EOF.
+    pub fn read(inout self, max: usize) -> Result<str, Error> {
+        if max == 0 {
+            return Result.Ok("")
+        }
+        var cap = max
+        if cap > MAX_READ_CHUNK {
+            cap = MAX_READ_CHUNK
+        }
+        unsafe {
+            let buf: Ptr<u8> = ptr_alloc(cap)
+            let n = aster_fs_read(self.fd, buf, cap)
+            if n < 0 {
+                buf.free()
+                return Result.Err(fail(Op.Read, n))
+            }
+            let s = aster_str_from_bytes(buf, n as usize)
+            buf.free()
+            return Result.Ok(s)
+        }
+    }
+
+    // Reads from the current offset until EOF.
+    pub fn read_all(inout self) -> Result<str, Error> {
+        var b = core.Builder.new()
+        while true {
+            let chunk = self.read(16384)?
+            if chunk.len() == 0 {
+                break
+            }
+            b.push(chunk)
+        }
+        return Result.Ok(b.to_str())
+    }
+
+    // Writes all bytes of `data`.
+    pub fn write(inout self, data: str) -> Result<usize, Error> {
+        unsafe {
+            let n = aster_fs_write(self.fd, data)
+            if n < 0 {
+                return Result.Err(fail(Op.Write, n))
+            }
+            return Result.Ok(n as usize)
+        }
+    }
+
+    // Moves the file offset (use SEEK_START, SEEK_CURRENT, or SEEK_END) and returns the new offset.
+    pub fn seek(inout self, offset: i64, whence: i32) -> Result<u64, Error> {
+        unsafe {
+            let pos = aster_fs_seek(self.fd, offset, whence)
+            if pos < 0 {
+                return Result.Err(fail(Op.Seek, pos))
+            }
+            return Result.Ok(pos as u64)
+        }
+    }
+
+    // Flushes file data and metadata to disk.
+    pub fn sync(inout self) -> Result<bool, Error> {
+        unsafe {
+            let rc = aster_fs_sync(self.fd)
+            if rc < 0 {
+                return Result.Err(fail(Op.Sync, rc as i64))
+            }
+            return Result.Ok(true)
+        }
+    }
+
+    // Returns metadata for this open file.
+    pub fn metadata(self) -> Result<Metadata, Error> {
+        unsafe {
+            let buf: Ptr<i64> = ptr_alloc(4)
+            let rc = aster_fs_fstat(self.fd, buf)
+            if rc < 0 {
+                buf.free()
+                return Result.Err(fail(Op.Stat, rc as i64))
+            }
+            let m = metadata_from_buf(buf)
+            buf.free()
+            return Result.Ok(m)
+        }
+    }
+}
+
+// --- Convenience functions ---
+
+// Reads the entire file at `path`.
+pub fn read_file(path: str) -> Result<str, Error> {
+    var f = open(path)?
+    return f.read_all()
+}
+
+// Writes `data` to `path`, creating or truncating it.
+pub fn write_file(path: str, data: str) -> Result<usize, Error> {
+    var f = create(path)?
+    return f.write(data)
+}
+
+// Appends `data` to `path`, creating it if needed.
+pub fn append_file(path: str, data: str) -> Result<usize, Error> {
+    var f = open_append(path)?
+    return f.write(data)
+}
+
+// Returns metadata for `path`.
+pub fn metadata(path: str) -> Result<Metadata, Error> {
+    unsafe {
+        let buf: Ptr<i64> = ptr_alloc(4)
+        let rc = aster_fs_stat(path, buf)
+        if rc < 0 {
+            buf.free()
+            return Result.Err(fail(Op.Stat, rc as i64))
+        }
+        let m = metadata_from_buf(buf)
+        buf.free()
+        return Result.Ok(m)
+    }
+}
+
+// Reports whether `path` exists (following symlinks).
+pub fn exists(path: str) -> bool {
+    match metadata(path) {
+        Result.Ok(m) => { return true }
+        Result.Err(e) => { return false }
+    }
+}
+
+// Removes a file or symlink.
+pub fn remove(path: str) -> Result<bool, Error> {
+    unsafe {
+        let rc = aster_fs_remove(path)
+        if rc < 0 {
+            return Result.Err(fail(Op.Remove, rc as i64))
+        }
+        return Result.Ok(true)
+    }
+}
+
+// Removes an empty directory.
+pub fn remove_dir(path: str) -> Result<bool, Error> {
+    unsafe {
+        let rc = aster_fs_remove_dir(path)
+        if rc < 0 {
+            return Result.Err(fail(Op.Remove, rc as i64))
+        }
+        return Result.Ok(true)
+    }
+}
+
+// Renames or moves a file or directory.
+pub fn rename(from: str, to: str) -> Result<bool, Error> {
+    unsafe {
+        let rc = aster_fs_rename(from, to)
+        if rc < 0 {
+            return Result.Err(fail(Op.Rename, rc as i64))
+        }
+        return Result.Ok(true)
+    }
+}
+
+// Creates a single directory.
+pub fn mkdir(path: str) -> Result<bool, Error> {
+    unsafe {
+        let rc = aster_fs_mkdir(path)
+        if rc < 0 {
+            return Result.Err(fail(Op.Mkdir, rc as i64))
+        }
+        return Result.Ok(true)
+    }
+}
+
+// Creates `path` and any missing parent directories. Succeeds if `path` is already a directory.
+pub fn mkdir_all(path: str) -> Result<bool, Error> {
+    if path.len() == 0 {
+        return Result.Err(Error { op: Op.Mkdir, code: 2 })
+    }
+    match metadata(path) {
+        Result.Ok(m) => {
+            if m.is_dir() {
+                return Result.Ok(true)
+            }
+        }
+        Result.Err(e) => {}
+    }
+    var b = core.Builder.with_capacity(path.len())
+    var i: usize = 0
+    while i < path.len() {
+        let ch = path[i]
+        unsafe { b.push_byte(ch) }
+        if ch == 47 && b.len() > 1 {
+            let prefix = b.to_str()
+            match mkdir(prefix) {
+                Result.Ok(ok) => {}
+                Result.Err(e) => {
+                    match metadata(prefix) {
+                        Result.Ok(m) => {
+                            if !m.is_dir() {
+                                return Result.Err(e)
+                            }
+                        }
+                        Result.Err(e2) => { return Result.Err(e) }
+                    }
+                }
+            }
+        }
+        i += 1
+    }
+    match mkdir(path) {
+        Result.Ok(ok) => { return Result.Ok(true) }
+        Result.Err(e) => {
+            match metadata(path) {
+                Result.Ok(m) => {
+                    if m.is_dir() {
+                        return Result.Ok(true)
+                    }
+                }
+                Result.Err(e2) => {}
+            }
+            return Result.Err(e)
+        }
+    }
+}
+
+// Lists the names of all entries in directory `path` (excluding "." and "..").
+pub fn read_dir(path: str) -> Result<vec.Vec<str>, Error> {
+    unsafe {
+        let d = aster_fs_dir_open(path)
+        if d.is_null() {
+            return Result.Err(Error { op: Op.ReadDir, code: aster_os_last_error() })
+        }
+        var names = vec.Vec<str>.new()
+        var err: i32 = 0
+        while true {
+            let p = aster_fs_dir_next(d)
+            if p.is_null() {
+                err = aster_os_last_error()
+                break
+            }
+            names.push(aster_os_take_cstr(p))
+        }
+        aster_fs_dir_close(d)
+        if err != 0 {
+            return Result.Err(Error { op: Op.ReadDir, code: err })
+        }
+        return Result.Ok(names)
+    }
+}

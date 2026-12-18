@@ -36,6 +36,14 @@ func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
 		t.Fatalf("unexpected parse result: target=%q opts=%+v", target, opts)
 	}
 
+	rTarget, rOpts, err := parseArgs("run", []string{"examples/hello.aster", "--", "--flag", "arg1"})
+	if err != nil {
+		t.Fatalf("run -- args error: %v", err)
+	}
+	if rTarget != "examples/hello.aster" || len(rOpts.Args) != 2 || rOpts.Args[0] != "--flag" || rOpts.Args[1] != "arg1" {
+		t.Fatalf("unexpected run args: target=%q args=%v", rTarget, rOpts.Args)
+	}
+
 	rejects := []struct {
 		cmd  string
 		args []string
