@@ -46,7 +46,7 @@ func runSanitized(t *testing.T, bin string) (int, string) {
 	defer cancel()
 	out, err := exec.CommandContext(ctx, bin).CombinedOutput()
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		t.Fatalf("%s did not finish in 2 minutes; if every AddressSanitizer test does this, try another compiler (CC=clang)\n%s", bin, out)
+		t.Fatalf("%s did not finish in 2 minutes; if every AddressSanitizer test does this, try another C compiler (CC=...)\n%s", bin, out)
 	}
 	if err == nil {
 		return 0, string(out)

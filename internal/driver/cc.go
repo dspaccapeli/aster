@@ -15,7 +15,8 @@ type CCConfig struct {
 	Sanitizer string // optional: "thread", "address", or "undefined"
 }
 
-// ResolveCC finds a working C11 compiler (preferring direct CLT clang on macOS to avoid xcrun shim issues).
+// ResolveCC finds a C11 compiler: the one asked for, $CC, or clang. On macOS /usr/bin/clang is a shim that looks up the
+// selected developer tools on every run, so ResolveCC looks them up itself and names their clang directly.
 func ResolveCC(explicit string) CCConfig {
 	if explicit != "" {
 		return CCConfig{Compiler: explicit}
@@ -24,17 +25,39 @@ func ResolveCC(explicit string) CCConfig {
 		return CCConfig{Compiler: envCC}
 	}
 	if runtime.GOOS == "darwin" {
-		const cltClang = "/Library/Developer/CommandLineTools/usr/bin/clang"
-		const cltSDK = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk"
-		if _, err := os.Stat(cltClang); err == nil {
-			cfg := CCConfig{Compiler: cltClang}
-			if _, err := os.Stat(cltSDK); err == nil {
-				cfg.Sysroot = cltSDK
+		const commandLineTools = "/Library/Developer/CommandLineTools"
+		selected := os.Getenv("DEVELOPER_DIR")
+		if selected == "" {
+			selected, _ = os.Readlink("/var/db/xcode_select_link") // what xcode-select -p prints
+		}
+		for _, dir := range []string{selected, commandLineTools} {
+			if cfg, ok := developerCC(dir); ok {
+				return cfg
 			}
-			return cfg
 		}
 	}
 	return CCConfig{Compiler: "clang"}
+}
+
+// developerCC finds clang and the macOS SDK in a developer directory, either the Command Line Tools' or Xcode's.
+func developerCC(dir string) (CCConfig, bool) {
+	if dir == "" {
+		return CCConfig{}, false
+	}
+	for _, at := range []struct{ clang, sdk string }{
+		{"usr/bin/clang", "SDKs/MacOSX.sdk"},
+		{"Toolchains/XcodeDefault.xctoolchain/usr/bin/clang", "Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"},
+	} {
+		clang, sdk := filepath.Join(dir, at.clang), filepath.Join(dir, at.sdk)
+		if _, err := os.Stat(clang); err != nil {
+			continue
+		}
+		if _, err := os.Stat(sdk); err != nil {
+			continue
+		}
+		return CCConfig{Compiler: clang, Sysroot: sdk}, true
+	}
+	return CCConfig{}, false
 }
 
 func isTCC(compiler string) bool {
