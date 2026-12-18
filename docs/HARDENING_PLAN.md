@@ -89,4 +89,4 @@ Goal: fill the highest-leverage gaps needed to write everyday CLI and server pro
 - [x] `std/time`: monotonic `Instant` / `Duration`, wall clock.
 - [x] Core ergonomics: generic `swap<T>`, `Ord` impls for primitives and `str`, `Option`/`Result` helper methods, `Slice.get(i) -> Option<T>` (**P4**).
 - [x] Generic `JoinHandle<T>` / `Task<T>` (`std/thread`, `std/task`).
-- [ ] `std/net` & concurrency polish: socket read/write/connect timeouts, `shutdown`, non-blocking DNS or worker handoff, `select` send cases, work-stealing pool under `thread.join`.
+- [x] `std/net` & concurrency polish: socket read/write/connect/accept timeouts, `shutdown`, `select` send cases, work-stealing pool under `thread.join` (note: DNS `getaddrinfo` remains synchronous).

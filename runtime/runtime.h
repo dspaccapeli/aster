@@ -498,21 +498,7 @@ static inline void* aster_join_entry(void* p) {
 
 int aster_cpu_count(void);
 
-static inline void aster_thread_join_both(AsterClosure f, AsterClosure g) {
-    pthread_t tid;
-    if (atomic_fetch_add(&aster_join_threads, 1) >= aster_cpu_count() ||
-        pthread_create(&tid, NULL, aster_join_entry, &g) != 0) {
-        atomic_fetch_sub(&aster_join_threads, 1);
-        aster_call_scoped(f);
-        aster_call_scoped(g);
-        return;
-    }
-    aster_call_scoped(f);
-    if (pthread_join(tid, NULL) != 0) {
-        aster_panic("pthread_join failed", __FILE__, __LINE__);
-    }
-    atomic_fetch_sub(&aster_join_threads, 1);
-}
+void aster_thread_join_both(AsterClosure f, AsterClosure g);
 
 // --- Waiting: tasks and threads alike (runtime/task.c) ---
 //
@@ -555,9 +541,15 @@ void aster_task_yield(void);
 /* --- std/net (runtime/net.c): TCP sockets whose waits park a task. Negative results are error codes. --- */
 int32_t aster_net_listen(AsterStr host, uint16_t port);
 int32_t aster_net_accept(int32_t fd);
+int32_t aster_net_accept_timeout(int32_t fd, int64_t timeout_ms);
 int32_t aster_net_connect(AsterStr host, uint16_t port);
+int32_t aster_net_connect_timeout(AsterStr host, uint16_t port, int64_t timeout_ms);
 int64_t aster_net_read(int32_t fd, void* buf, size_t n);
+int64_t aster_net_read_timeout(int32_t fd, void* buf, size_t n, int64_t timeout_ms);
 int64_t aster_net_write(int32_t fd, AsterStr s);
+int64_t aster_net_write_timeout(int32_t fd, AsterStr s, int64_t timeout_ms);
+int32_t aster_net_shutdown(int32_t fd, int32_t how);
+bool aster_net_is_timeout(int32_t code);
 void aster_net_close(int32_t fd);
 int32_t aster_net_local_port(int32_t fd);
 AsterStr aster_net_error_text(int32_t code);
@@ -763,7 +755,8 @@ typedef struct {
     pthread_mutex_t mu;
     AsterParker* recv_waiters; /* waiting for a value */
     AsterParker* send_waiters; /* waiting for room */
-    AsterSelNode* selects;     /* the selects waiting for a value or the end of the stream */
+    AsterSelNode* selects;      /* the selects waiting for a value or the end of the stream */
+    AsterSelNode* send_selects; /* the selects waiting for room to send or the end of the stream */
     size_t senders;
     size_t receivers;
 } AsterChanBlock;
@@ -845,9 +838,16 @@ static inline void aster_chan_wake_one(AsterParker** list, _Atomic size_t* count
     }
 }
 
-/* With the channel's lock held: wakes every select waiting on it. Lock order is always channel, then waiter. */
+/* With the channel's lock held: wakes every select waiting to recv on it. Lock order is always channel, then waiter. */
 static inline void aster_chan_wake_selects(AsterChanBlock* c) {
     for (AsterSelNode* n = c->selects; n; n = n->next) {
+        aster_unpark(n->w);
+    }
+}
+
+/* With the channel's lock held: wakes every select waiting to send on it. */
+static inline void aster_chan_wake_send_selects(AsterChanBlock* c) {
+    for (AsterSelNode* n = c->send_selects; n; n = n->next) {
         aster_unpark(n->w);
     }
 }
@@ -861,6 +861,7 @@ static inline void aster_chan_wake_everyone(AsterChanBlock* c) {
         aster_chan_wake_one(&c->send_waiters, &c->send_waiting);
     }
     aster_chan_wake_selects(c);
+    aster_chan_wake_send_selects(c);
 }
 
 static inline void aster_chan_add(void* raw, bool sender) {
@@ -978,6 +979,7 @@ static inline void aster_chan_received(void* raw, size_t index) {
     if (atomic_load_explicit(&c->send_waiting, memory_order_seq_cst) != 0) {
         aster_spin_lock(&c->mu);
         aster_chan_wake_one(&c->send_waiters, &c->send_waiting);
+        aster_chan_wake_send_selects(c);
         pthread_mutex_unlock(&c->mu);
     }
 }
@@ -1043,34 +1045,54 @@ static inline int64_t aster_now_ms(void) {
 /* A different number on every call, for which select case goes first. Defined once in runtime/task.c. */
 uint64_t aster_select_seed(void);
 
-/* Sleeps until one of the n channels has a value or has ended, or until deadline (aster_now_ms; -1 for none). A
-   channel that already has one, checked under its lock while registering, ends the wait at once, so no wakeup is
-   lost. Returns with the waiter taken off every list. */
-static inline void aster_select_wait(void* const* chans, size_t n, int64_t deadline) {
+/* Sleeps until one of the n_recv channels has a value/ended, or one of the n_send channels has room/ended,
+   or until deadline (aster_now_ms; -1 for none). Returns with the waiter taken off every list. */
+static inline void aster_select_wait(void* const* recv_chans, size_t n_recv, void* const* send_chans, size_t n_send,
+                                     int64_t deadline) {
     AsterParker w;
     aster_parker_init(&w);
-    AsterSelNode* nodes = (AsterSelNode*)aster_alloc(aster_array_size(n ? n : 1, sizeof(AsterSelNode), __FILE__, __LINE__));
-    size_t registered = 0;
+    size_t total = n_recv + n_send;
+    AsterSelNode* nodes =
+        (AsterSelNode*)aster_alloc(aster_array_size(total ? total : 1, sizeof(AsterSelNode), __FILE__, __LINE__));
+    size_t reg_recv = 0;
+    size_t reg_send = 0;
     bool ready = false;
-    for (; registered < n; registered++) {
-        AsterChanBlock* c = (AsterChanBlock*)chans[registered];
+    for (; reg_recv < n_recv; reg_recv++) {
+        AsterChanBlock* c = (AsterChanBlock*)recv_chans[reg_recv];
         aster_spin_lock(&c->mu);
-        nodes[registered].w = &w;
-        nodes[registered].next = c->selects;
-        c->selects = &nodes[registered];
+        nodes[reg_recv].w = &w;
+        nodes[reg_recv].next = c->selects;
+        c->selects = &nodes[reg_recv];
         atomic_fetch_add_explicit(&c->recv_waiting, 1, memory_order_seq_cst);
         pthread_mutex_unlock(&c->mu);
         if (aster_chan_recv_ready(c)) {
-            registered++;
+            reg_recv++;
             ready = true;
             break;
         }
     }
     if (!ready) {
+        for (; reg_send < n_send; reg_send++) {
+            AsterChanBlock* c = (AsterChanBlock*)send_chans[reg_send];
+            AsterSelNode* node = &nodes[n_recv + reg_send];
+            aster_spin_lock(&c->mu);
+            node->w = &w;
+            node->next = c->send_selects;
+            c->send_selects = node;
+            atomic_fetch_add_explicit(&c->send_waiting, 1, memory_order_seq_cst);
+            pthread_mutex_unlock(&c->mu);
+            if (aster_chan_send_ready(c)) {
+                reg_send++;
+                ready = true;
+                break;
+            }
+        }
+    }
+    if (!ready) {
         aster_park(&w, NULL, deadline);
     }
-    for (size_t i = 0; i < registered; i++) {
-        AsterChanBlock* c = (AsterChanBlock*)chans[i];
+    for (size_t i = 0; i < reg_recv; i++) {
+        AsterChanBlock* c = (AsterChanBlock*)recv_chans[i];
         aster_spin_lock(&c->mu);
         for (AsterSelNode** p = &c->selects; *p; p = &(*p)->next) {
             if (*p == &nodes[i]) {
@@ -1081,9 +1103,20 @@ static inline void aster_select_wait(void* const* chans, size_t n, int64_t deadl
         }
         pthread_mutex_unlock(&c->mu);
     }
+    for (size_t i = 0; i < reg_send; i++) {
+        AsterChanBlock* c = (AsterChanBlock*)send_chans[i];
+        AsterSelNode* node = &nodes[n_recv + i];
+        aster_spin_lock(&c->mu);
+        for (AsterSelNode** p = &c->send_selects; *p; p = &(*p)->next) {
+            if (*p == node) {
+                *p = node->next;
+                atomic_fetch_sub(&c->send_waiting, 1);
+                break;
+            }
+        }
+        pthread_mutex_unlock(&c->mu);
+    }
     if (ready && atomic_load(&w.woken)) {
-        /* A sender woke it while it was registered but not parked. No waker is left (they wake with the channel's
-           lock held), and the wakeup it left is taken here, so it cannot cut the task's next park short. */
         aster_park(&w, NULL, -1);
     }
     free(nodes);

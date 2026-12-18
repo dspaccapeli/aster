@@ -19,7 +19,7 @@ Some names you might expect to find here are built into the compiler instead:
 
 | Item | Description |
 | :--- | :--- |
-| `enum Option<T> { Some(T), None }` | A value that may be missing; `@copy` when `T` is, derives `Eq`, `Clone`, `Hash`, `Debug`, and provides `is_some`, `is_none`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `map` |
+| `enum Option<T> { Some(T), None }` | A value that may be missing; `@copy` when `T` is, derives `Eq`, `Clone`, `Hash`, `Debug`, and provides `is_some`, `is_none`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `map`, `take` |
 | `enum Result<T, E> { Ok(T), Err(E) }` | A value or an error; likewise, with `is_ok`, `is_err`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `ok`, `err`, `map` |
 | `trait Ord { fn cmp(self, other: Self) -> i32 }` | Three-way comparison; implemented for all integer primitives, `bool`, and `str` |
 | `min<T: Ord>(sink a: T, sink b: T) -> T`, `max<T: Ord>(sink a: T, sink b: T) -> T` | Smaller / larger of two values |
@@ -130,7 +130,7 @@ OS threads on top of `pthread`.
 | :--- | :--- |
 | `spawn<T>(sink f: once fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
 | `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result |
-| `join(f: scoped fn(), g: scoped fn())` | Runs `f` here and `g` on another thread, and returns when both are done. They may borrow the caller's variables, but not both change the same one. With every CPU busy, `g` runs here after `f`. |
+| `join(f: scoped fn(), g: scoped fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
 
 See SPEC §10.2 for fork-join.
 
@@ -156,12 +156,13 @@ serve many thousands of connections on a few threads; a thread just waits.
 | Item | Description |
 | :--- | :--- |
 | `listen(host: str, port: u16) -> Result<Listener, Error>` | Port 0 picks a free one; host `""` means every address |
-| `Listener.accept(self) -> Result<Conn, Error>` | Waits for the next connection |
+| `Listener.accept(self) -> Result<Conn, Error>`, `accept_timeout(self, ms)` | Waits for the next connection (optionally with a millisecond timeout) |
 | `Listener.port(self) -> u16` | The port it listens on |
-| `connect(host: str, port: u16) -> Result<Conn, Error>` | Connects, trying each address the name resolves to |
-| `Conn.read(inout self, max: usize) -> Result<str, Error>` | What has arrived, up to `max` bytes (raw bytes, not required to be valid UTF-8); `""` once the peer closed |
-| `Conn.write(inout self, data: str) -> Result<usize, Error>` | Writes all of `data` |
-| `Error` | `op()` (an `Op`: `Listen`, `Accept`, `Connect`, `Read`, `Write`) and `code()`; prints as `connect: Connection refused` |
+| `connect(host: str, port: u16) -> Result<Conn, Error>`, `connect_timeout(host, port, ms)` | Connects, trying each address the name resolves to |
+| `Conn.read(inout self, max: usize) -> Result<str, Error>`, `read_timeout(inout self, max, ms)` | What has arrived, up to `max` bytes (raw bytes, not required to be valid UTF-8); `""` once the peer closed |
+| `Conn.write(inout self, data: str) -> Result<usize, Error>`, `write_timeout(inout self, data, ms)` | Writes all of `data` |
+| `Conn.shutdown_read()`, `shutdown_write()`, `shutdown()` | Half-close read, half-close write (`SHUT_WR`), or shut down both directions |
+| `Error` | `op()` (`Listen`, `Accept`, `Connect`, `Read`, `Write`, `Shutdown`), `code()`, and `is_timeout()`; prints as `connect: Connection refused` |
 
 Dropping a `Listener` or `Conn` closes it.
 
@@ -183,6 +184,7 @@ move to threads with `sink`, and what they share is freed with the last one. See
 | `rx.each(f: scoped fn(sink T))` | Runs `f` on each value until the stream ends |
 | `select(body: scoped fn(inout Select)) -> bool` | Waits until one case named in `body` can run, runs it and returns `true`; `false` once every channel ended and there is no timeout. `body` may run several times, so it should only name cases. |
 | `s.recv<T>(rx: Receiver<T>, f: scoped fn(sink T))` | A case: a value from `rx` |
+| `s.send<T>(tx: Sender<T>, f: scoped fn() -> T)` | A case: sends the value returned by `f` once `tx` has room (`f` only runs if this case is chosen; pair with `Option.take()` for non-`@copy` values) |
 | `s.timeout(ms: u64, f: scoped fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
 
 `core.drop(sink x)` drops a handle early, as in `core.drop(sink tx)` to end a stream.

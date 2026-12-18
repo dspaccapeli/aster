@@ -195,36 +195,60 @@ static void poller_unregister(int fd) {
     /* kqueue drops the registrations when the fd is closed. */
 }
 
-/* Waits until fd may be ready to read (or write). The caller tries its call again either way. A task parks until the
-   poller wakes it; a thread, which keeps its stack anyway, waits in poll() on the one fd, which is quicker than being
-   woken by another thread. */
-static void wait_fd(int fd, bool for_write) {
+static int64_t deadline_from_ms(int64_t timeout_ms) {
+    if (timeout_ms < 0) {
+        return -1;
+    }
+    int64_t now = aster_now_ms();
+    if (timeout_ms > INT64_MAX - now) {
+        return INT64_MAX;
+    }
+    return now + timeout_ms;
+}
+
+/* Waits until fd may be ready to read (or write), or until deadline (aster_now_ms; -1 for none).
+   Returns false if the deadline expired. A task parks until the poller wakes it; a thread waits in poll(). */
+static bool wait_fd(int fd, bool for_write, int64_t deadline) {
+    if (deadline >= 0 && aster_now_ms() >= deadline) {
+        return false;
+    }
     NetDesc* d = aster_in_task() ? desc_of(fd) : NULL;
     if (d && atomic_load(&d->polled)) {
         _Atomic(uintptr_t)* g = for_write ? &d->wg : &d->rg;
         uintptr_t v = NET_READY;
         if (atomic_compare_exchange_strong(g, &v, NET_IDLE)) {
-            return; /* became ready since the call that would have blocked */
+            return true; /* became ready since the call that would have blocked */
         }
         AsterParker p;
         aster_parker_init(&p);
         v = NET_IDLE;
         /* Publishing the parker is the release the poller's exchange acquires: it sees p initialized. */
         bool parked = atomic_compare_exchange_strong(g, &v, (uintptr_t)&p);
+        bool ok = true;
         if (parked) {
             /* Pairs with poller_unregister setting polled=false then calling ready(): if close raced with parking,
                unpark ourselves cleanly so we never strand on a closed fd. */
             if (!atomic_load(&d->polled)) {
                 ready(g);
             }
-            aster_park(&p, NULL, -1);
+            ok = aster_park(&p, NULL, deadline);
+            if (!ok) {
+                /* Timed out: retract &p before destroying it. If the poller already claimed &p, wait for its unpark. */
+                uintptr_t expected = (uintptr_t)&p;
+                if (!atomic_compare_exchange_strong(g, &expected, NET_IDLE)) {
+                    aster_park(&p, NULL, -1);
+                }
+            }
         } else if (v == NET_READY) {
             /* Only clear NET_READY if it is still NET_READY; another waiter may already have installed its parker. */
             atomic_compare_exchange_strong(g, &v, NET_IDLE);
         }
         aster_parker_destroy(&p);
-        if (parked || v == NET_READY) {
-            return;
+        if (parked) {
+            return ok;
+        }
+        if (v == NET_READY) {
+            return true;
         }
         /* Another waiter holds the slot: two threads accepting on one Listener lent to both. Wait in poll(). */
     }
@@ -232,7 +256,25 @@ static void wait_fd(int fd, bool for_write) {
     pf.fd = fd;
     pf.events = for_write ? POLLOUT : POLLIN;
     pf.revents = 0;
-    while (poll(&pf, 1, -1) < 0 && errno == EINTR) {
+    for (;;) {
+        int ms = -1;
+        if (deadline >= 0) {
+            int64_t left = deadline - aster_now_ms();
+            if (left <= 0) {
+                return false;
+            }
+            ms = left > (int64_t)INT32_MAX ? (int)INT32_MAX : (int)left;
+        }
+        int r = poll(&pf, 1, ms);
+        if (r > 0) {
+            return true;
+        }
+        if (r == 0) {
+            return false;
+        }
+        if (errno != EINTR) {
+            return true;
+        }
     }
 }
 
@@ -319,7 +361,8 @@ int32_t aster_net_listen(AsterStr host, uint16_t port) {
     return -err;
 }
 
-int32_t aster_net_accept(int32_t lfd) {
+int32_t aster_net_accept_timeout(int32_t lfd, int64_t timeout_ms) {
+    int64_t deadline = deadline_from_ms(timeout_ms);
     for (;;) {
         int fd = accept(lfd, NULL, NULL);
         if (fd >= 0) {
@@ -327,14 +370,21 @@ int32_t aster_net_accept(int32_t lfd) {
             return fd;
         }
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            wait_fd(lfd, false);
+            if (!wait_fd(lfd, false, deadline)) {
+                return -ETIMEDOUT;
+            }
         } else if (errno != EINTR && errno != ECONNABORTED) {
             return -errno;
         }
     }
 }
 
-int32_t aster_net_connect(AsterStr host, uint16_t port) {
+int32_t aster_net_accept(int32_t lfd) {
+    return aster_net_accept_timeout(lfd, -1);
+}
+
+int32_t aster_net_connect_timeout(AsterStr host, uint16_t port, int64_t timeout_ms) {
+    int64_t deadline = deadline_from_ms(timeout_ms);
     struct addrinfo* res;
     int rc = resolve(host, port, false, &res);
     if (rc < 0) {
@@ -361,7 +411,11 @@ int32_t aster_net_connect(AsterStr host, uint16_t port) {
             poller_register(fd);
             registered = true;
             for (;;) {
-                wait_fd(fd, true);
+                if (!wait_fd(fd, true, deadline)) {
+                    err = ETIMEDOUT;
+                    r = -1;
+                    break;
+                }
                 socklen_t len = sizeof err;
                 err = 0;
                 if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) != 0) {
@@ -396,28 +450,43 @@ int32_t aster_net_connect(AsterStr host, uint16_t port) {
             poller_unregister(fd);
         }
         close(fd);
+        if (err == ETIMEDOUT) {
+            break;
+        }
     }
     freeaddrinfo(res);
     return -err;
 }
 
+int32_t aster_net_connect(AsterStr host, uint16_t port) {
+    return aster_net_connect_timeout(host, port, -1);
+}
+
 /* Up to n bytes; 0 once the peer has closed. */
-int64_t aster_net_read(int32_t fd, void* buf, size_t n) {
+int64_t aster_net_read_timeout(int32_t fd, void* buf, size_t n, int64_t timeout_ms) {
+    int64_t deadline = deadline_from_ms(timeout_ms);
     for (;;) {
         ssize_t r = read(fd, buf, n);
         if (r >= 0) {
             return (int64_t)r;
         }
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            wait_fd(fd, false);
+            if (!wait_fd(fd, false, deadline)) {
+                return -ETIMEDOUT;
+            }
         } else if (errno != EINTR) {
             return -errno;
         }
     }
 }
 
+int64_t aster_net_read(int32_t fd, void* buf, size_t n) {
+    return aster_net_read_timeout(fd, buf, n, -1);
+}
+
 /* All of s, waiting for room as often as needed. */
-int64_t aster_net_write(int32_t fd, AsterStr s) {
+int64_t aster_net_write_timeout(int32_t fd, AsterStr s, int64_t timeout_ms) {
+    int64_t deadline = deadline_from_ms(timeout_ms);
     size_t done = 0;
     while (done < s.len) {
 #ifdef MSG_NOSIGNAL
@@ -430,12 +499,35 @@ int64_t aster_net_write(int32_t fd, AsterStr s) {
         } else if (r == 0) {
             return -EPIPE;
         } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            wait_fd(fd, true);
+            if (!wait_fd(fd, true, deadline)) {
+                return -ETIMEDOUT;
+            }
         } else if (errno != EINTR) {
             return -errno;
         }
     }
     return (int64_t)done;
+}
+
+int64_t aster_net_write(int32_t fd, AsterStr s) {
+    return aster_net_write_timeout(fd, s, -1);
+}
+
+int32_t aster_net_shutdown(int32_t fd, int32_t how) {
+    int c_how = SHUT_RDWR;
+    if (how == 0) {
+        c_how = SHUT_RD;
+    } else if (how == 1) {
+        c_how = SHUT_WR;
+    }
+    if (shutdown(fd, c_how) != 0) {
+        return -errno;
+    }
+    return 0;
+}
+
+bool aster_net_is_timeout(int32_t code) {
+    return code == ETIMEDOUT;
 }
 
 void aster_net_close(int32_t fd) {

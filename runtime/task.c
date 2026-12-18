@@ -1206,3 +1206,42 @@ void aster_task_yield(void) {
 #endif
     sched_yield();
 }
+
+#if ASTER_TASK_SWITCH
+static void join_task_trampoline(void* env, void* out_ret) {
+    (void)out_ret;
+    aster_call_scoped(*(AsterClosure*)env);
+}
+#endif
+
+void aster_thread_join_both(AsterClosure f, AsterClosure g) {
+#if ASTER_TASK_SWITCH
+    int cap = aster_cpu_count() * 4;
+    if (atomic_fetch_add(&aster_join_threads, 1) >= cap) {
+        atomic_fetch_sub(&aster_join_threads, 1);
+        aster_call_scoped(f);
+        aster_call_scoped(g);
+        return;
+    }
+    AsterOwnedClosure oc = { (void (*)(void))join_task_trampoline, &g, NULL };
+    void* t = aster_task_spawn_any(&oc, NULL, NULL);
+    aster_call_scoped(f);
+    aster_task_join_any(t);
+    aster_task_release(t);
+    atomic_fetch_sub(&aster_join_threads, 1);
+#else
+    pthread_t tid;
+    if (atomic_fetch_add(&aster_join_threads, 1) >= aster_cpu_count() ||
+        pthread_create(&tid, NULL, aster_join_entry, &g) != 0) {
+        atomic_fetch_sub(&aster_join_threads, 1);
+        aster_call_scoped(f);
+        aster_call_scoped(g);
+        return;
+    }
+    aster_call_scoped(f);
+    if (pthread_join(tid, NULL) != 0) {
+        aster_panic("pthread_join failed", __FILE__, __LINE__);
+    }
+    atomic_fetch_sub(&aster_join_threads, 1);
+#endif
+}

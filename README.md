@@ -145,6 +145,5 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
 - `Slice<T>` is a borrowed view: it can be used or passed to a call, but not returned, copied, stored or sent to a thread.
   Taking part of a slice (`s[a..b]`) is not supported yet.
 - A `for` loop cannot change the elements it iterates over (loop over the indexes instead), and `match` bindings cannot mutate payloads in place (`match sink` moves them out).
-- `select` supports `recv` and `timeout` cases (no `send` cases yet). See [std/README.md](std/README.md).
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
   is correct. Every such operation requires an `unsafe` block or `unsafe fn`.

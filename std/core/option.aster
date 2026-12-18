@@ -52,6 +52,13 @@ impl<T> Option<T> {
             Option.None => { return Option.None }
         }
     }
+
+    // Moves the value out of self, leaving Option.None in its place.
+    pub fn take(inout self) -> Option<T> {
+        var out: Option<T> = Option.None
+        swap(inout self, inout out)
+        return out
+    }
 }
 
 // The result of something that can fail: a value, or an error of type E.

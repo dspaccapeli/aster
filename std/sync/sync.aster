@@ -49,7 +49,7 @@ extern "C" fn aster_chan_retain_block(raw: rawptr)
 extern "C" fn aster_chan_release_block(raw: rawptr)
 extern "C" fn aster_now_ms() -> i64
 extern "C" fn aster_select_seed() -> u64
-extern "C" fn aster_select_wait(chans: Ptr<rawptr>, n: usize, deadline: i64)
+extern "C" fn aster_select_wait(recv_chans: Ptr<rawptr>, n_recv: usize, send_chans: Ptr<rawptr>, n_send: usize, deadline: i64)
 
 // The value a Ptr<T> points at, as a place: `s[0]` can be passed `inout`.
 struct Slot<T> {
@@ -372,6 +372,7 @@ pub struct Select {
     done: bool,
     live: usize, // channels that may still give a value
     chans: vec.Vec<rawptr>,
+    send_chans: vec.Vec<rawptr>,
     began: i64,
     deadline: i64, // the earliest timeout, or -1
     timeout_case: usize,
@@ -397,6 +398,7 @@ pub fn select(body: scoped fn(inout Select)) -> bool {
         done: false,
         live: 0,
         chans: vec.Vec<rawptr>.new(),
+        send_chans: vec.Vec<rawptr>.new(),
         began: 0,
         deadline: -1,
         timeout_case: 0,
@@ -429,7 +431,15 @@ pub fn select(body: scoped fn(inout Select)) -> bool {
         if s.live == 0 && s.deadline < 0 {
             return false
         }
-        unsafe { aster_select_wait(s.chans.as_slice().as_ptr(), s.chans.len(), s.deadline) }
+        unsafe {
+            aster_select_wait(
+                s.chans.as_slice().as_ptr(),
+                s.chans.len(),
+                s.send_chans.as_slice().as_ptr(),
+                s.send_chans.len(),
+                s.deadline,
+            )
+        }
     }
     return false
 }
@@ -446,6 +456,10 @@ impl Select {
             unsafe { aster_chan_release_block(raw) }
         }
         self.chans.clear()
+        for raw in self.send_chans {
+            unsafe { aster_chan_release_block(raw) }
+        }
+        self.send_chans.clear()
     }
 
     // Whether case i is tried in this pass.
@@ -474,6 +488,30 @@ impl Select {
                 self.chans.push(rx.raw)
             }
             Polled.Ended => {}
+        }
+    }
+
+    // A case that sends the value returned by f into tx once tx has room. f only runs if the send is chosen.
+    pub fn send<T>(inout self, tx: Sender<T>, f: scoped fn() -> T) {
+        let i = self.index
+        self.index += 1
+        if self.mode != 1 || self.done || !self.turn(i) {
+            return
+        }
+        var slot: i64 = 0
+        unsafe { slot = aster_chan_try_send(tx.raw) }
+        if slot >= 0 {
+            let idx = slot as usize
+            let v = f()
+            unsafe {
+                tx.buf.add(idx).write(sink v)
+                aster_chan_sent(tx.raw, idx)
+            }
+            self.done = true
+        } else if slot == -1 {
+            self.live += 1
+            unsafe { aster_chan_retain_block(tx.raw) }
+            self.send_chans.push(tx.raw)
         }
     }
 
