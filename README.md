@@ -139,16 +139,18 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 - Packages with `pub`/`import`, incremental rebuilds, `--release`, `tcc` dev backend, `#line` mapping.
 - Standard library: see [std/README.md](std/README.md) for what is and is not provided.
 
-## Known limitations
+## Explicit non-goals (by design)
 
-These are deliberate v0.1 scope cuts or open gaps, not bugs:
+These are intentional trade-offs (see [SPEC.md §1](SPEC.md#1-design-goals--non-goals) and [docs/PRINCIPLES.md](docs/PRINCIPLES.md)) that keep Aster lifetime-free, GC-free, and fast to compile:
 
-- No stored or returned references, partial moves, unwinding panics, or macros.
+- **No stored or returned references, partial moves, unwinding panics, `async`/`await`, or macros** (**D2**, **D4**, **D5**, **D12**, **P6**).
+- **`Slice<T>` is a non-escaping borrowed view** (**D4**): it can be used (`s[i]`, `s[a..b]`, `s.len()`) or passed to a call, but not stored, copied, or returned.
+- **Simple iteration and matching** (**D9**): `for` loops read elements (loop over indexes to mutate), and `match` reads payloads or takes ownership via `match sink`.
+- **Explicit `unsafe` boundary** (**P2**, **D15**): `rawptr`, `Ptr<T>`, and `extern "C"` require `unsafe`, and external packages using `unsafe` or companion `.c` files must be listed in `allow_unsafe` in the root `aster.pkg`.
+
+### Current gaps
+
 - Owned/once closures cannot yet be created inside generic functions.
-- `Slice<T>` is a borrowed view: it can be used (`s[i]`, `s[a..b]`, `s.len()`) or passed to a call, but not returned, copied, stored or sent to a thread.
-- A `for` loop cannot change the elements it iterates over (loop over the indexes instead), and `match` bindings cannot mutate payloads in place (`match sink` moves them out).
-- `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
-  is correct. Every such operation requires an `unsafe` block or `unsafe fn`.
 
 ## License
 
