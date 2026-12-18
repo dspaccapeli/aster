@@ -1,7 +1,7 @@
 // Parallel quicksort of 5M i64 in place with task.join over core.split_at halves.
 import "std/core"
 import "std/io"
-import "std/task"
+import "@aster/task"
 import "std/vec"
 
 fn insertion(inout s: Slice<i64>) {

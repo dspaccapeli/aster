@@ -102,30 +102,19 @@ func discoverProject(rootDir, entryPkg string, opts Options) ([]*pkg.Package, *p
 	if err != nil {
 		return nil, nil, "", err
 	}
-	discRoot := rootDir
-	discEntry := entryPkg
-	if manifest != nil {
-		absEntry, err := filepath.Abs(entryDir)
-		if err == nil {
-			if rel, err := filepath.Rel(manifest.Dir, absEntry); err == nil && rel != "" && rel != "." && !strings.HasPrefix(rel, "..") {
-				discRoot = manifest.Dir
-				discEntry = filepath.ToSlash(rel)
-			}
-		}
-	}
 	pkgs, err := pkg.DiscoverWithOptions(pkg.DiscoverOptions{
-		RootDir:        discRoot,
-		StdDir:         stdDirFor(opts, discRoot),
-		EntryPkg:       discEntry,
+		RootDir:        rootDir,
+		StdDir:         stdDirFor(opts, rootDir),
+		EntryPkg:       entryPkg,
 		Manifest:       manifest,
 		Lockfile:       lockfile,
 		GlobalCacheDir: resolveGlobalCacheDir(opts),
 	})
-	return pkgs, manifest, discEntry, err
+	return pkgs, manifest, entryPkg, err
 }
 
 // discoverFile finds the packages a single file needs. Its imports are looked up where they would be if its
-// directory were built: next to that directory (or from the enclosing aster.pkg project root, if one exists).
+// directory were built: next to that directory (and falling back to the enclosing aster.pkg project root, if one exists).
 // It also returns the manifest (if any) and the name of the file's own package.
 func discoverFile(srcPath string, opts Options) ([]*pkg.Package, *pkg.Manifest, string, error) {
 	abs, err := filepath.Abs(srcPath)
@@ -137,18 +126,9 @@ func discoverFile(srcPath string, opts Options) ([]*pkg.Package, *pkg.Manifest, 
 	if err != nil {
 		return nil, nil, "", err
 	}
-	discRoot := filepath.Dir(dir)
 	entryPkg := filepath.Base(dir)
-	if manifest != nil {
-		if rel, err := filepath.Rel(manifest.Dir, dir); err == nil && !strings.HasPrefix(rel, "..") {
-			discRoot = manifest.Dir
-			if rel != "." && rel != "" {
-				entryPkg = filepath.ToSlash(rel)
-			}
-		}
-	}
 	pkgs, err := pkg.DiscoverWithOptions(pkg.DiscoverOptions{
-		RootDir:        discRoot,
+		RootDir:        filepath.Dir(dir),
 		StdDir:         stdDirFor(opts, dir),
 		EntryPkg:       entryPkg,
 		EntryFile:      srcPath,

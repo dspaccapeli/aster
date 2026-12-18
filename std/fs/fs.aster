@@ -7,6 +7,7 @@
 // e.g. `open: No such file or directory`. Dropping a File closes it deterministically.
 
 import "std/core"
+import "std/io"
 import "std/vec"
 
 extern "C" fn aster_fs_open(path: str, mode: i32) -> i32
@@ -440,5 +441,37 @@ pub fn read_dir(path: str) -> Result<vec.Vec<str>, Error> {
             return Result.Err(Error { op: Op.ReadDir, code: err })
         }
         return Result.Ok(names)
+    }
+}
+
+impl io.Reader for File {
+    fn read_buf(inout self, inout buf: Slice<u8>) -> Result<usize, io.Error> {
+        if buf.len() == 0 {
+            return Result.Ok(0)
+        }
+        unsafe {
+            let n = aster_fs_read(self.fd, buf.as_ptr(), buf.len())
+            if n < 0 {
+                let code = (0 - n) as i32
+                return Result.Err(io.Error.new(code, aster_errno_text(code)))
+            }
+            return Result.Ok(n as usize)
+        }
+    }
+}
+
+impl io.Writer for File {
+    fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, io.Error> {
+        if buf.len() == 0 {
+            return Result.Ok(0)
+        }
+        unsafe {
+            let n = aster_fs_write(self.fd, buf.as_ptr().as_str(buf.len()))
+            if n < 0 {
+                let code = (0 - n) as i32
+                return Result.Err(io.Error.new(code, aster_errno_text(code)))
+            }
+            return Result.Ok(n as usize)
+        }
     }
 }

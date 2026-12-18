@@ -13,7 +13,7 @@ import (
 
 const hardeningSelectTempReceiverProgram = `
 import "std/sync"
-import "std/task"
+import "@aster/task"
 
 fn make_rx() -> sync.Receiver<i32> {
     return sync.Receiver<i32>.new(1)
@@ -153,9 +153,9 @@ func TestHardeningUBAndStdSafety(t *testing.T) {
 
 const hardeningNetSafetyProgram = `
 import "std/core"
-import "std/net"
+import "@aster/net"
 import "std/sync"
-import "std/task"
+import "@aster/task"
 import "std/vec"
 
 fn main() -> i32 {
@@ -294,7 +294,7 @@ func TestHardeningNetSafetyAndConcurrentAccept(t *testing.T) {
 }
 
 const hardeningTaskStackReuseProgram = `
-import "std/task"
+import "@aster/task"
 
 fn touch_stack(n: i32) -> i32 {
     let a = n + 1
@@ -346,6 +346,7 @@ func TestHardeningTaskStackReuseAndReleaseLTO(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "main.aster"), []byte(hardeningTaskStackReuseProgram), 0644); err != nil {
 			t.Fatal(err)
 		}
+		ensureOfficialManifest(t, filepath.Dir(dir), hardeningTaskStackReuseProgram)
 		rt, _ := filepath.Abs("../runtime")
 		std, _ := filepath.Abs("../std")
 		bin := filepath.Join(t.TempDir(), "app")

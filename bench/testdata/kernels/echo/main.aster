@@ -1,9 +1,9 @@
 // 500 TCP connections over loopback at once, each 200 echo round trips of 64 bytes: client and server tasks on std/net.
 import "std/core"
 import "std/io"
-import "std/net"
+import "@aster/net"
 import "std/sync"
-import "std/task"
+import "@aster/task"
 
 fn read_n(inout c: net.Conn, n: usize) -> Result<str, net.Error> {
     var b = core.Builder.new()

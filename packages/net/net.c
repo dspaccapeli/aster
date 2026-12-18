@@ -560,3 +560,7 @@ AsterStr aster_net_error_text(int32_t code) {
 AsterStr aster_net_bytes(void* buf, size_t n) {
     return aster_str_from_bytes((const uint8_t*)buf, n);
 }
+
+int64_t aster_net_read_ptr(int32_t fd, uint8_t* buf, size_t n) {
+    return aster_net_read(fd, (void*)buf, n);
+}

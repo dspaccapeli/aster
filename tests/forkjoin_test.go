@@ -12,7 +12,7 @@ import (
 const forkJoinProgram = `
 import "std/core"
 import "std/io"
-import "std/task"
+import "@aster/task"
 import "std/vec"
 
 fn insertion(inout s: Slice<i64>) {
@@ -144,7 +144,7 @@ func TestForkJoinUnderSanitizers(t *testing.T) {
 
 func TestForkJoinErrors(t *testing.T) {
 	const pre = `import "std/core"
-import "std/task"
+import "@aster/task"
 import "std/vec"
 fn bump(inout s: Slice<i32>) { s[0] += 1 }
 fn mk() -> vec.Vec<i32> {

@@ -210,11 +210,16 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			return resolveScoped(impPath)
 		}
 		cand := filepath.Join(opts.RootDir, filepath.FromSlash(impPath))
-		info, err := os.Stat(cand)
-		if err != nil || !info.IsDir() {
-			return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			return resolved{dir: cand}, nil
 		}
-		return resolved{dir: cand}, nil
+		if opts.Manifest != nil && opts.Manifest.Dir != opts.RootDir {
+			alt := filepath.Join(opts.Manifest.Dir, filepath.FromSlash(impPath))
+			if info, err := os.Stat(alt); err == nil && info.IsDir() {
+				return resolved{dir: alt}, nil
+			}
+		}
+		return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
 	}
 
 	var visit func(impPath string) error

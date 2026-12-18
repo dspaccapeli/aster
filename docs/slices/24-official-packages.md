@@ -1,6 +1,6 @@
 # Slice 24: Official `@aster/` Packages (`@aster/task`, `@aster/net`) & Minimal `std/`
 
-**Status: planned.** Depends on [Slice 23](23-package-management.md) (or can start with in-repo `@aster/` resolution if staged ahead of remote fetching).
+**Status: done.** Depends on [Slice 23](23-package-management.md).
 
 Now that `runtime/` is a minimal core with a 3-callback Parker hook (D13) and `std/thread` is completely separate from
 `std/task` (D14), neither `std/task` nor `std/net` is imported by any other package in `std/`. This slice makes the

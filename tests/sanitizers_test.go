@@ -52,7 +52,9 @@ func runSanitized(t *testing.T, bin string) (int, string) {
 // sanitizedProgram builds src as the entry package "app" (so it may import std packages).
 func sanitizedProgram(t *testing.T, src, san string) string {
 	t.Helper()
-	dir := filepath.Join(t.TempDir(), "app")
+	root := t.TempDir()
+	ensureOfficialManifest(t, root, src)
+	dir := filepath.Join(root, "app")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}

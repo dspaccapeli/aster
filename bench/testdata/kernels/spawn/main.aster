@@ -1,6 +1,6 @@
 // Spawns 100k tasks in batches of 1,000 and joins them: task creation, a switch per task, and join.
 import "std/io"
-import "std/task"
+import "@aster/task"
 import "std/vec"
 
 fn main() -> i32 {

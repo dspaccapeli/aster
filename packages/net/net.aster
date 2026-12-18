@@ -8,6 +8,7 @@
 // Errors are values: every call returns a Result whose Error prints as, say, `connect: Connection refused`.
 
 import "std/core"
+import "std/io"
 import "std/mem"
 
 extern "C" fn aster_net_listen(host: str, port: u16) -> i32
@@ -16,6 +17,7 @@ extern "C" fn aster_net_accept_timeout(fd: i32, timeout_ms: i64) -> i32
 extern "C" fn aster_net_connect(host: str, port: u16) -> i32
 extern "C" fn aster_net_connect_timeout(host: str, port: u16, timeout_ms: i64) -> i32
 extern "C" fn aster_net_read(fd: i32, buf: rawptr, n: usize) -> i64
+extern "C" fn aster_net_read_ptr(fd: i32, buf: Ptr<u8>, n: usize) -> i64
 extern "C" fn aster_net_read_timeout(fd: i32, buf: rawptr, n: usize, timeout_ms: i64) -> i64
 extern "C" fn aster_net_write(fd: i32, s: str) -> i64
 extern "C" fn aster_net_write_timeout(fd: i32, s: str, timeout_ms: i64) -> i64
@@ -239,6 +241,38 @@ impl Conn {
                 return Result.Err(fail(Op.Shutdown, rc as i64))
             }
             return Result.Ok(true)
+        }
+    }
+}
+
+impl io.Reader for Conn {
+    fn read_buf(inout self, inout buf: Slice<u8>) -> Result<usize, io.Error> {
+        if buf.len() == 0 {
+            return Result.Ok(0)
+        }
+        unsafe {
+            let n = aster_net_read_ptr(self.fd, buf.as_ptr(), buf.len())
+            if n < 0 {
+                let code = (0 - n) as i32
+                return Result.Err(io.Error.new(code, aster_net_error_text(code)))
+            }
+            return Result.Ok(n as usize)
+        }
+    }
+}
+
+impl io.Writer for Conn {
+    fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, io.Error> {
+        if buf.len() == 0 {
+            return Result.Ok(0)
+        }
+        unsafe {
+            let n = aster_net_write(self.fd, buf.as_ptr().as_str(buf.len()))
+            if n < 0 {
+                let code = (0 - n) as i32
+                return Result.Err(io.Error.new(code, aster_net_error_text(code)))
+            }
+            return Result.Ok(n as usize)
         }
     }
 }

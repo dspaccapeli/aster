@@ -172,7 +172,7 @@ func TestStdTime(t *testing.T) {
 
 const timeTaskSleepProgram = `
 import "std/io"
-import "std/task"
+import "@aster/task"
 import "std/time"
 import "std/vec"
 

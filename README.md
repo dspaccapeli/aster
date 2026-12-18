@@ -4,8 +4,8 @@ Aster is an experimental systems language with no garbage collector, determinist
 memory safety **without lifetime annotations**. The compiler is written in Go and compiles each package
 to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
 
-> **Status:** v0.1 prototype. Slices 01–23 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
-> including containers, compile-once generics, owned closures, `std/sync`, `std/task`, `std/net`, `std/os`, `std/fs`, `std/text`, `std/time`, and `aster.pkg`/`aster.lock` package management with `allow_unsafe` auditing. Expect rough edges.
+> **Status:** v0.1 prototype. Slices 01–24 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
+> including containers, compile-once generics, owned closures, minimal portable `std/` (with `io.Reader`/`Writer`), `aster.pkg`/`aster.lock` package management with `allow_unsafe` auditing, and official `@aster/task` and `@aster/net` packages. Expect rough edges.
 
 ## The idea
 
@@ -120,7 +120,8 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 | `internal/driver` | Build orchestration, caching, C compiler invocation, driver tests & build benchmarks |
 | `tests/` | End-to-end language, runtime, stdlib, and sanitizer integration tests |
 | `runtime/` | Minimal C language core: `runtime.h` + `core.c` (ABI types, safety checks, Parker hook, monotonic clock, C-string/errno helpers) |
-| `std/` | `core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `task`, `net`, `os`, `fs` written in Aster with package-owned `.c` backends |
+| `std/` | Minimal portable core (`core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `os`, `fs`) with package-owned `.c` backends |
+| `packages/` | Official `@aster/*` packages (`@aster/task`, `@aster/net`) wired via root `aster.pkg` + `allow_unsafe` |
 
 ## What works today
 
@@ -129,7 +130,7 @@ Benchmarks are described in [bench/README.md](bench/README.md).
   over ranges and over the elements of slices, vectors and maps, function pointers, `panic`.
 - Non-escaping closures (`scoped fn(...)` parameters) and escaping owned closures (`owned fn`, `once fn` with explicit capture lists), including over generic element types (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
 - One compile-once generics model for generic functions, structs, enums, methods, and `@derive`, with `Option`/`Result` as ordinary prelude enums in `std/core`, `borrow` accessors (read-only `self` and writable `inout self`), `vec.Vec<T>`, and `map.Map<K, V>`.
-- Concurrency and networking: `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, lock-free bounded `Receiver<T>`/`Sender<T>`, `select` with timeouts), `std/thread` (1:1 OS threads via `spawn`), `std/task` (work-stealing M:N stackful tasks and fork-join `task.join` + `core.split_at`), and `std/net` (non-blocking kqueue/epoll TCP).
+- Concurrency and networking: `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, lock-free bounded `Receiver<T>`/`Sender<T>`, `select` with timeouts), `std/thread` (1:1 OS threads via `spawn`), and official packages `@aster/task` (work-stealing M:N stackful tasks and fork-join `task.join` + `core.split_at`) and `@aster/net` (non-blocking kqueue/epoll TCP).
 - One text type, `str`, which can be stored anywhere and is shared with a count; `s[a..b]` sub-slices text, `std/text` provides splitting/trimming/searching/parsing, `core.Builder` puts text together, and anything implementing `core.Display` prints with `io.println`.
 - `unsafe` blocks and `unsafe fn`, required for `extern "C"` calls and for `Ptr<T>`, the typed-pointer
   primitive that user-level containers are built from.

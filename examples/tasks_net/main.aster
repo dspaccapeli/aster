@@ -4,9 +4,9 @@
 
 import "std/io"
 import "std/map"
-import "std/net"
+import "@aster/net"
 import "std/sync"
-import "std/task"
+import "@aster/task"
 import "std/vec"
 
 fn serve_one(sink conn: net.Conn) -> i32 {

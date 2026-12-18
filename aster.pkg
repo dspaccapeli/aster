@@ -1,0 +1,6 @@
+name = "aster"
+allow_unsafe = ["@aster/task", "@aster/net"]
+
+[deps]
+"@aster/task" = { path = "packages/task" }
+"@aster/net"  = { path = "packages/net" }

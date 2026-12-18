@@ -9,7 +9,7 @@ const genericSpawnProgram = `
 import "std/core"
 import "std/io"
 import "std/sync"
-import "std/task"
+import "@aster/task"
 import "std/thread"
 import "std/vec"
 

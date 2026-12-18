@@ -5,7 +5,7 @@ CompileFlags:
     - -fno-strict-aliasing
 ---
 If:
-  PathMatch: std/[^/]+/.*\.[ch]
+  PathMatch: (std|packages)/[^/]+/.*\.[ch]
 CompileFlags:
   Add:
     - -I../../runtime

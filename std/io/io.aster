@@ -78,3 +78,98 @@ fn write<T: core.Display>(fd: i32, v: T, nl: bool) {
     }
     unsafe { aster_io_write(fd, b.as_ptr().as_str(b.len()), false) }
 }
+
+// --- streaming traits ---
+
+@derive(Eq)
+pub struct Error {
+    code: i32,
+    message: str,
+}
+
+impl Error {
+    pub fn new(code: i32, message: str) -> Error {
+        return Error { code: code, message: message }
+    }
+
+    pub fn code(self) -> i32 {
+        return self.code
+    }
+
+    pub fn message(self) -> str {
+        return self.message
+    }
+}
+
+impl core.Display for Error {
+    fn write(self, inout b: core.Builder) {
+        b.push(self.message)
+    }
+}
+
+pub trait Reader {
+    fn read_buf(inout self, inout buf: Slice<u8>) -> Result<usize, Error>
+}
+
+pub trait Writer {
+    fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, Error>
+}
+
+impl Writer for core.Builder {
+    fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, Error> {
+        if buf.len() == 0 {
+            return Result.Ok(0)
+        }
+        unsafe {
+            self.push(buf.as_ptr().as_str(buf.len()))
+        }
+        return Result.Ok(buf.len())
+    }
+}
+
+// Writes the entire slice to w, looping on short writes.
+pub fn write_all<W: Writer>(inout w: W, buf: Slice<u8>) -> Result<usize, Error> {
+    var off: usize = 0
+    while off < buf.len() {
+        let n = w.write_buf(buf[off..buf.len()])?
+        if n == 0 {
+            return Result.Err(Error.new(0, "short write"))
+        }
+        off += n
+    }
+    return Result.Ok(off)
+}
+
+// Copies all bytes from r to w until EOF (read_buf returns 0), returning total bytes copied.
+pub fn copy<R: Reader, W: Writer>(inout r: R, inout w: W) -> Result<usize, Error> {
+    let chunk_size: usize = 8192
+    var total: usize = 0
+    unsafe {
+        let buf: Ptr<u8> = ptr_alloc(chunk_size)
+        while true {
+            let n_res = r.read_buf(inout buf.as_slice(chunk_size))
+            var n: usize = 0
+            match sink n_res {
+                Result.Ok(got) => { n = got }
+                Result.Err(err) => {
+                    buf.free()
+                    return Result.Err(err)
+                }
+            }
+            if n == 0 {
+                buf.free()
+                return Result.Ok(total)
+            }
+            let w_res = write_all(inout w, buf.as_slice(n))
+            match sink w_res {
+                Result.Ok(written) => { total += written }
+                Result.Err(err) => {
+                    buf.free()
+                    return Result.Err(err)
+                }
+            }
+        }
+        buf.free()
+    }
+    return Result.Ok(total)
+}

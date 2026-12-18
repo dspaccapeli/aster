@@ -2,7 +2,7 @@
 import "std/core"
 import "std/io"
 import "std/sync"
-import "std/task"
+import "@aster/task"
 
 fn main() -> i32 {
     let jobs = sync.Receiver<i64>.new(256)
