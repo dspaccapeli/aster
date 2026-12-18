@@ -8,6 +8,7 @@ const threadHandleProgram = `
 import "std/io"
 import "std/sync"
 import "std/thread"
+import "std/time"
 
 fn main() -> i32 {
     var total = 0
@@ -25,7 +26,7 @@ fn main() -> i32 {
             return 0
         })
     }
-    while done.load() < 100 { thread.join(|| {}, || {}) }
+    while done.load() < 100 { time.sleep(time.Duration.from_millis(1)) }
     io.println(done.load())
     return 0
 }

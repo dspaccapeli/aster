@@ -12,7 +12,7 @@ import (
 const forkJoinProgram = `
 import "std/core"
 import "std/io"
-import "std/thread"
+import "std/task"
 import "std/vec"
 
 fn insertion(inout s: Slice<i64>) {
@@ -53,7 +53,7 @@ fn psort(inout s: Slice<i64>) {
     let mid = partition(inout s)
     core.split_at(inout s, mid, |lo, rest| {
         core.split_at(inout rest, 1, |pivot, hi| {
-            thread.join(|| psort(inout lo), || psort(inout hi))
+            task.join(|| psort(inout lo), || psort(inout hi))
         })
     })
 }
@@ -86,7 +86,7 @@ fn main() -> i32 {
     // Each closure writes its own variable; both read v.
     var lo: i64 = 0
     var hi: i64 = 0
-    thread.join(|| { lo = v[0] }, || { hi = v[v.len() - 1] })
+    task.join(|| { lo = v[0] }, || { hi = v[v.len() - 1] })
     io.println(lo)
     io.println(hi)
 
@@ -96,7 +96,7 @@ fn main() -> i32 {
     w.push("b")
     w.push("c")
     core.split_at(inout w.as_slice(), 1, |a, b| {
-        thread.join(|| { a[0] = "left" }, || { b[1] = "right" })
+        task.join(|| { a[0] = "left" }, || { b[1] = "right" })
     })
     io.println(w[0])
     io.println(w[2])
@@ -118,7 +118,7 @@ fn deep(inout a: i32, inout b: i32, n: i32) {
     var y = 0
     var z = 0
     var w = 0
-    thread.join(|| deep(inout x, inout y, n - 1), || deep(inout z, inout w, n - 1))
+    task.join(|| deep(inout x, inout y, n - 1), || deep(inout z, inout w, n - 1))
     a += x + z
     b += y + w
 }
@@ -144,7 +144,7 @@ func TestForkJoinUnderSanitizers(t *testing.T) {
 
 func TestForkJoinErrors(t *testing.T) {
 	const pre = `import "std/core"
-import "std/thread"
+import "std/task"
 import "std/vec"
 fn bump(inout s: Slice<i32>) { s[0] += 1 }
 fn mk() -> vec.Vec<i32> {
@@ -156,19 +156,19 @@ fn mk() -> vec.Vec<i32> {
 	cases := []struct{ name, src, want string }{
 		{"both closures change one variable", `fn main() -> i32 {
     var n = 0
-    thread.join(|| { n += 1 }, || { n += 2 })
+    task.join(|| { n += 1 }, || { n += 2 })
     return n
 }`, `two closure arguments capture "n" as inout and inout`},
 		{"one changes what the other reads", `fn main() -> i32 {
     var n = 0
     var m = 0
-    thread.join(|| { n += 1 }, || { m = n })
+    task.join(|| { n += 1 }, || { m = n })
     return m
 }`, `two closure arguments capture "n"`},
 		{"one half given to both", `fn main() -> i32 {
     var v = mk()
     core.split_at(inout v.as_slice(), 0, |a, b| {
-        thread.join(|| bump(inout a), || bump(inout a))
+        task.join(|| bump(inout a), || bump(inout a))
     })
     return 0
 }`, `two closure arguments capture "a" as inout and inout`},

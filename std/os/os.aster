@@ -17,9 +17,9 @@ extern "C" fn aster_os_env_unset(name: str) -> i32
 extern "C" fn aster_os_cwd_fetch() -> Ptr<u8>
 extern "C" fn aster_os_chdir(path: str) -> i32
 extern "C" fn aster_os_exit(code: i32)
-extern "C" fn aster_os_take_cstr(p: Ptr<u8>) -> str
-extern "C" fn aster_os_last_error() -> i32
-extern "C" fn aster_os_error_text(code: i32) -> str
+extern "C" fn aster_cstr_take(p: Ptr<u8>) -> str
+extern "C" fn aster_errno_last() -> i32
+extern "C" fn aster_errno_text(code: i32) -> str
 
 @copy
 @derive(Eq, Debug)
@@ -55,7 +55,7 @@ impl core.Display for Error {
             Op.SetEnv => b.push("set_env: ")
             Op.UnsetEnv => b.push("unset_env: ")
         }
-        unsafe { b.push(aster_os_error_text(self.code)) }
+        unsafe { b.push(aster_errno_text(self.code)) }
     }
 }
 
@@ -82,7 +82,7 @@ pub fn env(name: str) -> Option<str> {
         if p.is_null() {
             return Option.None
         }
-        return Option.Some(aster_os_take_cstr(p))
+        return Option.Some(aster_cstr_take(p))
     }
 }
 
@@ -113,9 +113,9 @@ pub fn cwd() -> Result<str, Error> {
     unsafe {
         let p = aster_os_cwd_fetch()
         if p.is_null() {
-            return Result.Err(Error { op: Op.Cwd, code: aster_os_last_error() })
+            return Result.Err(Error { op: Op.Cwd, code: aster_errno_last() })
         }
-        return Result.Ok(aster_os_take_cstr(p))
+        return Result.Ok(aster_cstr_take(p))
     }
 }
 

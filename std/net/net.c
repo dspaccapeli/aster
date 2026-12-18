@@ -553,20 +553,10 @@ AsterStr aster_net_error_text(int32_t code) {
         const char* m = gai_strerror(code - NET_GAI_BASE);
         return aster_str_from_bytes((const uint8_t*)m, strlen(m));
     }
-    char buf[256];
-    buf[0] = '\0';
-#if defined(__GLIBC__) && defined(_GNU_SOURCE)
-    const char* m = strerror_r(code, buf, sizeof buf);
-    return aster_str_from_bytes((const uint8_t*)m, strlen(m));
-#else
-    if (strerror_r(code, buf, sizeof buf) != 0) {
-        snprintf(buf, sizeof buf, "error %d", (int)code);
-    }
-    return aster_str_from_bytes((const uint8_t*)buf, strlen(buf));
-#endif
+    return aster_errno_text(code);
 }
 
 /* New text holding the n bytes read into buf. */
-AsterStr aster_net_bytes(const void* buf, size_t n) {
+AsterStr aster_net_bytes(void* buf, size_t n) {
     return aster_str_from_bytes((const uint8_t*)buf, n);
 }

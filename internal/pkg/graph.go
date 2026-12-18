@@ -12,11 +12,13 @@ import (
 	"aster-lang/internal/lexer"
 )
 
-// Package represents a directory of .aster source files forming one compilation unit.
+// Package represents a directory of .aster source files (and optional companion .c/.h files) forming one compilation unit.
 type Package struct {
 	ImportPath string
 	Dir        string
 	Files      []string
+	CFiles     []string // companion .c files compiled and linked with this package
+	HFiles     []string // companion .h files hashed into this package's cache key
 	Imports    []string // what it imports, the prelude included
 	// ImplicitPrelude says that the prelude is among Imports only because every package depends on it: the source
 	// does not import it, so it has no alias there.
@@ -79,6 +81,8 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 
 		var dir string
 		var files []string
+		var cFiles []string
+		var hFiles []string
 		if impPath == entryPkg && entryFile != "" {
 			dir, files = filepath.Dir(entryFile), []string{entryFile}
 		} else {
@@ -91,11 +95,22 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 				return fmt.Errorf("read package dir %s: %w", dir, err)
 			}
 			for _, e := range entries {
-				if !e.IsDir() && strings.HasSuffix(e.Name(), ".aster") {
-					files = append(files, filepath.Join(dir, e.Name()))
+				if e.IsDir() {
+					continue
+				}
+				name := e.Name()
+				switch {
+				case strings.HasSuffix(name, ".aster"):
+					files = append(files, filepath.Join(dir, name))
+				case strings.HasSuffix(name, ".c"):
+					cFiles = append(cFiles, filepath.Join(dir, name))
+				case strings.HasSuffix(name, ".h"):
+					hFiles = append(hFiles, filepath.Join(dir, name))
 				}
 			}
 			sort.Strings(files)
+			sort.Strings(cFiles)
+			sort.Strings(hFiles)
 			if len(files) == 0 {
 				return fmt.Errorf("package %q in %s has no .aster files", impPath, dir)
 			}
@@ -131,6 +146,8 @@ func discover(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
 			ImportPath:      impPath,
 			Dir:             dir,
 			Files:           files,
+			CFiles:          cFiles,
+			HFiles:          hFiles,
 			Imports:         imports,
 			ImplicitPrelude: implicit,
 		}

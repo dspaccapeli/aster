@@ -24,9 +24,9 @@ extern "C" fn aster_fs_mkdir(path: str) -> i32
 extern "C" fn aster_fs_dir_open(path: str) -> Ptr<u8>
 extern "C" fn aster_fs_dir_next(dir: Ptr<u8>) -> Ptr<u8>
 extern "C" fn aster_fs_dir_close(dir: Ptr<u8>)
-extern "C" fn aster_os_take_cstr(p: Ptr<u8>) -> str
-extern "C" fn aster_os_last_error() -> i32
-extern "C" fn aster_os_error_text(code: i32) -> str
+extern "C" fn aster_cstr_take(p: Ptr<u8>) -> str
+extern "C" fn aster_errno_last() -> i32
+extern "C" fn aster_errno_text(code: i32) -> str
 extern "C" fn aster_str_from_bytes(src: Ptr<u8>, len: usize) -> str
 
 pub const SEEK_START: i32 = 0
@@ -83,7 +83,7 @@ impl core.Display for Error {
             Op.Mkdir => b.push("mkdir: ")
             Op.ReadDir => b.push("read_dir: ")
         }
-        unsafe { b.push(aster_os_error_text(self.code)) }
+        unsafe { b.push(aster_errno_text(self.code)) }
     }
 }
 
@@ -423,17 +423,17 @@ pub fn read_dir(path: str) -> Result<vec.Vec<str>, Error> {
     unsafe {
         let d = aster_fs_dir_open(path)
         if d.is_null() {
-            return Result.Err(Error { op: Op.ReadDir, code: aster_os_last_error() })
+            return Result.Err(Error { op: Op.ReadDir, code: aster_errno_last() })
         }
         var names = vec.Vec<str>.new()
         var err: i32 = 0
         while true {
             let p = aster_fs_dir_next(d)
             if p.is_null() {
-                err = aster_os_last_error()
+                err = aster_errno_last()
                 break
             }
-            names.push(aster_os_take_cstr(p))
+            names.push(aster_cstr_take(p))
         }
         aster_fs_dir_close(d)
         if err != 0 {

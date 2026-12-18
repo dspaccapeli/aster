@@ -39,77 +39,8 @@
 #define ASTER_TASK_SWITCH 1
 #endif
 
-/* Process-wide runtime state declared in runtime.h, defined once here. */
-atomic_int aster_join_threads;
-
-int aster_cpu_count(void) {
-    static atomic_int n;
-    int v = atomic_load_explicit(&n, memory_order_relaxed);
-    if (v == 0) {
-        long c = sysconf(_SC_NPROCESSORS_ONLN);
-        v = c > 0 ? (int)c : 1;
-        atomic_store_explicit(&n, v, memory_order_relaxed);
-    }
-    return v;
-}
-
-uint64_t aster_select_seed(void) {
-    static _Atomic(uint64_t) state = 0x9E3779B97F4A7C15ull;
-    uint64_t x = atomic_fetch_add_explicit(&state, 0x9E3779B97F4A7C15ull, memory_order_relaxed);
-    x ^= x >> 30;
-    x *= 0xBF58476D1CE4E5B9ull;
-    x ^= x >> 27;
-    x *= 0x94D049BB133111EBull;
-    return x ^ (x >> 31);
-}
-
-static void cond_init_monotonic(pthread_cond_t* cv) {
-#if defined(__linux__)
-    pthread_condattr_t attr;
-    pthread_condattr_init(&attr);
-    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-    pthread_cond_init(cv, &attr);
-    pthread_condattr_destroy(&attr);
-#else
-    pthread_cond_init(cv, NULL);
-#endif
-}
-
-static void cond_timedwait_ms(pthread_cond_t* cv, pthread_mutex_t* mu, int64_t left_ms) {
-    if (left_ms <= 0) {
-        return;
-    }
-    const int64_t max_wait_ms = INT64_C(365) * 86400 * 1000;
-    if (left_ms > max_wait_ms) {
-        left_ms = max_wait_ms;
-    }
-#if defined(__APPLE__)
-    struct timespec rel;
-    rel.tv_sec = (time_t)(left_ms / 1000);
-    rel.tv_nsec = (long)((left_ms % 1000) * 1000000);
-    pthread_cond_timedwait_relative_np(cv, mu, &rel);
-#elif defined(__linux__)
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    ts.tv_sec += (time_t)(left_ms / 1000);
-    ts.tv_nsec += (long)((left_ms % 1000) * 1000000);
-    if (ts.tv_nsec >= 1000000000L) {
-        ts.tv_sec++;
-        ts.tv_nsec -= 1000000000L;
-    }
-    pthread_cond_timedwait(cv, mu, &ts);
-#else
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += (time_t)(left_ms / 1000);
-    ts.tv_nsec += (long)((left_ms % 1000) * 1000000);
-    if (ts.tv_nsec >= 1000000000L) {
-        ts.tv_sec++;
-        ts.tv_nsec -= 1000000000L;
-    }
-    pthread_cond_timedwait(cv, mu, &ts);
-#endif
-}
+/* Process-wide runtime state for fork-join throttling. */
+static atomic_int aster_join_threads;
 
 /* --- Who is running: a task, or a plain thread --- */
 
@@ -130,11 +61,11 @@ __attribute__((noinline)) static AsterWorker* current_worker(void) {
     return tls_worker;
 }
 
-bool aster_in_task(void) {
+static bool task_in_task(void) {
     return current_task() != NULL;
 }
 
-uintptr_t aster_exec_id(void) {
+static uintptr_t task_exec_id(void) {
     AsterTask* t = current_task();
     return t ? (uintptr_t)t : (uintptr_t)pthread_self();
 }
@@ -807,8 +738,10 @@ static void* worker_main(void* arg) {
 }
 
 static void start_timer_once(void);
+static const AsterParkerOps task_parker_ops;
 
 static void start_workers(void) {
+    aster_parker_register(&task_parker_ops);
     start_timer_once();
     int n = aster_cpu_count();
     if (n > MAX_WORKERS) {
@@ -933,13 +866,13 @@ static void* timer_main(void* arg) {
         }
         int64_t left = timers->deadline - now;
 #endif
-        cond_timedwait_ms(&timer_cv, &timer_mu, left);
+        aster_cond_timedwait_ms(&timer_cv, &timer_mu, left);
     }
     return NULL;
 }
 
 static void start_timer(void) {
-    cond_init_monotonic(&timer_cv);
+    aster_cond_init_monotonic(&timer_cv);
     pthread_t tid;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
@@ -984,37 +917,10 @@ static void timer_remove(AsterParker* p) {
     pthread_mutex_unlock(&timer_mu);
 }
 
-/* --- Parkers --- */
+/* --- Task Parker callbacks (registered with runtime/core.c) --- */
 
-void aster_parker_init(AsterParker* p) {
-    memset(p, 0, sizeof *p);
-    p->task = current_task();
-    p->id = aster_exec_id();
-    if (!p->task) {
-        pthread_mutex_init(&p->mu, NULL);
-        cond_init_monotonic(&p->cv);
-    }
-}
-
-void aster_parker_destroy(AsterParker* p) {
-    if (!p->task) {
-        pthread_mutex_destroy(&p->mu);
-        pthread_cond_destroy(&p->cv);
-    }
-}
-
-/* Wakes p if nobody has yet, recording whether it was its timeout. */
+/* Wakes a task parker if nobody has yet, recording whether it was its timeout. */
 static bool wake(AsterParker* p, bool timeout) {
-    if (!p->task) {
-        pthread_mutex_lock(&p->mu);
-        bool did = atomic_load(&p->woken) == 0;
-        if (did) {
-            atomic_store(&p->woken, 1);
-            pthread_cond_signal(&p->cv);
-        }
-        pthread_mutex_unlock(&p->mu);
-        return did;
-    }
 #if ASTER_TASK_SWITCH
     int zero = 0;
     if (!atomic_compare_exchange_strong(&p->woken, &zero, 1)) {
@@ -1038,38 +944,17 @@ static bool wake(AsterParker* p, bool timeout) {
         }
     }
 #else
+    (void)p;
     (void)timeout;
     return false;
 #endif
 }
 
-bool aster_unpark(AsterParker* p) {
+static bool task_unpark(AsterParker* p) {
     return wake(p, false);
 }
 
-bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline) {
-    if (!p->task) {
-        pthread_mutex_lock(&p->mu);
-        if (held) {
-            pthread_mutex_unlock(held);
-        }
-        bool woken = true;
-        while (atomic_load(&p->woken) == 0) {
-            if (deadline < 0) {
-                pthread_cond_wait(&p->cv, &p->mu);
-                continue;
-            }
-            int64_t left = deadline - aster_now_ms();
-            if (left <= 0) {
-                atomic_store(&p->woken, 1); /* nobody else can wake it now */
-                woken = false;
-                break;
-            }
-            cond_timedwait_ms(&p->cv, &p->mu, left);
-        }
-        pthread_mutex_unlock(&p->mu);
-        return woken;
-    }
+static bool task_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline) {
 #if ASTER_TASK_SWITCH
     AsterTask* t = p->task;
     if (deadline >= 0) {
@@ -1096,11 +981,22 @@ bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline) {
     }
     return !p->timed_out;
 #else
+    (void)p;
     (void)held;
     (void)deadline;
     return false;
 #endif
 }
+
+#if ASTER_TASK_SWITCH
+static const AsterParkerOps task_parker_ops = {
+    .current_task = current_task,
+    .park_task = task_park,
+    .unpark_task = task_unpark,
+    .exec_id = task_exec_id,
+    .in_task = task_in_task,
+};
+#endif
 
 /* --- What std/task calls --- */
 
@@ -1131,7 +1027,7 @@ static void* task_thread_main(void* arg) {
 }
 #endif
 
-void* aster_task_spawn_any(const void* f_ptr, void* slot, const void* ti) {
+void* aster_task_spawn_any(void* f_ptr, void* slot, void* ti) {
     AsterTask* t = (AsterTask*)aster_alloc(sizeof(AsterTask));
     memset(t, 0, sizeof *t);
     memcpy(&t->fn, f_ptr, sizeof(AsterOwnedClosure));
@@ -1207,14 +1103,23 @@ void aster_task_yield(void) {
     sched_yield();
 }
 
+static void aster_call_scoped(AsterClosure c) {
+    ((void (*)(void*))c.fn)(c.env);
+}
+
 #if ASTER_TASK_SWITCH
 static void join_task_trampoline(void* env, void* out_ret) {
     (void)out_ret;
     aster_call_scoped(*(AsterClosure*)env);
 }
+#else
+static void* aster_join_entry(void* p) {
+    aster_call_scoped(*(AsterClosure*)p);
+    return NULL;
+}
 #endif
 
-void aster_thread_join_both(AsterClosure f, AsterClosure g) {
+void aster_task_join_both(AsterClosure f, AsterClosure g) {
 #if ASTER_TASK_SWITCH
     int cap = aster_cpu_count() * 4;
     if (atomic_fetch_add(&aster_join_threads, 1) >= cap) {

@@ -271,6 +271,11 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 		headerPath := filepath.Join(pkgIncDir, stem+".h")
 		cPath := filepath.Join(pkgCacheDir, stem+".c")
 		objPath := filepath.Join(pkgCacheDir, stem+".o")
+		var cObjPaths []string
+		for _, cf := range p.CFiles {
+			cStem := strings.TrimSuffix(filepath.Base(cf), ".c")
+			cObjPaths = append(cObjPaths, filepath.Join(pkgCacheDir, stem+"_c_"+codegen.SanitizePkgName(cStem)+".o"))
+		}
 
 		src, err := readPackage(p)
 		if err != nil {
@@ -291,12 +296,19 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 		allDepHashes[p.ImportPath] = depHashes
 
 		// Check incremental cache.
+		allObjsExist := fileExists(objPath)
+		for _, co := range cObjPaths {
+			if !fileExists(co) {
+				allObjsExist = false
+				break
+			}
+		}
 		if meta, ok := readPkgMeta(metaPath); ok &&
 			meta.SourceHash == src.hash &&
 			meta.Toolchain == toolchain &&
 			meta.IsMain == isMain &&
 			mapsEqual(meta.DepIfaceHashes, depHashes) &&
-			fileExists(objPath) && fileExists(ifacePath) && fileExists(headerPath) {
+			allObjsExist && fileExists(ifacePath) && fileExists(headerPath) {
 			ifaceBytes, err := os.ReadFile(ifacePath)
 			if err == nil {
 				if decoded, err := pkg.DecodeInterface(ifaceBytes); err == nil {
@@ -304,6 +316,7 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 					ifaces[p.ImportPath] = decoded
 					ifaceHashes[p.ImportPath] = meta.IfaceHash
 					objFiles = append(objFiles, objPath)
+					objFiles = append(objFiles, cObjPaths...)
 					report.Cached = append(report.Cached, p.ImportPath)
 					continue
 				}
@@ -355,6 +368,14 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 		if err := compileToObjectAtomic(ccCfg, cPath, incDirs, objPath); err != nil {
 			return nil, err
 		}
+		if len(p.CFiles) > 0 {
+			cIncDirs := append([]string{p.Dir}, incDirs...)
+			for i, cf := range p.CFiles {
+				if err := compileToObjectAtomic(ccCfg, cf, cIncDirs, cObjPaths[i]); err != nil {
+					return nil, err
+				}
+			}
+		}
 
 		meta := pkgMeta{
 			SourceHash:     src.hash,
@@ -374,6 +395,7 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 		ifaces[p.ImportPath] = cp.iface
 		ifaceHashes[p.ImportPath] = ifaceHash
 		objFiles = append(objFiles, objPath)
+		objFiles = append(objFiles, cObjPaths...)
 		report.Recompiled = append(report.Recompiled, p.ImportPath)
 	}
 

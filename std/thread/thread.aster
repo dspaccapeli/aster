@@ -2,13 +2,10 @@
 //
 //     let t = thread.spawn([sink job] || work(sink job))
 //     let result = t.join()
-//
-//     thread.join(|| sort(inout a), || sort(inout b))  // both at once, borrowing the caller's variables
 
 extern "C" fn aster_thread_spawn_any(f_ptr: rawptr, slot: rawptr, ti: rawptr) -> rawptr
 extern "C" fn aster_thread_join_any(h: rawptr)
 extern "C" fn aster_thread_release(h: rawptr)
-extern "C" fn aster_thread_join_both(f: scoped fn(), g: scoped fn())
 
 // A running thread returning a value of type T. Dropping it without join detaches the thread,
 // which finishes on its own and drops its result.
@@ -42,11 +39,4 @@ pub fn spawn<T>(sink f: once fn() -> T) -> JoinHandle<T> {
         fp.free()
         return JoinHandle { raw: raw, slot: slot }
     }
-}
-
-// Runs f and g at the same time, f on this thread and g on another, and returns when both are done. Unlike spawn, they
-// may borrow this function's variables, since neither outlives the call; the usual rule for two closures in one call
-// keeps them from changing the same variable. With every CPU busy, g runs here after f instead of on a new thread.
-pub fn join(f: scoped fn(), g: scoped fn()) {
-    unsafe { aster_thread_join_both(f, g) }
 }

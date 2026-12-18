@@ -111,6 +111,16 @@ func readPackage(p *pkg.Package) (*packageSource, error) {
 		}
 		srcs = append(srcs, data)
 	}
+	for _, fpath := range append(append([]string(nil), p.CFiles...), p.HFiles...) {
+		data, err := os.ReadFile(fpath)
+		if err != nil {
+			return nil, err
+		}
+		hashInput.WriteString(fpath)
+		hashInput.WriteByte(0)
+		hashInput.Write(data)
+		hashInput.WriteByte(0)
+	}
 	fs := diag.NewFileSet()
 	return &packageSource{fs: fs, file: fs.AddFiles(p.Files, srcs), hash: pkg.HashBytes([]byte(hashInput.String()))}, nil
 }

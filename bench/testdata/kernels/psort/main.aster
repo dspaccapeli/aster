@@ -1,7 +1,7 @@
-// Parallel quicksort of 5M i64 in place with thread.join over core.split_at halves.
+// Parallel quicksort of 5M i64 in place with task.join over core.split_at halves.
 import "std/core"
 import "std/io"
-import "std/thread"
+import "std/task"
 import "std/vec"
 
 fn insertion(inout s: Slice<i64>) {
@@ -42,7 +42,7 @@ fn psort(inout s: Slice<i64>) {
     core.split_at(inout s, mid, |lo, rest| {
         core.split_at(inout rest, 1, |p, hi| {
             if lo.len() + hi.len() > 4096 {
-                thread.join(|| psort(inout lo), || psort(inout hi))
+                task.join(|| psort(inout lo), || psort(inout hi))
             } else {
                 psort(inout lo)
                 psort(inout hi)

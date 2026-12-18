@@ -83,15 +83,15 @@ standard library in [std/](std) is discovered automatically by walking up from t
 its directory had been passed, but the other files in that directory are not read.
 
 Build artifacts are cached under `.aster-cache/` (keyed by toolchain): beside a package's directory, or in the directory of a single file
-that has imports. `aster check` writes nothing. Cached packages are rebuilt when the sources, the Aster compiler, the C compiler, the
-flags, or `runtime/` (`runtime.h`, `task.c`, `net.c`) change.
+that has imports. `aster check` writes nothing. Cached packages are rebuilt when their sources (including any companion `.c`/`.h` files), the Aster compiler, the C compiler, the
+flags, or `runtime/` (`runtime.h`, `core.c`) change.
 
 Run the test suite with `go test ./...`. The tests compile and execute real programs, and include
 negative cases that assert on compile errors.
 
 ### Sanitizer runs
 
-The compiler promises memory safety, so its generated C and the hand-written `runtime/` (`runtime.h`, `task.c`, `net.c`) are also
+The compiler promises memory safety, so its generated C, the core `runtime/` (`runtime.h`, `core.c`), and the stdlib C backends under `std/` are also
 checked with AddressSanitizer (leaks, double frees, use after free), ThreadSanitizer (data races), and UndefinedBehaviorSanitizer. These
 runs are opt-in because they need a C toolchain with the sanitizer runtimes and are slower:
 
@@ -117,8 +117,8 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 | `internal/pkg` | Package graph discovery, `.iface` summaries |
 | `internal/codegen` | C11 emission, witness tables, name mangling |
 | `internal/driver` | Build orchestration, caching, C compiler invocation, end-to-end tests |
-| `runtime/` | Small C runtime: `runtime.h`, `task.c` (work-stealing task scheduler), `net.c` (kqueue/epoll TCP poller), `os.c` (OS/filesystem) |
-| `std/` | `core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `task`, `net`, `os`, `fs` written in Aster |
+| `runtime/` | Minimal C language core: `runtime.h` + `core.c` (ABI types, safety checks, Parker hook, monotonic clock, C-string/errno helpers) |
+| `std/` | `core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `task`, `net`, `os`, `fs` written in Aster with package-owned `.c` backends |
 
 ## What works today
 
@@ -127,7 +127,7 @@ Benchmarks are described in [bench/README.md](bench/README.md).
   over ranges and over the elements of slices, vectors and maps, function pointers, `panic`.
 - Non-escaping closures (`scoped fn(...)` parameters) and escaping owned closures (`owned fn`, `once fn` with explicit capture lists), including over generic element types (`for_each<T>(xs: Slice<T>, f: scoped fn(T))`), named functions passed as closures, and per-field captures.
 - One compile-once generics model for generic functions, structs, enums, methods, and `@derive`, with `Option`/`Result` as ordinary prelude enums in `std/core`, `borrow` accessors (read-only `self` and writable `inout self`), `vec.Vec<T>`, and `map.Map<K, V>`.
-- Concurrency and networking: `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, lock-free bounded `Receiver<T>`/`Sender<T>`, `select` with timeouts), `std/thread` (`spawn` with closures, fork-join `thread.join` + `core.split_at`), `std/task` (work-stealing M:N stackful tasks), and `std/net` (non-blocking kqueue/epoll TCP).
+- Concurrency and networking: `std/sync` (`Mutex<T>`, `Shared<T>`, `Atomic`, lock-free bounded `Receiver<T>`/`Sender<T>`, `select` with timeouts), `std/thread` (1:1 OS threads via `spawn`), `std/task` (work-stealing M:N stackful tasks and fork-join `task.join` + `core.split_at`), and `std/net` (non-blocking kqueue/epoll TCP).
 - One text type, `str`, which can be stored anywhere and is shared with a count; `s[a..b]` sub-slices text, `std/text` provides splitting/trimming/searching/parsing, `core.Builder` puts text together, and anything implementing `core.Display` prints with `io.println`.
 - `unsafe` blocks and `unsafe fn`, required for `extern "C"` calls and for `Ptr<T>`, the typed-pointer
   primitive that user-level containers are built from.

@@ -29,7 +29,7 @@ fn fill_parallel(inout s: Slice<i32>, base: i32) {
     }
     let mid = n / 2
     core.split_at(inout s, mid, |a, b| {
-        thread.join(|| fill_parallel(inout a, base), || fill_parallel(inout b, base + (mid as i32)))
+        task.join(|| fill_parallel(inout a, base), || fill_parallel(inout b, base + (mid as i32)))
     })
 }
 
@@ -130,7 +130,7 @@ fn main() -> i32 {
     })
     if ok3 { return 9 }
 
-    // 4. Work-stealing thread.join from main thread and from inside a task
+    // 4. Work-stealing task.join from main thread and from inside a task
     var v = vec.Vec<i32>.with_capacity(512)
     for i in 0..512 {
         v.push(0)

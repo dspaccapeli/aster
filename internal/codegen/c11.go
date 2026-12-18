@@ -156,8 +156,7 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 		d := c.file.Decls[did]
 		switch d.Kind {
 		case ast.DeclExternFn:
-			// Functions prefixed with `aster_` are already declared as static inline in runtime.h.
-			if !strings.HasPrefix(d.Name, "aster_") {
+			if !isRuntimeHeaderInline(d.Name) {
 				c.emitFnProto(c.checked.DeclSigs[did], true)
 				c.sb.WriteString(";\n")
 			}
@@ -335,11 +334,21 @@ func passByValue(t *types.Type) bool {
 	return t.IsCopy || t.Kind == types.KindStr
 }
 
-// isRuntimeExtern reports whether sig is an `extern "C"` function provided by runtime.h
+// isRuntimeExtern reports whether sig is an `extern "C"` function using Aster's native C ABI
 // (names starting with `aster_`). Such functions receive Aster-native types (e.g. `str` as
-// AsterStr with its length) instead of the C-ABI lowering used for foreign libc functions.
+// AsterStr with its length, `inout` as pointer) instead of the foreign C-ABI lowering.
 func isRuntimeExtern(sig *types.FnSig) bool {
 	return sig != nil && sig.IsExtern && strings.HasPrefix(sig.Name, "aster_")
+}
+
+// isRuntimeHeaderInline reports whether name is a core `static inline` helper already defined in
+// runtime/runtime.h, so codegen must not emit a conflicting `extern` redeclaration for it.
+func isRuntimeHeaderInline(name string) bool {
+	switch name {
+	case "aster_alloc", "aster_realloc", "aster_free", "aster_str_from_bytes":
+		return true
+	}
+	return false
 }
 
 func (e *Emitter) paramIsPtr(p types.ParamInfo, isExtern bool) bool {
@@ -510,8 +519,8 @@ func (e *Emitter) emitFile() {
 		switch d.Kind {
 		case ast.DeclFn, ast.DeclExternFn:
 			sig := e.checked.DeclSigs[did]
-			if isRuntimeExtern(sig) {
-				continue // already defined in runtime.h
+			if d.Kind == ast.DeclExternFn && isRuntimeHeaderInline(d.Name) {
+				continue // already defined as static inline in runtime.h
 			}
 			e.emitFnProto(sig, d.Kind == ast.DeclExternFn)
 			e.sb.WriteString(";\n")
@@ -809,7 +818,10 @@ func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {
 // fnProtoString is the C prototype of sig under the given name.
 func (e *Emitter) fnProtoString(sig *types.FnSig, name string, isExtern bool) string {
 	var sb strings.Builder
-	retC := e.cType(sig.Return, isExtern)
+	// Foreign C functions (`extern "C"` without `aster_` prefix) use the C ABI (e.g. `str` -> `const char*`);
+	// Aster runtime/stdlib externs (`aster_*`) receive Aster-native C types (e.g. `AsterStr`, `inout` as pointer).
+	cABI := isExtern && !isRuntimeExtern(sig)
+	retC := e.cType(sig.Return, cABI)
 	returnsGeneric := !isExtern && opaque(sig.Return)
 	if returnsGeneric {
 		retC = "void"
@@ -831,7 +843,7 @@ func (e *Emitter) fnProtoString(sig *types.FnSig, name string, isExtern bool) st
 	for i := range sig.Params {
 		p := sigParam(sig, i)
 		if isExtern {
-			cParams = append(cParams, e.cParamType(p, true))
+			cParams = append(cParams, e.cParamType(p, cABI))
 		} else {
 			cParams = append(cParams, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
 		}

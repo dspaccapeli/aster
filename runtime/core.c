@@ -1,0 +1,214 @@
+/* Shared runtime fundamentals compiled once per program: monotonic clock, CPU count,
+   the OS-thread Parker with a registration hook for std/task's M:N scheduler, and
+   C-string / errno helpers shared by std/os, std/fs, and std/net. */
+
+#include "runtime.h"
+
+#include <errno.h>
+
+/* --- Monotonic clock and CPU count --- */
+
+int64_t aster_now_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+int aster_cpu_count(void) {
+    static atomic_int n;
+    int v = atomic_load_explicit(&n, memory_order_relaxed);
+    if (v == 0) {
+        long c = sysconf(_SC_NPROCESSORS_ONLN);
+        v = c > 0 ? (int)c : 1;
+        atomic_store_explicit(&n, v, memory_order_relaxed);
+    }
+    return v;
+}
+
+/* --- Monotonic condition variable helpers --- */
+
+void aster_cond_init_monotonic(pthread_cond_t* cv) {
+#if defined(__linux__)
+    pthread_condattr_t attr;
+    pthread_condattr_init(&attr);
+    pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    pthread_cond_init(cv, &attr);
+    pthread_condattr_destroy(&attr);
+#else
+    pthread_cond_init(cv, NULL);
+#endif
+}
+
+void aster_cond_timedwait_ms(pthread_cond_t* cv, pthread_mutex_t* mu, int64_t left_ms) {
+    if (left_ms <= 0) {
+        return;
+    }
+    const int64_t max_wait_ms = INT64_C(365) * 86400 * 1000;
+    if (left_ms > max_wait_ms) {
+        left_ms = max_wait_ms;
+    }
+#if defined(__APPLE__)
+    struct timespec rel;
+    rel.tv_sec = (time_t)(left_ms / 1000);
+    rel.tv_nsec = (long)((left_ms % 1000) * 1000000);
+    pthread_cond_timedwait_relative_np(cv, mu, &rel);
+#elif defined(__linux__)
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    ts.tv_sec += (time_t)(left_ms / 1000);
+    ts.tv_nsec += (long)((left_ms % 1000) * 1000000);
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec++;
+        ts.tv_nsec -= 1000000000L;
+    }
+    pthread_cond_timedwait(cv, mu, &ts);
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += (time_t)(left_ms / 1000);
+    ts.tv_nsec += (long)((left_ms % 1000) * 1000000);
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec++;
+        ts.tv_nsec -= 1000000000L;
+    }
+    pthread_cond_timedwait(cv, mu, &ts);
+#endif
+}
+
+/* --- Parker seam: OS-thread condvar default + std/task M:N hook --- */
+
+static _Atomic(const AsterParkerOps*) aster_parker_ops;
+
+void aster_parker_register(const AsterParkerOps* ops) {
+    atomic_store_explicit(&aster_parker_ops, ops, memory_order_release);
+}
+
+bool aster_in_task(void) {
+    const AsterParkerOps* ops = atomic_load_explicit(&aster_parker_ops, memory_order_acquire);
+    return ops ? ops->in_task() : false;
+}
+
+uintptr_t aster_exec_id(void) {
+    const AsterParkerOps* ops = atomic_load_explicit(&aster_parker_ops, memory_order_acquire);
+    return ops ? ops->exec_id() : (uintptr_t)pthread_self();
+}
+
+void aster_parker_init(AsterParker* p) {
+    memset(p, 0, sizeof *p);
+    const AsterParkerOps* ops = atomic_load_explicit(&aster_parker_ops, memory_order_acquire);
+    p->task = ops ? ops->current_task() : NULL;
+    p->id = ops ? ops->exec_id() : (uintptr_t)pthread_self();
+    if (!p->task) {
+        pthread_mutex_init(&p->mu, NULL);
+        aster_cond_init_monotonic(&p->cv);
+    }
+}
+
+void aster_parker_destroy(AsterParker* p) {
+    if (!p->task) {
+        pthread_mutex_destroy(&p->mu);
+        pthread_cond_destroy(&p->cv);
+    }
+}
+
+bool aster_unpark(AsterParker* p) {
+    if (!p->task) {
+        pthread_mutex_lock(&p->mu);
+        bool did = atomic_load(&p->woken) == 0;
+        if (did) {
+            atomic_store(&p->woken, 1);
+            pthread_cond_signal(&p->cv);
+        }
+        pthread_mutex_unlock(&p->mu);
+        return did;
+    }
+    const AsterParkerOps* ops = atomic_load_explicit(&aster_parker_ops, memory_order_acquire);
+    return ops->unpark_task(p);
+}
+
+bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline) {
+    if (!p->task) {
+        pthread_mutex_lock(&p->mu);
+        if (held) {
+            pthread_mutex_unlock(held);
+        }
+        bool woken = true;
+        while (atomic_load(&p->woken) == 0) {
+            if (deadline < 0) {
+                pthread_cond_wait(&p->cv, &p->mu);
+                continue;
+            }
+            int64_t left = deadline - aster_now_ms();
+            if (left <= 0) {
+                atomic_store(&p->woken, 1); /* nobody else can wake it now */
+                woken = false;
+                break;
+            }
+            aster_cond_timedwait_ms(&p->cv, &p->mu, left);
+        }
+        pthread_mutex_unlock(&p->mu);
+        return woken;
+    }
+    const AsterParkerOps* ops = atomic_load_explicit(&aster_parker_ops, memory_order_acquire);
+    return ops->park_task(p, held, deadline);
+}
+
+/* --- C-string and errno helpers shared by std/os, std/fs, std/net --- */
+
+static _Thread_local int32_t tls_aster_errno;
+
+const char* aster_cstr_copy(AsterStr s, char* stack_buf, size_t stack_cap, char** heap_out) {
+    *heap_out = NULL;
+    if (s.len > 0 && memchr(s.ptr, '\0', s.len) != NULL) {
+        errno = EINVAL;
+        return NULL;
+    }
+    char* dst = stack_buf;
+    if (s.len >= stack_cap) {
+        *heap_out = (char*)aster_alloc(s.len + 1);
+        dst = *heap_out;
+    }
+    if (s.len > 0) {
+        memcpy(dst, s.ptr, s.len);
+    }
+    dst[s.len] = '\0';
+    return dst;
+}
+
+uint8_t* aster_cstr_dup(const char* s) {
+    size_t n = strlen(s);
+    uint8_t* p = (uint8_t*)aster_alloc(n + 1);
+    memcpy(p, s, n + 1);
+    return p;
+}
+
+AsterStr aster_cstr_take(uint8_t* p) {
+    if (!p) {
+        return aster_str_lit("", 0);
+    }
+    AsterStr s = aster_str_from_bytes(p, strlen((const char*)p));
+    free(p);
+    return s;
+}
+
+int32_t aster_errno_last(void) {
+    return tls_aster_errno;
+}
+
+void aster_errno_set(int32_t err) {
+    tls_aster_errno = err;
+}
+
+AsterStr aster_errno_text(int32_t code) {
+    char buf[256];
+    buf[0] = '\0';
+#if defined(__GLIBC__) && defined(_GNU_SOURCE)
+    const char* m = strerror_r(code, buf, sizeof buf);
+    return aster_str_from_bytes((const uint8_t*)m, strlen(m));
+#else
+    if (strerror_r(code, buf, sizeof buf) != 0) {
+        snprintf(buf, sizeof buf, "error %d", (int)code);
+    }
+    return aster_str_from_bytes((const uint8_t*)buf, strlen(buf));
+#endif
+}
