@@ -496,8 +496,6 @@ typedef struct {
     AsterTask* (*current_task)(void);
     bool (*park_task)(AsterParker* p, pthread_mutex_t* held, int64_t deadline);
     bool (*unpark_task)(AsterParker* p);
-    uintptr_t (*exec_id)(void);
-    bool (*in_task)(void);
 } AsterParkerOps;
 
 void aster_parker_register(const AsterParkerOps* ops);

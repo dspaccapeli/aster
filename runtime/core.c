@@ -85,19 +85,20 @@ void aster_parker_register(const AsterParkerOps* ops) {
 
 bool aster_in_task(void) {
     const AsterParkerOps* ops = atomic_load_explicit(&aster_parker_ops, memory_order_acquire);
-    return ops ? ops->in_task() : false;
+    return ops && ops->current_task() != NULL;
 }
 
 uintptr_t aster_exec_id(void) {
     const AsterParkerOps* ops = atomic_load_explicit(&aster_parker_ops, memory_order_acquire);
-    return ops ? ops->exec_id() : (uintptr_t)pthread_self();
+    AsterTask* t = ops ? ops->current_task() : NULL;
+    return t ? (uintptr_t)t : (uintptr_t)pthread_self();
 }
 
 void aster_parker_init(AsterParker* p) {
     memset(p, 0, sizeof *p);
     const AsterParkerOps* ops = atomic_load_explicit(&aster_parker_ops, memory_order_acquire);
     p->task = ops ? ops->current_task() : NULL;
-    p->id = ops ? ops->exec_id() : (uintptr_t)pthread_self();
+    p->id = p->task ? (uintptr_t)p->task : (uintptr_t)pthread_self();
     if (!p->task) {
         pthread_mutex_init(&p->mu, NULL);
         aster_cond_init_monotonic(&p->cv);

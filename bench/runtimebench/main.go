@@ -125,7 +125,7 @@ func implementations() []impl {
 			if err != nil {
 				return err
 			}
-			_, err = driver.BuildProject(filepath.Dir(abs), filepath.Base(abs), driver.Options{
+			_, err = driver.BuildFile(filepath.Join(abs, "main.aster"), driver.Options{
 				Release:  true,
 				Output:   out,
 				CacheDir: out + ".cache",

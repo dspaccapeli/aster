@@ -61,15 +61,6 @@ __attribute__((noinline)) static AsterWorker* current_worker(void) {
     return tls_worker;
 }
 
-static bool task_in_task(void) {
-    return current_task() != NULL;
-}
-
-static uintptr_t task_exec_id(void) {
-    AsterTask* t = current_task();
-    return t ? (uintptr_t)t : (uintptr_t)pthread_self();
-}
-
 /* --- Tasks and workers --- */
 
 enum {
@@ -993,8 +984,6 @@ static const AsterParkerOps task_parker_ops = {
     .current_task = current_task,
     .park_task = task_park,
     .unpark_task = task_unpark,
-    .exec_id = task_exec_id,
-    .in_task = task_in_task,
 };
 #endif
 
