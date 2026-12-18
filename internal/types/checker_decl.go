@@ -26,7 +26,7 @@ func (c *Checker) registerTrait(d ast.Decl) {
 			if p.IsSelf {
 				pt = SelfType
 			} else {
-				pt = c.resolveType(p.Type)
+				pt = c.noOwnedSelf(c.resolveType(p.Type), p.Span)
 			}
 			params = append(params, ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt, Span: p.Span})
 		}
@@ -35,7 +35,8 @@ func (c *Checker) registerTrait(d ast.Decl) {
 		}
 		ret := Void
 		if md.ReturnType != ast.NoType {
-			ret = c.noSlice(c.resolveType(md.ReturnType), c.file.Types[md.ReturnType].Span, "be returned")
+			span := c.file.Types[md.ReturnType].Span
+			ret = c.noOwnedSelf(c.noSlice(c.resolveType(md.ReturnType), span, "be returned"), span)
 		}
 		methods = append(methods, &FnSig{
 			Name:      md.Name,

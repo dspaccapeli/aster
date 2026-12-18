@@ -394,6 +394,9 @@ let h = thread.spawn([sink job] || work(sink job))
 > **Implementation note:** an `owned fn` or `once fn` type that mentions a type parameter, such as `once fn() -> T`, can
 > be the type of a parameter (as in `thread.spawn`) or of a variable in generic code, but not of a result or a field, nor
 > part of another type there, yet. A type parameter can stand for one, as in `Vec<owned fn(i32) -> i32>`.
+> A trait method's types cannot hold one that mentions `Self`. And to a parameter of such a type, or of a `borrow fn` type
+> that mentions a type parameter, pass a closure expression: a closure that exists already is accepted only from generic
+> code whose type has its type parameters in the same places, and a named function is not.
 
 ---
 

@@ -86,22 +86,35 @@ func (c *Checker) noGenericOwned(t *Type, span diag.Span, param bool) *Type {
 }
 
 func holdsGenericOwned(t *Type) bool {
+	return hasPart(t, func(p *Type) bool { return p.Kind == KindOwnedFn && ContainsTypeParam(p) })
+}
+
+// noOwnedSelf reports t, the type of a trait method's parameter or result, if it holds an owned fn or once fn that
+// mentions Self: the trait's callers know Self as a type parameter, and its implementations as a concrete type.
+func (c *Checker) noOwnedSelf(t *Type, span diag.Span) *Type {
+	isSelf := func(p *Type) bool { return p == SelfType }
+	if !hasPart(t, func(p *Type) bool { return p.Kind == KindOwnedFn && hasPart(p, isSelf) }) {
+		return t
+	}
+	c.diags.Add(span, "%s cannot be used here yet: a trait method cannot take or return an owned fn or once fn type that mentions Self", t)
+	return Invalid
+}
+
+// hasPart reports whether is holds for t or any type that t is built from.
+func hasPart(t *Type, is func(*Type) bool) bool {
 	if t == nil {
 		return false
 	}
-	if t.Kind == KindOwnedFn && ContainsTypeParam(t) || holdsGenericOwned(t.FnReturn) {
-		return true
-	}
-	if (t.Kind == KindSlice || t.Kind == KindPtr) && holdsGenericOwned(t.Elem) {
+	if is(t) || hasPart(t.Elem, is) || hasPart(t.FnReturn, is) {
 		return true
 	}
 	for _, a := range t.InstArgs {
-		if holdsGenericOwned(a) {
+		if hasPart(a, is) {
 			return true
 		}
 	}
 	for _, p := range t.FnParams {
-		if holdsGenericOwned(p.Type) {
+		if hasPart(p.Type, is) {
 			return true
 		}
 	}

@@ -199,3 +199,42 @@ func TestGenericOwnedClosures(t *testing.T) {
 		}
 	}
 }
+
+// A closure expression passed to a generic method is compiled for the method's convention, where a T is a pointer.
+const genericMethodClosures = `
+import "std/io"
+struct Reg<T> { v: T }
+impl<T> Reg<T> {
+    fn put(inout self, sink v: T, sink f: once fn(T, i64) -> i64) -> i64 { return f(v, 2) }
+    fn lazy(self, sink f: once fn() -> Option<T>) -> bool { match f() { Option.Some(x) => return true
+      Option.None => return false } }
+    fn each(self, f: owned fn(T) -> T) -> T { let a = f(self.v)
+      return f(a) }
+}
+struct R { s: str }
+fn mk<T>(sink x: T, sink y: T) -> i64 {
+    var r = Reg<T> { v: x }
+    return r.put(sink y, |v, n| n + 5)
+}
+fn main() -> i32 {
+    var r = Reg<i64> { v: 40 }
+    let k = 1 as i64
+    io.println(r.each([k] |x| x + k))
+    io.println(r.put(7, |v, n| v * n))
+    io.println(r.lazy(|| Option.Some(3 as i64)))
+    var q = Reg<R> { v: R { s: "a" } }
+    io.println(q.put(R { s: "abc" }, |v, n| v.s.len() as i64 + n))
+    io.println(mk(R { s: "abc" }, R { s: "d" }))
+    return 0
+}
+`
+
+func TestOwnedClosuresToGenericMethods(t *testing.T) {
+	const want = "42\n14\ntrue\n5\n7\n"
+	for _, san := range []string{"", "address"} {
+		code, out := runSanitized(t, sanitizedProgram(t, genericMethodClosures, san))
+		if code != 0 || out != want {
+			t.Fatalf("sanitizer %q: exit %d, output %q, want %q", san, code, out, want)
+		}
+	}
+}

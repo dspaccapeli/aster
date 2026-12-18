@@ -421,22 +421,11 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			c.diags.Add(argSpan, "a closure cannot be passed for the type parameter %s", p.Type.Name)
 			got = Invalid
 		}
-		if _, named := c.checked.FnClosureExprs[a]; named && ContainsTypeParam(p.Type) {
-			c.diags.Add(argSpan, "a named function cannot be passed to the generic closure parameter of %q yet; write a closure expression instead", sig.Name)
-			got = Invalid
+		gp := p.Type
+		if sig.Generic != nil {
+			gp = sig.Generic.Params[i+paramOffset].Type // the generic method's convention, as compiled
 		}
-		if isLambda && (p.Type.Kind == KindClosure || p.Type.Kind == KindOwnedFn) && ContainsTypeParam(p.Type) {
-			if info := c.checked.Lambdas[a]; info != nil {
-				info.ABI = p.Type
-				if sig.Generic != nil {
-					info.ABI = sig.Generic.Params[i+paramOffset].Type // the generic method's convention, as compiled
-				}
-			}
-		}
-		if got != nil && (got.Kind == KindClosure || got.Kind == KindOwnedFn) && !isLambda && ContainsTypeParam(p.Type) && !ContainsTypeParam(got) {
-			c.diags.Add(argSpan, "a closure parameter with a concrete type cannot be forwarded to the generic parameter of %q; write a closure expression instead", sig.Name)
-			got = Invalid
-		}
+		got = c.closureForGeneric(a, got, gp, sig.Name)
 		if _, named := c.checked.FnValExprs[a]; !named && p.Type.Kind == KindFn && ContainsTypeParam(p.Type) &&
 			got != nil && got.Kind == KindFn && !ContainsTypeParam(got) {
 			c.diags.Add(argSpan, "the generic fn parameter of %q needs a function name here, not a stored fn value", sig.Name)
@@ -671,11 +660,14 @@ func (c *Checker) satisfies(t *Type, tr *TraitInfo) bool {
 	return c.implements(t, tr)
 }
 
-// closureForGeneric checks closure argument a, of type got, for a parameter of type gp of generic function or method
-// name, which is compiled once: a closure expression is compiled with gp's calling convention, which passes values of
-// type parameters by pointer. A closure of a concrete type that is not an expression has the wrong one.
+// closureForGeneric checks function value a, of type got, for a parameter of type gp of generic function or method name.
+// That one is compiled once and passes values of type parameters by pointer, so a closure expression is compiled with
+// gp's calling convention, and any other value must have it already.
 func (c *Checker) closureForGeneric(a ast.ExprID, got, gp *Type, name string) *Type {
-	if gp.Kind != KindClosure || !ContainsTypeParam(gp) || got == nil || got.Kind != KindClosure {
+	isFn := func(t *Type) bool {
+		return t != nil && (t.Kind == KindClosure || t.Kind == KindOwnedFn || t.Kind == KindFn)
+	}
+	if !isFn(gp) || !ContainsTypeParam(gp) || !isFn(got) {
 		return got
 	}
 	span := c.file.Exprs[a].Span
@@ -689,8 +681,15 @@ func (c *Checker) closureForGeneric(a ast.ExprID, got, gp *Type, name string) *T
 		}
 		return got
 	}
+	if gp.Kind == KindFn {
+		return got
+	}
 	if !ContainsTypeParam(got) {
 		c.diags.Add(span, "a closure parameter with a concrete type cannot be forwarded to the generic parameter of %q; write a closure expression instead", name)
+		return Invalid
+	}
+	if !sameConvention(gp, got) {
+		c.diags.Add(span, "%s cannot be passed to the parameter of %q of type %s yet, since their type parameters are in different places; write a closure expression instead", got, name, gp)
 		return Invalid
 	}
 	return got
