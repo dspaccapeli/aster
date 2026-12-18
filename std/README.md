@@ -189,6 +189,22 @@ move to threads with `sink`, and what they share is freed with the last one. See
 
 `core.drop(sink x)` drops a handle early, as in `core.drop(sink tx)` to end a stream.
 
+## `std/time`
+
+Monotonic clock (`Instant`), wall clock (`SystemTime`), and non-negative time spans (`Duration`).
+
+| Item | Description |
+| :--- | :--- |
+| `Duration.zero()`, `from_nanos`, `from_micros`, `from_millis`, `from_secs` | Non-negative nanosecond span (constructors saturate on `u64` overflow) |
+| `Duration.from_secs_f64(s) -> Option<Duration>` | `None` if negative, NaN, Inf, or out of range |
+| `Duration.as_nanos/micros/millis/secs`, `subsec_nanos/millis`, `as_secs_f64`, `is_zero` | Conversions and accessors |
+| `Duration.checked_add/sub`, `saturating_add/sub`, `Ord`, `Display` | Overflow-safe arithmetic; prints as `0ns`, `500ns`, `1.5us`, `150ms`, `1.25s` |
+| `Instant.now()` / `time.now()` | Monotonic clock reading |
+| `Instant.elapsed()`, `duration_since(earlier)`, `checked_duration_since(earlier)`, `checked_add/sub`, `Ord` | Elapsed time and monotonic arithmetic |
+| `SystemTime.now()` / `time.system_now()`, `from_unix_secs`, `from_unix_millis` | Wall-clock UTC timestamp (not monotonic) |
+| `SystemTime.unix_secs/millis/nanos`, `subsec_nanos`, `duration_since(earlier) -> Option<Duration>`, `checked_add/sub`, `Ord` | Wall-clock accessors and checked arithmetic |
+| `sleep(d: Duration)` | Sleeps the current OS thread (retries on `EINTR`); inside a `std/task` task, prefer `task.sleep(ms)` |
+
 ## `std/os`
 
 Process arguments, environment variables, working directory, and exit.

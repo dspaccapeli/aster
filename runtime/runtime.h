@@ -608,6 +608,10 @@ void* aster_fs_dir_open(AsterStr path);
 uint8_t* aster_fs_dir_next(void* dir);
 void aster_fs_dir_close(void* dir);
 
+uint64_t aster_time_monotonic_ns(void);
+void aster_time_realtime(int64_t* secs_out, uint32_t* nanos_out);
+void aster_time_sleep_ns(uint64_t ns);
+
 // --- std/sync: shared blocks behind Mutex<T>, Shared<T>, Atomic and channel handles ---
 //
 // Each block starts with the count of handles that reach it. A handle's clone adds one; dropping a handle takes one

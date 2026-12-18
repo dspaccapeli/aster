@@ -5,8 +5,7 @@ memory safety **without lifetime annotations**. The compiler is written in Go an
 to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
 
 > **Status:** v0.1 prototype. Slices 01–22 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
-> including containers, compile-once generics, owned closures, `std/sync`, `std/task`, `std/net`, `std/os`, `std/fs`, and `std/text`,
-> though parts of the standard library (such as `std/time`) are still minimal. Expect rough edges.
+> including containers, compile-once generics, owned closures, `std/sync`, `std/task`, `std/net`, `std/os`, `std/fs`, `std/text`, and `std/time`. Expect rough edges.
 
 ## The idea
 
@@ -119,7 +118,7 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 | `internal/codegen` | C11 emission, witness tables, name mangling |
 | `internal/driver` | Build orchestration, caching, C compiler invocation, end-to-end tests |
 | `runtime/` | Small C runtime: `runtime.h`, `task.c` (work-stealing task scheduler), `net.c` (kqueue/epoll TCP poller), `os.c` (OS/filesystem) |
-| `std/` | `core`, `text`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `task`, `net`, `os`, `fs` written in Aster |
+| `std/` | `core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `task`, `net`, `os`, `fs` written in Aster |
 
 ## What works today
 
@@ -147,6 +146,6 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
   Taking part of a slice (`s[a..b]`) is not supported yet.
 - A `for` loop cannot change the elements it iterates over (loop over the indexes instead), and `match` bindings cannot mutate payloads in place (`match sink` moves them out).
 - `thread.spawn` and `task.spawn` currently return `i32` (non-generic `JoinHandle` / `Task`), and `select` supports `recv` and `timeout` cases (no `send` cases yet). See [std/README.md](std/README.md).
-- No `std/time` or generic `swap<T>` yet.
+- No generic `swap<T>` yet.
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
   is correct. Every such operation requires an `unsafe` block or `unsafe fn`.
