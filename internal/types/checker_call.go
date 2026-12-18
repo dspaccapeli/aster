@@ -327,7 +327,7 @@ func (c *Checker) checkMethodVisible(t *Type, sig *FnSig, span diag.Span) {
 func (c *Checker) checkFnPtrCall(eid ast.ExprID, e ast.Expr, name string) *Type {
 	ft := c.checkExpr(e.LHS, nil)
 	if ft != nil && ft.Kind == KindOwnedFn {
-		// Called like a scoped fn: through its function and environment. A once fn is used up (see borrow).
+		// Called like a borrow fn: through its function and environment. A once fn is used up (see borrow).
 		c.checked.ClosureCalls[eid] = ft
 		c.checkCallArgs(e, &FnSig{Name: name, Params: ft.FnParams, Return: ft.FnReturn}, 0)
 		return ft.FnReturn

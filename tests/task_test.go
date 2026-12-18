@@ -2,7 +2,7 @@ package tests
 
 import "testing"
 
-// taskProgram runs std/task: 10,000 tasks sending on one channel, a Mutex contended by tasks that yield, select with a
+// taskProgram runs @aster/task: 10,000 tasks sending on one channel, a Mutex contended by tasks that yield, select with a
 // timeout inside a task, sleep, a task and a thread on one channel, two tasks passing a value back and forth, and join
 // results.
 const taskProgram = `

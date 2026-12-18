@@ -5,8 +5,8 @@ import (
 	"aster-lang/internal/diag"
 )
 
-// Closures (SPEC slice 08): `|a, b| expr` or `|a| { stmts }`. A closure may only appear as a direct
-// call argument whose parameter has a scoped fn(...) -> R type. It borrows the variables it uses from the
+// Closures (SPEC §3.5): `|a, b| expr` or `|a| { stmts }`. A closure may only appear as a direct
+// call argument whose parameter has a borrow fn(...) -> R type. It borrows the variables it uses from the
 // enclosing scopes ("captures") for the duration of that one call, so it cannot be stored, returned
 // or copied, and no lifetimes are needed.
 
@@ -18,7 +18,7 @@ type lambdaCtx struct {
 }
 
 // inferReturn stands for the return type of a closure that a call infers from the closure's body, as in
-// `m.lock(|c| c.len())` for `lock<R>(self, f: scoped fn(inout T) -> R) -> R`.
+// `m.lock(|c| c.len())` for `lock<R>(self, f: borrow fn(inout T) -> R) -> R`.
 var inferReturn = &Type{Kind: KindInvalid, Name: "<inferred>"}
 
 func (c *Checker) resolveLocal(name string) (localVar, int, bool) {
@@ -229,8 +229,8 @@ func (c *Checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, expected *Type) *
 	return info.Type
 }
 
-// checkNamedFnAsClosure accepts the name of a plain function where a scoped fn(...) -> R parameter is
-// expected. The function must have exactly the parameter modes, types and return type of the scoped fn type.
+// checkNamedFnAsClosure accepts the name of a plain function where a borrow fn(...) -> R parameter is
+// expected. The function must have exactly the parameter modes, types and return type of the borrow fn type.
 // A named function captures nothing, so it needs no environment.
 func (c *Checker) checkNamedFnAsClosure(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type) *Type {
 	if ContainsTypeParam(expected) {
@@ -254,7 +254,7 @@ func (c *Checker) checkNamedFnAsClosure(eid ast.ExprID, e ast.Expr, sig *FnSig, 
 	return expected
 }
 
-// ownedAsScoped accepts an owned fn where a scoped fn of the same signature is expected: the callee borrows it for
+// ownedAsScoped accepts an owned fn where a borrow fn of the same signature is expected: the callee borrows it for
 // the call. A once fn cannot be, since the callee may call it more than once.
 func (c *Checker) ownedAsScoped(a ast.ExprID, got, want *Type, span diag.Span) *Type {
 	if got.Once {

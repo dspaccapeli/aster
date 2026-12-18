@@ -1,6 +1,6 @@
 /* Shared runtime fundamentals compiled once per program: monotonic clock, CPU count,
-   the OS-thread Parker with a registration hook for std/task's M:N scheduler, and
-   C-string / errno helpers shared by std/os, std/fs, and std/net. */
+   the OS-thread Parker with a registration hook for @aster/task's M:N scheduler, and
+   C-string / errno helpers shared by std/os, std/fs, and @aster/net. */
 
 #include "runtime.h"
 
@@ -75,7 +75,7 @@ void aster_cond_timedwait_ms(pthread_cond_t* cv, pthread_mutex_t* mu, int64_t le
 #endif
 }
 
-/* --- Parker seam: OS-thread condvar default + std/task M:N hook --- */
+/* --- Parker seam: OS-thread condvar default + @aster/task M:N hook --- */
 
 static _Atomic(const AsterParkerOps*) aster_parker_ops;
 
@@ -154,7 +154,7 @@ bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline) {
     return ops->park_task(p, held, deadline);
 }
 
-/* --- C-string and errno helpers shared by std/os, std/fs, std/net --- */
+/* --- C-string and errno helpers shared by std/os, std/fs, @aster/net --- */
 
 static _Thread_local int32_t tls_aster_errno;
 

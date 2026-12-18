@@ -1,4 +1,4 @@
-// std/task: lightweight threads (D12, option B). Many tasks run on one worker thread per CPU; a task waiting on a
+// @aster/task: lightweight threads (D12, option B). Many tasks run on one worker thread per CPU; a task waiting on a
 // channel, a Mutex, select or another task's join gives its worker to the next task instead of blocking it.
 //
 //     let t = task.spawn([sink job] || work(sink job))

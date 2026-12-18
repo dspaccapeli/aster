@@ -48,7 +48,7 @@ func binarySymbols(t *testing.T, binPath string) []string {
 }
 
 // TestMinimalBinaryExcludesTaskAndNet verifies Option 1's core modularity guarantee:
-// a program that only uses std/io or std/thread+std/sync never compiles or links std/task or std/net.
+// a program that only uses std/io or std/thread+std/sync never compiles or links @aster/task or @aster/net.
 func TestMinimalBinaryExcludesTaskAndNet(t *testing.T) {
 	cases := []struct {
 		name      string

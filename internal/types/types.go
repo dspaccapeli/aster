@@ -35,7 +35,7 @@ const (
 	KindFn
 	KindTypeParam
 	KindSelf
-	KindClosure // scoped fn(...) -> R: non-escaping closure; only a function parameter type
+	KindClosure // borrow fn(...) -> R: non-escaping closure; only a function parameter type
 	KindPtr     // Ptr<T>: unchecked typed pointer; its operations are unsafe
 	KindOwnedFn // owned fn(...) -> R, or once fn(...) -> R with Once: a closure that owns its captures
 )
@@ -319,14 +319,14 @@ type CheckedFile struct {
 	ForEach          map[ast.StmtID]*FnSig // `for x in v` over elements: v's as_slice accessor, or nil if v is a Slice
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
-	FnClosureExprs   map[ast.ExprID]*FnSig // ExprIdent naming a plain function passed where a scoped fn(...) -> R is expected
-	OwnedAsScoped    map[ast.ExprID]bool   // an owned fn passed where a scoped fn is expected: borrowed for the call
+	FnClosureExprs   map[ast.ExprID]*FnSig // ExprIdent naming a plain function passed where a borrow fn(...) -> R is expected
+	OwnedAsScoped    map[ast.ExprID]bool   // an owned fn passed where a borrow fn is expected: borrowed for the call
 	FnValExprs       map[ast.ExprID]*FnSig // ExprIdent referencing a function as a first-class fn pointer
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
 	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)
 	ArmVariantIdx    map[ast.StmtID][]int   // per StmtMatch, resolved variant index per arm (-1 for non-variant)
-	ClosureTypes     map[string]*Type       // interned scoped fn(...) -> R types by canonical name
+	ClosureTypes     map[string]*Type       // interned borrow fn(...) -> R types by canonical name
 	FnTypes          map[string]*Type       // interned fn(...) -> R types
 	FnPtrCalls       map[ast.ExprID]*Type   // calls through a fn value (local, parameter or field), to that fn type
 	Lambdas          map[ast.ExprID]*LambdaInfo
@@ -382,7 +382,7 @@ func (cf *CheckedFile) InternPtr(elem *Type) *Type {
 	return t
 }
 
-// ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, scoped fn(T) -> R).
+// ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, borrow fn(T) -> R).
 func ContainsTypeParam(t *Type) bool {
 	if t == nil {
 		return false
@@ -561,8 +561,8 @@ type CaptureUse struct {
 
 // LambdaInfo is the checker's summary of one closure expression.
 type LambdaInfo struct {
-	Type     *Type // the scoped fn(...) -> R type the lambda was checked against
-	ABI      *Type // for a lambda passed to a generic function: the callee's declared scoped fn type, which mentions type parameters and fixes the C calling convention; nil otherwise
+	Type     *Type // the borrow fn(...) -> R type the lambda was checked against
+	ABI      *Type // for a lambda passed to a generic function: the callee's declared borrow fn type, which mentions type parameters and fixes the C calling convention; nil otherwise
 	Params   []ParamInfo
 	Captures []*Capture     // in order of first use
 	Owned    bool           // an owned or once fn: its environment holds the values of List
@@ -605,7 +605,7 @@ func (cf *CheckedFile) InternFn(params []ParamInfo, ret *Type) *Type {
 	return t
 }
 
-// InternClosure returns the canonical scoped fn(...) -> R type for the given signature.
+// InternClosure returns the canonical borrow fn(...) -> R type for the given signature.
 func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
 	return cf.internClosureKind(params, ret, KindClosure, false)
 }

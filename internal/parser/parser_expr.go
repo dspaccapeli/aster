@@ -376,7 +376,7 @@ func (p *Parser) parseOwnedLambda() ast.ExprID {
 }
 
 // parseLambda parses a closure expression: `|a, b| expr`, `|a: T| { stmts }` or `|| expr`.
-// Parameter types and modes are optional here; the checker takes them from the scoped fn(...) type the
+// Parameter types and modes are optional here; the checker takes them from the borrow fn(...) type the
 // closure is passed as.
 func (p *Parser) parseLambda() ast.ExprID {
 	tok := p.cur()

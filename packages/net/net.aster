@@ -1,4 +1,4 @@
-// std/net: TCP connections (D12, option B part 2). A task waiting to accept, connect, read or write gives its worker
+// @aster/net: TCP connections (D12, option B part 2). A task waiting to accept, connect, read or write gives its worker
 // to other tasks; the runtime's poller wakes it when the socket is ready. A plain thread just waits.
 //
 //     let l = net.listen("127.0.0.1", 8080)?

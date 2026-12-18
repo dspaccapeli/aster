@@ -265,7 +265,7 @@ For a value `p: Ptr<T>`:
 Inside a generic function, element offsets and drops go through `T`'s `AsterTypeInfo`, so one compiled function
 serves every element type. `Ptr<T>` may be stored in structs (it is not a borrowed view like `Slice<T>`).
 There is no ownership or lifetime tracking: a library type built on it must implement `Drop` itself (see the
-`IntVec` and `TagVec` examples in `internal/driver/ptr_test.go`).
+`IntVec` and `TagVec` examples in `tests/ptr_test.go`).
 
 ---
 
@@ -289,14 +289,14 @@ Every parameter (including `self`) has one of three modes:
    ```
 3. **`sink`:** Ownership transfer. Caller must write `sink` at the call site for move-only values (`consume(sink buf)`). Caller’s variable becomes `Moved`; callee is responsible for dropping it.
 
-### 3.5 Closures (slices 08 & 09)
+### 3.5 Closures
 
 A closure is an anonymous function that may use variables of the scope it is written in. Aster has two
 forms, neither needing lifetimes: **scoped closures** (`borrow fn`), which borrow what they use for one
 call and cannot outlive it, and **owned closures** (`owned fn` / `once fn`), which own their captures so
 they can be stored, returned, or sent across threads.
 
-#### Scoped (non-escaping) closures (slice 08)
+#### Scoped (non-escaping) closures
 
 ```rust
 fn count_where(xs: Slice<i32>, pred: borrow fn(i32) -> bool) -> i32 { ... }
@@ -356,7 +356,7 @@ be forwarded to a generic `borrow fn(T)` parameter, and named functions cannot b
 environment is a stack struct in the creating function holding one pointer per captured variable. A closure
 value is `AsterClosure { fn, env }` (`runtime.h`), and a call casts `fn` back to its real type.
 
-#### Owned closures (slice 09)
+#### Owned closures
 
 A closure that must outlive the call it is written in (a stored callback, a returned closure, work for another
 thread) **owns** its captures instead of borrowing them. Its capture list says how each one gets in:
@@ -404,7 +404,7 @@ Because references cannot be stored in variables/structs or returned from functi
 - A closure argument contributes one access per variable, or field of a variable, it captures (§3.5): `f(inout s, |x| s.n + x)` is an error, `f(inout s.a, |x| s.b + x)` is fine.
 
 ### 4.5 Whole-Value Moves & Deterministic `Drop`
-- **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. (Reassigning or mutating the field in place is allowed; generic `swap<T>` is planned for replacing a field while keeping the old value.)
+- **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. (Reassigning or mutating the field in place is allowed; `core.swap(inout a, inout b)` replaces a field while keeping the old value.)
 - **No conditional moves:** At any control-flow merge (`if`/`else`, loop back-edge), every local variable must have the **same** ownership state (`Alive` or `Moved`) along all incoming paths. Moving a variable in only one branch is a compile error.
   - *Result:* Zero runtime drop flags. Every variable's liveness is known statically at every program point.
 - **Drop order:** On block exit, `return`, `break`, or `continue`, the compiler emits `Drop.drop(inout x)` in **reverse declaration order** for every `Alive`, non-`Copy` local variable leaving scope.
@@ -584,6 +584,28 @@ Generic code is checked once against its bounds and compiled once, in the packag
 other type qualified (`pkg/path.Name`). A package may expose types of its dependencies in its signatures; importers do not
 need to import those packages unless they name the types, but are rebuilt when any direct or indirect interface changes.
 
+### 7.1 External packages (`aster.pkg`)
+
+A project's root may hold a declarative `aster.pkg` (D15). It names external packages, imported as `@org/name`:
+
+```toml
+name = "myapp"
+allow_unsafe = ["@aster/task"]
+
+[deps]
+"@aster/task" = { path = "../aster/packages/task" }
+"@alice/json" = { url = "https://example.com/json-1.2.0.tar.gz" }
+"@bob/csv"    = { git = "https://example.com/csv.git", tag = "v1.0.0" }
+```
+
+- An import is `std/<name>`, `@org/name` (or `@org/name/subpkg`), or a path relative to the project root.
+- `aster fetch` downloads `git` and `url` dependencies and pins each by SHA-256 in `aster.lock`; `aster vendor` copies the locked
+  sources into `vendor/`. `build` and `check` never use the network, and no dependency can run code during a build.
+- An external package, direct or indirect, that uses `unsafe`, `extern "C"` or companion `.c` files is an error unless the
+  **root** `aster.pkg` lists it in `allow_unsafe`.
+- `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/`
+  (`$ASTER_CACHE_DIR` overrides it).
+
 ---
 
 ## 8. C11 Lowering, ABI & Runtime
@@ -630,22 +652,29 @@ Inside generic code, a value whose layout depends on a type parameter is a point
 instance, such as `Vec<i32>.push`, is called through a small wrapper with the instance's C types, which passes the
 descriptors to the one compiled body.
 
-### 8.3 Minimal Runtime (`runtime.h`, `task.c`, and `net.c`)
-`runtime.h` is included by every generated `.c` file. Process-wide state — the task scheduler and timers (`runtime/task.c`) and the kqueue/epoll network poller (`runtime/net.c`) — is compiled once per toolchain (cached like a package) and linked in. `runtime.h` has:
+### 8.3 Minimal Runtime (`runtime.h` and `core.c`)
+`runtime/` holds only the language ABI, safety checks and a few shared helpers (D13). `runtime.h` is included by every
+generated `.c` file, and `core.c` is compiled once per toolchain (cached like a package) and linked in. A library's C code
+lives as `*.c`/`*.h` files inside its own package directory, and is compiled and linked only when the package is imported:
+`std/sync/chan.c`, `packages/task/task.c` (the task scheduler and timers), `packages/net/net.c` (the kqueue/epoll poller).
+`runtime.h` has:
 - `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
 - `aster_alloc` / `aster_realloc` / `aster_free` (checked `malloc` wrappers), plus zero-initializing and copy/fill helpers used by `std/mem`
-- `aster_io_*`: length-aware writes to stdout/stderr used by `std/io`
-- **OS-Thread Parallelism (v0.1):**
-  - `aster_thread_spawn_once` / `aster_thread_join_raw` (`pthread`). `thread.spawn` takes a `once fn() -> i32` (§3.5): the new thread calls it, which hands it everything the closure captured.
-  - The blocks behind `std/sync`'s handles: each starts with an atomic count of handles (`aster_handle_retain`,
-    `aster_handle_release`). A mutex block adds whether it is held, by whom, and a list of waiters; a channel block a
-    lock-free ring's `head`, `tail` and per-slot stamps (after Rust's bounded channel), and, under a lock taken only to
-    wait or wake, lists of waiting receivers, senders and selects and the counts of senders and receivers. The values themselves live in memory the Aster code allocates with `Ptr<T>`, so one compiled body serves
-    every `T` (D3).
-  - Waiting goes through a *parker* (`aster_park`, `aster_unpark`, in `task.c`): a task waits by switching away from its
-    stack, a plain thread by a condition variable, so the same wait lists serve both (§10.3).
-  *(Because structs cannot store references and a closure's `sink` captures transfer full ownership, a value moved into `thread.spawn` is data-race free with zero compiler extensions.)*
+- The *parker* (`aster_park`, `aster_unpark`), which every wait goes through. A plain thread waits on a condition
+  variable; `@aster/task`, when imported, registers a hook so that a task waits by switching away from its stack. The same
+  wait lists therefore serve both (§10.3).
+
+Library packages add, in their own C files:
+- `std/thread`: `aster_thread_spawn_any` / `aster_thread_join_any` (`pthread`). `thread.spawn<T>` takes a `once fn() -> T`
+  (§3.5): the new thread calls it, which hands it everything the closure captured.
+- The blocks behind `std/sync`'s handles: each starts with an atomic count of handles (`aster_handle_retain`,
+  `aster_handle_release`). A mutex block adds whether it is held, by whom, and a list of waiters; a channel block a
+  lock-free ring's `head`, `tail` and per-slot stamps (after Rust's bounded channel), and, under a lock taken only to
+  wait or wake, lists of waiting receivers, senders and selects and the counts of senders and receivers. The values
+  themselves live in memory the Aster code allocates with `Ptr<T>`, so one compiled body serves every `T` (D3).
+
+*(Because structs cannot store references and a closure's `sink` captures transfer full ownership, a value moved into `thread.spawn` is data-race free with zero compiler extensions.)*
 
 ### 8.4 C11 Compiler Invocations
 - **Dev build (default):**
@@ -689,20 +718,24 @@ descriptors to the one compiled body.
 ## 10. Standard Library (v0.1)
 
 The standard library is ordinary Aster code in `std/` and goes through the same package pipeline as user code. The compiler
-does not special-case `std/*` import paths. See [std/README.md](std/README.md) for the full API; this section records what the
-design promises versus what ships.
+does not special-case `std/*` import paths. See [std/README.md](std/README.md) for the full API.
 
-| Package | Design | Shipped |
-| :--- | :--- | :--- |
-| `std/core` | `Option`, `Result`, `Drop`, `Ord`, `Debug`, `Eq`, `Clone`, `Hash`, `swap` | `Option`, `Result` (its prelude), `Ord`, `max`, `max_i32`, `swap_i32`, `drop`, `split_at`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug`, `Hash` come from `@derive`. No generic `swap<T>` yet. |
-| `std/io` | (not in the original design) | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line` |
-| `std/mem` | (not in the original design) | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
-| `std/vec` | (an example of a library type) | `Vec<T>`, a growable array that owns its elements |
-| `std/map` | (an example of a library type) | `Map<K, V>`, an insertion-ordered hash map (`Eq + Hash` keys) |
-| `std/thread` | `JoinHandle<T>`, `spawn` | `spawn(f: once fn() -> i32)`, non-generic `JoinHandle` (the thread function returns `i32`), and `join(f, g)` (§10.2) |
-| `std/sync` | `Mutex<T>`, `Channel<T>`, `AtomicI64` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
-| `std/task` | (D12, option B) | `spawn(f: once fn() -> i32)`, `Task.join`, `sleep(ms)`, `yield()` (§10.3) |
-| `std/net` | (D12, option B) | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, errors as `net.Error` (§10.4) |
+| Package | Contents |
+| :--- | :--- |
+| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug`, `Hash` come from `@derive` or an `impl`. |
+| `std/text` | Searching, trimming, splitting, joining and replacing over `str`; number parsing |
+| `std/io` | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line`; the `Reader` and `Writer` traits |
+| `std/mem` | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
+| `std/vec` | `Vec<T>`, a growable array that owns its elements |
+| `std/map` | `Map<K, V>`, an insertion-ordered hash map (`Eq + Hash` keys) |
+| `std/thread` | OS threads: `spawn<T>(f: once fn() -> T) -> JoinHandle<T>` |
+| `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
+| `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
+| `std/os`, `std/fs` | Arguments, environment, working directory, exit; files and directories |
+| `@aster/task` | Tasks: `spawn<T>(f: once fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
+| `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |
+
+`@aster/task` and `@aster/net` are official packages in `packages/`, imported through `aster.pkg` (§7.1).
 
 ### 10.1 Sharing state across threads
 
@@ -736,8 +769,8 @@ jobs.each(|job| run(sink job))             // until every sender is gone
 - Values still queued when the last handle goes are dropped.
 
 - `sync.select(body)` waits on several channels. `body` gets a `Select` and names the cases: `s.recv(rx, f)` takes a
-  value from `rx` and runs `f` with it, `s.timeout(ms, f)` runs `f` if nothing came for `ms` milliseconds (`0` is a
-  default). One case runs, then `select` returns `true`; it returns `false` once every channel it waits on has ended
+  value from `rx` and runs `f` with it, `s.send(tx, f)` sends what `f` returns once `tx` has room, and
+  `s.timeout(ms, f)` runs `f` if nothing came for `ms` milliseconds (`0` is a default). One case runs, then `select` returns `true`; it returns `false` once every channel it waits on has ended
   and it has no timeout. It runs `body` several times (to count the cases, try them, and try again after waking), so
   `body` should only call `s`'s methods. Each call tries a random case first, so no channel is starved.
 
@@ -749,11 +782,11 @@ while sync.select(|s| {
 }) { if stop { break } }
 ```
 
-> **Implementation note:** `for v in rx` is not supported; use `rx.each(...)`. `select` has no send cases yet.
+> **Implementation note:** `for v in rx` is not supported; use `rx.each(...)`.
 
 ### 10.2 Fork-join
 
-`thread.join(f, g)` runs two `borrow fn()` closures at the same time, `f` on the calling thread and `g` on another, and
+`task.join(f, g)` (in `@aster/task`) runs two `borrow fn()` closures at the same time, `f` here and `g` as a task, and
 returns when both are done. Because neither outlives the call, they may borrow the caller's variables, which `spawn`'s
 closures cannot. The rule for two closures in one call (§3.5) is what makes this safe: if either closure changes a
 variable, the other cannot use it. Results come back through captured variables.
@@ -765,7 +798,7 @@ fn scale(inout s: Slice<f64>, k: f64) {
         return
     }
     core.split_at(inout s, s.len() / 2, |lo, hi| {  // two halves that can be changed at the same time
-        thread.join(|| scale(inout lo, k), || scale(inout hi, k))
+        task.join(|| scale(inout lo, k), || scale(inout hi, k))
     })
 }
 scale(inout v.as_slice(), 2.0)
@@ -773,18 +806,18 @@ scale(inout v.as_slice(), 2.0)
 
 - `core.split_at(inout s, mid, f)` runs `f` with `s[0..mid]` and `s[mid..]` as two `inout` slices. It is ordinary
   Aster over `s.as_ptr()`, and panics if `mid` is past the end.
-- While as many `join` threads run as there are CPUs, `g` runs on the calling thread after `f` instead, so nested joins
-  never start more threads than can run.
+- While four `join`s per CPU are already running, `g` runs here after `f` instead, so deeply nested joins do not flood the
+  scheduler.
 - Two threads may read the same variable at once. That is safe because a value changes only through `inout` or
   `sink`, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
   through `Ptr`, as `std/sync`'s do, must make those changes thread-safe itself.
 
-> **Implementation note:** there is no work-stealing pool yet: each `join` below the CPU limit starts an OS thread.
+> **Implementation note:** where the runtime cannot switch stacks (§10.3), `g` runs on an OS thread, and at most one per CPU.
 
 ### 10.3 Tasks
 
 `task.spawn(f)` starts `f` as a *task*: a lightweight thread, many of which run on one worker thread per CPU (D12).
-It takes the same `once fn() -> i32` as `thread.spawn`, with the same `sink` captures, and returns a `Task` whose
+It takes the same `once fn() -> T` as `thread.spawn`, with the same `sink` captures, and returns a `Task<T>` whose
 `join` waits for the result. Tasks and threads follow the same rules and share through the same `std/sync` types, so
 which one runs a piece of code is a choice made where it starts, not a kind of function (no `async`, P5).
 
@@ -808,11 +841,11 @@ for i in 0..10000 {
 - Where the runtime cannot switch stacks (a CPU other than arm64 and x86-64, or tcc), each task is an OS thread.
 
 > **Implementation note:** a C call that blocks (reading a file, `io.read_line`) holds its worker, and so does
-> `thread.join` called from a task. Sockets from `std/net` do not: they park the task (§10.4).
+> joining an OS thread's `JoinHandle` from a task. Sockets from `@aster/net` do not: they park the task (§10.4).
 
 ### 10.4 TCP
 
-`std/net` connects and listens over TCP. Every call returns a `Result` whose error, a `net.Error`, holds the call and
+`@aster/net` connects and listens over TCP. Every call returns a `Result` whose error, a `net.Error`, holds the call and
 the system's error code, and prints as `connect: Connection refused` (P4).
 
 ```rust
@@ -845,8 +878,10 @@ while true {
 - `Conn.read(max)` returns what has arrived, up to `max` bytes, as a `str` that need not be UTF-8, and `""` once the
   peer has closed. `Conn.write(data)` writes all of `data`. Both take `inout self`: one task at a time uses a
   connection, and it moves to another with `sink`.
+- `accept_timeout`, `connect_timeout`, `read_timeout` and `write_timeout` take a limit in milliseconds; the error's
+  `is_timeout()` says that it passed. `Conn.shutdown_read`, `shutdown_write` and `shutdown` close one or both directions.
 - In a task, a call that would block parks the task until the socket is ready. A thread just waits.
 
 > **Implementation note:** sockets are non-blocking and registered once, edge-triggered, with kqueue (macOS, BSD) or
 > epoll (Linux); a poller thread wakes the parked tasks. Host names resolve through `getaddrinfo`, which holds the
-> worker while it looks a name up (a numeric address does not). No timeouts, UDP or Unix sockets yet.
+> worker while it looks a name up (a numeric address does not). No UDP or Unix sockets yet.

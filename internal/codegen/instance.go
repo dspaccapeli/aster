@@ -8,7 +8,7 @@ import (
 	"aster-lang/internal/types"
 )
 
-// The methods of a generic struct are compiled once, in the package that declares it (slice 15). Inside generic code an
+// The methods of a generic struct are compiled once, in the package that declares it (D3). Inside generic code an
 // instance whose arguments mention type parameters, such as Vec<T>, is opaque: a pointer to its bytes. If its layout
 // does not depend on them, as Vec<T>'s does not (a pointer and two sizes), the code reads its fields through a C struct
 // with the type parameters erased; otherwise through the offsets in its descriptor. Concrete code calls a method of a

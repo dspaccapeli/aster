@@ -1,6 +1,6 @@
 /* Tasks: many lightweight threads on one worker thread per CPU (D12, option B). Compiled once per program and
    linked in, because the scheduler's state must exist once; runtime.h, which every package includes, declares what
-   it offers. See docs/slices/19-tasks.md.
+   it offers.
 
    A task runs on its own stack until it finishes or waits. Waiting goes through a parker (runtime.h), which switches
    a task out and blocks a plain thread on a condition variable, so channels, Mutex and select serve both. */
@@ -284,8 +284,8 @@ static void stack_put(uint8_t* s) {
 
    Ported from Go's scheduler, src/runtime/proc.go: runqput, runqputslow, runqget, runqgrab and runqsteal for the
    per-worker queues; globrunqgetbatch and findRunnable for where a worker looks for work; wakep, resetspinning and the
-   "Worker thread parking/unparking" protocol for when a sleeping worker is woken. docs/slices/21-scheduler.md says
-   what differs. Those parts are Copyright 2014 The Go Authors, under a BSD-style license (https://go.dev/LICENSE).
+   "Worker thread parking/unparking" protocol for when a sleeping worker is woken. Those
+   parts are Copyright 2014 The Go Authors, under a BSD-style license (https://go.dev/LICENSE).
 
    In short: a task made runnable by a task goes on its worker's own queue, and one made runnable by a plain thread
    (main, the poller, the timer thread) on the global queue. A worker runs its runnext, then its queue, then takes a
@@ -987,7 +987,7 @@ static const AsterParkerOps task_parker_ops = {
 };
 #endif
 
-/* --- What std/task calls --- */
+/* --- What @aster/task calls --- */
 
 static void task_release(AsterTask* t) {
     if (atomic_fetch_sub(&t->refs, 1) == 1) {

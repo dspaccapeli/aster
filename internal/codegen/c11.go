@@ -1376,7 +1376,7 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		val = MangleLocal(name)
 	}
 	if e.checked.OwnedAsScoped[eid] {
-		// Lent for the call as a scoped fn: evaluate once before reading both .fn and .env.
+		// Lent for the call as a borrow fn: evaluate once before reading both .fn and .env.
 		if e.file.Exprs[eid].Kind != ast.ExprIdent && e.drops.Temps[eid] == "" {
 			tmp := e.freshTmp("ow")
 			e.preStmts = append(e.preStmts, fmt.Sprintf("AsterOwnedClosure %s = %s;", tmp, val))

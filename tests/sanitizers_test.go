@@ -1,11 +1,14 @@
 package tests
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"aster-lang/internal/driver"
 )
@@ -14,7 +17,7 @@ import (
 // sanitizer runtimes, e.g. CC=gcc). When it is set, an unsupported toolchain makes the build fail,
 // so a CI job that sets it cannot silently skip the checks.
 //
-//	ASTER_TEST_SANITIZERS=1 go test ./internal/driver
+//	ASTER_TEST_SANITIZERS=1 go test ./tests
 func sanitizerModes() []string {
 	if os.Getenv("ASTER_TEST_SANITIZERS") == "1" {
 		return []string{"address", "thread", "undefined"}
@@ -35,10 +38,16 @@ func requireSanitizers(t *testing.T) []string {
 	return modes
 }
 
-// runSanitized runs a binary and returns its exit code and combined output.
+// runSanitized runs a binary and returns its exit code and combined output. A binary that hangs is killed and fails the
+// test: the AddressSanitizer of Apple clang 17 deadlocks on macOS 26 before main, and would otherwise be left running.
 func runSanitized(t *testing.T, bin string) (int, string) {
 	t.Helper()
-	out, err := exec.Command(bin).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin).CombinedOutput()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		t.Fatalf("%s did not finish in 2 minutes; if every AddressSanitizer test does this, try another compiler (CC=clang)\n%s", bin, out)
+	}
 	if err == nil {
 		return 0, string(out)
 	}

@@ -45,7 +45,7 @@ type Checker struct {
 	sliceInit        map[ast.ExprID]bool // slice literals that initialize a variable, which then owns their elements
 	layoutDone       map[*Type]bool      // types known not to contain themselves
 	fieldsReady      bool                // the fields of all declared types are resolved
-	allowClosureType bool                // resolving a function parameter type, where scoped fn(...) is allowed
+	allowClosureType bool                // resolving a function parameter type, where borrow fn(...) is allowed
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {

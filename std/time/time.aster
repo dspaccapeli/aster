@@ -358,7 +358,7 @@ pub fn system_now() -> SystemTime {
     return SystemTime.now()
 }
 
-// Sleeps the current OS thread for at least `d`. Inside a `std/task` task, prefer `task.sleep(ms)` to park cooperatively.
+// Sleeps for at least `d`. In an `@aster/task` task, only the task waits: its worker runs other tasks meanwhile.
 pub fn sleep(d: Duration) {
     if d.ns == 0 {
         return

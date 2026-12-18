@@ -8,7 +8,7 @@ import (
 	"aster-lang/internal/types"
 )
 
-// Generic code is compiled once (slice 15). It knows a value of type T, or of a type whose layout depends on T
+// Generic code is compiled once (D3). It knows a value of type T, or of a type whose layout depends on T
 // such as Option<T>, only through a descriptor: such a value is bytes, reached through a pointer, and its size,
 // drop and the offsets of its parts come from the descriptor.
 

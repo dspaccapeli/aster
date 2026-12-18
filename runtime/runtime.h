@@ -34,7 +34,7 @@ typedef struct {
 } AsterStr;
 
 /* A non-escaping closure: `fn` is the lifted body (cast back to its real type at each call) and
-   `env` points at the creator's stack frame. See docs/slices/08-closures.md. */
+   `env` points at the creator's stack frame. See SPEC §3.5. */
 typedef struct {
     void (*fn)(void);
     void* env;
@@ -42,7 +42,7 @@ typedef struct {
 
 /* A closure that owns its captures (`owned fn` or `once fn`): `env` is a heap block holding them, or NULL if there
    are none, and `drop_env` drops them and frees it. A once fn's body takes the captures and frees `env` itself, so
-   calling one uses it up. The first two fields match AsterClosure, so an owned fn can be lent as a scoped fn. */
+   calling one uses it up. The first two fields match AsterClosure, so an owned fn can be lent as a borrow fn. */
 typedef struct {
     void (*fn)(void);
     void* env;
@@ -480,7 +480,7 @@ int32_t aster_errno_last(void);
 void aster_errno_set(int32_t err);
 AsterStr aster_errno_text(int32_t code);
 
-/* Waiting: OS-thread condvar default + optional std/task M:N scheduler hook.
+/* Waiting: OS-thread condvar default + optional @aster/task M:N scheduler hook.
    Whatever waits (a channel, a Mutex, select, Task.join, net poller) puts a parker on a wait list
    under its lock and parks. A task parks by switching away from its stack; a plain thread by a
    condition variable. Whoever finds a parker on a list, holding that list's lock, may unpark it;

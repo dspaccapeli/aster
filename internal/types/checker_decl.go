@@ -163,7 +163,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.diags.Add(p.Span, "'self' parameter is only allowed in impl methods")
 			continue
 		}
-		// An extern "C" function may take a scoped fn too: calling it is unsafe, and the C side must not keep it.
+		// An extern "C" function may take a borrow fn too: calling it is unsafe, and the C side must not keep it.
 		c.allowClosureType = true
 		pt := c.resolveType(p.Type)
 		c.allowClosureType = false
@@ -668,7 +668,7 @@ func (c *Checker) resolveInstance(tm *Template, te ast.TypeExpr) *Type {
 // which can be stored, returned and moved like any value.
 func (c *Checker) resolveOwnedFnType(te ast.TypeExpr) *Type {
 	saved := c.allowClosureType
-	c.allowClosureType = false // its parameters cannot be scoped fn types: it is not called right away
+	c.allowClosureType = false // its parameters cannot be borrow fn types: it is not called right away
 	defer func() { c.allowClosureType = saved }()
 	params := make([]ParamInfo, 0, len(te.Args))
 	for i, a := range te.Args {

@@ -2,7 +2,7 @@ package tests
 
 import "testing"
 
-// netProgram runs std/net over loopback: a refused connection, 100 client tasks at once against a server that gives
+// netProgram runs @aster/net over loopback: a refused connection, 100 client tasks at once against a server that gives
 // every connection a task, a thread as a client, end of stream, and a 4 MB write that waits for room many times.
 const netProgram = `
 import "std/core"

@@ -10,7 +10,7 @@ import (
 	"aster-lang/internal/pkg"
 )
 
-// Generic structs are compiled once (slice 15, D3). The impl blocks of a generic struct are checked once, in the package
+// Generic structs are compiled once (D3). The impl blocks of a generic struct are checked once, in the package
 // that declares it, with their type parameters known only through their bounds. Each instance, such as `Vec<i32>` or
 // the `Vec<T>` of a generic function, is a struct type of its own whose fields have the arguments substituted. Its
 // methods are the generic ones with the arguments substituted into their signatures; they keep the generic method and

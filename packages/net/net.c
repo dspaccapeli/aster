@@ -1,4 +1,4 @@
-/* TCP sockets and the network poller (D12, option B part 2; docs/slices/20-net.md). Compiled once per program, like
+/* TCP sockets and the network poller (D12, option B part 2). Compiled once per program, like
    task.c, since the poller exists once.
 
    Sockets are non-blocking, and each is registered once, edge-triggered, with kqueue or epoll for both reading and
