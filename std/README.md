@@ -1,7 +1,6 @@
-# Standard library (v0.1)
+# Standard library & official `@aster/*` packages (v0.0.1)
 
-The standard library is ordinary Aster code. It compiles through the same package pipeline as user
-packages, with no compiler special-casing for the `std/*` import paths. It is deliberately small.
+The standard library (`std/`) is deliberately minimal and portable: 11 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`). Higher-level concurrency and networking (`@aster/task`, `@aster/net`) live in `packages/` as official first-party packages wired through `aster.pkg` and `allow_unsafe`. All of them compile through the same package pipeline as user packages.
 
 Some names you might expect to find here are built into the compiler instead:
 
@@ -84,6 +83,13 @@ same number. There is no formatting.
 
 `read_line() -> Option<str>` reads one line of standard input without its line ending, and returns `None` at the end of the input.
 
+Streaming traits & helpers (zero-copy `Slice<u8>` buffers):
+- `Error` (`new(code, message)`, `code()`, `message()`, implements `Eq` and `core.Display`)
+- `trait Reader { fn read_buf(inout self, inout buf: Slice<u8>) -> Result<usize, Error> }` (implemented by `fs.File` and `@aster/net.Conn`)
+- `trait Writer { fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, Error> }` (implemented by `core.Builder`, `fs.File`, and `@aster/net.Conn`)
+- `write_all<W: Writer>(inout w: W, buf: Slice<u8>) -> Result<usize, Error>`
+- `copy<R: Reader, W: Writer>(inout r: R, inout w: W) -> Result<usize, Error>`
+
 ## `std/vec`
 
 `Vec<T>` is a growable array that owns its elements and drops them.
@@ -133,7 +139,7 @@ OS threads on top of `pthread`.
 | `spawn<T>(sink f: once fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
 | `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result |
 
-## `std/task`
+## `@aster/task` *(official package in `packages/task`)*
 
 Lightweight threads: many tasks on one worker thread per CPU (SPEC §10.3), plus work-stealing fork-join (SPEC §10.2). Same closure rules as `thread.spawn`; tasks
 and threads share through `std/sync`, whose waits park a task instead of blocking its worker.
@@ -148,7 +154,7 @@ and threads share through `std/sync`, whose waits park a task instead of blockin
 
 A task has a 512 KB stack. A C call that blocks, such as reading a file, still holds its worker.
 
-## `std/net`
+## `@aster/net` *(official package in `packages/net`)*
 
 TCP (SPEC §10.4). In a task, a call that would block parks the task until the socket is ready, so one program can
 serve many thousands of connections on a few threads; a thread just waits.
@@ -203,7 +209,7 @@ Monotonic clock (`Instant`), wall clock (`SystemTime`), and non-negative time sp
 | `Instant.elapsed()`, `duration_since(earlier)`, `checked_duration_since(earlier)`, `checked_add/sub`, `Ord` | Elapsed time and monotonic arithmetic |
 | `SystemTime.now()` / `time.system_now()`, `from_unix_secs`, `from_unix_millis` | Wall-clock UTC timestamp (not monotonic) |
 | `SystemTime.unix_secs/millis/nanos`, `subsec_nanos`, `duration_since(earlier) -> Option<Duration>`, `checked_add/sub`, `Ord` | Wall-clock accessors and checked arithmetic |
-| `sleep(d: Duration)` | Sleeps for `d`: inside a `std/task` task, parks the task so its worker runs other tasks; on an OS thread, sleeps with `nanosleep` (retrying on `EINTR`) |
+| `sleep(d: Duration)` | Sleeps for `d`: inside an `@aster/task` task, parks the task so its worker runs other tasks; on an OS thread, sleeps with `nanosleep` (retrying on `EINTR`) |
 
 ## `std/os`
 

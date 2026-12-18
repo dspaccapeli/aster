@@ -31,10 +31,10 @@ jobs:
         env:
           CC: clang
           ASTER_TEST_SANITIZERS: "1"
-        run: go test ./internal/driver
+        run: go test ./tests
 
       - name: Sanitizers (gcc smoke check)
         env:
           CC: gcc
           ASTER_TEST_SANITIZERS: "1"
-        run: go test ./internal/driver -run 'TestSanitizer|TestHardening'
+        run: go test ./tests -run 'TestSanitizer|TestHardening'

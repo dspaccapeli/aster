@@ -4,7 +4,7 @@ Aster is an experimental systems language with no garbage collector, determinist
 memory safety **without lifetime annotations**. The compiler is written in Go and compiles each package
 to C11, then hands the result to `clang` (or `tcc` for fast dev builds).
 
-> **Status:** v0.1 prototype. Slices 01–24 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
+> **Status:** v0.0.1 (pre-alpha). Slices 01–24 have landed (see [ROADMAP.md](ROADMAP.md) and [docs/DEVLOG.md](docs/DEVLOG.md)),
 > including containers, compile-once generics, owned closures, minimal portable `std/` (with `io.Reader`/`Writer`), `aster.pkg`/`aster.lock` package management with `allow_unsafe` auditing, and official `@aster/task` and `@aster/net` packages. Expect rough edges.
 
 ## The idea
@@ -149,3 +149,12 @@ These are deliberate v0.1 scope cuts or open gaps, not bugs:
 - A `for` loop cannot change the elements it iterates over (loop over the indexes instead), and `match` bindings cannot mutate payloads in place (`match sink` moves them out).
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
   is correct. Every such operation requires an `unsafe` block or `unsafe fn`.
+
+## License
+
+Dual-licensed under either of:
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT License ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.

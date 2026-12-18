@@ -1,4 +1,6 @@
 .aster-cache/
+.DS_Store
+CLAUDE.md
 *.o
 *.out
 /aster
