@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"aster-lang/internal/driver"
+	"aster-lang/internal/lsp"
 	"aster-lang/internal/pkg"
 )
 
@@ -21,6 +22,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster check  <file.aster|pkg-dir>")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
 	fmt.Fprintln(w, "  aster vendor [project-dir]")
+	fmt.Fprintln(w, "  aster lsp")
 	fmt.Fprintln(w, "  aster --help | --version")
 }
 
@@ -136,6 +138,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "check", "build", "run":
 	case "fetch", "vendor":
 		return runPkgCmd(cmd, args[1:], stdout, stderr)
+	case "lsp":
+		return runLSPCmd(args[1:], os.Stdin, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "error: unknown command %q\n", cmd)
 		usage(stderr)
@@ -278,6 +282,23 @@ func runPkgCmd(cmd string, args []string, stdout, stderr io.Writer) int {
 	}
 	fmt.Fprintf(stdout, "vendored %d package(s) into %s\n", n, filepath.Join(root, "vendor"))
 	return 0
+}
+
+func runLSPCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			usage(stdout)
+			return 0
+		}
+		fmt.Fprintf(stderr, "error: unexpected argument %q for \"lsp\"\n", arg)
+		return 2
+	}
+	srv := lsp.NewServer(stdin, stdout, driver.Options{})
+	if err := srv.Serve(); err != nil {
+		fmt.Fprintf(stderr, "error: lsp: %v\n", err)
+		return 1
+	}
+	return srv.ExitCode()
 }
 
 func main() {

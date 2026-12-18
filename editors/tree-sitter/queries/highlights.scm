@@ -1,0 +1,181 @@
+; Comments
+(line_comment) @comment
+(block_comment) @comment
+
+; Literals
+(string_literal) @string
+(escape_sequence) @string.escape
+(integer_literal) @number
+(float_literal) @number.float
+(boolean_literal) @boolean
+(void_literal) @constant.builtin
+
+; Attributes
+(attribute
+  "@" @attribute
+  name: (identifier) @attribute)
+
+; Keywords
+[
+  "import"
+  "as"
+] @keyword.import
+
+[
+  "extern"
+  "unsafe"
+  "struct"
+  "enum"
+  "trait"
+  "impl"
+  "const"
+  "let"
+  "var"
+  "borrow"
+  "owned"
+  "once"
+] @keyword
+
+"fn" @keyword.function
+
+[
+  "if"
+  "else"
+  "match"
+] @keyword.conditional
+
+[
+  "while"
+  "for"
+  "in"
+  (break_statement)
+  (continue_statement)
+] @keyword.repeat
+
+"return" @keyword.return
+
+(param_mode) @keyword.modifier
+(visibility_modifier) @keyword.modifier
+
+; Built-in & User Types
+(primitive_type) @type.builtin
+(self_type) @type.builtin
+(self) @variable.builtin
+
+(struct_declaration
+  name: (identifier) @type.definition)
+(enum_declaration
+  name: (identifier) @type.definition)
+(trait_declaration
+  name: (identifier) @type.definition)
+(type_parameter
+  name: (identifier) @type.parameter)
+(named_type
+  name: (identifier) @type)
+(struct_literal
+  name: (identifier) @type)
+
+; Enum variants
+(enum_variant
+  name: (identifier) @constant)
+(variant_pattern
+  enum: (identifier) @type)
+(variant_pattern
+  variant: (identifier) @constant)
+
+; Constants
+(const_declaration
+  name: (identifier) @constant)
+
+; Functions & Methods
+(function_declaration
+  name: (identifier) @function)
+(extern_function_declaration
+  name: (identifier) @function)
+(trait_method_signature
+  name: (identifier) @function.method)
+(borrow_method_declaration
+  name: (identifier) @function.method)
+
+(call_expression
+  function: (identifier) @function.call)
+(call_expression
+  function: (field_expression
+    field: (identifier) @function.method.call))
+
+; Parameters & Fields
+(parameter
+  name: (identifier) @variable.parameter)
+(closure_parameter
+  name: (identifier) @variable.parameter)
+(field_declaration
+  name: (identifier) @property)
+(field_initializer
+  name: (identifier) @property)
+(field_expression
+  field: (identifier) @property)
+
+; Variables
+(let_statement
+  name: (identifier) @variable)
+(var_statement
+  name: (identifier) @variable)
+(for_statement
+  variable: (identifier) @variable)
+(variant_pattern
+  binding: (identifier) @variable)
+
+; Operators
+[
+  "+"
+  "-"
+  "*"
+  "/"
+  "%"
+  "="
+  "+="
+  "-="
+  "*="
+  "/="
+  "%="
+  "&="
+  "|="
+  "^="
+  "<<="
+  ">>="
+  "=="
+  "!="
+  "<"
+  "<="
+  ">"
+  ">="
+  "&&"
+  "||"
+  "|"
+  "&"
+  "^"
+  "<<"
+  ">>"
+  "!"
+  "->"
+  "=>"
+  ".."
+  "?"
+] @operator
+
+; Punctuation
+[
+  "("
+  ")"
+  "{"
+  "}"
+  "["
+  "]"
+] @punctuation.bracket
+
+[
+  ","
+  "."
+  ":"
+  ";"
+] @punctuation.delimiter

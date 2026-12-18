@@ -1,0 +1,23 @@
+{
+  "name": "tree-sitter-aster",
+  "version": "0.0.1",
+  "description": "Aster grammar for tree-sitter",
+  "keywords": [
+    "incremental",
+    "parsing",
+    "tree-sitter",
+    "aster"
+  ],
+  "license": "MIT OR Apache-2.0",
+  "main": "bindings/node",
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test"
+  },
+  "peerDependencies": {
+    "tree-sitter": "^0.22.0"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.24.0"
+  }
+}

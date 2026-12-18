@@ -11,3 +11,4 @@ docs/slices/
 *.out
 /aster
 /hello
+editors/tree-sitter/src/
