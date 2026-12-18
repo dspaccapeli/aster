@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 
 	"aster-lang/internal/borrow"
 	"aster-lang/internal/codegen"
@@ -252,6 +254,8 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 	ifaceHashes := make(map[string]string)
 	allDepHashes := make(map[string]map[string]string) // package -> interface+header hashes of all it depends on
 	var objFiles []string
+	var jobs []compileJob
+	var metas []pendingMeta
 	report := &BuildReport{}
 
 	for _, p := range pkgs {
@@ -365,17 +369,6 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 		if pkgIncDir != incDir {
 			incDirs = []string{pkgIncDir, runtimeDir, incDir}
 		}
-		if err := compileToObjectAtomic(ccCfg, cPath, incDirs, objPath); err != nil {
-			return nil, err
-		}
-		if len(p.CFiles) > 0 {
-			cIncDirs := append([]string{p.Dir}, incDirs...)
-			for i, cf := range p.CFiles {
-				if err := compileToObjectAtomic(ccCfg, cf, cIncDirs, cObjPaths[i]); err != nil {
-					return nil, err
-				}
-			}
-		}
 
 		meta := pkgMeta{
 			SourceHash:     src.hash,
@@ -388,8 +381,14 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 		if err != nil {
 			return nil, err
 		}
-		if err := writeFileAtomic(metaPath, metaBytes, 0644); err != nil {
-			return nil, err
+		pkgIdx := len(metas)
+		metas = append(metas, pendingMeta{metaPath: metaPath, metaBytes: metaBytes})
+		jobs = append(jobs, compileJob{cFile: cPath, incDirs: incDirs, outObj: objPath, pkgIdx: pkgIdx})
+		if len(p.CFiles) > 0 {
+			cIncDirs := append([]string{p.Dir}, incDirs...)
+			for i, cf := range p.CFiles {
+				jobs = append(jobs, compileJob{cFile: cf, incDirs: cIncDirs, outObj: cObjPaths[i], pkgIdx: pkgIdx})
+			}
 		}
 
 		ifaces[p.ImportPath] = cp.iface
@@ -399,20 +398,111 @@ func buildPackages(pkgs []*pkg.Package, dir, entryPkg, singleFile string, opts O
 		report.Recompiled = append(report.Recompiled, p.ImportPath)
 	}
 
+	for _, src := range runtimeSources(runtimeDir) {
+		stem := strings.TrimSuffix(filepath.Base(src), ".c")
+		obj := filepath.Join(cacheDir, "runtime_"+stem+".o")
+		keyPath := obj + ".key"
+		if key, err := os.ReadFile(keyPath); err != nil || string(key) != toolchain || !fileExists(obj) {
+			_ = os.Remove(keyPath)
+			jobs = append(jobs, compileJob{
+				cFile:   src,
+				incDirs: []string{runtimeDir},
+				outObj:  obj,
+				pkgIdx:  -1,
+				keyPath: keyPath,
+				keyData: []byte(toolchain),
+			})
+		}
+		objFiles = append(objFiles, obj)
+	}
+
+	if len(jobs) > 0 {
+		errs := compileJobsParallel(ccCfg, jobs)
+		pkgFailed := make([]bool, len(metas))
+		var firstErr error
+		for i, err := range errs {
+			if err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				if jobs[i].pkgIdx >= 0 {
+					pkgFailed[jobs[i].pkgIdx] = true
+				}
+			} else if jobs[i].keyPath != "" {
+				if werr := writeFileAtomic(jobs[i].keyPath, jobs[i].keyData, 0644); werr != nil && firstErr == nil {
+					firstErr = werr
+				}
+			}
+		}
+		for idx, m := range metas {
+			if pkgFailed[idx] {
+				continue
+			}
+			if werr := writeFileAtomic(m.metaPath, m.metaBytes, 0644); werr != nil && firstErr == nil {
+				firstErr = werr
+			}
+		}
+		if firstErr != nil {
+			return nil, firstErr
+		}
+	}
+
 	outBin := opts.Output
 	if outBin == "" {
 		outBin = filepath.Join(dir, codegen.SanitizePkgName(entryPkg))
 	}
-	rtObjs, err := runtimeObjects(ccCfg, runtimeDir, cacheDir, toolchain)
-	if err != nil {
-		return nil, err
-	}
-	objFiles = append(objFiles, rtObjs...)
 	if err := LinkObjects(ccCfg, objFiles, outBin); err != nil {
 		return nil, err
 	}
 	report.OutputBin = outBin
 	return report, nil
+}
+
+type compileJob struct {
+	cFile   string
+	incDirs []string
+	outObj  string
+	pkgIdx  int // index into pendingMeta slice, or -1 for runtime object
+	keyPath string
+	keyData []byte
+}
+
+type pendingMeta struct {
+	metaPath  string
+	metaBytes []byte
+}
+
+func compileJobsParallel(cfg CCConfig, jobs []compileJob) []error {
+	errs := make([]error, len(jobs))
+	if len(jobs) == 1 {
+		errs[0] = compileToObjectAtomic(cfg, jobs[0].cFile, jobs[0].incDirs, jobs[0].outObj)
+		return errs
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > len(jobs) {
+		workers = len(jobs)
+	}
+	ch := make(chan int, len(jobs))
+	for i := range jobs {
+		ch <- i
+	}
+	close(ch)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			for i := range ch {
+				j := jobs[i]
+				errs[i] = compileToObjectAtomic(cfg, j.cFile, j.incDirs, j.outObj)
+			}
+		}()
+	}
+	wg.Wait()
+	return errs
 }
 
 func readPkgMeta(path string) (pkgMeta, bool) {

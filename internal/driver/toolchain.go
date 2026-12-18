@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
 
 	"aster-lang/internal/pkg"
@@ -63,30 +62,9 @@ func toolchainKey(cfg CCConfig, runtimeDir string) (string, error) {
 	return pkg.HashBytes([]byte(key)), nil
 }
 
-// runtimeSources lists the runtime's C files: state that must exist once per program, such as the task scheduler,
+// runtimeSources lists the runtime's C files: state that must exist once per program, such as the Parker hook,
 // lives there rather than in runtime.h, which every package's C file includes.
 func runtimeSources(runtimeDir string) []string {
 	srcs, _ := filepath.Glob(filepath.Join(runtimeDir, "*.c"))
 	return srcs
-}
-
-// runtimeObjects compiles the runtime's C files into cacheDir, once per toolchain, and returns the objects to link.
-func runtimeObjects(cfg CCConfig, runtimeDir, cacheDir, toolchain string) ([]string, error) {
-	var objs []string
-	for _, src := range runtimeSources(runtimeDir) {
-		stem := strings.TrimSuffix(filepath.Base(src), ".c")
-		obj := filepath.Join(cacheDir, "runtime_"+stem+".o")
-		keyPath := obj + ".key"
-		if key, err := os.ReadFile(keyPath); err != nil || string(key) != toolchain || !fileExists(obj) {
-			_ = os.Remove(keyPath)
-			if err := compileToObjectAtomic(cfg, src, []string{runtimeDir}, obj); err != nil {
-				return nil, err
-			}
-			if err := writeFileAtomic(keyPath, []byte(toolchain), 0644); err != nil {
-				return nil, err
-			}
-		}
-		objs = append(objs, obj)
-	}
-	return objs, nil
 }
