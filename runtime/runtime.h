@@ -425,65 +425,52 @@ static inline void aster_drop_any(const AsterTypeInfo* ti, void* ptr) {
 
 typedef struct {
     pthread_t tid;
-    int32_t (*fn)(void*);
-    void* arg;
-    int32_t result;
+    AsterOwnedClosure fn_once;
+    void* result_slot;
+    const AsterTypeInfo* result_ti;
     atomic_int refs; /* the running thread and its handle: the last to let go frees this */
     bool joined;     /* only the handle's owner reads and writes it */
+    bool taken;      /* set to true by join() after pthread_join */
 } AsterThread;
 
 static inline void aster_thread_unref(AsterThread* t) {
     if (atomic_fetch_sub_explicit(&t->refs, 1, memory_order_acq_rel) == 1) {
+        if (!t->taken && t->result_slot && t->result_ti) {
+            aster_drop_any(t->result_ti, t->result_slot);
+        }
+        free(t->result_slot);
         free(t);
     }
 }
 
 static inline void* aster_thread_entry(void* raw) {
     AsterThread* t = (AsterThread*)raw;
-    t->result = t->fn(t->arg);
-    if (t->arg) {
-        free(t->arg);
-    }
+    ((void (*)(void*, void*))t->fn_once.fn)(t->fn_once.env, t->result_slot);
     aster_thread_unref(t);
     return NULL;
 }
 
-static inline void* aster_thread_spawn_raw(const AsterTypeInfo* ti, int32_t (*fn)(void*), const void* arg) {
+static inline void* aster_thread_spawn_any(const void* f_ptr, void* slot, const void* ti) {
     AsterThread* t = (AsterThread*)aster_alloc(sizeof(AsterThread));
-    t->fn = fn;
-    t->result = 0;
+    memcpy(&t->fn_once, f_ptr, sizeof(AsterOwnedClosure));
+    t->result_slot = slot;
+    t->result_ti = (const AsterTypeInfo*)ti;
     t->joined = false;
+    t->taken = false;
     atomic_init(&t->refs, 2);
-    if (ti && ti->size > 0 && arg) {
-        t->arg = aster_alloc(ti->size);
-        memcpy(t->arg, arg, ti->size);
-    } else {
-        t->arg = NULL;
-    }
     if (pthread_create(&t->tid, NULL, aster_thread_entry, t) != 0) {
         aster_panic("pthread_create failed", __FILE__, __LINE__);
     }
     return (void*)t;
 }
 
-/* Runs a `once fn() -> i32` given to a thread: the call uses it up. */
-static inline int32_t aster_thread_call_once(void* p) {
-    AsterOwnedClosure* c = (AsterOwnedClosure*)p;
-    return ((int32_t (*)(void*))c->fn)(c->env);
-}
-
-static inline void* aster_thread_spawn_once(AsterOwnedClosure f) {
-    static const AsterTypeInfo ti = { sizeof(AsterOwnedClosure), _Alignof(AsterOwnedClosure), NULL, NULL };
-    return aster_thread_spawn_raw(&ti, aster_thread_call_once, &f);
-}
-
-static inline int32_t aster_thread_join_raw(void* raw) {
+static inline void aster_thread_join_any(void* raw) {
     AsterThread* t = (AsterThread*)raw;
     if (pthread_join(t->tid, NULL) != 0) {
         aster_panic("pthread_join failed", __FILE__, __LINE__);
     }
     t->joined = true;
-    return t->result; /* the handle's drop, which follows, frees t */
+    t->taken = true;
 }
 
 /* A JoinHandle goes: a thread nobody joined is detached, so the system reclaims it when it ends. */
@@ -559,8 +546,8 @@ bool aster_unpark(AsterParker* p);
 uintptr_t aster_exec_id(void);
 bool aster_in_task(void); /* running as a task that can switch away, not as a thread */
 
-void* aster_task_spawn(AsterOwnedClosure f);
-int32_t aster_task_join(void* t);
+void* aster_task_spawn_any(const void* f_ptr, void* slot, const void* ti);
+void aster_task_join_any(void* t);
 void aster_task_release(void* t);
 void aster_task_sleep_ms(int64_t ms);
 void aster_task_yield(void);

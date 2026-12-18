@@ -5,33 +5,42 @@
 //
 //     thread.join(|| sort(inout a), || sort(inout b))  // both at once, borrowing the caller's variables
 
-extern "C" fn aster_thread_spawn_once(sink f: once fn() -> i32) -> rawptr
-extern "C" fn aster_thread_join_raw(h: rawptr) -> i32
+extern "C" fn aster_thread_spawn_any(f_ptr: rawptr, slot: rawptr, ti: rawptr) -> rawptr
+extern "C" fn aster_thread_join_any(h: rawptr)
 extern "C" fn aster_thread_release(h: rawptr)
 extern "C" fn aster_thread_join_both(f: scoped fn(), g: scoped fn())
 
-// A running thread. Dropping it without join lets the thread finish on its own.
-pub struct JoinHandle {
+// A running thread returning a value of type T. Dropping it without join detaches the thread,
+// which finishes on its own and drops its result.
+pub struct JoinHandle<T> {
     raw: rawptr,
+    slot: Ptr<T>,
 }
 
-impl Drop for JoinHandle {
+impl<T> Drop for JoinHandle<T> {
     fn drop(inout self) {
         unsafe { aster_thread_release(self.raw) }
     }
 }
 
-impl JoinHandle {
-    pub fn join(sink self) -> i32 {
-        unsafe { return aster_thread_join_raw(self.raw) }
+impl<T> JoinHandle<T> {
+    pub fn join(sink self) -> T {
+        unsafe {
+            aster_thread_join_any(self.raw)
+            return self.slot.take()
+        }
     }
 }
 
 // Runs f on a new thread. What f captures moves to that thread: `thread.spawn([sink job] || work(sink job))`.
-pub fn spawn(sink f: once fn() -> i32) -> JoinHandle {
+pub fn spawn<T>(sink f: once fn() -> T) -> JoinHandle<T> {
     unsafe {
-        let raw = aster_thread_spawn_once(sink f)
-        return JoinHandle { raw: raw }
+        let slot: Ptr<T> = ptr_alloc(1)
+        let fp: Ptr<once fn() -> T> = ptr_alloc(1)
+        fp.write(sink f)
+        let raw = aster_thread_spawn_any(fp.as_raw(), slot.as_raw(), slot.type_info())
+        fp.free()
+        return JoinHandle { raw: raw, slot: slot }
     }
 }
 

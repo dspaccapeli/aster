@@ -27,7 +27,7 @@ fn run_demo(sink listener: net.Listener) -> i32 {
 
     // Accept 3 connections on a background task.
     let server = task.spawn([sink listener] || {
-        var handlers = vec.Vec<task.Task>.new()
+        var handlers = vec.Vec<task.Task<i32>>.new()
         for i in 0..3 {
             match listener.accept() {
                 Result.Ok(conn) => {
@@ -47,7 +47,7 @@ fn run_demo(sink listener: net.Listener) -> i32 {
     })
 
     let rx = sync.Receiver<str>.new(8)
-    var clients = vec.Vec<task.Task>.new()
+    var clients = vec.Vec<task.Task<i32>>.new()
     var words = vec.Vec<str>.new()
     words.push("ping")
     words.push("pong")

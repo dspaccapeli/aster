@@ -99,6 +99,10 @@ func (c *Checker) checkPtrMethod(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt
 			return Invalid
 		}
 		params, ret = []ParamInfo{let(Usize)}, Str
+	case "as_raw":
+		ret = RawPtr
+	case "type_info":
+		ret = RawPtr
 	default:
 		c.diags.Add(callee.Span, "type %s has no method %q", pt, callee.Text)
 		return Invalid

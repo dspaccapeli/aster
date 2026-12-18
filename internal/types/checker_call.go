@@ -397,14 +397,14 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		var want *Type
 		if !hasUnbound(p.Type, bindings) {
 			want = c.checked.Substitute(p.Type, bindings)
-		} else if isLambda && p.Type.Kind == KindClosure && onlyReturnUnbound(p.Type, bindings) {
-			// The closure's body gives its return type, and with it the type parameter: `m.lock(|c| c.len())`.
+		} else if isLambda && (p.Type.Kind == KindClosure || p.Type.Kind == KindOwnedFn) && onlyReturnUnbound(p.Type, bindings) {
+			// The closure's body gives its return type, and with it the type parameter: `m.lock(|c| c.len())`, `thread.spawn(|| 42)`.
 			params := make([]ParamInfo, len(p.Type.FnParams))
 			for j, fp := range p.Type.FnParams {
 				fp.Type = c.checked.Substitute(fp.Type, bindings)
 				params[j] = fp
 			}
-			want = &Type{Kind: KindClosure, FnParams: params, FnReturn: inferReturn}
+			want = &Type{Kind: p.Type.Kind, Once: p.Type.Once, FnParams: params, FnReturn: inferReturn}
 		} else if isLambda {
 			c.diags.Add(c.file.Exprs[a].Span, "cannot infer the closure's parameter types in call to %q: pass the argument that fixes the type parameter before the closure", sig.Name)
 			c.checkExpr(a, nil)
@@ -425,7 +425,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			c.diags.Add(argSpan, "a named function cannot be passed to the generic closure parameter of %q yet; write a closure expression instead", sig.Name)
 			got = Invalid
 		}
-		if isLambda && p.Type.Kind == KindClosure && ContainsTypeParam(p.Type) {
+		if isLambda && (p.Type.Kind == KindClosure || p.Type.Kind == KindOwnedFn) && ContainsTypeParam(p.Type) {
 			if info := c.checked.Lambdas[a]; info != nil {
 				info.ABI = p.Type
 				if sig.Generic != nil {
@@ -433,7 +433,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 				}
 			}
 		}
-		if got != nil && got.Kind == KindClosure && !isLambda && ContainsTypeParam(p.Type) && !ContainsTypeParam(got) {
+		if got != nil && (got.Kind == KindClosure || got.Kind == KindOwnedFn) && !isLambda && ContainsTypeParam(p.Type) && !ContainsTypeParam(got) {
 			c.diags.Add(argSpan, "a closure parameter with a concrete type cannot be forwarded to the generic parameter of %q; write a closure expression instead", sig.Name)
 			got = Invalid
 		}
@@ -537,7 +537,7 @@ func hasUnbound(t *Type, bindings []*Type) bool {
 			}
 		}
 		return false
-	case KindClosure, KindFn:
+	case KindClosure, KindFn, KindOwnedFn:
 		for _, p := range t.FnParams {
 			if hasUnbound(p.Type, bindings) {
 				return true
@@ -580,6 +580,16 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 		}
 	case KindClosure:
 		if got.Kind != KindClosure || len(pt.FnParams) != len(got.FnParams) {
+			return false
+		}
+		for i, p := range pt.FnParams {
+			if p.Mode != got.FnParams[i].Mode || !c.unify(p.Type, got.FnParams[i].Type, bindings) {
+				return false
+			}
+		}
+		return c.unify(pt.FnReturn, got.FnReturn, bindings)
+	case KindOwnedFn:
+		if got.Kind != KindOwnedFn || pt.Once != got.Once || len(pt.FnParams) != len(got.FnParams) {
 			return false
 		}
 		for i, p := range pt.FnParams {

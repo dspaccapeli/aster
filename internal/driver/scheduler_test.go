@@ -57,7 +57,7 @@ fn main() -> i32 {
             return 0
         })
     }
-    var feeders = vec.Vec<thread.JoinHandle>.new()
+    var feeders = vec.Vec<thread.JoinHandle<i32>>.new()
     for t in 0..8 {
         let tx = work.sender()
         feeders.push(thread.spawn([sink tx] || {

@@ -146,7 +146,11 @@ func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *L
 			c.lambdas = c.lambdas[:len(c.lambdas)-1]
 			return nil
 		}
-		info.Type = c.checked.InternClosure(expected.FnParams, ret)
+		if expected.Kind == KindOwnedFn {
+			info.Type = c.checked.InternOwned(expected.FnParams, ret, expected.Once)
+		} else {
+			info.Type = c.checked.InternClosure(expected.FnParams, ret)
+		}
 	}
 
 	c.popScope()
@@ -222,7 +226,7 @@ func (c *Checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, expected *Type) *
 			c.diags.Add(e.Span, "an owned fn cannot change what it captured (%q): its next call would see the change; use a once fn", cp.Name)
 		}
 	}
-	return expected
+	return info.Type
 }
 
 // checkNamedFnAsClosure accepts the name of a plain function where a scoped fn(...) -> R parameter is

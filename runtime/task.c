@@ -157,9 +157,11 @@ struct AsterTask {
     size_t stack_size;
     _Atomic int state;
     AsterOwnedClosure fn;
-    pthread_mutex_t mu; /* guards done, result and joiner */
+    pthread_mutex_t mu; /* guards done, taken and joiner */
     bool done;
-    int32_t result;
+    bool taken;
+    void* result_slot;
+    const AsterTypeInfo* result_ti;
     AsterParker* joiner;
     atomic_int refs; /* the running task and its handle */
     struct AsterTask* next;
@@ -860,9 +862,8 @@ void aster_task_main(AsterTask* t) {
     AsterWorker* w = current_worker();
     __sanitizer_finish_switch_fiber(NULL, &w->stack_bottom, &w->stack_size);
 #endif
-    int32_t r = ((int32_t (*)(void*))t->fn.fn)(t->fn.env);
+    ((void (*)(void*, void*))t->fn.fn)(t->fn.env, t->result_slot);
     pthread_mutex_lock(&t->mu);
-    t->result = r;
     t->done = true;
     if (t->joiner) {
         aster_unpark(t->joiner);
@@ -1105,6 +1106,10 @@ bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline) {
 
 static void task_release(AsterTask* t) {
     if (atomic_fetch_sub(&t->refs, 1) == 1) {
+        if (!t->taken && t->result_slot && t->result_ti) {
+            aster_drop_any(t->result_ti, t->result_slot);
+        }
+        free(t->result_slot);
         pthread_mutex_destroy(&t->mu);
         free(t);
     }
@@ -1114,9 +1119,8 @@ static void task_release(AsterTask* t) {
 /* With no way to switch stacks here, a task is a thread (D12). */
 static void* task_thread_main(void* arg) {
     AsterTask* t = (AsterTask*)arg;
-    int32_t r = ((int32_t (*)(void*))t->fn.fn)(t->fn.env);
+    ((void (*)(void*, void*))t->fn.fn)(t->fn.env, t->result_slot);
     pthread_mutex_lock(&t->mu);
-    t->result = r;
     t->done = true;
     if (t->joiner) {
         aster_unpark(t->joiner);
@@ -1127,10 +1131,12 @@ static void* task_thread_main(void* arg) {
 }
 #endif
 
-void* aster_task_spawn(AsterOwnedClosure f) {
+void* aster_task_spawn_any(const void* f_ptr, void* slot, const void* ti) {
     AsterTask* t = (AsterTask*)aster_alloc(sizeof(AsterTask));
     memset(t, 0, sizeof *t);
-    t->fn = f;
+    memcpy(&t->fn, f_ptr, sizeof(AsterOwnedClosure));
+    t->result_slot = slot;
+    t->result_ti = (const AsterTypeInfo*)ti;
     pthread_mutex_init(&t->mu, NULL);
     atomic_init(&t->refs, 2);
 #if ASTER_TASK_SWITCH
@@ -1157,7 +1163,7 @@ void* aster_task_spawn(AsterOwnedClosure f) {
     return t;
 }
 
-int32_t aster_task_join(void* raw) {
+void aster_task_join_any(void* raw) {
     AsterTask* t = (AsterTask*)raw;
     pthread_mutex_lock(&t->mu);
     if (!t->done) {
@@ -1169,9 +1175,8 @@ int32_t aster_task_join(void* raw) {
         t->joiner = NULL;
         aster_parker_destroy(&p);
     }
-    int32_t r = t->result;
+    t->taken = true;
     pthread_mutex_unlock(&t->mu);
-    return r;
 }
 
 void aster_task_release(void* raw) {

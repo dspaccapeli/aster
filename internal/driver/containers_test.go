@@ -558,7 +558,7 @@ fn work(sink j: Job) -> i32 { var v = vec.Vec<str>.new()
 fn main() -> i32 { var b = core.Builder.new()
  b.push("shared")
  let s = b.to_str()
- var hs = vec.Vec<thread.JoinHandle>.new()
+ var hs = vec.Vec<thread.JoinHandle<i32>>.new()
  for i in 0..8 { hs.push(thread.spawn([s, i] || work(Job { name: s, n: i }))) }
  var sum = 0
  while !hs.is_empty() { sum += hs.remove(0).join() }

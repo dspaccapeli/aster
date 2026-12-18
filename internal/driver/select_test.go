@@ -93,7 +93,7 @@ fn main() -> i32 {
     let jobs = sync.Receiver<i64>.new(8)
     let submit = jobs.sender()
     let sum = sync.Atomic.new(0)
-    var workers = vec.Vec<thread.JoinHandle>.new()
+    var workers = vec.Vec<thread.JoinHandle<i32>>.new()
     for w in 0..4 {
         let rx = jobs.clone()
         let acc = sum.clone()

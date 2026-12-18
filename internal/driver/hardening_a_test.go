@@ -205,7 +205,7 @@ fn main() -> i32 {
         Option.Some(l) => {
             let sl = sync.Shared<net.Listener>.new(sink l)
             let accepted = sync.Atomic.new(0)
-            var acceptors = vec.Vec<task.Task>.new()
+            var acceptors = vec.Vec<task.Task<i32>>.new()
             for i in 0..4 {
                 let s = sl.clone()
                 let cnt = accepted.clone()
@@ -232,7 +232,7 @@ fn main() -> i32 {
                     return ok
                 }))
             }
-            var clients = vec.Vec<task.Task>.new()
+            var clients = vec.Vec<task.Task<i32>>.new()
             for i in 0..4 {
                 clients.push(task.spawn([port] || {
                     match net.connect("127.0.0.1", port) {

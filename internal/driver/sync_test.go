@@ -29,7 +29,7 @@ impl Drop for Job {
     }
 }
 
-fn join_all(sink hs: vec.Vec<thread.JoinHandle>) -> i32 {
+fn join_all(sink hs: vec.Vec<thread.JoinHandle<i32>>) -> i32 {
     var all = hs
     var sum = 0
     while all.len() > 0 {
@@ -44,7 +44,7 @@ fn join_all(sink hs: vec.Vec<thread.JoinHandle>) -> i32 {
 fn main() -> i32 {
     // A counter changed by 8 threads.
     let count = sync.Mutex<i64>.new(0)
-    var hs = vec.Vec<thread.JoinHandle>.new()
+    var hs = vec.Vec<thread.JoinHandle<i32>>.new()
     for i in 0..8 {
         let c = count.clone()
         hs.push(thread.spawn([sink c] || {
@@ -61,7 +61,7 @@ fn main() -> i32 {
     let jobs = sync.Receiver<Job>.new(8)
     let results = sync.Receiver<i64>.new(100) // room for every result: main reads them only after sending all jobs
     let submit = jobs.sender()
-    var workers = vec.Vec<thread.JoinHandle>.new()
+    var workers = vec.Vec<thread.JoinHandle<i32>>.new()
     for w in 0..4 {
         let rx = jobs.clone()
         let tx = results.sender()
@@ -103,7 +103,7 @@ fn main() -> i32 {
     // Shared, read from threads; Atomic.
     let words = sync.Shared<vec.Vec<str>>.new(vec.Vec<str>.new())
     let hits = sync.Atomic.new(0)
-    var readers = vec.Vec<thread.JoinHandle>.new()
+    var readers = vec.Vec<thread.JoinHandle<i32>>.new()
     for i in 0..3 {
         let w = words.clone()
         let h = hits.clone()

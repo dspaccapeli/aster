@@ -141,10 +141,10 @@ Benchmarks are described in [bench/README.md](bench/README.md).
 These are deliberate v0.1 scope cuts or open gaps, not bugs:
 
 - No stored or returned references, partial moves, unwinding panics, or macros.
-- Owned/once closures cannot yet be created inside generic functions or mention type parameters directly in their signature.
+- Owned/once closures cannot yet be created inside generic functions.
 - `Slice<T>` is a borrowed view: it can be used or passed to a call, but not returned, copied, stored or sent to a thread.
   Taking part of a slice (`s[a..b]`) is not supported yet.
 - A `for` loop cannot change the elements it iterates over (loop over the indexes instead), and `match` bindings cannot mutate payloads in place (`match sink` moves them out).
-- `thread.spawn` and `task.spawn` currently return `i32` (non-generic `JoinHandle` / `Task`), and `select` supports `recv` and `timeout` cases (no `send` cases yet). See [std/README.md](std/README.md).
+- `select` supports `recv` and `timeout` cases (no `send` cases yet). See [std/README.md](std/README.md).
 - `rawptr`, `Ptr<T>` and `extern "C"` are unchecked, so memory safety holds only as far as the `unsafe` code using them
   is correct. Every such operation requires an `unsafe` block or `unsafe fn`.

@@ -6,7 +6,7 @@ import "std/vec"
 fn main() -> i32 {
     var total: i64 = 0
     for batch in 0..100 {
-        var tasks = vec.Vec<task.Task>.with_capacity(1000)
+        var tasks = vec.Vec<task.Task<i32>>.with_capacity(1000)
         for i in 0..1000 {
             let n = batch * 1000 + i
             tasks.push(task.spawn([n] || (n % 7) as i32))

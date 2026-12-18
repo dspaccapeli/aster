@@ -13,7 +13,7 @@ import "std/task"
 import "std/thread"
 import "std/vec"
 
-fn join_all(sink ts: vec.Vec<task.Task>) -> i32 {
+fn join_all(sink ts: vec.Vec<task.Task<i32>>) -> i32 {
     var all = ts
     var sum = 0
     while all.len() > 0 {
@@ -41,7 +41,7 @@ fn main() -> i32 {
 
     // A Mutex contended by tasks that yield while others wait for it.
     let counter = sync.Mutex<i64>.new(0)
-    var ts = vec.Vec<task.Task>.new()
+    var ts = vec.Vec<task.Task<i32>>.new()
     for i in 0..100 {
         let c = counter.clone()
         ts.push(task.spawn([sink c] || {
@@ -76,7 +76,7 @@ fn main() -> i32 {
 
     // A sleeping task, and tasks that sleep while others run.
     let sleepers = sync.Atomic.new(0)
-    var ss = vec.Vec<task.Task>.new()
+    var ss = vec.Vec<task.Task<i32>>.new()
     for i in 0..50 {
         let a = sleepers.clone()
         ss.push(task.spawn([sink a] || {

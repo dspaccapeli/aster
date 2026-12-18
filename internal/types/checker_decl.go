@@ -688,10 +688,5 @@ func (c *Checker) resolveOwnedFnType(te ast.TypeExpr) *Type {
 			return Invalid
 		}
 	}
-	t := c.checked.InternOwned(params, ret, te.Kind == ast.TypeOnce)
-	if ContainsTypeParam(t) {
-		c.diags.Add(te.Span, "%s mentions a type parameter; owned closure types cannot yet, but a type parameter can stand for one", t)
-		return Invalid
-	}
-	return t
+	return c.checked.InternOwned(params, ret, te.Kind == ast.TypeOnce)
 }

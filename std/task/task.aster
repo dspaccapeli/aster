@@ -8,33 +8,45 @@
 // tasks and threads share. A task has a 512 KB stack. A C call that blocks, such as reading a file, still holds its
 // worker. Where the runtime cannot switch stacks (another CPU, or tcc), a task is a thread.
 
-extern "C" fn aster_task_spawn(sink f: once fn() -> i32) -> rawptr
-extern "C" fn aster_task_join(t: rawptr) -> i32
+extern "C" fn aster_task_spawn_any(f_ptr: rawptr, slot: rawptr, ti: rawptr) -> rawptr
+extern "C" fn aster_task_join_any(t: rawptr)
 extern "C" fn aster_task_release(t: rawptr)
 extern "C" fn aster_task_sleep_ms(ms: i64)
 extern "C" fn aster_task_yield()
 
-// A running task. Dropping it without join lets the task finish on its own.
-pub struct Task {
+// A running task returning a value of type T. Dropping it without join lets the task finish on its own
+// and drops its result.
+pub struct Task<T> {
     raw: rawptr,
+    slot: Ptr<T>,
 }
 
-impl Drop for Task {
+impl<T> Drop for Task<T> {
     fn drop(inout self) {
         unsafe { aster_task_release(self.raw) }
     }
 }
 
-impl Task {
+impl<T> Task<T> {
     // Waits for the task to finish and returns its function's result.
-    pub fn join(sink self) -> i32 {
-        unsafe { return aster_task_join(self.raw) }
+    pub fn join(sink self) -> T {
+        unsafe {
+            aster_task_join_any(self.raw)
+            return self.slot.take()
+        }
     }
 }
 
 // Starts f as a task. What f captures with `sink` moves to it: `task.spawn([sink job] || work(sink job))`.
-pub fn spawn(sink f: once fn() -> i32) -> Task {
-    unsafe { return Task { raw: aster_task_spawn(sink f) } }
+pub fn spawn<T>(sink f: once fn() -> T) -> Task<T> {
+    unsafe {
+        let slot: Ptr<T> = ptr_alloc(1)
+        let fp: Ptr<once fn() -> T> = ptr_alloc(1)
+        fp.write(sink f)
+        let raw = aster_task_spawn_any(fp.as_raw(), slot.as_raw(), slot.type_info())
+        fp.free()
+        return Task { raw: raw, slot: slot }
+    }
 }
 
 // Waits ms milliseconds; other tasks run meanwhile.

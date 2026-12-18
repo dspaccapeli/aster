@@ -128,11 +128,11 @@ OS threads on top of `pthread`.
 
 | Item | Description |
 | :--- | :--- |
-| `spawn(sink f: once fn() -> i32) -> JoinHandle` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
-| `JoinHandle.join(sink self) -> i32` | Waits and returns the thread function's result; dropping a `JoinHandle` without joining detaches the thread, which finishes on its own |
+| `spawn<T>(sink f: once fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
+| `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result |
 | `join(f: scoped fn(), g: scoped fn())` | Runs `f` here and `g` on another thread, and returns when both are done. They may borrow the caller's variables, but not both change the same one. With every CPU busy, `g` runs here after `f`. |
 
-`JoinHandle` is not generic yet: thread functions return `i32`. See SPEC §10.2 for fork-join.
+See SPEC §10.2 for fork-join.
 
 ## `std/task`
 
@@ -141,8 +141,8 @@ and threads share through `std/sync`, whose waits park a task instead of blockin
 
 | Item | Description |
 | :--- | :--- |
-| `spawn(sink f: once fn() -> i32) -> Task` | Starts `f` as a task: `task.spawn([sink job] \|\| work(sink job))` |
-| `Task.join(sink self) -> i32` | Waits for the task and returns its result; dropping a `Task` without joining lets it finish on its own |
+| `spawn<T>(sink f: once fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(sink job))` |
+| `Task<T>.join(sink self) -> T` | Waits for the task and returns its result; dropping a `Task<T>` without joining lets it finish on its own and drops its result |
 | `sleep(ms: i64)` | Waits `ms` milliseconds while other tasks run |
 | `yield()` | Lets other tasks run first |
 

@@ -163,8 +163,6 @@ fn main() -> i32 { return 0 }`, `cannot move out of borrowed parameter "r"`},
  return 0 }`, `cannot capture the slice "s"`},
 		{"an owned closure in generic code", `fn g<T>(sink x: T) -> once fn() -> i32 { return [sink x] || 1 }
 fn main() -> i32 { return 0 }`, "cannot be created in generic code yet"},
-		{"an owned fn type with a type parameter", `fn g<T>(f: owned fn(T) -> i32) -> i32 { return 0 }
-fn main() -> i32 { return 0 }`, "owned closure types cannot yet"},
 		{"calling a once fn held in a field", `struct S { f: once fn() -> i32 }
 fn main() -> i32 { let s = S { f: || 1 }
  return s.f() }`, "partial move"},

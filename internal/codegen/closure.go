@@ -303,12 +303,39 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	}
 	e.curFn = &types.FnSig{Name: "<closure>", Params: info.Params, Return: ret}
 	e.ptrParams = make(map[string]bool)
+	abi := info.Type
+	if info.ABI != nil {
+		abi = info.ABI
+	}
+	retOut := opaque(abi.FnReturn)
 	params := []string{"void* _envp"}
-	for _, p := range info.Params {
+	if retOut {
+		params = append(params, "void* out_ret")
+	}
+	var prologue []string
+	for i, p := range info.Params {
 		if e.paramIsPtr(p, false) {
 			e.ptrParams[p.Name] = true
 		}
-		params = append(params, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
+		ap := abi.FnParams[i]
+		if opaque(ap.Type) && !opaque(p.Type) {
+			g := fmt.Sprintf("_g%d", i)
+			params = append(params, fmt.Sprintf("%s %s", e.cParamType(ap, false), g))
+			ct := e.cType(p.Type, false)
+			name := MangleLocal(p.Name)
+			switch {
+			case p.Mode == ast.ModeInout:
+				prologue = append(prologue, fmt.Sprintf("%s* %s = (%s*)%s;", ct, name, ct, g))
+			case p.Mode == ast.ModeSink:
+				prologue = append(prologue, fmt.Sprintf("%s %s = *(%s*)%s;", ct, name, ct, g))
+			case passByValue(p.Type):
+				prologue = append(prologue, fmt.Sprintf("%s %s = *(const %s*)%s;", ct, name, ct, g))
+			default:
+				prologue = append(prologue, fmt.Sprintf("const %s* %s = (const %s*)%s;", ct, name, ct, g))
+			}
+		} else {
+			params = append(params, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
+		}
 	}
 
 	if hasEnv {
@@ -332,7 +359,11 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 		e.indent--
 		e.line("}")
 	}
-	e.line("static %s %s(%s) {", e.cType(ret, false), fnName, strings.Join(params, ", "))
+	cret := e.cType(ret, false)
+	if retOut {
+		cret = "void"
+	}
+	e.line("static %s %s(%s) {", cret, fnName, strings.Join(params, ", "))
 	e.indent++
 	switch {
 	case !hasEnv:
@@ -347,6 +378,10 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	default:
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
 	}
+	for _, l := range prologue {
+		e.line("%s", l)
+	}
+	e.lamRetOut = retOut && !opaque(ret)
 	e.indent--
 	e.withDescriptors(e.sb.Len(), func() {
 		e.indent++
@@ -361,6 +396,12 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 			e.flushPreStmts()
 			if ret == types.Void {
 				e.line("(void)(%s);", val)
+				e.emitDropOps(e.drops.LambdaDrops[eid])
+			} else if retOut && opaque(ret) {
+				e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(ret))
+				e.emitDropOps(e.drops.LambdaDrops[eid])
+			} else if retOut {
+				e.line("*(%s*)out_ret = %s;", e.cType(ret, false), val)
 				e.emitDropOps(e.drops.LambdaDrops[eid])
 			} else if drops := e.drops.LambdaDrops[eid]; len(drops) > 0 {
 				tmp := e.freshTmp("ret")

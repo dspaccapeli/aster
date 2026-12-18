@@ -18,7 +18,7 @@ fn main() -> i32 {
     let ch = sync.Receiver<i64>.new(1)
     let sum = sync.Atomic.new(0)
     let count = sync.Atomic.new(0)
-    var rs = vec.Vec<task.Task>.new()
+    var rs = vec.Vec<task.Task<i32>>.new()
     for r in 0..4 {
         let rx = ch.clone()
         let s = sum.clone()
@@ -31,7 +31,7 @@ fn main() -> i32 {
             return 0
         }))
     }
-    var hs = vec.Vec<thread.JoinHandle>.new()
+    var hs = vec.Vec<thread.JoinHandle<i32>>.new()
     for k in 0..12 {
         let tx = ch.sender()
         if k < 8 {
