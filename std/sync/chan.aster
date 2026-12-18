@@ -1,0 +1,151 @@
+// Bounded MPMC channels: Receiver<T> and Sender<T>.
+//
+//     let rx = sync.Receiver<Job>.new(64)          // a bounded channel: send waits while 64 are queued
+//     let tx = rx.sender()
+//     thread.spawn([sink rx] || {
+//         rx.each(|job| run(sink job))             // until every sender is gone
+//         return 0
+//     })
+//     tx.send(sink job)
+
+extern "C" fn aster_chan_new(cap: usize) -> rawptr
+extern "C" fn aster_chan_add(raw: rawptr, sender: bool)
+extern "C" fn aster_chan_remove(raw: rawptr, sender: bool) -> bool
+extern "C" fn aster_chan_try_send(raw: rawptr) -> i64
+extern "C" fn aster_chan_sent(raw: rawptr, index: usize)
+extern "C" fn aster_chan_try_recv(raw: rawptr) -> i64
+extern "C" fn aster_chan_received(raw: rawptr, index: usize)
+extern "C" fn aster_chan_wait(raw: rawptr, for_room: bool)
+extern "C" fn aster_chan_free(raw: rawptr)
+
+// The receiving end of a channel. Several receivers, made with clone(), share the values: each goes to one of them.
+pub struct Receiver<T> {
+    raw: rawptr, // the ring's positions and stamps, the waiters and the counts (chan.c)
+    buf: Ptr<T>, // the queued values
+}
+
+// The sending end. The stream ends, after the values already sent, once the channel has had a sender and every one
+// of them is gone.
+pub struct Sender<T> {
+    raw: rawptr,
+    buf: Ptr<T>,
+}
+
+// What the last handle of a channel does: drop the values nobody received, and free the buffer and the block.
+unsafe fn free_channel<T>(raw: rawptr, buf: Ptr<T>) {
+    while true {
+        let i = aster_chan_try_recv(raw)
+        if i < 0 {
+            break
+        }
+        buf.add(i as usize).drop_in_place()
+        aster_chan_received(raw, i as usize)
+    }
+    buf.free()
+    aster_chan_free(raw)
+}
+
+impl<T> Drop for Receiver<T> {
+    fn drop(inout self) {
+        unsafe {
+            if aster_chan_remove(self.raw, false) {
+                free_channel(self.raw, self.buf)
+            }
+        }
+    }
+}
+
+impl<T> Drop for Sender<T> {
+    fn drop(inout self) {
+        unsafe {
+            if aster_chan_remove(self.raw, true) {
+                free_channel(self.raw, self.buf)
+            }
+        }
+    }
+}
+
+impl<T> Clone for Receiver<T> {
+    fn clone(self) -> Receiver<T> {
+        unsafe {
+            aster_chan_add(self.raw, false)
+            return Receiver<T> { raw: self.raw, buf: self.buf }
+        }
+    }
+}
+
+impl<T> Clone for Sender<T> {
+    fn clone(self) -> Sender<T> {
+        unsafe {
+            aster_chan_add(self.raw, true)
+            return Sender<T> { raw: self.raw, buf: self.buf }
+        }
+    }
+}
+
+impl<T> Receiver<T> {
+    // A channel that holds up to capacity values that were sent and not yet received.
+    pub fn new(capacity: usize) -> Receiver<T> {
+        if capacity == 0 {
+            panic("a channel needs a capacity of at least 1")
+        }
+        unsafe { return Receiver<T> { raw: aster_chan_new(capacity), buf: ptr_alloc(capacity) } }
+    }
+
+    // A sender for this channel.
+    pub fn sender(self) -> Sender<T> {
+        unsafe {
+            aster_chan_add(self.raw, true)
+            return Sender<T> { raw: self.raw, buf: self.buf }
+        }
+    }
+
+    // The next value, waiting for one if none is queued, or None once the stream has ended.
+    pub fn recv(self) -> Option<T> {
+        unsafe {
+            while true {
+                let i = aster_chan_try_recv(self.raw)
+                if i >= 0 {
+                    let v = self.buf.add(i as usize).take()
+                    aster_chan_received(self.raw, i as usize)
+                    return Option.Some(v)
+                }
+                if i == -2 {
+                    return Option.None
+                }
+                aster_chan_wait(self.raw, false)
+            }
+            return Option.None
+        }
+    }
+
+    // Runs f on each value as it arrives, until the stream ends.
+    pub fn each(self, f: scoped fn(sink T)) {
+        while true {
+            match self.recv() {
+                Option.Some(v) => f(sink v)
+                Option.None => return
+            }
+        }
+    }
+}
+
+impl<T> Sender<T> {
+    // Queues v, waiting while the channel is full. Returns None once v is queued, or Some(v), giving it back, if no
+    // receiver is left to take it.
+    pub fn send(self, sink v: T) -> Option<T> {
+        unsafe {
+            var i = aster_chan_try_send(self.raw)
+            while i == -1 {
+                aster_chan_wait(self.raw, true)
+                i = aster_chan_try_send(self.raw)
+            }
+            if i == -2 {
+                return Option.Some(v)
+            }
+            self.buf.add(i as usize).write(sink v)
+            aster_chan_sent(self.raw, i as usize)
+            return Option.None
+        }
+    }
+}

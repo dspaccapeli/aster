@@ -1,4 +1,4 @@
-/* std/time: monotonic clock, wall clock, and OS thread sleep. */
+/* std/time: monotonic clock, wall clock, and task-aware sleep. */
 
 #include "runtime.h"
 
@@ -25,6 +25,17 @@ void aster_time_realtime(int64_t* secs_out, uint32_t* nanos_out) {
 
 void aster_time_sleep_ns(uint64_t ns) {
     if (ns == 0) {
+        return;
+    }
+    /* Inside an M:N task, park the task so its worker thread can run other tasks meanwhile. */
+    if (aster_in_task()) {
+        uint64_t ms = (ns / 1000000ULL) + (ns % 1000000ULL != 0 ? 1ULL : 0ULL);
+        int64_t now = aster_now_ms();
+        int64_t deadline = (ms >= (uint64_t)(INT64_MAX - now)) ? INT64_MAX : now + (int64_t)ms;
+        AsterParker p;
+        aster_parker_init(&p);
+        aster_park(&p, NULL, deadline);
+        aster_parker_destroy(&p);
         return;
     }
     uint64_t secs = ns / 1000000000ULL;

@@ -203,7 +203,7 @@ Monotonic clock (`Instant`), wall clock (`SystemTime`), and non-negative time sp
 | `Instant.elapsed()`, `duration_since(earlier)`, `checked_duration_since(earlier)`, `checked_add/sub`, `Ord` | Elapsed time and monotonic arithmetic |
 | `SystemTime.now()` / `time.system_now()`, `from_unix_secs`, `from_unix_millis` | Wall-clock UTC timestamp (not monotonic) |
 | `SystemTime.unix_secs/millis/nanos`, `subsec_nanos`, `duration_since(earlier) -> Option<Duration>`, `checked_add/sub`, `Ord` | Wall-clock accessors and checked arithmetic |
-| `sleep(d: Duration)` | Sleeps the current OS thread (retries on `EINTR`); inside a `std/task` task, prefer `task.sleep(ms)` |
+| `sleep(d: Duration)` | Sleeps for `d`: inside a `std/task` task, parks the task so its worker runs other tasks; on an OS thread, sleeps with `nanosleep` (retrying on `EINTR`) |
 
 ## `std/os`
 

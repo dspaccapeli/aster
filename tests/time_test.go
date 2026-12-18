@@ -169,3 +169,47 @@ func TestStdTime(t *testing.T) {
 		})
 	}
 }
+
+const timeTaskSleepProgram = `
+import "std/io"
+import "std/task"
+import "std/time"
+import "std/vec"
+
+fn main() -> i32 {
+    let start = time.now()
+    var handles = vec.Vec<task.Task<i32>>.new()
+    for i in 0..40 {
+        handles.push(task.spawn([i] || {
+            time.sleep(time.Duration.from_millis(25))
+            return i
+        }))
+    }
+    var sum = 0
+    while handles.len() > 0 {
+        match handles.pop() {
+            Option.Some(h) => { sum += h.join() }
+            Option.None => {}
+        }
+    }
+    if sum != 780 { return 1 }
+    if start.elapsed().as_millis() < 20 { return 2 }
+    io.println("task sleep ok")
+    return 0
+}
+`
+
+func TestStdTimeSleepParksTasks(t *testing.T) {
+	for _, san := range append([]string{""}, sanitizerModes()...) {
+		name := san
+		if name == "" {
+			name = "plain"
+		}
+		t.Run(name, func(t *testing.T) {
+			code, out := runSanitized(t, sanitizedProgram(t, timeTaskSleepProgram, san))
+			if code != 0 || !strings.Contains(out, "task sleep ok") || (san != "" && hasSanitizerReport(out)) {
+				t.Fatalf("exit %d, output:\n%s", code, out)
+			}
+		})
+	}
+}
