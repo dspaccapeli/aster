@@ -599,7 +599,7 @@ name = "myapp"
 allow_unsafe = ["@aster/task"]
 
 [deps]
-"@aster/task" = { path = "../aster/packages/task" }
+"@aster/task" = { git = "https://github.com/dspaccapeli/aster-task.git", tag = "v0.0.1" }
 "@alice/json" = { url = "https://example.com/json-1.2.0.tar.gz" }
 "@bob/csv"    = { git = "https://example.com/csv.git", tag = "v1.0.0" }
 ```
@@ -663,7 +663,7 @@ descriptors to the one compiled body.
 `runtime/` holds only the language ABI, safety checks and a few shared helpers (D13). `runtime.h` is included by every
 generated `.c` file, and `core.c` is compiled once per toolchain (cached like a package) and linked in. A library's C code
 lives as `*.c`/`*.h` files inside its own package directory, and is compiled and linked only when the package is imported:
-`std/sync/chan.c`, `packages/task/task.c` (the task scheduler and timers), `packages/net/net.c` (the kqueue/epoll poller).
+`std/sync/chan.c`, `@aster/task`'s `task.c` (the task scheduler and timers), `@aster/net`'s `net.c` (the kqueue/epoll poller).
 `runtime.h` has:
 - `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
@@ -743,7 +743,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `@aster/task` | Tasks: `spawn<T>(f: once fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
 | `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |
 
-`@aster/task` and `@aster/net` are official packages in `packages/`, imported through `aster.pkg` (§7.1).
+`@aster/task` ([dspaccapeli/aster-task](https://github.com/dspaccapeli/aster-task)) and `@aster/net` ([dspaccapeli/aster-net](https://github.com/dspaccapeli/aster-net)) are official external packages imported through `aster.pkg` (§7.1).
 
 ### 10.1 Sharing state across threads
 

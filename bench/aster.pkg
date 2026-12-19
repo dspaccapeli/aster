@@ -1,0 +1,6 @@
+name = "aster-bench"
+allow_unsafe = ["@aster/task", "@aster/net"]
+
+[deps]
+"@aster/task" = { git = "https://github.com/dspaccapeli/aster-task.git", tag = "v0.0.1" }
+"@aster/net"  = { git = "https://github.com/dspaccapeli/aster-net.git",  tag = "v0.0.1" }

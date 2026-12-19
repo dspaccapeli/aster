@@ -9,21 +9,21 @@ const channelProgram = `
 import "std/core"
 import "std/io"
 import "std/sync"
-import "@aster/task"
 import "std/thread"
+import "std/time"
 import "std/vec"
 
 fn main() -> i32 {
-    // Capacity 1: 8 sender tasks and 4 sender threads, 4 receiver tasks.
+    // Capacity 1: 12 sender threads, 4 receiver threads.
     let ch = sync.Receiver<i64>.new(1)
     let sum = sync.Atomic.new(0)
     let count = sync.Atomic.new(0)
-    var rs = vec.Vec<task.Task<i32>>.new()
+    var rs = vec.Vec<thread.JoinHandle<i32>>.new()
     for r in 0..4 {
         let rx = ch.clone()
         let s = sum.clone()
         let n = count.clone()
-        rs.push(task.spawn([sink rx, sink s, sink n] || {
+        rs.push(thread.spawn([sink rx, sink s, sink n] || {
             rx.each(|v| {
                 s.add(v)
                 n.add(1)
@@ -34,17 +34,10 @@ fn main() -> i32 {
     var hs = vec.Vec<thread.JoinHandle<i32>>.new()
     for k in 0..12 {
         let tx = ch.sender()
-        if k < 8 {
-            task.spawn([sink tx, k] || {
-                for i in 0..2000 { tx.send((k * 2000 + i) as i64) }
-                return 0
-            })
-        } else {
-            hs.push(thread.spawn([sink tx, k] || {
-                for i in 0..2000 { tx.send((k * 2000 + i) as i64) }
-                return 0
-            }))
-        }
+        hs.push(thread.spawn([sink tx, k] || {
+            for i in 0..2000 { tx.send((k * 2000 + i) as i64) }
+            return 0
+        }))
     }
     core.drop(sink ch)
     while hs.len() > 0 {
@@ -75,7 +68,7 @@ fn main() -> i32 {
     }
     for k in 0..8 {
         let tx = ch2.sender()
-        task.spawn([sink tx, k] || {
+        thread.spawn([sink tx, k] || {
             for i in 0..1000 { tx.send((k * 1000 + i) as i64) }
             return 0
         })
@@ -96,26 +89,16 @@ fn main() -> i32 {
     for r in 0..5 {
         let rx = quiet.clone()
         let e = ended.clone()
-        if r < 4 {
-            rs.push(task.spawn([sink rx, sink e] || {
-                match rx.recv() {
-                    Option.Some(v) => return 1
-                    Option.None => { e.add(1) }
-                }
-                return 0
-            }))
-        } else {
-            hs.push(thread.spawn([sink rx, sink e] || {
-                match rx.recv() {
-                    Option.Some(v) => return 1
-                    Option.None => { e.add(1) }
-                }
-                return 0
-            }))
-        }
+        hs.push(thread.spawn([sink rx, sink e] || {
+            match rx.recv() {
+                Option.Some(v) => return 1
+                Option.None => { e.add(1) }
+            }
+            return 0
+        }))
     }
     core.drop(sink quiet)
-    task.sleep(20)
+    time.sleep(time.Duration.from_millis(20))
     core.drop(sink tx)
     while hs.len() > 0 {
         match hs.pop() {
@@ -142,7 +125,7 @@ fn main() -> i32 {
     for k in 0..3 {
         let tx = full.sender()
         let b = back.clone()
-        rs.push(task.spawn([sink tx, sink b] || {
+        rs.push(thread.spawn([sink tx, sink b] || {
             var v = vec.Vec<i64>.new()
             v.push(2)
             match tx.send(sink v) {
@@ -152,7 +135,7 @@ fn main() -> i32 {
             return 0
         }))
     }
-    task.sleep(20)
+    time.sleep(time.Duration.from_millis(20))
     core.drop(sink full)
     while rs.len() > 0 {
         match rs.pop() {
@@ -167,11 +150,11 @@ fn main() -> i32 {
     let b = sync.Receiver<i64>.new(1)
     let ta = a.sender()
     let tb = b.sender()
-    task.spawn([sink ta] || {
+    thread.spawn([sink ta] || {
         for i in 0..5000 { ta.send(i as i64) }
         return 0
     })
-    task.spawn([sink tb] || {
+    thread.spawn([sink tb] || {
         for i in 0..5000 { tb.send((i * 2) as i64) }
         return 0
     })

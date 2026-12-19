@@ -62,7 +62,6 @@ func runSanitized(t *testing.T, bin string) (int, string) {
 func sanitizedProgram(t *testing.T, src, san string) string {
 	t.Helper()
 	root := t.TempDir()
-	ensureOfficialManifest(t, root, src)
 	dir := filepath.Join(root, "app")
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
@@ -215,7 +214,6 @@ func TestExamplesRunCleanUnderSanitizers(t *testing.T) {
 		{"../examples/generics_traits", 0},
 		{"../examples/closures", 0},
 		{"../examples/parallel_workers/app", 0},
-		{"../examples/tasks_net", 0},
 	}
 	for _, san := range modes {
 		for _, ex := range examples {

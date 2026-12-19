@@ -64,7 +64,7 @@ fn main() -> i32 {
 }
 ```
 
-More runnable programs in [examples/](examples): `hello.aster`, `pipeline` (enums, `match`, `?`, `Drop`), `generics_traits`, `closures` (scoped & owned closures), `parallel_workers` (multi-package, OS threads), and `tasks_net` (`Vec`, `Map`, `@aster/task`, `select`, `@aster/net`).
+More runnable programs in [examples/](examples): `hello.aster`, `pipeline` (enums, `match`, `?`, `Drop`), `generics_traits`, `closures` (scoped & owned closures), and `parallel_workers` (multi-package, OS threads). Official external packages: [`@aster/task`](https://github.com/dspaccapeli/aster-task) and [`@aster/net`](https://github.com/dspaccapeli/aster-net).
 
 ---
 
@@ -78,7 +78,7 @@ go build -o aster ./cmd/aster
 ./aster run    examples/hello.aster            # build to a temp binary and run
 ./aster run    examples/pipeline               # run a package directory
 ./aster build  examples/hello.aster --release  # clang -O2 -flto
-./aster check  examples/tasks_net              # type- & borrow-check without building
+./aster check  examples/pipeline               # type- & borrow-check without building
 ./aster test   ./...                           # compile and run @test functions in *_test.aster
 ./aster fetch                                  # fetch & SHA-256 pin deps from aster.pkg
 ./aster vendor                                 # vendor locked deps for offline builds
@@ -120,7 +120,6 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 | `internal/` | Compiler passes & tooling (`lexer`, `parser`, `ast`, `types`, `borrow`, `pkg`, `codegen`, `driver`, `lsp`) |
 | `runtime/` | Minimal C core (`runtime.h` + `core.c`: ABI types, safety checks, Parker hook, clock/errno helpers) |
 | `std/` | Minimal portable core (`core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `os`, `fs`, `test`) |
-| `packages/` | Official `@aster/*` packages (`@aster/task`, `@aster/net`) wired via root `aster.pkg` |
 | `editors/` | Tree-sitter grammar and highlight queries (`editors/tree-sitter/`) |
 | `tests/` | End-to-end language, runtime, stdlib, package-management, and sanitizer tests |
 | `examples/`, `bench/` | Runnable examples and C/Go/Rust benchmark suite |

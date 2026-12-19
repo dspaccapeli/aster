@@ -1,50 +1,18 @@
 package tests
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"aster-lang/internal/driver"
 )
 
-func ensureOfficialManifest(t *testing.T, rootDir string, texts ...string) {
-	t.Helper()
-	if _, err := os.Stat(filepath.Join(rootDir, "aster.pkg")); err == nil {
-		return
-	}
-	needsOfficial := false
-	for _, s := range texts {
-		if strings.Contains(s, "@aster/task") || strings.Contains(s, "@aster/net") {
-			needsOfficial = true
-			break
-		}
-	}
-	if !needsOfficial {
-		return
-	}
-	taskDir, err := filepath.Abs("../packages/task")
-	if err != nil {
-		t.Fatal(err)
-	}
-	netDir, err := filepath.Abs("../packages/net")
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest := fmt.Sprintf("name = \"test\"\nallow_unsafe = [\"@aster/task\", \"@aster/net\"]\n\n[deps]\n\"@aster/task\" = { path = %q }\n\"@aster/net\" = { path = %q }\n", taskDir, netDir)
-	if err := os.WriteFile(filepath.Join(rootDir, "aster.pkg"), []byte(manifest), 0644); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // writeProject creates files, given by path, under a new directory and returns it.
 func writeProject(t *testing.T, files map[string]string) string {
 	t.Helper()
 	root := t.TempDir()
-	var contents []string
 	for name, src := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -53,9 +21,7 @@ func writeProject(t *testing.T, files map[string]string) string {
 		if err := os.WriteFile(path, []byte(src), 0644); err != nil {
 			t.Fatal(err)
 		}
-		contents = append(contents, src)
 	}
-	ensureOfficialManifest(t, root, contents...)
 	return root
 }
 
@@ -84,7 +50,6 @@ func packageOptions(t *testing.T) driver.Options {
 func buildAndRun(t *testing.T, src string) (int, string) {
 	t.Helper()
 	tmpDir := t.TempDir()
-	ensureOfficialManifest(t, tmpDir, src)
 	srcPath := filepath.Join(tmpDir, "test.aster")
 	if err := os.WriteFile(srcPath, []byte(src), 0644); err != nil {
 		t.Fatalf("write source: %v", err)

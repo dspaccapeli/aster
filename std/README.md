@@ -1,6 +1,6 @@
 # Standard library & official `@aster/*` packages
 
-The standard library (`std/`) is deliberately minimal and portable: 12 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`, `test`). Higher-level concurrency and networking (`@aster/task`, `@aster/net`) live in `packages/` as official first-party packages wired through `aster.pkg` and `allow_unsafe`. All of them compile through the same package pipeline as user packages.
+The standard library (`std/`) is deliberately minimal and portable: 12 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`, `test`). Higher-level concurrency and networking ([`@aster/task`](https://github.com/dspaccapeli/aster-task), [`@aster/net`](https://github.com/dspaccapeli/aster-net)) live in their own repositories and are wired through `aster.pkg` and `allow_unsafe`. All of them compile through the same package pipeline as user packages.
 
 Some names you might expect to find here are built into the compiler instead:
 
@@ -139,7 +139,7 @@ OS threads on top of `pthread`.
 | `spawn<T>(sink f: once fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
 | `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result |
 
-## `@aster/task` *(official package in `packages/task`)*
+## `@aster/task` *(official package: [dspaccapeli/aster-task](https://github.com/dspaccapeli/aster-task))*
 
 Lightweight threads: many tasks on one worker thread per CPU (SPEC §10.3), plus work-stealing fork-join (SPEC §10.2). Same closure rules as `thread.spawn`; tasks
 and threads share through `std/sync`, whose waits park a task instead of blocking its worker.
@@ -154,7 +154,7 @@ and threads share through `std/sync`, whose waits park a task instead of blockin
 
 A task has a 512 KB stack. A C call that blocks, such as reading a file, still holds its worker.
 
-## `@aster/net` *(official package in `packages/net`)*
+## `@aster/net` *(official package: [dspaccapeli/aster-net](https://github.com/dspaccapeli/aster-net))*
 
 TCP (SPEC §10.4). In a task, a call that would block parks the task until the socket is ready, so one program can
 serve many thousands of connections on a few threads; a thread just waits.
