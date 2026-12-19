@@ -17,16 +17,20 @@
 //	edit-leaf    a function body changed in the package everything depends on (synthetic project only): only that
 //	             package is compiled again, since its interface does not change
 //
-// The caches are private temporary directories; the machine-wide cache is not touched.
+// The caches are private temporary directories; the machine-wide cache is not touched. Files the benchmark edits are
+// put back when it ends, also when it fails or is interrupted.
 package main
 
 import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"aster-lang/internal/driver"
@@ -47,9 +51,17 @@ func main() {
 	if _, err := os.Stat(filepath.Join(repo, "runtime", "runtime.h")); err != nil {
 		fatal("run from the repository root")
 	}
+	defer runCleanups()
+	interrupted := make(chan os.Signal, 1)
+	signal.Notify(interrupted, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-interrupted
+		runCleanups()
+		os.Exit(130)
+	}()
 	tmp, err := os.MkdirTemp("", "aster-buildbench-*")
 	check(err)
-	defer os.RemoveAll(tmp)
+	atCleanup(func() { _ = os.RemoveAll(tmp) })
 
 	root, leaf := *project, ""
 	if root == "" {
@@ -117,7 +129,9 @@ func main() {
 		edit := func(path string, change func(string, int) string) (func(int), func()) {
 			orig, err := os.ReadFile(path)
 			check(err)
-			restore = append(restore, func() { _ = os.WriteFile(path, orig, 0644) })
+			put := func() { _ = os.WriteFile(path, orig, 0644) }
+			restore = append(restore, put)
+			atCleanup(put)
 			return func(i int) { check(os.WriteFile(path, []byte(change(string(orig), i)), 0644)) },
 				func() { check(os.WriteFile(path, orig, 0644)) }
 		}
@@ -236,6 +250,29 @@ func firstAsterFile(dir string) string {
 	return ""
 }
 
+var (
+	cleanupMu sync.Mutex
+	cleanups  []func()
+)
+
+// atCleanup registers f to run when the benchmark ends, however it ends.
+func atCleanup(f func()) {
+	cleanupMu.Lock()
+	defer cleanupMu.Unlock()
+	cleanups = append(cleanups, f)
+}
+
+// runCleanups runs the registered cleanups, newest first, once.
+func runCleanups() {
+	cleanupMu.Lock()
+	fs := cleanups
+	cleanups = nil
+	cleanupMu.Unlock()
+	for i := len(fs) - 1; i >= 0; i-- {
+		fs[i]()
+	}
+}
+
 func check(err error) {
 	if err != nil {
 		fatal("%v", err)
@@ -244,5 +281,6 @@ func check(err error) {
 
 func fatal(format string, args ...any) {
 	fmt.Fprintf(os.Stderr, "error: "+format+"\n", args...)
+	runCleanups()
 	os.Exit(1)
 }
