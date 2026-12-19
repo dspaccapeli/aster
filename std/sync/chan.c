@@ -41,8 +41,11 @@ typedef struct AsterChanBlock {
     char pad1[ASTER_CACHE_LINE];
     _Atomic size_t tail; /* senders put here */
     char pad2[ASTER_CACHE_LINE];
-    AsterChanWaiters for_value, for_room;
     pthread_mutex_t mu;
+    char pad3[ASTER_CACHE_LINE];
+    AsterChanWaiters for_value;
+    char pad4[ASTER_CACHE_LINE];
+    AsterChanWaiters for_room;
     size_t senders;
     size_t receivers;
 } AsterChanBlock;

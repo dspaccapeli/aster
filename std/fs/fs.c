@@ -20,6 +20,9 @@ int32_t aster_fs_open(AsterStr path, int32_t mode) {
         O_WRONLY | O_CREAT | O_APPEND,
         O_RDWR | O_CREAT,
     };
+    if (mode < 0 || mode > 3) {
+        return -EINVAL;
+    }
     const char* p = aster_cstr(path);
     if (!p) {
         return -errno;
@@ -43,10 +46,10 @@ int64_t aster_fs_read(int32_t fd, uint8_t* buf, size_t n) {
     }
 }
 
-int64_t aster_fs_write(int32_t fd, AsterStr s) {
+int64_t aster_fs_write_bytes(int32_t fd, const uint8_t* buf, size_t n) {
     size_t done = 0;
-    while (done < s.len) {
-        ssize_t r = write(fd, s.ptr + done, s.len - done);
+    while (done < n) {
+        ssize_t r = write(fd, buf + done, n - done);
         if (r > 0) {
             done += (size_t)r;
         } else if (r == 0) {
@@ -56,6 +59,10 @@ int64_t aster_fs_write(int32_t fd, AsterStr s) {
         }
     }
     return (int64_t)done;
+}
+
+int64_t aster_fs_write(int32_t fd, AsterStr s) {
+    return aster_fs_write_bytes(fd, (const uint8_t*)s.ptr, s.len);
 }
 
 int64_t aster_fs_seek(int32_t fd, int64_t offset, int32_t whence) {
@@ -79,45 +86,38 @@ void aster_fs_close(int32_t fd) {
     close(fd);
 }
 
-/* std/fs's Metadata. */
-typedef struct {
-    uint64_t size_bytes;
-    uint32_t mode_bits;
-    int32_t kind;
-    int64_t mtime;
-} AsterFsMetadata;
-
-static int32_t stat_result(int rc, const struct stat* st, AsterFsMetadata* out) {
+static int32_t stat_result(int rc, const struct stat* st, uint64_t* size_bytes, uint32_t* mode_bits, int32_t* kind,
+                           int64_t* mtime) {
     if (rc == 0) {
-        out->size_bytes = (uint64_t)st->st_size;
-        out->mode_bits = (uint32_t)(st->st_mode & 07777);
-        out->kind = 0;
+        *size_bytes = (uint64_t)st->st_size;
+        *mode_bits = (uint32_t)(st->st_mode & 07777);
+        *kind = 0;
         if (S_ISREG(st->st_mode)) {
-            out->kind = 1;
+            *kind = 1;
         } else if (S_ISDIR(st->st_mode)) {
-            out->kind = 2;
+            *kind = 2;
         } else if (S_ISLNK(st->st_mode)) {
-            out->kind = 3;
+            *kind = 3;
         }
 #if defined(__APPLE__)
         const struct timespec* t = &st->st_mtimespec;
 #else
         const struct timespec* t = &st->st_mtim;
 #endif
-        out->mtime = (int64_t)t->tv_sec * 1000 + t->tv_nsec / 1000000;
+        *mtime = (int64_t)t->tv_sec * 1000 + t->tv_nsec / 1000000;
     }
     return result(rc);
 }
 
-int32_t aster_fs_stat(AsterStr path, AsterFsMetadata* out) {
+int32_t aster_fs_stat(AsterStr path, uint64_t* size_bytes, uint32_t* mode_bits, int32_t* kind, int64_t* mtime) {
     const char* p = aster_cstr(path);
     struct stat st;
-    return stat_result(p ? stat(p, &st) : -1, &st, out);
+    return stat_result(p ? stat(p, &st) : -1, &st, size_bytes, mode_bits, kind, mtime);
 }
 
-int32_t aster_fs_fstat(int32_t fd, AsterFsMetadata* out) {
+int32_t aster_fs_fstat(int32_t fd, uint64_t* size_bytes, uint32_t* mode_bits, int32_t* kind, int64_t* mtime) {
     struct stat st;
-    return stat_result(fstat(fd, &st), &st, out);
+    return stat_result(fstat(fd, &st), &st, size_bytes, mode_bits, kind, mtime);
 }
 
 int32_t aster_fs_remove(AsterStr path) {
@@ -132,8 +132,11 @@ int32_t aster_fs_remove_dir(AsterStr path) {
 
 int32_t aster_fs_rename(AsterStr from, AsterStr to) {
     const char* f = aster_cstr(from);
+    if (!f) {
+        return -errno;
+    }
     const char* t = aster_cstr(to);
-    return result(f && t ? rename(f, t) : -1);
+    return result(t ? rename(f, t) : -1);
 }
 
 int32_t aster_fs_mkdir(AsterStr path) {

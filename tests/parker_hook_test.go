@@ -83,6 +83,21 @@ int64_t mock_parker_parks(void) {
 int64_t mock_parker_unparks(void) {
     return atomic_load(&g_unparks);
 }
+
+bool mock_cstr_abi_ok(void) {
+    AsterStr empty_null = { NULL, 0, NULL };
+    const char* z = aster_cstr(empty_null);
+    if (!z || z[0] != '\0') {
+        return false;
+    }
+    AsterStr s = aster_str_lit("hello", 5);
+    char stack_buf[4];
+    char* heap = NULL;
+    const char* copied = aster_cstr_copy(s, stack_buf, sizeof stack_buf, &heap);
+    bool ok = copied && strcmp(copied, "hello") == 0 && heap != NULL;
+    free(heap);
+    return ok;
+}
 `,
 		"mockparker/mockparker.aster": `
 extern "C" fn mock_parker_install()
@@ -90,12 +105,14 @@ extern "C" fn mock_parker_set_task(on: bool)
 extern "C" fn mock_parker_in_task() -> bool
 extern "C" fn mock_parker_parks() -> i64
 extern "C" fn mock_parker_unparks() -> i64
+extern "C" fn mock_cstr_abi_ok() -> bool
 
 pub fn install() { unsafe { mock_parker_install() } }
 pub fn set_task(on: bool) { unsafe { mock_parker_set_task(on) } }
 pub fn in_task() -> bool { unsafe { return mock_parker_in_task() } }
 pub fn parks() -> i64 { unsafe { return mock_parker_parks() } }
 pub fn unparks() -> i64 { unsafe { return mock_parker_unparks() } }
+pub fn cstr_abi_ok() -> bool { unsafe { return mock_cstr_abi_ok() } }
 `,
 		"app/main.aster": `
 import "mockparker"
@@ -121,8 +138,8 @@ fn main() -> i32 {
     let v = rx.recv().unwrap()
     let _ = t.join()
     mockparker.set_task(false)
-    if v != 42 || mockparker.parks() < 1 || mockparker.unparks() < 1 {
-        io.println("FAIL: hook not called")
+    if v != 42 || mockparker.parks() < 1 || mockparker.unparks() < 1 || !mockparker.cstr_abi_ok() {
+        io.println("FAIL: hook or cstr ABI check failed")
         return 1
     }
     io.println("parker hook ok")

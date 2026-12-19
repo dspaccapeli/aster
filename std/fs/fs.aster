@@ -12,12 +12,13 @@ import "std/vec"
 
 extern "C" fn aster_fs_open(path: str, mode: i32) -> i32
 extern "C" fn aster_fs_read(fd: i32, buf: Ptr<u8>, n: usize) -> i64
+extern "C" fn aster_fs_write_bytes(fd: i32, buf: Ptr<u8>, n: usize) -> i64
 extern "C" fn aster_fs_write(fd: i32, s: str) -> i64
 extern "C" fn aster_fs_seek(fd: i32, offset: i64, whence: i32) -> i64
 extern "C" fn aster_fs_sync(fd: i32) -> i32
 extern "C" fn aster_fs_close(fd: i32)
-extern "C" fn aster_fs_stat(path: str, inout m: Metadata) -> i32
-extern "C" fn aster_fs_fstat(fd: i32, inout m: Metadata) -> i32
+extern "C" fn aster_fs_stat(path: str, inout size_bytes: u64, inout mode_bits: u32, inout kind: i32, inout mtime: i64) -> i32
+extern "C" fn aster_fs_fstat(fd: i32, inout size_bytes: u64, inout mode_bits: u32, inout kind: i32, inout mtime: i64) -> i32
 extern "C" fn aster_fs_remove(path: str) -> i32
 extern "C" fn aster_fs_remove_dir(path: str) -> i32
 extern "C" fn aster_fs_rename(from: str, to: str) -> i32
@@ -102,7 +103,7 @@ fn done(op: Op, rc: i32) -> Result<bool, Error> {
     return Result.Ok(true)
 }
 
-// Metadata for a filesystem entry. fs.c fills it in, as an AsterFsMetadata.
+// Metadata for a filesystem entry.
 @copy
 @derive(Eq, Debug)
 pub struct Metadata {
@@ -137,10 +138,6 @@ impl Metadata {
     pub fn mtime_ms(self) -> i64 {
         return self.mtime
     }
-}
-
-fn no_metadata() -> Metadata {
-    return Metadata { size_bytes: 0, mode_bits: 0, kind: 0, mtime: 0 }
 }
 
 // An open file descriptor. Dropping it closes it.
@@ -238,9 +235,12 @@ impl File {
 
     // Returns metadata for this open file.
     pub fn metadata(self) -> Result<Metadata, Error> {
-        var m = no_metadata()
-        unsafe { done(Op.Stat, aster_fs_fstat(self.fd, inout m))? }
-        return Result.Ok(m)
+        var size_bytes: u64 = 0
+        var mode_bits: u32 = 0
+        var kind: i32 = 0
+        var mtime: i64 = 0
+        unsafe { done(Op.Stat, aster_fs_fstat(self.fd, inout size_bytes, inout mode_bits, inout kind, inout mtime))? }
+        return Result.Ok(Metadata { size_bytes: size_bytes, mode_bits: mode_bits, kind: kind, mtime: mtime })
     }
 }
 
@@ -266,9 +266,12 @@ pub fn append_file(path: str, data: str) -> Result<usize, Error> {
 
 // Returns metadata for `path`.
 pub fn metadata(path: str) -> Result<Metadata, Error> {
-    var m = no_metadata()
-    unsafe { done(Op.Stat, aster_fs_stat(path, inout m))? }
-    return Result.Ok(m)
+    var size_bytes: u64 = 0
+    var mode_bits: u32 = 0
+    var kind: i32 = 0
+    var mtime: i64 = 0
+    unsafe { done(Op.Stat, aster_fs_stat(path, inout size_bytes, inout mode_bits, inout kind, inout mtime))? }
+    return Result.Ok(Metadata { size_bytes: size_bytes, mode_bits: mode_bits, kind: kind, mtime: mtime })
 }
 
 // Reports whether `path` exists (following symlinks).
@@ -369,6 +372,9 @@ impl io.Reader for File {
 
 impl io.Writer for File {
     fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, io.Error> {
-        unsafe { return io_result(aster_fs_write(self.fd, buf.as_ptr().as_str(buf.len()))) }
+        if buf.len() == 0 {
+            return Result.Ok(0)
+        }
+        unsafe { return io_result(aster_fs_write_bytes(self.fd, buf.as_ptr(), buf.len())) }
     }
 }

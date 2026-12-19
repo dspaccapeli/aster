@@ -2,8 +2,13 @@
 
 #include "runtime.h"
 
+#include <math.h>
+
 /* Parses a decimal floating-point number without leading/trailing whitespace. Returns true on success. */
 bool aster_parse_f64(AsterStr s, double* out) {
+    if (s.len == 0 || !s.ptr) {
+        return false;
+    }
     /* Reject whitespace, hex floats (0x...) and nan/inf spellings, which strtod takes: require a digit or dot after an
        optional sign. */
     const char* p = s.ptr;
@@ -17,7 +22,7 @@ bool aster_parse_f64(AsterStr s, double* out) {
     }
     char* end = NULL;
     double v = strtod(s.ptr, &end);
-    if (end != s.ptr + s.len || v - v != 0) { /* something after the number, or an infinity */
+    if (end != s.ptr + s.len || !isfinite(v)) {
         return false;
     }
     *out = v;

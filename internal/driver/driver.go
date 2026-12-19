@@ -602,10 +602,20 @@ func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs []string, out
 	if err != nil {
 		return err
 	}
-	f.Close()
-	defer os.Remove(f.Name()) // does nothing once it is renamed
-	if err := CompileToObject(cfg, cFile, includeDirs, f.Name()); err != nil {
+	tmp := f.Name()
+	_ = f.Close()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := CompileToObject(cfg, cFile, includeDirs, tmp); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), outObj)
+	if err := os.Rename(tmp, outObj); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }

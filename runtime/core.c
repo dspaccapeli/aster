@@ -255,11 +255,32 @@ bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline) {
 static _Thread_local int32_t tls_aster_errno;
 
 const char* aster_cstr(AsterStr s) {
+    if (s.len == 0) {
+        return s.ptr ? s.ptr : "";
+    }
     if (memchr(s.ptr, '\0', s.len) != NULL) {
         errno = EINVAL;
         return NULL;
     }
     return s.ptr;
+}
+
+const char* aster_cstr_copy(AsterStr s, char* stack_buf, size_t stack_cap, char** heap_out) {
+    *heap_out = NULL;
+    const char* src = aster_cstr(s);
+    if (!src) {
+        return NULL;
+    }
+    char* dst = stack_buf;
+    if (s.len >= stack_cap) {
+        *heap_out = (char*)aster_alloc(s.len + 1);
+        dst = *heap_out;
+    }
+    if (s.len > 0) {
+        memcpy(dst, src, s.len);
+    }
+    dst[s.len] = '\0';
+    return dst;
 }
 
 uint8_t* aster_cstr_dup(const char* s) {
