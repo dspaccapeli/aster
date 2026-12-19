@@ -4,8 +4,8 @@ import "testing"
 
 // Generic code builds a returned Option or Result where the caller wants it (out_ret), and a match reads a scrutinee
 // that no arm can change where it is, binding a payload of a type parameter as a pointer into it. A scrutinee an arm
-// can change is copied first: a var, or a value taken from a Ptr whose slot the arm frees or overwrites. Res prints
-// when it is dropped, so the output shows that every value is dropped once, and when.
+// can change, a var, is copied first; a value taken from a Ptr is in storage of its own, so an arm may free or
+// overwrite the slot. Res prints when it is dropped, so the output shows that every value is dropped once, and when.
 const genericInPlaceProgram = `import "std/io"
 import "std/vec"
 

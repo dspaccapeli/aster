@@ -27,6 +27,8 @@ type Emitter struct {
 	lamID    int
 	descs    *descriptors  // descriptors the function being emitted computes on entry
 	tparams  []*types.Type // type parameters of the enclosing generic function (kept inside closure bodies)
+	// The Ptr.read or Ptr.take being rendered is consumed on the spot, so it needs no storage of its own (renderConsumed).
+	consumedNow bool
 
 	// Emitted on demand, and put in place once everything else is: descriptors of concrete types, and the wrappers that
 	// call generic methods for concrete instances.
@@ -981,7 +983,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 
 	case ast.StmtLet, ast.StmtVar:
 		t := e.checked.StmtTypes[sid]
-		rhs := e.renderExpr(s.Expr)
+		rhs := e.renderConsumed(s.Expr) // copied into the let's own storage right away
 		e.flushPreStmts()
 		e.local(s.Name)
 		if s.Name == "_" && t != nil && opaque(t) && t.NeedsDrop() {
@@ -1021,7 +1023,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			e.emitDropOps(earlyDrops)
 			e.line("return;")
 		} else if opaque(e.curFn.Return) {
-			val := e.renderExpr(s.Expr)
+			val := e.renderConsumed(s.Expr)
 			e.flushPreStmts()
 			e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(e.curFn.Return))
 			e.emitDropOps(earlyDrops)
@@ -1174,8 +1176,14 @@ func (e *Emitter) renderDivision(op lexer.Kind, t *types.Type, a, b string, divi
 }
 
 func (e *Emitter) emitAssign(sid ast.StmtID, s ast.Stmt) {
-	// The value is evaluated before the target, as the borrow checker assumes.
-	rhs := e.renderExpr(s.Expr)
+	// The value is evaluated before the target, as the borrow checker assumes. A variable as the target runs nothing,
+	// so the value is copied out right away.
+	var rhs string
+	if e.file.Exprs[s.Target].Kind == ast.ExprIdent {
+		rhs = e.renderConsumed(s.Expr)
+	} else {
+		rhs = e.renderExpr(s.Expr)
+	}
 	lhs := e.renderExpr(s.Target)
 	e.flushPreStmts()
 	tgtT := e.checked.ExprTypes[s.Target]
@@ -1282,7 +1290,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 	// other is copied first, so that the arms see the value as it was when the match began. Its descriptor is computed
 	// only where it is used, so a match that only reads the tag computes none.
 	generic := opaque(scrutT)
-	inPlace := generic && (e.checked.FrozenScrutinee[sid] || e.ownStorage(s.Expr))
+	inPlace := generic && (e.checked.FrozenScrutinee[sid] || !e.isPlace(s.Expr))
 	if generic {
 		if inPlace {
 			e.line("uint8_t* %s = (uint8_t*)(%s);", tmp, scrutVal)
@@ -1364,20 +1372,6 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 
 	e.indent--
 	e.line("}")
-}
-
-// ownStorage reports whether eid, which is not a place, yields a value in storage of its own (a call's result, a
-// temporary) that nothing else reaches. In generic code Ptr.read and Ptr.take do not: they yield the pointer itself,
-// so the value is still in the slot, which an arm may free or overwrite.
-func (e *Emitter) ownStorage(eid ast.ExprID) bool {
-	if e.isPlace(eid) {
-		return false
-	}
-	switch e.checked.BuiltinMethods[eid] {
-	case "ptr.read", "ptr.take":
-		return false
-	}
-	return true
 }
 
 // unitVariant reports whether v has no payload.

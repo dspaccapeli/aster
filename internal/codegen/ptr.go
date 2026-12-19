@@ -12,6 +12,8 @@ import (
 // only known through its AsterTypeInfo, so offsets use ->size and a T value is, as everywhere in
 // generic code, a pointer to its storage.
 func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, method string) string {
+	consumed := e.consumedNow
+	e.consumedNow = false
 	switch method {
 	case "ptr_alloc", "ptr_null":
 		pt := e.checked.ExprTypes[eid]
@@ -25,7 +27,37 @@ func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, meth
 		return fmt.Sprintf("(&(%s))", aStr)
 	}
 	pt := e.checked.ExprTypes[callee.LHS]
-	return e.ptrOp(method[len("ptr."):], pt, e.renderExpr(callee.LHS), eid, e.renderArgs(ex.Args))
+	op := method[len("ptr."):]
+	recv := e.renderExpr(callee.LHS)
+	var args []string
+	if op == "write" {
+		args = []string{e.renderConsumed(ex.Args[0])} // copied into the slot right away
+	} else {
+		args = e.renderArgs(ex.Args)
+	}
+	val := e.ptrOp(op, pt, recv, eid, args)
+	if (op == "read" || op == "take") && opaque(pt.Elem) && !consumed {
+		// val points into the slot, which may be freed or overwritten while the value is still in use: the value
+		// gets storage of its own. As for every other generic value made in storage, the copy is hoisted with the
+		// storage, so it runs before anything rendered after it (renderOrdered hoists earlier operands that call).
+		tmp := e.freshTmp("taken")
+		e.preStmts = append(e.preStmts,
+			e.opaqueStorage(pt.Elem, tmp),
+			fmt.Sprintf("memcpy(%s, %s, %s->size);", tmp, val, e.typeInfoExpr(pt.Elem)))
+		val = tmp
+	}
+	return val
+}
+
+// renderConsumed renders eid for a consumer that copies its value out before anything else runs (a let's storage,
+// out_ret, an enum's payload, a Ptr.write, a `?`'s temporary, a variable assigned to): a generic Ptr.read or Ptr.take there may yield the slot itself, with no copy of its own.
+func (e *Emitter) renderConsumed(eid ast.ExprID) string {
+	switch e.checked.BuiltinMethods[eid] {
+	case "ptr.read", "ptr.take":
+		e.consumedNow = true
+		defer func() { e.consumedNow = false }()
+	}
+	return e.renderExpr(eid)
 }
 
 func (e *Emitter) renderArgs(args []ast.ExprID) []string {
