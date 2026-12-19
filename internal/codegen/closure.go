@@ -170,19 +170,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	envType := "struct " + fnName + "_env"
 	ret := info.Type.FnReturn
 
-	// Emit the lifted function into its own buffer, with the enclosing function's state set aside.
-	savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode, savedRetOut := e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode, e.lamRetOut
-	e.lamRetOut = false
-	e.sb = &strings.Builder{}
-	e.indent, e.preStmts, e.lastLine, e.lamMode = 0, nil, 0, lamScoped
-	e.curFn = &types.FnSig{Name: "<closure>", Params: info.Params, Return: ret}
-	e.ptrParams = make(map[string]bool)
-	for _, p := range info.Params {
-		if e.paramIsPtr(p, false) {
-			e.ptrParams[p.Name] = true
-		}
-	}
-
+	saved := e.beginLambda(info, lamScoped)
 	hasEnv := len(info.Captures) > 0 || len(e.tparams) > 0
 	if hasEnv {
 		e.line("%s {", envType)
@@ -203,33 +191,10 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		e.indent--
 		e.line("};")
 	}
-	params, prologue := e.closureParams(info.Params)
-	e.line("static void %s(%s) {", fnName, strings.Join(params, ", "))
-	e.indent++
-	if ret == types.Void {
-		e.line("(void)out_ret;")
-	}
-	if hasEnv {
-		e.line("%s* _env = (%s*)_envp;", envType, envType)
-		e.unpackHidden()
-	} else {
-		e.line("(void)_envp;")
-	}
-	for _, l := range prologue {
-		e.line("%s", l)
-	}
-	e.lamRetOut = !opaque(ret)
-	e.indent--
-	e.withDescriptors(e.sb.Len(), func() {
-		e.indent++
+	e.emitLambdaFn(fnName, envType, info, hasEnv, func() {
 		e.emitClosureBody(eid, ex, ret)
-		e.indent--
 	})
-	e.line("}")
-	e.line("")
-	text := e.sb.String()
-	e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode, e.lamRetOut = savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode, savedRetOut
-	e.lifted.WriteString(text)
+	e.endLambda(saved)
 
 	// At the creation site: a stack environment pointing at the captured variables.
 	envPtr := "NULL"
@@ -248,6 +213,60 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		envPtr = "&" + envVar
 	}
 	return fmt.Sprintf("((AsterClosure){ (void (*)(void))%s, %s })", fnName, envPtr)
+}
+
+// beginLambda starts emitting a closure's lifted function into a buffer of its own, and returns the state of the function
+// it is written in, for endLambda.
+func (e *Emitter) beginLambda(info *types.LambdaInfo, mode int) fnState {
+	saved := e.fnState
+	e.fnState = fnState{
+		sb:        &strings.Builder{},
+		curFn:     &types.FnSig{Name: "<closure>", Params: info.Params, Return: info.Type.FnReturn},
+		ptrParams: make(map[string]bool),
+		lamMode:   mode,
+	}
+	for _, p := range info.Params {
+		if e.paramIsPtr(p, false) {
+			e.ptrParams[p.Name] = true
+		}
+	}
+	return saved
+}
+
+// endLambda puts the lifted function with the others and goes back to the function the closure is written in.
+func (e *Emitter) endLambda(saved fnState) {
+	text := e.sb.String()
+	e.fnState = saved
+	e.lifted.WriteString(text)
+}
+
+// emitLambdaFn emits the lifted function of a closure: what every closure starts with, then body.
+func (e *Emitter) emitLambdaFn(fnName, envType string, info *types.LambdaInfo, hasEnv bool, body func()) {
+	params, prologue := e.closureParams(info.Params)
+	ret := info.Type.FnReturn
+	e.line("static void %s(%s) {", fnName, strings.Join(params, ", "))
+	e.indent++
+	if ret == types.Void {
+		e.line("(void)out_ret;")
+	}
+	if hasEnv {
+		e.line("%s* _env = (%s*)_envp;", envType, envType)
+		e.unpackHidden()
+	} else {
+		e.line("(void)_envp;")
+	}
+	for _, l := range prologue {
+		e.line("%s", l)
+	}
+	e.lamRetOut = !opaque(ret)
+	e.indent--
+	e.withDescriptors(e.sb.Len(), func() {
+		e.indent++
+		body()
+		e.indent--
+	})
+	e.line("}")
+	e.line("")
 }
 
 // renderFnAsClosure wraps a plain function in a closure value of type t: a lifted function that ignores its environment
@@ -291,23 +310,11 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 	once := info.Type.Once
 	hasEnv := len(info.List) > 0 || len(e.tparams) > 0
 
-	savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode, savedRetOut := e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode, e.lamRetOut
-	e.lamRetOut = false
-	e.sb = &strings.Builder{}
-	e.indent, e.preStmts, e.lastLine = 0, nil, 0
-	e.lamMode = lamOwned
+	mode := lamOwned
 	if once {
-		e.lamMode = lamOnce
+		mode = lamOnce
 	}
-	e.curFn = &types.FnSig{Name: "<closure>", Params: info.Params, Return: ret}
-	e.ptrParams = make(map[string]bool)
-	for _, p := range info.Params {
-		if e.paramIsPtr(p, false) {
-			e.ptrParams[p.Name] = true
-		}
-	}
-	params, prologue := e.closureParams(info.Params)
-
+	saved := e.beginLambda(info, mode)
 	if hasEnv {
 		e.line("%s {", envType)
 		e.indent++
@@ -347,24 +354,7 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 		e.indent--
 		e.line("}")
 	}
-	e.line("static void %s(%s) {", fnName, strings.Join(params, ", "))
-	e.indent++
-	if ret == types.Void {
-		e.line("(void)out_ret;")
-	}
-	if hasEnv {
-		e.line("%s* _env = (%s*)_envp;", envType, envType)
-		e.unpackHidden()
-	} else {
-		e.line("(void)_envp;")
-	}
-	for _, l := range prologue {
-		e.line("%s", l)
-	}
-	e.lamRetOut = !opaque(ret)
-	e.indent--
-	e.withDescriptors(e.sb.Len(), func() {
-		e.indent++
+	e.emitLambdaFn(fnName, envType, info, hasEnv, func() {
 		if once && hasEnv {
 			// The body owns the captures from here on: move them out of the environment and free it.
 			for _, oc := range info.List {
@@ -378,13 +368,8 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 			e.line("aster_free(_env);")
 		}
 		e.emitClosureBody(eid, ex, ret)
-		e.indent--
 	})
-	e.line("}")
-	e.line("")
-	text := e.sb.String()
-	e.sb, e.indent, e.curFn, e.ptrParams, e.preStmts, e.lastLine, e.lamMode, e.lamRetOut = savedSB, savedIndent, savedFn, savedPtr, savedPre, savedLine, savedMode, savedRetOut
-	e.lifted.WriteString(text)
+	e.endLambda(saved)
 
 	if !hasEnv {
 		return fmt.Sprintf("((AsterOwnedClosure){ (void (*)(void))%s, NULL, NULL })", fnName)

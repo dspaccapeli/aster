@@ -6,7 +6,7 @@
 
 import "std/core"
 
-extern "C" fn aster_io_write(fd: i32, s: str, nl: bool)
+extern "C" fn aster_io_write(fd: i32, s: str)
 extern "C" fn aster_io_flush()
 extern "C" fn aster_io_read_byte() -> i32
 
@@ -73,10 +73,7 @@ fn write<T: core.Display>(fd: i32, v: T, nl: bool) {
     if nl {
         b.push("\n")
     }
-    if b.is_empty() {
-        return
-    }
-    unsafe { aster_io_write(fd, b.as_ptr().as_str(b.len()), false) }
+    unsafe { aster_io_write(fd, b.as_ptr().as_str(b.len())) }
 }
 
 // --- streaming traits ---
@@ -143,33 +140,21 @@ pub fn write_all<W: Writer>(inout w: W, buf: Slice<u8>) -> Result<usize, Error> 
 // Copies all bytes from r to w until EOF (read_buf returns 0), returning total bytes copied.
 pub fn copy<R: Reader, W: Writer>(inout r: R, inout w: W) -> Result<usize, Error> {
     let chunk_size: usize = 8192
-    var total: usize = 0
     unsafe {
         let buf: Ptr<u8> = ptr_alloc(chunk_size)
-        while true {
-            let n_res = r.read_buf(inout buf.as_slice(chunk_size))
-            var n: usize = 0
-            match sink n_res {
-                Result.Ok(got) => { n = got }
-                Result.Err(err) => {
-                    buf.free()
-                    return Result.Err(err)
-                }
-            }
-            if n == 0 {
-                buf.free()
-                return Result.Ok(total)
-            }
-            let w_res = write_all(inout w, buf.as_slice(n))
-            match sink w_res {
-                Result.Ok(written) => { total += written }
-                Result.Err(err) => {
-                    buf.free()
-                    return Result.Err(err)
-                }
-            }
-        }
+        let res = copy_through(inout r, inout w, inout buf.as_slice(chunk_size))
         buf.free()
+        return res
     }
-    return Result.Ok(total)
+}
+
+fn copy_through<R: Reader, W: Writer>(inout r: R, inout w: W, inout buf: Slice<u8>) -> Result<usize, Error> {
+    var total: usize = 0
+    while true {
+        let n = r.read_buf(inout buf)?
+        if n == 0 {
+            return Result.Ok(total)
+        }
+        total += write_all(inout w, buf[0..n])?
+    }
 }

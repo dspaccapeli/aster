@@ -97,21 +97,11 @@ func loadManifestAndLock(startDir string) (*pkg.Manifest, *pkg.Lockfile, error) 
 }
 
 func discoverProject(rootDir, entryPkg string, opts Options) ([]*pkg.Package, *pkg.Manifest, string, error) {
-	entryDir := filepath.Join(rootDir, filepath.FromSlash(entryPkg))
-	manifest, lockfile, err := loadManifestAndLock(entryDir)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	pkgs, err := pkg.DiscoverWithOptions(pkg.DiscoverOptions{
-		RootDir:        rootDir,
-		StdDir:         stdDirFor(opts, rootDir),
-		EntryPkg:       entryPkg,
-		Manifest:       manifest,
-		Lockfile:       lockfile,
-		GlobalCacheDir: resolveGlobalCacheDir(opts),
-		IncludeTests:   opts.TestMode,
+	return discover(filepath.Join(rootDir, filepath.FromSlash(entryPkg)), opts, pkg.DiscoverOptions{
+		RootDir:  rootDir,
+		StdDir:   stdDirFor(opts, rootDir),
+		EntryPkg: entryPkg,
 	})
-	return pkgs, manifest, entryPkg, err
 }
 
 // discoverFile finds the packages a single file needs. Its imports are looked up where they would be if its
@@ -123,22 +113,26 @@ func discoverFile(srcPath string, opts Options) ([]*pkg.Package, *pkg.Manifest, 
 		return nil, nil, "", err
 	}
 	dir := filepath.Dir(abs)
-	manifest, lockfile, err := loadManifestAndLock(dir)
+	return discover(dir, opts, pkg.DiscoverOptions{
+		RootDir:   filepath.Dir(dir),
+		StdDir:    stdDirFor(opts, dir),
+		EntryPkg:  filepath.Base(dir),
+		EntryFile: srcPath,
+	})
+}
+
+// discover finds the packages that the entry package in entryDir needs, with the manifest of its project.
+func discover(entryDir string, opts Options, dopts pkg.DiscoverOptions) ([]*pkg.Package, *pkg.Manifest, string, error) {
+	manifest, lockfile, err := loadManifestAndLock(entryDir)
 	if err != nil {
 		return nil, nil, "", err
 	}
-	entryPkg := filepath.Base(dir)
-	pkgs, err := pkg.DiscoverWithOptions(pkg.DiscoverOptions{
-		RootDir:        filepath.Dir(dir),
-		StdDir:         stdDirFor(opts, dir),
-		EntryPkg:       entryPkg,
-		EntryFile:      srcPath,
-		Manifest:       manifest,
-		Lockfile:       lockfile,
-		GlobalCacheDir: resolveGlobalCacheDir(opts),
-		IncludeTests:   opts.TestMode,
-	})
-	return pkgs, manifest, entryPkg, err
+	dopts.Manifest = manifest
+	dopts.Lockfile = lockfile
+	dopts.GlobalCacheDir = resolveGlobalCacheDir(opts)
+	dopts.IncludeTests = opts.TestMode
+	pkgs, err := pkg.DiscoverWithOptions(dopts)
+	return pkgs, manifest, dopts.EntryPkg, err
 }
 
 func stdDirFor(opts Options, from string) string {
@@ -158,17 +152,20 @@ type packageSource struct {
 // readPackage joins a package's files into one compilation unit that remembers where each file starts.
 func readPackage(p *pkg.Package) (*packageSource, error) {
 	var hashInput strings.Builder
-	var srcs [][]byte
-	for i, fpath := range p.Files {
+	read := func(fpath string) ([]byte, error) {
 		data, err := os.ReadFile(fpath)
 		if err != nil {
 			return nil, err
 		}
-		hashInput.WriteString(filepath.Base(fpath))
-		hashInput.WriteByte(0)
-		hashInput.Write(data)
-		hashInput.WriteByte(0)
-
+		fmt.Fprintf(&hashInput, "%s\x00%s\x00", filepath.Base(fpath), data)
+		return data, nil
+	}
+	var srcs [][]byte
+	for i, fpath := range p.Files {
+		data, err := read(fpath)
+		if err != nil {
+			return nil, err
+		}
 		// Imports must come first, and p.Imports already lists those of every file. Blank valid leading
 		// import statements in the later files using the lexer, preserving newlines so positions stay exact.
 		if i > 0 {
@@ -177,14 +174,9 @@ func readPackage(p *pkg.Package) (*packageSource, error) {
 		srcs = append(srcs, data)
 	}
 	for _, fpath := range append(append([]string(nil), p.CFiles...), p.HFiles...) {
-		data, err := os.ReadFile(fpath)
-		if err != nil {
+		if _, err := read(fpath); err != nil {
 			return nil, err
 		}
-		hashInput.WriteString(filepath.Base(fpath))
-		hashInput.WriteByte(0)
-		hashInput.Write(data)
-		hashInput.WriteByte(0)
 	}
 	fs := diag.NewFileSet()
 	return &packageSource{fs: fs, file: fs.AddFiles(p.Files, srcs), hash: pkg.HashBytes([]byte(hashInput.String()))}, nil

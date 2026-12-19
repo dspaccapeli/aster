@@ -434,25 +434,8 @@ func HashDir(dir string) (string, error) {
 }
 
 func stripComment(line string) string {
-	inStr := false
-	escaped := false
-	for i := 0; i < len(line); i++ {
-		ch := line[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		if ch == '\\' && inStr {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			inStr = !inStr
-			continue
-		}
-		if ch == '#' && !inStr {
-			return line[:i]
-		}
+	if i := indexOutsideQuotes(line, '#'); i >= 0 {
+		return line[:i]
 	}
 	return line
 }
@@ -483,30 +466,14 @@ func indexOutsideQuotes(s string, target byte) int {
 
 func splitOutsideQuotes(s string, sep byte) []string {
 	var parts []string
-	start := 0
-	inStr := false
-	escaped := false
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if escaped {
-			escaped = false
-			continue
+	for {
+		i := indexOutsideQuotes(s, sep)
+		if i < 0 {
+			return append(parts, s)
 		}
-		if ch == '\\' && inStr {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			inStr = !inStr
-			continue
-		}
-		if ch == sep && !inStr {
-			parts = append(parts, s[start:i])
-			start = i + 1
-		}
+		parts = append(parts, s[:i])
+		s = s[i+1:]
 	}
-	parts = append(parts, s[start:])
-	return parts
 }
 
 func parseQuotedString(s string) (string, error) {

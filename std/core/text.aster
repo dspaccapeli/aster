@@ -19,8 +19,7 @@
 //     }
 
 extern "C" fn aster_str_copy(dst: Ptr<u8>, s: str)
-extern "C" fn aster_builder_push_u64(inout ptr: Ptr<u8>, inout count: usize, inout cap: usize, n: u64)
-extern "C" fn aster_builder_push_i64(inout ptr: Ptr<u8>, inout count: usize, inout cap: usize, n: i64)
+extern "C" fn aster_builder_push_int(inout ptr: Ptr<u8>, inout count: usize, inout cap: usize, n: u64, neg: bool)
 extern "C" fn aster_float_to_text(dst: Ptr<u8>, v: f64, single: bool) -> usize
 extern "C" fn aster_str_from_bytes(src: Ptr<u8>, len: usize) -> str
 extern "C" fn aster_builder_realloc(ptr: Ptr<u8>, cap: usize) -> Ptr<u8>
@@ -148,11 +147,11 @@ impl Builder {
     }
 
     fn push_i64(inout self, n: i64) {
-        unsafe { aster_builder_push_i64(inout self.ptr, inout self.count, inout self.cap, n) }
+        unsafe { aster_builder_push_int(inout self.ptr, inout self.count, inout self.cap, n as u64, n < 0) }
     }
 
     fn push_u64(inout self, n: u64) {
-        unsafe { aster_builder_push_u64(inout self.ptr, inout self.count, inout self.cap, n) }
+        unsafe { aster_builder_push_int(inout self.ptr, inout self.count, inout self.cap, n, false) }
     }
 
     // Appends the shortest decimal that reads back as the same number, as an f32 if `single`.

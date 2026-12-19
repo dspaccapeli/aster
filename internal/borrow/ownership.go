@@ -40,24 +40,28 @@ type scope struct {
 }
 
 type checker struct {
-	checked    *types.CheckedFile
-	file       *ast.File
-	diags      *diag.Bag
-	plan       *DropPlan
-	scopes     []*scope
+	checked *types.CheckedFile
+	file    *ast.File
+	diags   *diag.Bag
+	plan    *DropPlan
+	scopes  []*scope
+	body
+	holds     []hold     // variables in use through a match binding or a `?` (see holds.go)
+	writes    []write    // writes so far in the current statement
+	moveOwner ast.ExprID // the `?` whose operand is being moved, or NoExpr
+}
+
+// body is the state of the function or closure body being checked.
+type body struct {
 	loopScopes []int // len(scopes) when entering each active loop
 	// loopExits holds, for each active loop, the variable states at every `break` and `continue`
 	// that targets it. They are compared with the state on loop entry once the body is checked.
 	loopExits [][]map[*varSlot]varState
 	// fnBase is the index of the first scope of the function or closure body being checked. Returns
 	// and `?` drop only the variables at or above it, so a closure never drops what it captured.
-	fnBase int
-
-	holds     []hold     // variables in use through a match binding or a `?` (see holds.go)
-	inView    bool       // checking the body of a `borrow name(self)` accessor
-	writes    []write    // writes so far in the current statement
-	fnWrites  int        // index of the first write made by the current function or closure body
-	moveOwner ast.ExprID // the `?` whose operand is being moved, or NoExpr
+	fnBase   int
+	inView   bool // the body of a `borrow name(self)` accessor
+	fnWrites int  // index of the first write made by the body
 }
 
 // Check runs ownership, exclusivity, and deterministic Drop analysis across all functions and methods.
@@ -154,11 +158,8 @@ func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	c.scopes = nil
-	c.loopScopes = nil
-	c.loopExits = nil
-	c.fnBase = 0
-	c.holds, c.writes, c.fnWrites = nil, nil, 0
-	c.inView = sig.View
+	c.body = body{inView: sig.View}
+	c.holds, c.writes = nil, nil
 	c.pushScope() // scope 0: parameters
 	for _, p := range sig.Params {
 		c.defineParam(p)
@@ -640,18 +641,15 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 		}
 	}
 
-	savedBase, savedLoops, savedExits, savedWrites, savedView := c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView
-	c.inView = false
-	c.fnBase = len(c.scopes)
-	c.fnWrites = len(c.writes)
-	c.loopScopes, c.loopExits = nil, nil
+	saved := c.body
+	c.body = body{fnBase: len(c.scopes), fnWrites: len(c.writes)}
 	c.pushScope()
 	for _, p := range info.Params {
 		c.defineParam(p)
 	}
 	c.checkLambdaBody(eid, e, info)
 	c.popScope()
-	c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView = savedBase, savedLoops, savedExits, savedWrites, savedView
+	c.body = saved
 
 	// The body was checked against the holds above; the rest of the statement sees its writes.
 	for _, cp := range info.Captures {
@@ -667,11 +665,8 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 // and copies the others. Its body sees the captures as variables of its own: a once fn owns them, may move them and
 // drops the rest, while an owned fn keeps them for its next call, so it may only read them.
 func (c *checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, info *types.LambdaInfo) {
-	savedBase, savedLoops, savedExits, savedWrites, savedView := c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView
-	c.inView = false
-	c.fnBase = len(c.scopes)
-	c.fnWrites = len(c.writes)
-	c.loopScopes, c.loopExits = nil, nil
+	saved := c.body
+	c.body = body{fnBase: len(c.scopes), fnWrites: len(c.writes)}
 	c.pushScope()
 	once := info.Type.Once
 	for _, oc := range info.List {
@@ -684,7 +679,7 @@ func (c *checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, info *types.Lambd
 	}
 	c.checkLambdaBody(eid, e, info)
 	c.popScope()
-	c.fnBase, c.loopScopes, c.loopExits, c.fnWrites, c.inView = savedBase, savedLoops, savedExits, savedWrites, savedView
+	c.body = saved
 
 	for i, oc := range info.List {
 		span := e.Span

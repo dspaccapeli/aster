@@ -438,30 +438,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			}
 		}
 
-		// Mode check.
-		var callMode ast.ParamMode
-		if i < len(e.ArgModes) {
-			callMode = e.ArgModes[i]
-		}
-		switch p.Mode {
-		case ast.ModeInout:
-			if callMode != ast.ModeInout {
-				c.diags.Add(argSpan, "argument %d to %q requires 'inout' at call site", i+1, sig.Name)
-			}
-			c.checkAssignable(a)
-		case ast.ModeSink:
-			if callMode == ast.ModeInout {
-				c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
-			} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) && c.checked.FnClosureExprs[a] == nil {
-				if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
-					c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)
-				}
-			}
-		case ast.ModeLet:
-			if callMode != ast.ModeLet {
-				c.diags.Add(argSpan, "argument %d to %q is a read-only 'let' parameter, cannot pass %s", i+1, sig.Name, callMode)
-			}
-		}
+		c.checkArgMode(e, i, p.Mode, got, sig.Name)
 	}
 
 	// Verify all type params were inferred and satisfy their trait bounds.
@@ -564,10 +541,8 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 	}
 	for i, a := range e.Args {
 		var want *Type
-		var wantMode ast.ParamMode
 		if i+paramOffset < len(sig.Params) {
 			want = sig.Params[i+paramOffset].Type
-			wantMode = sig.Params[i+paramOffset].Mode
 		}
 		c.argOK[a] = true
 		got := c.checkExpr(a, want)
@@ -578,31 +553,39 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 		if want != nil && want != Invalid && got != Invalid && got != want {
 			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
 		}
-		var callMode ast.ParamMode
-		if i < len(e.ArgModes) {
-			callMode = e.ArgModes[i]
-		}
 		if i+paramOffset < len(sig.Params) {
-			switch wantMode {
-			case ast.ModeInout:
-				if callMode != ast.ModeInout {
-					c.diags.Add(argSpan, "argument %d to %q requires 'inout' at call site", i+1, sig.Name)
-				}
-				c.checkAssignable(a)
-			case ast.ModeSink:
-				if callMode == ast.ModeInout {
-					c.diags.Add(argSpan, "argument %d to %q expects 'sink', got 'inout'", i+1, sig.Name)
-				} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) && c.checked.FnClosureExprs[a] == nil {
-					// For move-only variables, require explicit `sink` at call site (temporaries like StructLit are already rvalues).
-					if c.file.Exprs[a].Kind == ast.ExprIdent || c.file.Exprs[a].Kind == ast.ExprField {
-						c.diags.Add(argSpan, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, sig.Name)
-					}
-				}
-			case ast.ModeLet:
-				if callMode != ast.ModeLet {
-					c.diags.Add(argSpan, "argument %d to %q is a read-only 'let' parameter, cannot pass %s", i+1, sig.Name, callMode)
-				}
+			c.checkArgMode(e, i, sig.Params[i+paramOffset].Mode, got, sig.Name)
+		}
+	}
+}
+
+// checkArgMode checks that argument i of call e, of type got, is written with the keyword that its parameter's mode
+// asks for, and that an inout one is a place that can change.
+func (c *Checker) checkArgMode(e ast.Expr, i int, mode ast.ParamMode, got *Type, fnName string) {
+	a := e.Args[i]
+	arg := c.file.Exprs[a]
+	var callMode ast.ParamMode
+	if i < len(e.ArgModes) {
+		callMode = e.ArgModes[i]
+	}
+	switch mode {
+	case ast.ModeInout:
+		if callMode != ast.ModeInout {
+			c.diags.Add(arg.Span, "argument %d to %q requires 'inout' at call site", i+1, fnName)
+		}
+		c.checkAssignable(a)
+	case ast.ModeSink:
+		if callMode == ast.ModeInout {
+			c.diags.Add(arg.Span, "argument %d to %q expects 'sink', got 'inout'", i+1, fnName)
+		} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) && c.checked.FnClosureExprs[a] == nil {
+			// Move-only variables need an explicit `sink` at the call site. Temporaries, like struct literals, do not.
+			if arg.Kind == ast.ExprIdent || arg.Kind == ast.ExprField {
+				c.diags.Add(arg.Span, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, fnName)
 			}
+		}
+	case ast.ModeLet:
+		if callMode != ast.ModeLet {
+			c.diags.Add(arg.Span, "argument %d to %q is a read-only 'let' parameter, cannot pass %s", i+1, fnName, callMode)
 		}
 	}
 }

@@ -38,17 +38,14 @@ func (p *Parser) parseType() ast.TypeID {
 			}
 			args = append(args, pt)
 			modes = append(modes, mode)
-			if p.cur().Kind == lexer.Comma {
-				p.advance()
-			} else {
+			if !p.accept(lexer.Comma) {
 				break
 			}
 		}
 		rp, _ := p.expect(lexer.RParen)
 		ret := ast.NoType
 		end := rp.Span.End
-		if p.cur().Kind == lexer.Arrow {
-			p.advance()
+		if p.accept(lexer.Arrow) {
 			ret = p.parseType()
 			if ret != ast.NoType {
 				end = p.file.Types[ret].Span.End
@@ -78,17 +75,14 @@ func (p *Parser) parseType() ast.TypeID {
 			end = subTok.Span.End
 		}
 		var args []ast.TypeID
-		if p.cur().Kind == lexer.Lt {
-			p.advance()
+		if p.accept(lexer.Lt) {
 			for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
 				arg := p.parseType()
 				if arg == ast.NoType {
 					break
 				}
 				args = append(args, arg)
-				if p.cur().Kind == lexer.Comma {
-					p.advance()
-				} else {
+				if !p.accept(lexer.Comma) {
 					break
 				}
 			}

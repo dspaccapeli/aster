@@ -164,7 +164,7 @@ func Fetch(projectDir, globalCacheDir string) (*Lockfile, error) {
 	}
 
 	lockPath := filepath.Join(projectDir, LockFile)
-	if err := writeFileAtomic(lockPath, FormatLockfile(newLock), 0644); err != nil {
+	if err := WriteFileAtomic(lockPath, FormatLockfile(newLock), 0644); err != nil {
 		return nil, fmt.Errorf("write %s: %w", LockFile, err)
 	}
 	return newLock, nil
@@ -366,29 +366,22 @@ func copyDir(src, dst string) error {
 	})
 }
 
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+// WriteFileAtomic writes data to a temporary file in the same directory and renames it into place.
+func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
+	defer os.Remove(f.Name()) // does nothing once it is renamed
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Chmod(perm)
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
 		return err
 	}
-	if err := f.Chmod(perm); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return os.Rename(f.Name(), path)
 }

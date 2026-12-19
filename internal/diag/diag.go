@@ -14,6 +14,11 @@ type Span struct {
 	End   int
 }
 
+// To returns the span from the start of s to the end of last.
+func (s Span) To(last Span) Span {
+	return Span{File: s.File, Start: s.Start, End: last.End}
+}
+
 // Pos is a 1-based line and column location in a source file.
 type Pos struct {
 	File string

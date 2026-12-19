@@ -23,7 +23,7 @@ func (p *Parser) parseBlock() ast.StmtID {
 	rb, _ := p.expect(lexer.RBrace)
 	return p.file.AddStmt(ast.Stmt{
 		Kind:  ast.StmtBlock,
-		Span:  diag.Span{File: lb.Span.File, Start: lb.Span.Start, End: rb.Span.End},
+		Span:  lb.Span.To(rb.Span),
 		Stmts: stmts,
 	})
 }
@@ -79,7 +79,7 @@ func (p *Parser) parseStmt() ast.StmtID {
 			}
 			return p.file.AddStmt(ast.Stmt{
 				Kind:   ast.StmtAssign,
-				Span:   diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Exprs[rhs].Span.End},
+				Span:   p.file.Exprs[lhs].Span.To(p.file.Exprs[rhs].Span),
 				Target: lhs,
 				Op:     op,
 				Expr:   rhs,
@@ -110,8 +110,7 @@ func (p *Parser) parseBinding(kind ast.StmtKind) ast.StmtID {
 		return ast.NoStmt
 	}
 	typ := ast.NoType
-	if p.cur().Kind == lexer.Colon {
-		p.advance()
+	if p.accept(lexer.Colon) {
 		typ = p.parseType()
 	}
 	if _, ok := p.expect(lexer.Assign); !ok {
@@ -123,7 +122,7 @@ func (p *Parser) parseBinding(kind ast.StmtKind) ast.StmtID {
 	}
 	return p.file.AddStmt(ast.Stmt{
 		Kind: kind,
-		Span: diag.Span{File: kw.Span.File, Start: kw.Span.Start, End: p.file.Exprs[rhs].Span.End},
+		Span: kw.Span.To(p.file.Exprs[rhs].Span),
 		Name: name.Text,
 		Type: typ,
 		Expr: rhs,
@@ -145,7 +144,7 @@ func (p *Parser) parseReturn() ast.StmtID {
 	}
 	return p.file.AddStmt(ast.Stmt{
 		Kind: ast.StmtReturn,
-		Span: diag.Span{File: kw.Span.File, Start: kw.Span.Start, End: p.file.Exprs[val].Span.End},
+		Span: kw.Span.To(p.file.Exprs[val].Span),
 		Expr: val,
 	})
 }
@@ -170,8 +169,7 @@ func (p *Parser) parseIf() ast.StmtID {
 	if thenBlock != ast.NoStmt {
 		end = p.file.Stmts[thenBlock].Span.End
 	}
-	if p.cur().Kind == lexer.KwElse {
-		p.advance()
+	if p.accept(lexer.KwElse) {
 		if p.cur().Kind == lexer.KwIf {
 			elseBody = p.parseIf()
 		} else {
@@ -238,11 +236,7 @@ func (p *Parser) parseFor() ast.StmtID {
 
 func (p *Parser) parseMatch() ast.StmtID {
 	kw := p.advance()
-	sink := false
-	if p.cur().Kind == lexer.KwSink {
-		p.advance()
-		sink = true
-	}
+	sink := p.accept(lexer.KwSink)
 	scrutinee := p.parseHeaderExpr()
 	if scrutinee == ast.NoExpr {
 		return ast.NoStmt
@@ -272,15 +266,13 @@ func (p *Parser) parseMatch() ast.StmtID {
 			Body:    body,
 			Span:    diag.Span{File: pat.Span.File, Start: pat.Span.Start, End: end},
 		})
-		if p.cur().Kind == lexer.Comma {
-			p.advance()
-		}
+		p.accept(lexer.Comma)
 		p.skipSemis()
 	}
 	rb, _ := p.expect(lexer.RBrace)
 	return p.file.AddStmt(ast.Stmt{
 		Kind: ast.StmtMatch,
-		Span: diag.Span{File: kw.Span.File, Start: kw.Span.Start, End: rb.Span.End},
+		Span: kw.Span.To(rb.Span),
 		Expr: scrutinee,
 		Arms: arms,
 		Sink: sink,
@@ -293,7 +285,7 @@ func (p *Parser) parsePattern() (ast.Pattern, bool) {
 	case lexer.Minus:
 		p.advance()
 		num, ok := p.expect(lexer.IntLit)
-		return ast.Pattern{Kind: ast.PatInt, Span: diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: num.Span.End}, Name: "-" + num.Text}, ok
+		return ast.Pattern{Kind: ast.PatInt, Span: tok.Span.To(num.Span), Name: "-" + num.Text}, ok
 	case lexer.IntLit:
 		p.advance()
 		return ast.Pattern{Kind: ast.PatInt, Span: tok.Span, Name: tok.Text}, true
@@ -311,8 +303,7 @@ func (p *Parser) parsePattern() (ast.Pattern, bool) {
 		enumName := ""
 		varName := tok.Text
 		end := tok.Span.End
-		if p.cur().Kind == lexer.Dot {
-			p.advance()
+		if p.accept(lexer.Dot) {
 			vTok, ok := p.expect(lexer.Ident)
 			if !ok {
 				return ast.Pattern{}, false
@@ -322,8 +313,7 @@ func (p *Parser) parsePattern() (ast.Pattern, bool) {
 			end = vTok.Span.End
 		}
 		binding := ""
-		if p.cur().Kind == lexer.LParen {
-			p.advance()
+		if p.accept(lexer.LParen) {
 			bTok, ok := p.expect(lexer.Ident)
 			if !ok {
 				return ast.Pattern{}, false

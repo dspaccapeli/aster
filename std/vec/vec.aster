@@ -159,12 +159,7 @@ impl<T> Vec<T> {
 
 impl<T: Eq> Vec<T> {
     pub fn contains(self, x: T) -> bool {
-        for i in 0..self.count {
-            if self[i].eq(x) {
-                return true
-            }
-        }
-        return false
+        return self.index_of(x).is_some()
     }
 
     // The index of the first element equal to `x`.
@@ -190,8 +185,8 @@ impl<T: Clone> Vec<T> {
     // Appends a clone of every element of `xs`.
     pub fn extend(inout self, xs: Slice<T>) {
         self.reserve(xs.len())
-        for i in 0..xs.len() {
-            self.push(xs[i].clone())
+        for x in xs {
+            self.push(x.clone())
         }
     }
 }

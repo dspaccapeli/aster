@@ -89,16 +89,10 @@ impl<K, V> Map<K, V> {
                 sp.add(i).write(0)
             }
             self.slots.set_len(n)
-            let hp = self.hashes.as_ptr()
-            let mask = n - 1
-            for p in 0..self.entries.len() {
-                let h = hp.add(p).read()
-                var i = (h as usize) & mask
-                while sp.add(i).read() != 0 {
-                    i = (i + 1) & mask
-                }
-                sp.add(i).write(pack_slot(h, p))
-            }
+        }
+        for p in 0..self.entries.len() {
+            let h = self.hashes[p]
+            self.place(p, h)
         }
     }
 
@@ -191,10 +185,7 @@ impl<K: Eq + Hash, V> Map<K, V> {
     }
 
     pub fn contains(self, k: K) -> bool {
-        match self.find(k) {
-            Option.Some(p) => { return true },
-            Option.None => { return false },
-        }
+        return self.find(k).is_some()
     }
 
     // Adds k with value v, or gives k the value v if it is there already.

@@ -54,8 +54,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 
 	for {
 		// Postfix call: expr([inout|sink] arg1, ...)
-		if p.cur().Kind == lexer.LParen {
-			p.advance()
+		if p.accept(lexer.LParen) {
 			prev := p.allowStructLit
 			p.allowStructLit = true
 			var args []ast.ExprID
@@ -68,9 +67,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 				}
 				args = append(args, arg)
 				argModes = append(argModes, mode)
-				if p.cur().Kind == lexer.Comma {
-					p.advance()
-				} else {
+				if !p.accept(lexer.Comma) {
 					break
 				}
 			}
@@ -78,7 +75,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			rp, _ := p.expect(lexer.RParen)
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind:     ast.ExprCall,
-				Span:     diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: rp.Span.End},
+				Span:     p.file.Exprs[lhs].Span.To(rp.Span),
 				LHS:      lhs,
 				Args:     args,
 				ArgModes: argModes,
@@ -87,8 +84,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 		}
 
 		// Postfix field access: expr.field (or qualified struct literal: pkg.Type { ... })
-		if p.cur().Kind == lexer.Dot {
-			p.advance()
+		if p.accept(lexer.Dot) {
 			fTok, ok := p.expect(lexer.Ident)
 			if !ok {
 				return ast.NoExpr
@@ -110,7 +106,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			}
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind: ast.ExprField,
-				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: fTok.Span.End},
+				Span: p.file.Exprs[lhs].Span.To(fTok.Span),
 				LHS:  lhs,
 				Text: fTok.Text,
 
@@ -120,13 +116,12 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 		}
 
 		// Postfix index: expr[idx]
-		if p.cur().Kind == lexer.LBracket {
-			p.advance()
+		if p.accept(lexer.LBracket) {
 			idx := p.parseExpr(0)
 			rb, _ := p.expect(lexer.RBracket)
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind: ast.ExprIndex,
-				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: rb.Span.End},
+				Span: p.file.Exprs[lhs].Span.To(rb.Span),
 				LHS:  lhs,
 				RHS:  idx,
 			})
@@ -138,7 +133,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			q := p.advance()
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind: ast.ExprTry,
-				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: q.Span.End},
+				Span: p.file.Exprs[lhs].Span.To(q.Span),
 				LHS:  lhs,
 			})
 			continue
@@ -153,7 +148,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			}
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind:     ast.ExprCast,
-				Span:     diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Types[ct].Span.End},
+				Span:     p.file.Exprs[lhs].Span.To(p.file.Types[ct].Span),
 				LHS:      lhs,
 				CastType: ct,
 			})
@@ -175,14 +170,14 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 		if op == lexer.DotDot {
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind: ast.ExprRange,
-				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Exprs[rhs].Span.End},
+				Span: p.file.Exprs[lhs].Span.To(p.file.Exprs[rhs].Span),
 				LHS:  lhs,
 				RHS:  rhs,
 			})
 		} else {
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind: ast.ExprBinary,
-				Span: diag.Span{File: p.file.Exprs[lhs].Span.File, Start: p.file.Exprs[lhs].Span.Start, End: p.file.Exprs[rhs].Span.End},
+				Span: p.file.Exprs[lhs].Span.To(p.file.Exprs[rhs].Span),
 				Op:   op,
 				LHS:  lhs,
 				RHS:  rhs,
@@ -245,16 +240,14 @@ func (p *Parser) parsePrefix() ast.ExprID {
 				break
 			}
 			elems = append(elems, el)
-			if p.cur().Kind == lexer.Comma {
-				p.advance()
-			} else {
+			if !p.accept(lexer.Comma) {
 				break
 			}
 		}
 		rb, _ := p.expect(lexer.RBracket)
 		return p.file.AddExpr(ast.Expr{
 			Kind: ast.ExprSliceLit,
-			Span: diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: rb.Span.End},
+			Span: tok.Span.To(rb.Span),
 			Args: elems,
 		})
 	case lexer.Pipe, lexer.OrOr:
@@ -268,7 +261,7 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		}
 		return p.file.AddExpr(ast.Expr{
 			Kind: ast.ExprUnary,
-			Span: diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: p.file.Exprs[operand].Span.End},
+			Span: tok.Span.To(p.file.Exprs[operand].Span),
 			Op:   tok.Kind,
 			LHS:  operand,
 		})
@@ -305,17 +298,15 @@ func (p *Parser) parseStructLit(pkgName string, nameTok lexer.Token, startSpan d
 		fields = append(fields, ast.FieldInit{
 			Name: fName.Text,
 			Expr: val,
-			Span: diag.Span{File: fName.Span.File, Start: fName.Span.Start, End: p.file.Exprs[val].Span.End},
+			Span: fName.Span.To(p.file.Exprs[val].Span),
 		})
-		if p.cur().Kind == lexer.Comma {
-			p.advance()
-		}
+		p.accept(lexer.Comma)
 		p.skipSemis()
 	}
 	rb, _ := p.expect(lexer.RBrace)
 	return p.file.AddExpr(ast.Expr{
 		Kind:   ast.ExprStructLit,
-		Span:   diag.Span{File: startSpan.File, Start: startSpan.Start, End: rb.Span.End},
+		Span:   startSpan.To(rb.Span),
 		Pkg:    pkgName,
 		Text:   nameTok.Text,
 		Fields: fields,
@@ -347,19 +338,13 @@ func (p *Parser) parseOwnedLambda() ast.ExprID {
 	lb := p.advance()
 	var caps []ast.LambdaCapture
 	for p.cur().Kind != lexer.RBracket && p.cur().Kind != lexer.EOF {
-		sink := false
-		if p.cur().Kind == lexer.KwSink {
-			p.advance()
-			sink = true
-		}
+		sink := p.accept(lexer.KwSink)
 		nameTok, ok := p.expect(lexer.Ident)
 		if !ok {
 			break
 		}
 		caps = append(caps, ast.LambdaCapture{Name: nameTok.Text, Sink: sink, Span: nameTok.Span})
-		if p.cur().Kind == lexer.Comma {
-			p.advance()
-		} else {
+		if !p.accept(lexer.Comma) {
 			break
 		}
 	}
@@ -391,14 +376,11 @@ func (p *Parser) parseLambda() ast.ExprID {
 				break
 			}
 			lp := ast.LambdaParam{Name: nameTok.Text, Type: ast.NoType, Span: nameTok.Span}
-			if p.cur().Kind == lexer.Colon {
-				p.advance()
+			if p.accept(lexer.Colon) {
 				lp.Type = p.parseType()
 			}
 			params = append(params, lp)
-			if p.cur().Kind == lexer.Comma {
-				p.advance()
-			} else {
+			if !p.accept(lexer.Comma) {
 				break
 			}
 		}

@@ -18,65 +18,51 @@ AsterStr aster_os_arg(size_t i) {
     return aster_str_from_bytes((const uint8_t*)s, strlen(s));
 }
 
-uint8_t* aster_os_env_fetch(AsterStr name) {
+/* A variable's name as a C string, or NULL if it cannot be one. */
+static const char* env_name(AsterStr name) {
     if (name.len == 0 || memchr(name.ptr, '=', name.len) != NULL) {
         return NULL;
     }
-    char stack_buf[256];
-    char* heap = NULL;
-    const char* cname = aster_cstr_copy(name, stack_buf, sizeof stack_buf, &heap);
-    if (!cname) {
+    return aster_cstr(name);
+}
+
+static int32_t result(int rc) {
+    return rc == 0 ? 0 : -errno;
+}
+
+uint8_t* aster_os_env_fetch(AsterStr name) {
+    const char* n = env_name(name);
+    if (!n) {
         return NULL;
     }
     pthread_mutex_lock(&env_mu);
-    const char* val = getenv(cname);
+    const char* val = getenv(n);
     uint8_t* out = val ? aster_cstr_dup(val) : NULL;
     pthread_mutex_unlock(&env_mu);
-    free(heap);
     return out;
 }
 
 int32_t aster_os_env_set(AsterStr name, AsterStr value) {
-    if (name.len == 0 || memchr(name.ptr, '=', name.len) != NULL) {
+    const char* n = env_name(name);
+    const char* v = aster_cstr(value);
+    if (!n || !v) {
         return -EINVAL;
     }
-    char nstack[256], vstack[256];
-    char *nheap = NULL, *vheap = NULL;
-    const char* cname = aster_cstr_copy(name, nstack, sizeof nstack, &nheap);
-    if (!cname) {
-        return -errno;
-    }
-    const char* cval = aster_cstr_copy(value, vstack, sizeof vstack, &vheap);
-    if (!cval) {
-        int err = errno;
-        free(nheap);
-        return -err;
-    }
     pthread_mutex_lock(&env_mu);
-    int rc = setenv(cname, cval, 1);
-    int err = rc == 0 ? 0 : errno;
+    int32_t rc = result(setenv(n, v, 1));
     pthread_mutex_unlock(&env_mu);
-    free(nheap);
-    free(vheap);
-    return rc == 0 ? 0 : -err;
+    return rc;
 }
 
 int32_t aster_os_env_unset(AsterStr name) {
-    if (name.len == 0 || memchr(name.ptr, '=', name.len) != NULL) {
+    const char* n = env_name(name);
+    if (!n) {
         return -EINVAL;
     }
-    char nstack[256];
-    char* nheap = NULL;
-    const char* cname = aster_cstr_copy(name, nstack, sizeof nstack, &nheap);
-    if (!cname) {
-        return -errno;
-    }
     pthread_mutex_lock(&env_mu);
-    int rc = unsetenv(cname);
-    int err = rc == 0 ? 0 : errno;
+    int32_t rc = result(unsetenv(n));
     pthread_mutex_unlock(&env_mu);
-    free(nheap);
-    return rc == 0 ? 0 : -err;
+    return rc;
 }
 
 uint8_t* aster_os_cwd_fetch(void) {
@@ -99,16 +85,8 @@ uint8_t* aster_os_cwd_fetch(void) {
 }
 
 int32_t aster_os_chdir(AsterStr path) {
-    char pstack[256];
-    char* pheap = NULL;
-    const char* cpath = aster_cstr_copy(path, pstack, sizeof pstack, &pheap);
-    if (!cpath) {
-        return -errno;
-    }
-    int rc = chdir(cpath);
-    int err = rc == 0 ? 0 : errno;
-    free(pheap);
-    return rc == 0 ? 0 : -err;
+    const char* p = aster_cstr(path);
+    return result(p ? chdir(p) : -1);
 }
 
 void aster_os_exit(int32_t code) {

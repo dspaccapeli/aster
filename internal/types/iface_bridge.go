@@ -1,6 +1,8 @@
 package types
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -429,6 +431,17 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		}
 	}
 
+	// A type's pub methods, in order of name.
+	pubMethods := func(t *Type) []pkg.FnIface {
+		var methods []pkg.FnIface
+		for _, name := range slices.Sorted(maps.Keys(t.Methods)) {
+			if m := t.Methods[name]; m.Pub {
+				methods = append(methods, encodeFn(m))
+			}
+		}
+		return methods
+	}
+
 	for _, t := range cf.TypeOrder {
 		if !t.Pub || t.PkgPath != pkgPath {
 			continue
@@ -443,16 +456,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			for _, f := range t.Fields {
 				si.Fields = append(si.Fields, pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: f.Type.String()})
 			}
-			mNames := make([]string, 0, len(t.Methods))
-			for name := range t.Methods {
-				mNames = append(mNames, name)
-			}
-			sort.Strings(mNames)
-			for _, name := range mNames {
-				if m := t.Methods[name]; m.Pub {
-					si.Methods = append(si.Methods, encodeFn(m))
-				}
-			}
+			si.Methods = pubMethods(t)
 			iface.Structs = append(iface.Structs, si)
 		case KindEnum:
 			ei := pkg.EnumIface{
@@ -467,16 +471,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 				}
 				ei.Variants = append(ei.Variants, pkg.VariantIface{Name: v.Name, Payload: pName})
 			}
-			mNames := make([]string, 0, len(t.Methods))
-			for name := range t.Methods {
-				mNames = append(mNames, name)
-			}
-			sort.Strings(mNames)
-			for _, name := range mNames {
-				if m := t.Methods[name]; m.Pub {
-					ei.Methods = append(ei.Methods, encodeFn(m))
-				}
-			}
+			ei.Methods = pubMethods(t)
 			iface.Enums = append(iface.Enums, ei)
 		}
 	}

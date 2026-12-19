@@ -56,32 +56,21 @@ func spanContains(sp diag.Span, off int) bool {
 }
 
 func innermostExpr(file *ast.File, off int) ast.ExprID {
-	best := ast.NoExpr
-	bestLen := int(^uint(0) >> 1)
-	for i := range file.Exprs {
-		sp := file.Exprs[i].Span
-		if spanContains(sp, off) {
-			l := sp.End - sp.Start
-			if l <= bestLen {
-				best = ast.ExprID(i)
-				bestLen = l
-			}
-		}
-	}
-	return best
+	return ast.ExprID(innermost(len(file.Exprs), func(i int) diag.Span { return file.Exprs[i].Span }, off))
 }
 
 func innermostType(file *ast.File, off int) ast.TypeID {
-	best := ast.NoType
-	bestLen := int(^uint(0) >> 1)
-	for i := range file.Types {
-		sp := file.Types[i].Span
-		if spanContains(sp, off) {
-			l := sp.End - sp.Start
-			if l <= bestLen {
-				best = ast.TypeID(i)
-				bestLen = l
-			}
+	return ast.TypeID(innermost(len(file.Types), func(i int) diag.Span { return file.Types[i].Span }, off))
+}
+
+// innermost returns the index of the shortest of n spans that covers off, the last one if several are, or -1.
+func innermost(n int, span func(int) diag.Span, off int) int {
+	best := -1
+	var bestSpan diag.Span
+	for i := range n {
+		sp := span(i)
+		if spanContains(sp, off) && (best < 0 || sp.End-sp.Start <= bestSpan.End-bestSpan.Start) {
+			best, bestSpan = i, sp
 		}
 	}
 	return best
@@ -322,25 +311,19 @@ func makeHover(fs *diag.FileSet, sp diag.Span, code string) *Hover {
 }
 
 func exprType(cf *types.CheckedFile, eid ast.ExprID) *types.Type {
-	if int(eid) < 0 || int(eid) >= len(cf.ExprTypes) {
-		return nil
-	}
-	t := cf.ExprTypes[eid]
-	if t == nil || t.Kind == types.KindInvalid {
-		return nil
-	}
-	return t
+	return validType(cf.ExprTypes, int(eid))
 }
 
 func stmtType(cf *types.CheckedFile, sid ast.StmtID) *types.Type {
-	if int(sid) < 0 || int(sid) >= len(cf.StmtTypes) {
+	return validType(cf.StmtTypes, int(sid))
+}
+
+// validType returns ts[i], or nil if there is none or it is not a valid type.
+func validType(ts []*types.Type, i int) *types.Type {
+	if i < 0 || i >= len(ts) || ts[i] == nil || ts[i].Kind == types.KindInvalid {
 		return nil
 	}
-	t := cf.StmtTypes[sid]
-	if t == nil || t.Kind == types.KindInvalid {
-		return nil
-	}
-	return t
+	return ts[i]
 }
 
 func findParentCall(file *ast.File, callee ast.ExprID) ast.ExprID {

@@ -15,7 +15,7 @@
 extern "C" fn aster_handle_retain(raw: rawptr)
 extern "C" fn aster_handle_release(raw: rawptr) -> bool
 extern "C" fn aster_shared_new() -> rawptr
-extern "C" fn aster_shared_free(raw: rawptr)
+extern "C" fn aster_free(raw: rawptr)
 extern "C" fn aster_mutex_new() -> rawptr
 extern "C" fn aster_mutex_lock(raw: rawptr)
 extern "C" fn aster_mutex_unlock(raw: rawptr)
@@ -25,7 +25,6 @@ extern "C" fn aster_atomic_load(raw: rawptr) -> i64
 extern "C" fn aster_atomic_store(raw: rawptr, v: i64)
 extern "C" fn aster_atomic_add(raw: rawptr, delta: i64) -> i64
 extern "C" fn aster_atomic_compare_exchange(raw: rawptr, expected: i64, desired: i64) -> bool
-extern "C" fn aster_atomic_free(raw: rawptr)
 
 // The value a Ptr<T> points at, as a place: `s[0]` can be passed `inout`.
 struct Slot<T> {
@@ -104,7 +103,7 @@ impl<T> Drop for Shared<T> {
             if aster_handle_release(self.raw) {
                 self.value.drop_in_place()
                 self.value.free()
-                aster_shared_free(self.raw)
+                aster_free(self.raw)
             }
         }
     }
@@ -142,7 +141,7 @@ impl Drop for Atomic {
     fn drop(inout self) {
         unsafe {
             if aster_handle_release(self.raw) {
-                aster_atomic_free(self.raw)
+                aster_free(self.raw)
             }
         }
     }

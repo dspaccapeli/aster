@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -366,7 +367,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			meta.Toolchain == toolchain &&
 			meta.IsMain == isMain &&
 			meta.IsTest == (isMain && opts.TestMode) &&
-			mapsEqual(meta.DepIfaceHashes, depHashes) &&
+			maps.Equal(meta.DepIfaceHashes, depHashes) &&
 			allObjsExist && fileExists(ifacePath) && fileExists(headerPath) {
 			if err := checkAllowUnsafe(p, meta.UsesUnsafe, meta.UnsafeReason, allowedUnsafe); err != nil {
 				return nil, err
@@ -421,13 +422,13 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err := os.Remove(metaPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
-		if err := writeFileAtomic(ifacePath, ifaceBytes, 0644); err != nil {
+		if err := pkg.WriteFileAtomic(ifacePath, ifaceBytes, 0644); err != nil {
 			return nil, err
 		}
-		if err := writeFileAtomic(headerPath, []byte(headerC), 0644); err != nil {
+		if err := pkg.WriteFileAtomic(headerPath, []byte(headerC), 0644); err != nil {
 			return nil, err
 		}
-		if err := writeFileAtomic(cPath, []byte(sourceC), 0644); err != nil {
+		if err := pkg.WriteFileAtomic(cPath, []byte(sourceC), 0644); err != nil {
 			return nil, err
 		}
 
@@ -502,7 +503,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 					pkgFailed[jobs[i].pkgIdx] = true
 				}
 			} else if jobs[i].keyPath != "" {
-				if werr := writeFileAtomic(jobs[i].keyPath, jobs[i].keyData, 0644); werr != nil && firstErr == nil {
+				if werr := pkg.WriteFileAtomic(jobs[i].keyPath, jobs[i].keyData, 0644); werr != nil && firstErr == nil {
 					firstErr = werr
 				}
 			}
@@ -511,7 +512,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			if pkgFailed[idx] {
 				continue
 			}
-			if werr := writeFileAtomic(m.metaPath, m.metaBytes, 0644); werr != nil && firstErr == nil {
+			if werr := pkg.WriteFileAtomic(m.metaPath, m.metaBytes, 0644); werr != nil && firstErr == nil {
 				firstErr = werr
 			}
 		}
@@ -590,49 +591,9 @@ func readPkgMeta(path string) (pkgMeta, bool) {
 	return m, true
 }
 
-func mapsEqual(a, b map[string]string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for k, v := range a {
-		if b[k] != v {
-			return false
-		}
-	}
-	return true
-}
-
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
-}
-
-// writeFileAtomic writes data to a temporary file in the same directory and renames it into place.
-func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Chmod(perm); err != nil {
-		f.Close()
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }
 
 // compileToObjectAtomic compiles cFile into a temp object in outObj's directory and renames it into place.
@@ -641,15 +602,10 @@ func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs []string, out
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	_ = f.Close()
-	if err := CompileToObject(cfg, cFile, includeDirs, tmp); err != nil {
-		_ = os.Remove(tmp)
+	f.Close()
+	defer os.Remove(f.Name()) // does nothing once it is renamed
+	if err := CompileToObject(cfg, cFile, includeDirs, f.Name()); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, outObj); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
+	return os.Rename(f.Name(), outObj)
 }

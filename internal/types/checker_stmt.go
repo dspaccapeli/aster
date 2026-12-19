@@ -27,15 +27,6 @@ func (c *Checker) defineVar(name string, v localVar) {
 	top[name] = v
 }
 
-func (c *Checker) lookupVar(name string) (localVar, bool) {
-	for i := len(c.scopes) - 1; i >= 0; i-- {
-		if v, ok := c.scopes[i][name]; ok {
-			return v, true
-		}
-	}
-	return localVar{}, false
-}
-
 func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 	sig := c.checked.DeclSigs[did]
 	if sig == nil || d.Body == ast.NoStmt {

@@ -16,10 +16,6 @@ void* aster_shared_new(void) {
     return aster_handle_new(sizeof(AsterHandleBlock));
 }
 
-void aster_shared_free(void* raw) {
-    free(raw);
-}
-
 /* A Mutex hands the lock straight to the longest waiter, so a task waiting for it parks instead of holding its worker
    on a pthread mutex. guard protects the fields, and is never held while the value's closure runs. */
 typedef struct {
@@ -116,8 +112,4 @@ int64_t aster_atomic_add(void* raw, int64_t delta) {
 
 bool aster_atomic_compare_exchange(void* raw, int64_t expected, int64_t desired) {
     return atomic_compare_exchange_strong(&((AsterAtomicBlock*)raw)->value, &expected, desired);
-}
-
-void aster_atomic_free(void* raw) {
-    free(raw);
 }

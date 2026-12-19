@@ -64,6 +64,15 @@ func (p *Parser) expect(k lexer.Kind) (lexer.Token, bool) {
 	return p.cur(), false
 }
 
+// accept moves past the current token if it is of kind k, and says whether it was.
+func (p *Parser) accept(k lexer.Kind) bool {
+	if p.cur().Kind != k {
+		return false
+	}
+	p.advance()
+	return true
+}
+
 func (p *Parser) parseFile() {
 	p.skipSemis()
 	for p.cur().Kind == lexer.KwImport {
@@ -77,18 +86,14 @@ func (p *Parser) parseFile() {
 			p.file.Imports = append(p.file.Imports, ast.ImportDecl{
 				Path:  pathTok.Text,
 				Alias: alias,
-				Span:  diag.Span{File: impTok.Span.File, Start: impTok.Span.Start, End: pathTok.Span.End},
+				Span:  impTok.Span.To(pathTok.Span),
 			})
 		}
 		p.skipSemis()
 	}
 	for p.cur().Kind != lexer.EOF {
 		attrs := p.parseAttrs()
-		pub := false
-		if p.cur().Kind == lexer.KwPub {
-			pub = true
-			p.advance()
-		}
+		pub := p.accept(lexer.KwPub)
 		unsafe := false
 		if p.cur().Kind == lexer.KwUnsafe {
 			unsafe = true
