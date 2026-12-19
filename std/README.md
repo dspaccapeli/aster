@@ -33,7 +33,7 @@ Some names you might expect to find here are built into the compiler instead:
 
 Text is `str`, which can be stored and shared. A `Builder` puts it together:
 
-```
+```sway
 impl core.Display for Point {
     fn write(self, inout b: core.Builder) {
         b.push("(")

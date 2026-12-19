@@ -32,7 +32,7 @@ Systems languages usually force a painful trade-off: manual memory safety (C/Zig
 
 ## A taste
 
-```rust
+```sway
 import "std/io"
 
 trait Scoreable {
