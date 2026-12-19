@@ -104,10 +104,15 @@ as a single score.
 
 - Turning Aster into C is a small part of a build: about a quarter of a cold dev build's wall time and a tenth of its
   CPU time, and under a third of an edit's. The rest is the C compiler and the linker.
-- A release build spends its time in link-time optimization: once std's generic code (`Vec` here, in every function)
-  can be inlined across packages, there is much more code to optimize. ThinLTO's cache makes up for it whenever the
-  change is local: `edit-entry` costs the same in both profiles. A body edit in the package everything calls into is
-  the worst case, since every package that inlined from it is optimized again.
+- A cold release build spends its time in link-time optimization, and most of that is an effect of this project's
+  shape. Each function is called once, by the next one in its package, and LTO sees the whole program, so it knows
+  nothing else calls them: it inlines each package's 100-function chain into a few huge functions, and the optimizer's
+  cost grows faster than the size of what it optimizes. Keeping every function exported (`-Wl,--export-dynamic`) cuts
+  the link of the 57k-line version from 94 s of CPU to 24 s. Code whose functions have several callers does not
+  collapse like this.
+- ThinLTO's cache makes up for it whenever the change is local: `edit-entry` costs the same in both profiles. A body
+  edit in the package everything calls into is the worst case, since every package that inlined from it is optimized
+  again.
 - Before ThinLTO, release builds used full LTO, which optimized the whole program on one core at every link: on a
   57k-line version of this project every release build, a no-op included, took about 28 s. With ThinLTO and its cache, an edit in the entry
   package took 0.26 s and a no-op 0.19 s, which no longer links at all.
@@ -124,6 +129,25 @@ in the kernel), before and after the current profiles:
 
 A dev build's first compile of std costs about 180 ms more, once per machine; in exchange dev binaries spend less time
 in unoptimized std code (`sieve` 2.5 s to 1.1 s, `wordcount` 0.67 s to 0.44 s).
+
+### Against Go and Rust, 57k lines
+
+The `buildbench` project at 20 packages of 150 functions, written the same way in Aster, Go (20 packages) and Rust (a
+20-crate workspace), with identical results. Each is built with its own command; mean of 2:
+
+| | Cold | Cold, std cached | No-op | Edit in `app` | Body edit in the bottom package |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `aster build` | 2.3 s | 2.0 s | 123 ms | 257 ms | 422 ms |
+| `go build` | 4.8 s | 2.0 s | 63 ms | 218 ms | 412 ms |
+| `cargo build` | 4.8 s | 4.9 s | 57 ms | 172 ms | 1.2 s |
+| `aster build --release` | 26.8 s | 26.7 s | 137 ms | 268 ms | 14.4 s |
+| `cargo build --release` | 8.6 s | 9.4 s | 59 ms | 146 ms | 8.8 s |
+
+Dev builds are level with Go and about twice as fast as Rust's from cold. Release builds are close to Rust's
+incrementally but about 3× slower from cold, for the reason given above: `cargo build --release` does not optimize
+across crates by default, so its functions keep their callers outside the crate and are not collapsed into one
+(Rust's `lto = "fat"` does optimize across crates, at a cost of its own). Rust's std is prebuilt, so its two cold
+columns are the same build.
 
 ### Apple M-series (before the current build profiles)
 
@@ -154,4 +178,4 @@ Notes:
 - `echo` is level with Go: `@aster/net`'s poller parks tasks the way Go parks goroutines.
 - `spawn` and `pipeline` use per-worker run queues with work stealing (Go's model) and lock-free bounded channels (Rust's model) with 128-byte cache-line padding. On one core Aster runs `pipeline` in 90 ms vs Go's 100 ms; on 8 cores Aster runs ahead of Rust.
 - `wordcount` uses `core.Builder.into_str` (zero-copy) and `Map.update` (single-lookup upsert with packed hash-tag slots), running ~240 ms on Apple M-series with lower RSS than Go.
-- On a 21k-LOC (20-package) scaling benchmark, Aster builds **2.5× faster** than Rust on cold dev, **2.3× faster** on cold release, and **6.2× faster** on a 1-line incremental release edit.
+- Build times against Go and Rust on a large code base are under "Against Go and Rust" above; the scaling numbers once quoted here (Aster 2.3× faster than Rust on cold release builds) did not hold up when remeasured.
