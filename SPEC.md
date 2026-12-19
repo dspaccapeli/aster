@@ -215,7 +215,7 @@ A `fn` value can be stored in a local, field or slice, passed, returned and call
 
 #### Generic structs and enums
 
-```rust
+```sway
 pub struct Vec<T> { ptr: Ptr<T>, count: usize, cap: usize }
 impl<T> Vec<T> { pub fn new() -> Vec<T> { ... } }
 impl<T: Eq> Vec<T> { pub fn contains(self, x: T) -> bool { ... } }
@@ -284,7 +284,7 @@ There is no ownership or lifetime tracking: a library type built on it must impl
 Every parameter (including `self`) has one of three modes:
 1. **`let` (default):** Read-only borrow. Callee cannot mutate or consume it.
 2. **`inout`:** Exclusive mutable borrow. Callee may mutate it in place and must leave it initialized upon return. Caller must pass a mutable place (`var` local or field of a `var`/`inout` place) with explicit `inout` at the call site:
-   ```rust
+   ```sway
    advance(inout buf, 4)
    ```
 3. **`sink`:** Ownership transfer. Caller must write `sink` at the call site for move-only values (`consume(sink buf)`). Caller’s variable becomes `Moved`; callee is responsible for dropping it.
@@ -298,7 +298,7 @@ they can be stored, returned, or sent across threads.
 
 #### Scoped (non-escaping) closures
 
-```rust
+```sway
 fn count_where(xs: Slice<i32>, pred: borrow fn(i32) -> bool) -> i32 { ... }
 
 var total = 0
@@ -364,7 +364,7 @@ if there is none). So generic code and code that knows the types can call each o
 A closure that must outlive the call it is written in (a stored callback, a returned closure, work for another
 thread) **owns** its captures instead of borrowing them. Its capture list says how each one gets in:
 
-```rust
+```sway
 fn adder(n: i32) -> owned fn(i32) -> i32 { return [n] |x| x + n }      // copies n
 let job: once fn() -> i32 = [sink buf] || send(sink buf)                 // moves buf in
 struct Button { on_click: owned fn(i32) -> i32 }
@@ -421,7 +421,7 @@ Because references cannot be stored in variables/structs or returned from functi
 
 ### 4.6 `borrow` Accessors
 A type can give access to what it holds with `borrow` accessors in an inherent `impl`:
-```rust
+```sway
 pub borrow [i: usize](self) -> T { ... }          // v[i]
 pub borrow as_slice(inout self) -> Slice<T> { ... } // v.as_slice() (writable when v is mutable)
 pub borrow as_slice(self) -> Slice<T> { ... }       // m.as_slice() (read-only view)
@@ -480,7 +480,7 @@ value whose type has an accessor `borrow as_slice(self) -> Slice<T>` (such as `V
 
 ### 5.1 Shallow `match`
 `match` inspects a single enum or primitive value (no nested patterns or guards in v0.1):
-```rust
+```sway
 match sink res {
     Result.Ok(val) => use_val(val),
     Result.Err(e)  => return Result.Err(e),
@@ -519,7 +519,7 @@ An out-of-bounds index and a division by zero panic. So does `panic(msg: str)`, 
 
 ### 6.1 Flat Traits
 A trait declares method signatures only:
-```rust
+```sway
 trait Ord {
     fn cmp(self, other: Self) -> i32
 }
@@ -752,7 +752,7 @@ are *handles*: `clone()` gives another handle to the same mutex, value or channe
 with `sink` like any value, and what they share is freed with the last handle. Nothing else is shared, so no `Send` or
 `Sync` marker is needed (D12).
 
-```rust
+```sway
 let total = sync.Mutex<i64>.new(0)
 let t = total.clone()
 let h = thread.spawn([sink t] || {
@@ -782,7 +782,7 @@ jobs.each(|job| run(sink job))             // until every sender is gone
   and it has no timeout. It runs `body` several times (to count the cases, try them, and try again after waking), so
   `body` should only call `s`'s methods. Each call tries a random case first, so no channel is starved.
 
-```rust
+```sway
 while sync.select(|s| {
     s.recv(jobs, |job| run(sink job))
     s.recv(quit, |q| { stop = true })
@@ -797,7 +797,7 @@ returns when both are done. Because neither outlives the call, they may borrow t
 closures cannot. The rule for two closures in one call (§3.5) is what makes this safe: if either closure changes a
 variable, the other cannot use it. Results come back through captured variables.
 
-```rust
+```sway
 fn scale(inout s: Slice<f64>, k: f64) {
     if s.len() <= 4096 {
         for i in 0..s.len() { s[i] *= k }
@@ -827,7 +827,7 @@ It takes the same `once fn() -> T` as `thread.spawn`, with the same `sink` captu
 `join` waits for the result. Tasks and threads follow the same rules and share through the same `std/sync` types, so
 which one runs a piece of code is a choice made where it starts, not a kind of function (no `async`, P5).
 
-```rust
+```sway
 let results = sync.Receiver<i64>.new(100)
 for i in 0..10000 {
     let tx = results.sender()
@@ -854,7 +854,7 @@ for i in 0..10000 {
 `@aster/net` connects and listens over TCP. Every call returns a `Result` whose error, a `net.Error`, holds the call and
 the system's error code, and prints as `connect: Connection refused` (P4).
 
-```rust
+```sway
 fn serve(sink conn: net.Conn) -> Result<i32, net.Error> {
     var c = conn
     while true {
