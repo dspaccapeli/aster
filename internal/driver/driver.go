@@ -167,55 +167,75 @@ func RunFile(srcPath string, opts Options) (int, error) {
 }
 
 func findRuntimeDir(srcPath string) string {
-	if _, err := os.Stat("runtime/runtime.h"); err == nil {
-		abs, _ := filepath.Abs("runtime")
-		return abs
-	}
-	dir := filepath.Dir(srcPath)
-	for i := 0; i < 6; i++ {
-		cand := filepath.Join(dir, "runtime", "runtime.h")
-		if _, err := os.Stat(cand); err == nil {
-			abs, _ := filepath.Abs(filepath.Dir(cand))
-			return abs
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	return "runtime"
+	return findToolchainSubdir(srcPath, "runtime", filepath.Join("runtime", "runtime.h"))
 }
 
 func findStdDir(srcPath string) string {
-	// From the working directory and its parents (the repository, when run from it or its tests), then from the source.
+	return findToolchainSubdir(srcPath, "std", filepath.Join("std", "core", "core.aster"))
+}
+
+// findToolchainSubdir locates a compiler-shipped directory ("runtime" or "std") by checking:
+// $ASTER_HOME, the working directory and its parents, srcPath and its parents, and the aster
+// binary's own directory (resolving symlinks) and its parent.
+func findToolchainSubdir(srcPath, sub, sentinel string) string {
+	has := func(base string) (string, bool) {
+		if base == "" {
+			return "", false
+		}
+		if _, err := os.Stat(filepath.Join(base, sentinel)); err == nil {
+			abs, err := filepath.Abs(filepath.Join(base, sub))
+			if err == nil {
+				return abs, true
+			}
+			return filepath.Join(base, sub), true
+		}
+		return "", false
+	}
+
+	if home := os.Getenv("ASTER_HOME"); home != "" {
+		if d, ok := has(home); ok {
+			return d
+		}
+	}
 	if wd, err := os.Getwd(); err == nil {
 		for dir := wd; ; dir = filepath.Dir(dir) {
-			if _, err := os.Stat(filepath.Join(dir, "std", "core", "core.aster")); err == nil {
-				return filepath.Join(dir, "std")
+			if d, ok := has(dir); ok {
+				return d
 			}
 			if filepath.Dir(dir) == dir {
 				break
 			}
 		}
 	}
-	dir := srcPath
-	if info, err := os.Stat(dir); err == nil && !info.IsDir() {
-		dir = filepath.Dir(dir)
-	}
-	for i := 0; i < 6; i++ {
-		cand := filepath.Join(dir, "std", "core", "core.aster")
-		if _, err := os.Stat(cand); err == nil {
-			abs, _ := filepath.Abs(filepath.Join(dir, "std"))
-			return abs
+	if srcPath != "" {
+		dir := srcPath
+		if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+			dir = filepath.Dir(dir)
 		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
+		for i := 0; i < 6; i++ {
+			if d, ok := has(dir); ok {
+				return d
+			}
+			parent := filepath.Dir(dir)
+			if parent == dir {
+				break
+			}
+			dir = parent
 		}
-		dir = parent
 	}
-	return "std"
+	if exe, err := os.Executable(); err == nil {
+		if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = resolved
+		}
+		exeDir := filepath.Dir(exe)
+		if d, ok := has(exeDir); ok {
+			return d
+		}
+		if d, ok := has(filepath.Dir(exeDir)); ok {
+			return d
+		}
+	}
+	return sub
 }
 
 // BuildProject compiles a multi-package project in topological order using `.iface` + `.h` + `.o` caching.
