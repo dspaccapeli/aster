@@ -146,7 +146,6 @@ Pattern     = "_"
 - Signed integers: `i8`, `i16`, `i32`, `i64`, `isize`
 - Unsigned integers: `u8`, `u16`, `u32`, `u64`, `usize`
 - Floating point: `f32`, `f64`
-- `char` *(planned; not yet implemented in v0.1)*
 - `void` (unit type; lowered to 1 byte in generic type descriptors so every type has size `>= 1`)
 - `rawptr`: an untyped pointer, also `@copy`. It exists to interface with `extern "C"` code and to build the runtime-backed
   parts of the standard library. The compiler does not track what it points to or who frees it. It has no operations.
@@ -788,8 +787,6 @@ while sync.select(|s| {
     s.timeout(5000, || io.eprintln("idle"))
 }) { if stop { break } }
 ```
-
-> **Implementation note:** `for v in rx` is not supported; use `rx.each(...)`.
 
 ### 10.2 Fork-join
 

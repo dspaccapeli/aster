@@ -81,6 +81,7 @@ go build -o aster ./cmd/aster
 ./aster check  examples/tasks_net              # type- & borrow-check without building
 ./aster fetch                                  # fetch & SHA-256 pin deps from aster.pkg
 ./aster vendor                                 # vendor locked deps for offline builds
+./aster lsp                                    # start the language server (JSON-RPC 2.0 over stdio)
 ```
 
 Run the test suite (including opt-in ASan/TSan/UBSan checks):
@@ -114,11 +115,12 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 
 | Path | Contents |
 | :--- | :--- |
-| `cmd/aster` | CLI (`build`, `run`, `check`, `fetch`, `vendor`) |
-| `internal/` | Compiler passes (`lexer`, `parser`, `ast`, `types`, `borrow`, `pkg`, `codegen`, `driver`) |
+| `cmd/aster` | CLI (`build`, `run`, `check`, `fetch`, `vendor`, `lsp`) |
+| `internal/` | Compiler passes & tooling (`lexer`, `parser`, `ast`, `types`, `borrow`, `pkg`, `codegen`, `driver`, `lsp`) |
 | `runtime/` | Minimal C core (`runtime.h` + `core.c`: ABI types, safety checks, Parker hook, clock/errno helpers) |
 | `std/` | Minimal portable core (`core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `os`, `fs`) |
 | `packages/` | Official `@aster/*` packages (`@aster/task`, `@aster/net`) wired via root `aster.pkg` |
+| `editors/` | Tree-sitter grammar and highlight queries (`editors/tree-sitter/`) |
 | `tests/` | End-to-end language, runtime, stdlib, package-management, and sanitizer tests |
 | `examples/`, `bench/` | Runnable examples and C/Go/Rust benchmark suite |
 

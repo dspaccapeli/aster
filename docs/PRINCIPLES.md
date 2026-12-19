@@ -48,7 +48,7 @@ Settled choices, with where they were made. Reopening one needs a reason that th
 | :--- | :--- | :--- |
 | D1 | `str` is the one text type, immutable and shared with a count; `core.Builder` builds text. | SPEC §3.2 |
 | D2 | Panics abort; there is no `recover` or unwinding. | SPEC §1 non-goals |
-| D3 | Generic code is checked and compiled once, with type descriptors and a witness table per bound (the Swift model). Release builds may later add per-type copies as an optimization only. | SPEC §6 |
+| D3 | Generic code is checked and compiled once, with type descriptors and a witness table per bound (the Swift model). | SPEC §6 |
 | D4 | References can't be stored in structs or returned; no lifetimes. | SPEC §1 |
 | D5 | No partial moves, so `Map.insert` returns nothing and `Map.remove` returns `bool`. | SPEC §4.3 |
 | D6 | Indexing a missing key or index panics at the caller's line; `get` returns `Option`. | SPEC §4.6 |
