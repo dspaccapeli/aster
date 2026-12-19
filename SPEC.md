@@ -72,6 +72,7 @@ Every arithmetic and bitwise operator has an assignment form: `+=` `-=` `*=` `/=
 Compiler-recognized attributes use `@name` or `@name(...)`:
 - `@copy` — marks a `struct` or `enum` as trivially copyable.
 - `@derive(Debug, Eq, Clone, Hash)` — generates standard trait implementations.
+- `@test` — marks a top-level zero-parameter `void` function in a `*_test.aster` file as a test case run by `aster test`.
 
 ### 2.4 Core Grammar (EBNF)
 
@@ -738,6 +739,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
 | `std/os`, `std/fs` | Arguments, environment, working directory, exit; files and directories |
+| `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) for `aster test` |
 | `@aster/task` | Tasks: `spawn<T>(f: once fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
 | `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |
 
