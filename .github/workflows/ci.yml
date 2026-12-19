@@ -33,11 +33,11 @@ jobs:
           ASTER_TEST_SANITIZERS: "1"
         run: go test ./tests
 
-      - name: Sanitizers (gcc smoke check)
+      - name: Sanitizers (gcc ASan/LSan, TSan, UBSan)
         env:
           CC: gcc
           ASTER_TEST_SANITIZERS: "1"
-        run: go test ./tests -run 'TestSanitizer|TestHardening'
+        run: go test ./tests
 
   macos:
     name: macOS (clang + sanitizers)
