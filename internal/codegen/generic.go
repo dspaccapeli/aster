@@ -137,7 +137,7 @@ func (e *Emitter) renderOpaqueVariantAt(eid ast.ExprID, ex ast.Expr, vref types.
 	v := t.Variants[vref.VariantIdx]
 	var copyIn string
 	if ex.Kind != ast.ExprField && v.Payload != nil && v.Payload != types.Void {
-		val := e.renderExpr(ex.Args[0])
+		val := e.renderConsumed(ex.Args[0]) // copied into the payload before anything else runs
 		if opaque(v.Payload) {
 			copyIn = fmt.Sprintf("%s, %s->size", val, e.typeInfoExpr(v.Payload))
 		} else {
