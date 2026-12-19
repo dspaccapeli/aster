@@ -1,4 +1,4 @@
-# Standard library & official `@aster/*` packages (v0.0.1)
+# Standard library & official `@aster/*` packages
 
 The standard library (`std/`) is deliberately minimal and portable: 12 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`, `test`). Higher-level concurrency and networking (`@aster/task`, `@aster/net`) live in `packages/` as official first-party packages wired through `aster.pkg` and `allow_unsafe`. All of them compile through the same package pipeline as user packages.
 
