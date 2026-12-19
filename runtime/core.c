@@ -124,7 +124,7 @@ const AsterTypeInfo* aster_type_keep(const AsterTypeInfo* ti) {
         }
     }
     if (k) {
-        free(args);
+        aster_free(args);
     } else {
         size_t* off = (size_t*)aster_alloc(l->n_off * sizeof *off);
         for (size_t i = 0; i < l->n_off; i++) {
@@ -166,7 +166,7 @@ const void* aster_witness_keep(const void* w) {
         at = at->next;
     }
     if (at) {
-        free(k);
+        aster_free(k);
     } else {
         at = k;
         k->next = kept_witnesses[b];

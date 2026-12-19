@@ -238,3 +238,42 @@ func TestOwnedClosuresToGenericMethods(t *testing.T) {
 		}
 	}
 }
+
+// A borrow fn nested inside a generic once fn capturing an opaque T must read T from the moved local, not the freed env.
+const borrowInsideGenericOnce = `
+import "std/io"
+trait Label {
+    fn label(self) -> str
+}
+struct Boxed { name: str }
+impl Drop for Boxed {
+    fn drop(inout self) {
+        io.print("drop ")
+        io.println(self.name)
+    }
+}
+impl Label for Boxed {
+    fn label(self) -> str { return self.name }
+}
+fn run_borrow(f: borrow fn() -> str) -> str { return f() }
+fn make_once<T: Label>(sink x: T) -> once fn() -> str {
+    return [sink x] || {
+        return run_borrow(|| x.label())
+    }
+}
+fn main() -> i32 {
+    let f = make_once(Boxed { name: "ok" })
+    io.println(f())
+    return 0
+}
+`
+
+func TestBorrowClosureInsideGenericOnceFn(t *testing.T) {
+	const want = "drop ok\nok\n"
+	for _, san := range []string{"", "address"} {
+		code, out := runSanitized(t, sanitizedProgram(t, borrowInsideGenericOnce, san))
+		if code != 0 || out != want {
+			t.Fatalf("sanitizer %q: exit %d, output %q, want %q", san, code, out, want)
+		}
+	}
+}

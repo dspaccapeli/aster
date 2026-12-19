@@ -148,7 +148,7 @@ func (e *Emitter) captureRef(cp *types.Capture) string {
 func (e *Emitter) captureAddr(cp *types.Capture) string {
 	if opaque(cp.Type) {
 		// An opaque value is already represented as a pointer to its storage.
-		if cp.FromOuterCapture {
+		if cp.FromOuterCapture && e.lamMode != lamOnce {
 			return fmt.Sprintf("_env->%s", MangleLocal(cp.Name))
 		}
 		return fmt.Sprintf("(void*)%s", MangleLocal(cp.Name))
@@ -270,7 +270,10 @@ func (e *Emitter) renderFnAsClosure(sig *types.FnSig, t *types.Type) string {
 		prologue = append(prologue, fmt.Sprintf("*(%s*)out_ret = %s;", e.cType(sig.Return, false), call))
 	}
 	fmt.Fprintf(&e.lifted, "static void %s(%s) {\n    (void)_envp;\n    %s\n}\n\n", name, strings.Join(params, ", "), strings.Join(prologue, "\n    "))
-	return fmt.Sprintf("((%s){ (void (*)(void))%s, NULL })", e.cType(t, false), name)
+	if t.Kind == types.KindOwnedFn {
+		return fmt.Sprintf("((AsterOwnedClosure){ (void (*)(void))%s, NULL, NULL })", name)
+	}
+	return fmt.Sprintf("((AsterClosure){ (void (*)(void))%s, NULL })", name)
 }
 
 // renderOwnedLambda lowers a closure that owns its captures (an owned fn or once fn) to an AsterOwnedClosure: a lifted

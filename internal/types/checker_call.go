@@ -404,18 +404,22 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			return Invalid
 		}
 		c.argOK[a] = true
-		got := c.checkExpr(a, want)
-		if want == nil && got != nil && got.Kind != p.Type.Kind && (p.Type.Kind == KindClosure || p.Type.Kind == KindOwnedFn) {
-			// A named function, or an owned fn lent as a borrow fn, gives the type parameters that its type fixes.
-			_, named := c.checked.FnValExprs[a]
-			lent := got.Kind == KindOwnedFn && p.Type.Kind == KindClosure
-			as := &Type{Kind: p.Type.Kind, Once: p.Type.Once, FnParams: got.FnParams, FnReturn: got.FnReturn}
-			if (named || lent) && c.unify(p.Type, as, bindings) {
-				want = c.checked.Substitute(p.Type, bindings)
-				if named {
-					delete(c.checked.FnValExprs, a)
-					got = c.checkExpr(a, want)
+		if want == nil && (p.Type.Kind == KindClosure || p.Type.Kind == KindOwnedFn) {
+			// A named function gives the type parameters that its type fixes; resolve before checking so it is
+			// checked once as a closure rather than first as a plain fn value.
+			if fnSig := c.lookupNamedFnExpr(a); fnSig != nil {
+				as := &Type{Kind: p.Type.Kind, Once: p.Type.Once, FnParams: fnSig.Params, FnReturn: fnSig.Return}
+				if c.unify(p.Type, as, bindings) {
+					want = c.checked.Substitute(p.Type, bindings)
 				}
+			}
+		}
+		got := c.checkExpr(a, want)
+		if want == nil && got != nil && got.Kind == KindOwnedFn && p.Type.Kind == KindClosure {
+			// An owned fn lent as a borrow fn gives the type parameters that its type fixes.
+			as := &Type{Kind: KindClosure, FnParams: got.FnParams, FnReturn: got.FnReturn}
+			if c.unify(p.Type, as, bindings) {
+				want = c.checked.Substitute(p.Type, bindings)
 			}
 		}
 		argSpan := c.file.Exprs[a].Span
@@ -621,6 +625,35 @@ func (c *Checker) satisfies(t *Type, tr *TraitInfo) bool {
 		return t.HasBound(tr)
 	}
 	return c.implements(t, tr)
+}
+
+// lookupNamedFnExpr returns the signature if eid is a non-generic named function (f or pkg.f), without emitting diagnostics.
+func (c *Checker) lookupNamedFnExpr(eid ast.ExprID) *FnSig {
+	e := c.file.Exprs[eid]
+	switch e.Kind {
+	case ast.ExprIdent:
+		if _, _, ok := c.resolveLocal(e.Text); ok {
+			return nil
+		}
+		if (c.home != nil && c.home.consts[e.Text] != nil) || (c.home == nil && c.consts[e.Text] != nil) {
+			return nil
+		}
+		if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 {
+			return sig
+		}
+	case ast.ExprField:
+		lhs := c.file.Exprs[e.LHS]
+		if lhs.Kind == ast.ExprIdent {
+			if _, _, ok := c.resolveLocal(lhs.Text); !ok {
+				if ip, ok := c.lookupImport(lhs.Text); ok && ip.consts[e.Text] == nil {
+					if sig, ok := ip.fns[e.Text]; ok && len(sig.TypeParams) == 0 {
+						return sig
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // onlyReturnUnbound reports whether closure type t has every parameter type bound, so that a closure expression can be

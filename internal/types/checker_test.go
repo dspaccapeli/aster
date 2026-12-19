@@ -206,3 +206,24 @@ struct Holder {
 		t.Fatalf("cloned once fn return type lost: %+v -> %+v", t1, dst.Types[t1.ReturnType])
 	}
 }
+
+func TestUnsafeNamedFnToGenericClosureSingleDiagnostic(t *testing.T) {
+	src := `
+unsafe fn bad(x: i32) -> i32 { return x }
+fn apply<T>(f: borrow fn(T) -> T, sink x: T) -> T { return f(x) }
+fn main() -> i32 {
+    return apply(bad, 1)
+}
+`
+	fs := diag.NewFileSet()
+	f := fs.AddFile("test.aster", []byte(src))
+	diags := &diag.Bag{}
+	file := parser.Parse(f.ID, lexer.Scan(f, diags), diags)
+	types.Check(file, diags)
+	if len(diags.Diags) != 1 {
+		t.Fatalf("expected 1 diagnostic, got %d:\n%s", len(diags.Diags), diags.Format(fs))
+	}
+	if !strings.Contains(diags.Diags[0].Msg, `unsafe function "bad" cannot be passed as a closure`) {
+		t.Fatalf("unexpected diagnostic: %s", diags.Diags[0].Msg)
+	}
+}
