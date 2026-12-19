@@ -12,10 +12,9 @@ import (
 //
 //	ASTER_TEST_SANITIZERS=1 go test ./tests -run ThreadSafetyGap
 
-// racyTally is the whole bug in 12 lines: bump takes `self` (read-only), so safe code may call it from two threads at
-// once, yet it changes the number behind a Ptr without any synchronisation.
+// racyTally is the whole bug: bump takes `self` (read-only), so safe code may call it from two threads at once, yet it
+// changes the number behind a Ptr without any synchronisation.
 const racyTally = `
-import "std/io"
 import "std/sync"
 import "std/thread"
 
@@ -65,15 +64,13 @@ fn main() -> i32 {
     })
     t1.join()
     t2.join()
-    io.println("done")
     return 0
 }
 `
 
-// The control: the same program with a Mutex around a plain counter has no race. Without it, a toolchain whose
-// ThreadSanitizer reported nothing at all would make the gap test below pass or fail for the wrong reason.
+// The control: the same shape with a Mutex around a plain counter has no race, so the harness is not just flagging
+// everything.
 const safeCounter = `
-import "std/io"
 import "std/sync"
 import "std/thread"
 
@@ -82,26 +79,28 @@ fn main() -> i32 {
     let a = m.clone()
     let b = m.clone()
     let t1 = thread.spawn([sink a] || {
-        for i in 0..100000 {
+        for i in 0..10000 {
             a.lock(|n| { n += 1 })
         }
         return 0
     })
     let t2 = thread.spawn([sink b] || {
-        for i in 0..100000 {
+        for i in 0..10000 {
             b.lock(|n| { n += 1 })
         }
         return 0
     })
     t1.join()
     t2.join()
-    io.println("done")
+    if m.lock(|n| n) != 20000 {
+        return 1
+    }
     return 0
 }
 `
 
 func TestThreadSafetyGapControlHasNoRace(t *testing.T) {
-	requireTSan(t)
+	requireSanitizers(t)
 	code, out := runSanitized(t, sanitizedProgram(t, safeCounter, "thread"))
 	if code != 0 || hasSanitizerReport(out) {
 		t.Fatalf("control program should be race-free: exit %d\n%s", code, out)
@@ -111,19 +110,9 @@ func TestThreadSafetyGapControlHasNoRace(t *testing.T) {
 // Passes today because the program compiles and ThreadSanitizer reports the race. When a marker trait lands the
 // program should stop compiling (Tally is not shareable), and this test should become a rejection test instead.
 func TestThreadSafetyGapSharedPtrTypeRaces(t *testing.T) {
-	requireTSan(t)
+	requireSanitizers(t)
 	code, out := runSanitized(t, sanitizedProgram(t, racyTally, "thread"))
-	if !strings.Contains(out, "data race") {
-		t.Fatalf("expected ThreadSanitizer to report a data race (exit %d); the gap may be closed, or the toolchain misses it:\n%s", code, out)
+	if code == 0 || !strings.Contains(out, "data race") || !strings.Contains(out, "Tally_bump") {
+		t.Fatalf("expected ThreadSanitizer to report a data race in Tally.bump (exit %d); the gap may be closed, or the toolchain misses it:\n%s", code, out)
 	}
-}
-
-func requireTSan(t *testing.T) {
-	t.Helper()
-	for _, m := range requireSanitizers(t) {
-		if m == "thread" {
-			return
-		}
-	}
-	t.Skip("needs ThreadSanitizer")
 }
