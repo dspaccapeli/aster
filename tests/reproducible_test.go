@@ -1,0 +1,76 @@
+package tests
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"aster-lang/internal/driver"
+)
+
+// TestReproducibleOutput builds one program several times, each into an empty cache, and expects the same generated
+// files every time. Output that follows Go's random map order differs between builds.
+func TestReproducibleOutput(t *testing.T) {
+	src := filepath.Join(writeProject(t, map[string]string{"main.aster": channelProgram}), "main.aster")
+	first := generatedFiles(t, src)
+	for _, ext := range []string{".c", ".h", ".iface"} {
+		if !hasExt(first, ext) {
+			t.Fatalf("the build generated no %s file", ext)
+		}
+	}
+	for i := 2; i <= 6; i++ {
+		next := generatedFiles(t, src)
+		if len(next) != len(first) {
+			t.Errorf("build %d generated %d files, build 1 generated %d", i, len(next), len(first))
+		}
+		for name, content := range first {
+			if next[name] != content {
+				t.Errorf("build %d generated a different %s", i, name)
+			}
+		}
+	}
+}
+
+// generatedFiles builds src with an empty cache and returns the contents of the .c, .h and .iface files generated for
+// it and the packages it imports, by path in the cache.
+func generatedFiles(t *testing.T, src string) map[string]string {
+	t.Helper()
+	cache := t.TempDir()
+	opts := packageOptions(t)
+	opts.CacheDir, opts.GlobalCacheDir = cache, cache
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	if _, err := driver.BuildFile(src, opts); err != nil {
+		t.Fatalf("BuildFile failed:\n%v", err)
+	}
+	files := make(map[string]string)
+	err := filepath.WalkDir(cache, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		switch filepath.Ext(path) {
+		case ".c", ".h", ".iface":
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			name, err := filepath.Rel(cache, path)
+			files[name] = string(data)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func hasExt(files map[string]string, ext string) bool {
+	for name := range files {
+		if filepath.Ext(name) == ext {
+			return true
+		}
+	}
+	return false
+}
