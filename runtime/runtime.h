@@ -1,6 +1,10 @@
 #ifndef ASTER_RUNTIME_H
 #define ASTER_RUNTIME_H
 
+/* Version of the C extension ABI exposed to external companion .c packages (AsterStr, AsterOwnedClosure,
+   aster_type_keep, AsterParkerOps / aster_parker_*). Bump on any incompatible change. */
+#define ASTER_RUNTIME_ABI 1
+
 /* POSIX and BSD interfaces (clock_gettime, getaddrinfo, MAP_ANONYMOUS, ...), which glibc hides under a strict
    -std=c11. Every generated file and every C file of the runtime includes this header before any other. */
 #ifndef _DEFAULT_SOURCE
