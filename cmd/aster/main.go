@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"aster-lang/internal/driver"
 	"aster-lang/internal/lsp"
@@ -20,6 +21,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster build  <file.aster|pkg-dir> [-o <output>] [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
 	fmt.Fprintln(w, "  aster run    <file.aster|pkg-dir> [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  <file.aster|pkg-dir>")
+	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
 	fmt.Fprintln(w, "  aster vendor [project-dir]")
 	fmt.Fprintln(w, "  aster lsp")
@@ -136,6 +138,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, version)
 		return 0
 	case "check", "build", "run":
+	case "test":
+		return runTestCmd(args[1:], stdout, stderr)
 	case "fetch", "vendor":
 		return runPkgCmd(cmd, args[1:], stdout, stderr)
 	case "lsp":
@@ -239,6 +243,99 @@ func runDir(target string, opts driver.Options, stderr io.Writer) int {
 			return exitErr.ExitCode()
 		}
 		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runTestCmd(args []string, stdout, stderr io.Writer) int {
+	var target string
+	topts := driver.TestOptions{Stdout: stdout}
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "-h" || arg == "--help":
+			usage(stdout)
+			return 0
+		case arg == "-v" || arg == "--verbose":
+			topts.Verbose = true
+		case arg == "--release":
+			topts.Build.Release = true
+		case strings.HasPrefix(arg, "--filter="):
+			topts.Filter = strings.TrimPrefix(arg, "--filter=")
+		case arg == "--filter":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --filter requires an argument")
+				return 2
+			}
+			i++
+			topts.Filter = args[i]
+		case strings.HasPrefix(arg, "--timeout="):
+			d, err := time.ParseDuration(strings.TrimPrefix(arg, "--timeout="))
+			if err != nil || d <= 0 {
+				fmt.Fprintf(stderr, "error: invalid --timeout %q\n", strings.TrimPrefix(arg, "--timeout="))
+				return 2
+			}
+			topts.Timeout = d
+		case arg == "--timeout":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --timeout requires an argument")
+				return 2
+			}
+			i++
+			d, err := time.ParseDuration(args[i])
+			if err != nil || d <= 0 {
+				fmt.Fprintf(stderr, "error: invalid --timeout %q\n", args[i])
+				return 2
+			}
+			topts.Timeout = d
+		case strings.HasPrefix(arg, "--cc="):
+			topts.Build.CC = strings.TrimPrefix(arg, "--cc=")
+			if topts.Build.CC == "" {
+				fmt.Fprintln(stderr, "error: --cc requires a value")
+				return 2
+			}
+		case arg == "--cc":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --cc requires an argument")
+				return 2
+			}
+			i++
+			topts.Build.CC = args[i]
+		case strings.HasPrefix(arg, "--sanitizer="):
+			topts.Build.Sanitizer = strings.TrimPrefix(arg, "--sanitizer=")
+		case arg == "--sanitizer":
+			if i+1 >= len(args) {
+				fmt.Fprintln(stderr, "error: --sanitizer requires an argument")
+				return 2
+			}
+			i++
+			topts.Build.Sanitizer = args[i]
+		case strings.HasPrefix(arg, "-"):
+			fmt.Fprintf(stderr, "error: unknown flag %q\n", arg)
+			return 2
+		default:
+			if target != "" {
+				fmt.Fprintf(stderr, "error: unexpected extra argument %q\n", arg)
+				return 2
+			}
+			target = arg
+		}
+	}
+	if topts.Build.Sanitizer != "" {
+		switch topts.Build.Sanitizer {
+		case "address", "thread", "undefined":
+		default:
+			fmt.Fprintf(stderr, "error: unknown sanitizer %q (expected address, thread, or undefined)\n", topts.Build.Sanitizer)
+			return 2
+		}
+	}
+	summary, err := driver.RunTests(target, topts)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	if summary.Failed > 0 {
 		return 1
 	}
 	return 0

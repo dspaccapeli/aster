@@ -43,6 +43,7 @@ type DiscoverOptions struct {
 	Manifest       *Manifest
 	Lockfile       *Lockfile
 	GlobalCacheDir string
+	IncludeTests   bool // include *_test.aster files in the entry package
 }
 
 // Discover walks the package dependency graph starting at entryPkg, rejects import cycles,
@@ -266,6 +267,9 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				name := e.Name()
 				switch {
 				case strings.HasSuffix(name, ".aster"):
+					if strings.HasSuffix(name, "_test.aster") && !(opts.IncludeTests && impPath == opts.EntryPkg) {
+						continue
+					}
 					files = append(files, filepath.Join(res.dir, name))
 				case strings.HasSuffix(name, ".c"):
 					cFiles = append(cFiles, filepath.Join(res.dir, name))

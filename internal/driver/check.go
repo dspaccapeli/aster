@@ -109,6 +109,7 @@ func discoverProject(rootDir, entryPkg string, opts Options) ([]*pkg.Package, *p
 		Manifest:       manifest,
 		Lockfile:       lockfile,
 		GlobalCacheDir: resolveGlobalCacheDir(opts),
+		IncludeTests:   opts.TestMode,
 	})
 	return pkgs, manifest, entryPkg, err
 }
@@ -135,6 +136,7 @@ func discoverFile(srcPath string, opts Options) ([]*pkg.Package, *pkg.Manifest, 
 		Manifest:       manifest,
 		Lockfile:       lockfile,
 		GlobalCacheDir: resolveGlobalCacheDir(opts),
+		IncludeTests:   opts.TestMode,
 	})
 	return pkgs, manifest, entryPkg, err
 }

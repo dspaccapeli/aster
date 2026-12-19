@@ -15,6 +15,7 @@ type localVar struct {
 type Checker struct {
 	pkgPath    string
 	file       *ast.File
+	fs         *diag.FileSet
 	diags      *diag.Bag
 	checked    *CheckedFile
 	imported   map[string]*importedPkg
@@ -89,6 +90,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	c := &Checker{
 		pkgPath:    pkgPath,
 		file:       file,
+		fs:         fs,
 		diags:      diags,
 		checked:    cf,
 		consts:     make(map[string]*constDecl),

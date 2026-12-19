@@ -79,6 +79,7 @@ go build -o aster ./cmd/aster
 ./aster run    examples/pipeline               # run a package directory
 ./aster build  examples/hello.aster --release  # clang -O2 -flto
 ./aster check  examples/tasks_net              # type- & borrow-check without building
+./aster test   ./...                           # compile and run @test functions in *_test.aster
 ./aster fetch                                  # fetch & SHA-256 pin deps from aster.pkg
 ./aster vendor                                 # vendor locked deps for offline builds
 ./aster lsp                                    # start the language server (JSON-RPC 2.0 over stdio)
@@ -108,17 +109,17 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 
 - **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 15 settled design decisions (**D1–D15**).
 - **[SPEC.md](SPEC.md)** — Full language specification (syntax, types, ownership, traits, generics, concurrency, ABI).
-- **[std/README.md](std/README.md)** — Minimal portable `std/` (11 packages) and official `@aster/*` packages.
+- **[std/README.md](std/README.md)** — Minimal portable `std/` (12 packages) and official `@aster/*` packages.
 - **[bench/README.md](bench/README.md)** — Compiler and runtime benchmarks vs. C, Go, and Rust.
 
 ## Repository layout
 
 | Path | Contents |
 | :--- | :--- |
-| `cmd/aster` | CLI (`build`, `run`, `check`, `fetch`, `vendor`, `lsp`) |
+| `cmd/aster` | CLI (`build`, `run`, `check`, `test`, `fetch`, `vendor`, `lsp`) |
 | `internal/` | Compiler passes & tooling (`lexer`, `parser`, `ast`, `types`, `borrow`, `pkg`, `codegen`, `driver`, `lsp`) |
 | `runtime/` | Minimal C core (`runtime.h` + `core.c`: ABI types, safety checks, Parker hook, clock/errno helpers) |
-| `std/` | Minimal portable core (`core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `os`, `fs`) |
+| `std/` | Minimal portable core (`core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `os`, `fs`, `test`) |
 | `packages/` | Official `@aster/*` packages (`@aster/task`, `@aster/net`) wired via root `aster.pkg` |
 | `editors/` | Tree-sitter grammar and highlight queries (`editors/tree-sitter/`) |
 | `tests/` | End-to-end language, runtime, stdlib, package-management, and sanitizer tests |

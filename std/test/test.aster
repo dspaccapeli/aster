@@ -1,0 +1,37 @@
+// std/test: assertion helpers for `aster test`.
+
+import "std/io"
+
+pub fn fail(msg: str) {
+    panic(msg)
+}
+
+pub fn assert(cond: bool, msg: str) {
+    if !cond {
+        panic(msg)
+    }
+}
+
+pub fn eq<T: Eq + Debug>(got: T, want: T) {
+    if !got.eq(want) {
+        io.print("assertion failed: got ")
+        got.debug_print()
+        io.print(", want ")
+        want.debug_print()
+        io.println("")
+        io.flush()
+        panic("test.eq failed")
+    }
+}
+
+pub fn ne<T: Eq + Debug>(got: T, not_want: T) {
+    if got.eq(not_want) {
+        io.print("assertion failed: got ")
+        got.debug_print()
+        io.print(", expected != ")
+        not_want.debug_print()
+        io.println("")
+        io.flush()
+        panic("test.ne failed")
+    }
+}

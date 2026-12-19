@@ -275,6 +275,7 @@ type FnSig struct {
 	TraitName  string
 	DeclID     ast.DeclID
 	IsExtern   bool
+	IsTest     bool  // marked with @test
 	Unsafe     bool  // declared `unsafe fn`
 	Borrow     bool  // a `borrow [i](self) -> T` accessor: returns Ptr<T> to the element
 	View       bool  // a `borrow name(self) -> V` accessor: returns a view of self, valid for one statement

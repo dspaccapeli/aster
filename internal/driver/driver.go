@@ -30,6 +30,7 @@ type Options struct {
 	CC             string
 	Sanitizer      string
 	Args           []string // program arguments forwarded by RunFile / `aster run -- ...`
+	TestMode       bool     // include *_test.aster in entry package and emit test-runner main()
 }
 
 type BuildReport struct {
@@ -44,6 +45,7 @@ type pkgMeta struct {
 	IfaceHash      string            `json:"iface_hash"`
 	Toolchain      string            `json:"toolchain"` // see toolchainKey
 	IsMain         bool              `json:"is_main,omitempty"`
+	IsTest         bool              `json:"is_test,omitempty"`
 	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
 	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
 }
@@ -285,6 +287,16 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if p.Immutable && !isMain {
 			pkgCacheDir = globDir
 			pkgIncDir = globIncDir
+		} else if isMain && opts.TestMode {
+			sub := stem
+			if singleFile != "" {
+				sub = codegen.SanitizePkgName(singleFile)
+			}
+			pkgCacheDir = filepath.Join(cacheDir, "tests", sub)
+			pkgIncDir = pkgCacheDir
+			if err := os.MkdirAll(pkgCacheDir, 0755); err != nil {
+				return nil, err
+			}
 		} else if isMain && singleFile != "" {
 			pkgCacheDir = filepath.Join(cacheDir, "files", codegen.SanitizePkgName(singleFile))
 			pkgIncDir = pkgCacheDir
@@ -333,6 +345,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			meta.SourceHash == src.hash &&
 			meta.Toolchain == toolchain &&
 			meta.IsMain == isMain &&
+			meta.IsTest == (isMain && opts.TestMode) &&
 			mapsEqual(meta.DepIfaceHashes, depHashes) &&
 			allObjsExist && fileExists(ifacePath) && fileExists(headerPath) {
 			if err := checkAllowUnsafe(p, meta.UsesUnsafe, meta.UnsafeReason, allowedUnsafe); err != nil {
@@ -369,7 +382,12 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			return nil, err
 		}
 
-		headerC, sourceC := codegen.EmitPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders, isMain)
+		var headerC, sourceC string
+		if isMain && opts.TestMode {
+			headerC, sourceC = codegen.EmitTestPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders)
+		} else {
+			headerC, sourceC = codegen.EmitPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders, isMain)
+		}
 		// Hash both the .iface and the emitted .h: editing a private struct embedded in a pub struct
 		// changes the C layout in .h without changing .iface, and dependents must recompile.
 		depSig := make([]byte, 0, len(ifaceBytes)+1+len(headerC))
@@ -408,6 +426,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			IfaceHash:      ifaceHash,
 			Toolchain:      toolchain,
 			IsMain:         isMain,
+			IsTest:         isMain && opts.TestMode,
 			UsesUnsafe:     cp.usesUnsafe,
 			UnsafeReason:   cp.unsafeReason,
 		}

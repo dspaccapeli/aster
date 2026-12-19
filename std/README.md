@@ -1,6 +1,6 @@
 # Standard library & official `@aster/*` packages (v0.0.1)
 
-The standard library (`std/`) is deliberately minimal and portable: 11 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`). Higher-level concurrency and networking (`@aster/task`, `@aster/net`) live in `packages/` as official first-party packages wired through `aster.pkg` and `allow_unsafe`. All of them compile through the same package pipeline as user packages.
+The standard library (`std/`) is deliberately minimal and portable: 12 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`, `test`). Higher-level concurrency and networking (`@aster/task`, `@aster/net`) live in `packages/` as official first-party packages wired through `aster.pkg` and `allow_unsafe`. All of them compile through the same package pipeline as user packages.
 
 Some names you might expect to find here are built into the compiler instead:
 
@@ -243,3 +243,14 @@ Files, directories, and metadata. Dropping a `File` closes it.
 | `metadata(path)`, `exists(path)` | Entry metadata (`size`, `mode`, `is_file`, `is_dir`, `is_symlink`, `mtime_ms`) |
 | `remove`, `remove_dir`, `rename`, `mkdir`, `mkdir_all`, `read_dir` | Directory and path operations (`read_dir` excludes `.` and `..`) |
 | `Error` | `op()` and `code()`, implements `core.Display` |
+
+## `std/test`
+
+Assertion helpers for `aster test` (`@test` functions inside `*_test.aster` files). Each failing assertion flushes output and panics; `aster test` compiles one test binary per package and runs each `@test` in an isolated subprocess in parallel.
+
+| Item | Description |
+| :--- | :--- |
+| `assert(cond: bool, msg: str)` | Panics with `msg` if `cond` is `false` |
+| `eq<T: Eq + Debug>(got: T, want: T)` | Prints `got` and `want` via `Debug` and panics if `!got.eq(want)` |
+| `ne<T: Eq + Debug>(got: T, not_want: T)` | Prints `got` and `not_want` via `Debug` and panics if `got.eq(not_want)` |
+| `fail(msg: str)` | Unconditionally fails the test with `msg` |

@@ -227,3 +227,62 @@ fn main() -> i32 {
 		t.Fatalf("unexpected diagnostic: %s", diags.Diags[0].Msg)
 	}
 }
+
+func TestTestAttrValidation(t *testing.T) {
+	cases := []struct {
+		name     string
+		filename string
+		src      string
+		want     string
+	}{
+		{
+			"disallowed outside *_test.aster",
+			"app.aster",
+			"@test\nfn foo() {}\n",
+			"@test is only allowed in *_test.aster files",
+		},
+		{
+			"no arguments on @test",
+			"foo_test.aster",
+			"@test(fast)\nfn foo() {}\n",
+			"@test does not take arguments",
+		},
+		{
+			"no params",
+			"foo_test.aster",
+			"@test\nfn foo(x: i32) {}\n",
+			"cannot take parameters",
+		},
+		{
+			"no return value",
+			"foo_test.aster",
+			"@test\nfn foo() -> i32 { return 0 }\n",
+			"cannot return a value",
+		},
+		{
+			"not generic",
+			"foo_test.aster",
+			"@test\nfn foo<T>() {}\n",
+			"cannot be generic",
+		},
+		{
+			"not unsafe",
+			"foo_test.aster",
+			"@test\nunsafe fn foo() {}\n",
+			"cannot be unsafe",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := diag.NewFileSet()
+			f := fs.AddFile(tc.filename, []byte(tc.src))
+			diags := &diag.Bag{}
+			file := parser.Parse(f.ID, lexer.Scan(f, diags), diags)
+			types.CheckWithImports("main", file, nil, fs, diags)
+			got := diags.Format(fs)
+			if !strings.Contains(got, tc.want) {
+				t.Fatalf("got diagnostics:\n%s\nwant substring: %q", got, tc.want)
+			}
+		})
+	}
+}

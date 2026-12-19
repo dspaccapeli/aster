@@ -78,6 +78,16 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 
 // EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package.
 func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, isMainPkg bool) (string, string) {
+	return emitPackage(pkgName, fs, checked, drops, depHeaders, isMainPkg, false)
+}
+
+// EmitTestPackage generates a package header and implementation with a test-runner main() that
+// dispatches every @test function via --list, --run <name>, or sequentially when invoked with no args.
+func EmitTestPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string) (string, string) {
+	return emitPackage(pkgName, fs, checked, drops, depHeaders, false, true)
+}
+
+func emitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, isMainPkg, isTestPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
@@ -226,7 +236,45 @@ func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 	}
 	c.sb.WriteString(bodyStr)
 	c.splice(mark)
-	if isMainPkg {
+	if isTestPkg {
+		var tests []*types.FnSig
+		for _, did := range c.file.Top {
+			if sig := c.checked.DeclSigs[did]; sig != nil && sig.IsTest {
+				tests = append(tests, sig)
+			}
+		}
+		c.line("uint64_t aster_hash_seed;")
+		c.line("int aster_argc;")
+		c.line("char** aster_argv;")
+		c.line("int main(int argc, char** argv) {")
+		c.indent++
+		c.line("aster_argc = argc;")
+		c.line("aster_argv = argv;")
+		c.line("aster_hash_init();")
+		c.line("if (argc == 2 && strcmp(argv[1], \"--list\") == 0) {")
+		c.indent++
+		for _, t := range tests {
+			c.line("puts(%q);", t.Name)
+		}
+		c.line("return 0;")
+		c.indent--
+		c.line("}")
+		c.line("if (argc == 3 && strcmp(argv[1], \"--run\") == 0) {")
+		c.indent++
+		for _, t := range tests {
+			c.line("if (strcmp(argv[2], %q) == 0) { %s(); return 0; }", t.Name, MangleFn(pkgName, t.Name))
+		}
+		c.line("fprintf(stderr, \"unknown test: %%s\\n\", argv[2]);")
+		c.line("return 2;")
+		c.indent--
+		c.line("}")
+		for _, t := range tests {
+			c.line("%s();", MangleFn(pkgName, t.Name))
+		}
+		c.line("return 0;")
+		c.indent--
+		c.line("}")
+	} else if isMainPkg {
 		if mainSig, ok := c.checked.Fns["main"]; ok && !mainSig.IsExtern {
 			mangled := MangleFn(pkgName, "main")
 			c.line("uint64_t aster_hash_seed;")

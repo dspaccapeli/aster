@@ -180,6 +180,40 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or rawptr and convert", d.Name)
 		}
 	}
+	isTest := false
+	for _, attr := range d.Attrs {
+		if attr.Name == "test" {
+			if len(attr.Args) > 0 {
+				c.diags.Add(attr.Span, "@test does not take arguments")
+			}
+			isTest = true
+		} else {
+			c.diags.Add(attr.Span, "unsupported attribute @%s on function %q", attr.Name, d.Name)
+		}
+	}
+	if isTest {
+		if c.fs != nil {
+			pos := c.fs.Position(d.Span)
+			if pos.File != "" && !strings.HasSuffix(pos.File, "_test.aster") {
+				c.diags.Add(d.Span, "@test is only allowed in *_test.aster files")
+			}
+		}
+		if d.Kind == ast.DeclExternFn {
+			c.diags.Add(d.Span, "@test cannot be used on extern function %q", d.Name)
+		}
+		if len(tparams) > 0 {
+			c.diags.Add(d.Span, "@test function %q cannot be generic", d.Name)
+		}
+		if len(params) > 0 {
+			c.diags.Add(d.Span, "@test function %q cannot take parameters", d.Name)
+		}
+		if ret != Void {
+			c.diags.Add(d.Span, "@test function %q cannot return a value", d.Name)
+		}
+		if d.Unsafe {
+			c.diags.Add(d.Span, "@test function %q cannot be unsafe; use an unsafe block inside it instead", d.Name)
+		}
+	}
 	c.typeParams = nil
 	sig := &FnSig{
 		PkgPath:    c.pkgPath,
@@ -187,6 +221,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		Name:       d.Name,
 		DeclID:     did,
 		IsExtern:   d.Kind == ast.DeclExternFn,
+		IsTest:     isTest,
 		Unsafe:     d.Unsafe,
 		ABI:        d.ABI,
 		TypeParams: tparams,

@@ -78,3 +78,25 @@ func TestCLILSPHelpAndArgs(t *testing.T) {
 		t.Fatalf("lsp --bogus: expected exit 2, got %d", code)
 	}
 }
+
+func TestCLITestHelpAndFlags(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"test", "--help"}, &out, &errBuf); code != 0 {
+		t.Fatalf("test --help: exit %d, stderr %q", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "aster test") {
+		t.Fatalf("expected aster test in usage, got %q", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"test", "--bogus"}, &out, &errBuf); code != 2 {
+		t.Fatalf("test --bogus: expected exit 2, got %d", code)
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"test", "--timeout=bad"}, &out, &errBuf); code != 2 {
+		t.Fatalf("test --timeout=bad: expected exit 2, got %d", code)
+	}
+}
