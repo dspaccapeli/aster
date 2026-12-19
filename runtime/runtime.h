@@ -497,8 +497,6 @@ static inline void aster_spin_lock(pthread_mutex_t* mu) {
 
 /* s as a C string, with no copy: every str is followed by a zero byte. NULL, with errno EINVAL, if it also holds one. */
 const char* aster_cstr(AsterStr s);
-/* Kept for ASTER_RUNTIME_ABI 1 compatibility; new code should use aster_cstr. */
-const char* aster_cstr_copy(AsterStr s, char* stack_buf, size_t stack_cap, char** heap_out);
 uint8_t* aster_cstr_dup(const char* s);
 AsterStr aster_cstr_take(uint8_t* p);
 int32_t aster_errno_last(void);

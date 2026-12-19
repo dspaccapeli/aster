@@ -87,16 +87,7 @@ int64_t mock_parker_unparks(void) {
 bool mock_cstr_abi_ok(void) {
     AsterStr empty_null = { NULL, 0, NULL };
     const char* z = aster_cstr(empty_null);
-    if (!z || z[0] != '\0') {
-        return false;
-    }
-    AsterStr s = aster_str_lit("hello", 5);
-    char stack_buf[4];
-    char* heap = NULL;
-    const char* copied = aster_cstr_copy(s, stack_buf, sizeof stack_buf, &heap);
-    bool ok = copied && strcmp(copied, "hello") == 0 && heap != NULL;
-    free(heap);
-    return ok;
+    return z && z[0] == '\0';
 }
 `,
 		"mockparker/mockparker.aster": `

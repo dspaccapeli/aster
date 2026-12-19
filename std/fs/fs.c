@@ -86,38 +86,36 @@ void aster_fs_close(int32_t fd) {
     close(fd);
 }
 
-static int32_t stat_result(int rc, const struct stat* st, uint64_t* size_bytes, uint32_t* mode_bits, int32_t* kind,
-                           int64_t* mtime) {
+/* Stats fd when fd >= 0, otherwise path. */
+int32_t aster_fs_stat(int32_t fd, AsterStr path, uint64_t* size_bytes, uint32_t* mode_bits, int32_t* kind,
+                      int64_t* mtime) {
+    struct stat st;
+    int rc;
+    if (fd >= 0) {
+        rc = fstat(fd, &st);
+    } else {
+        const char* p = aster_cstr(path);
+        rc = p ? stat(p, &st) : -1;
+    }
     if (rc == 0) {
-        *size_bytes = (uint64_t)st->st_size;
-        *mode_bits = (uint32_t)(st->st_mode & 07777);
+        *size_bytes = (uint64_t)st.st_size;
+        *mode_bits = (uint32_t)(st.st_mode & 07777);
         *kind = 0;
-        if (S_ISREG(st->st_mode)) {
+        if (S_ISREG(st.st_mode)) {
             *kind = 1;
-        } else if (S_ISDIR(st->st_mode)) {
+        } else if (S_ISDIR(st.st_mode)) {
             *kind = 2;
-        } else if (S_ISLNK(st->st_mode)) {
+        } else if (S_ISLNK(st.st_mode)) {
             *kind = 3;
         }
 #if defined(__APPLE__)
-        const struct timespec* t = &st->st_mtimespec;
+        const struct timespec* t = &st.st_mtimespec;
 #else
-        const struct timespec* t = &st->st_mtim;
+        const struct timespec* t = &st.st_mtim;
 #endif
         *mtime = (int64_t)t->tv_sec * 1000 + t->tv_nsec / 1000000;
     }
     return result(rc);
-}
-
-int32_t aster_fs_stat(AsterStr path, uint64_t* size_bytes, uint32_t* mode_bits, int32_t* kind, int64_t* mtime) {
-    const char* p = aster_cstr(path);
-    struct stat st;
-    return stat_result(p ? stat(p, &st) : -1, &st, size_bytes, mode_bits, kind, mtime);
-}
-
-int32_t aster_fs_fstat(int32_t fd, uint64_t* size_bytes, uint32_t* mode_bits, int32_t* kind, int64_t* mtime) {
-    struct stat st;
-    return stat_result(fstat(fd, &st), &st, size_bytes, mode_bits, kind, mtime);
 }
 
 int32_t aster_fs_remove(AsterStr path) {
@@ -132,11 +130,8 @@ int32_t aster_fs_remove_dir(AsterStr path) {
 
 int32_t aster_fs_rename(AsterStr from, AsterStr to) {
     const char* f = aster_cstr(from);
-    if (!f) {
-        return -errno;
-    }
     const char* t = aster_cstr(to);
-    return result(t ? rename(f, t) : -1);
+    return result(f && t ? rename(f, t) : -1);
 }
 
 int32_t aster_fs_mkdir(AsterStr path) {

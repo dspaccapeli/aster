@@ -17,8 +17,7 @@ extern "C" fn aster_fs_write(fd: i32, s: str) -> i64
 extern "C" fn aster_fs_seek(fd: i32, offset: i64, whence: i32) -> i64
 extern "C" fn aster_fs_sync(fd: i32) -> i32
 extern "C" fn aster_fs_close(fd: i32)
-extern "C" fn aster_fs_stat(path: str, inout size_bytes: u64, inout mode_bits: u32, inout kind: i32, inout mtime: i64) -> i32
-extern "C" fn aster_fs_fstat(fd: i32, inout size_bytes: u64, inout mode_bits: u32, inout kind: i32, inout mtime: i64) -> i32
+extern "C" fn aster_fs_stat(fd: i32, path: str, inout size_bytes: u64, inout mode_bits: u32, inout kind: i32, inout mtime: i64) -> i32
 extern "C" fn aster_fs_remove(path: str) -> i32
 extern "C" fn aster_fs_remove_dir(path: str) -> i32
 extern "C" fn aster_fs_rename(from: str, to: str) -> i32
@@ -235,13 +234,17 @@ impl File {
 
     // Returns metadata for this open file.
     pub fn metadata(self) -> Result<Metadata, Error> {
-        var size_bytes: u64 = 0
-        var mode_bits: u32 = 0
-        var kind: i32 = 0
-        var mtime: i64 = 0
-        unsafe { done(Op.Stat, aster_fs_fstat(self.fd, inout size_bytes, inout mode_bits, inout kind, inout mtime))? }
-        return Result.Ok(Metadata { size_bytes: size_bytes, mode_bits: mode_bits, kind: kind, mtime: mtime })
+        return stat_at(self.fd, "")
     }
+}
+
+fn stat_at(fd: i32, path: str) -> Result<Metadata, Error> {
+    var size_bytes: u64 = 0
+    var mode_bits: u32 = 0
+    var kind: i32 = 0
+    var mtime: i64 = 0
+    unsafe { done(Op.Stat, aster_fs_stat(fd, path, inout size_bytes, inout mode_bits, inout kind, inout mtime))? }
+    return Result.Ok(Metadata { size_bytes: size_bytes, mode_bits: mode_bits, kind: kind, mtime: mtime })
 }
 
 // --- Convenience functions ---
@@ -266,12 +269,7 @@ pub fn append_file(path: str, data: str) -> Result<usize, Error> {
 
 // Returns metadata for `path`.
 pub fn metadata(path: str) -> Result<Metadata, Error> {
-    var size_bytes: u64 = 0
-    var mode_bits: u32 = 0
-    var kind: i32 = 0
-    var mtime: i64 = 0
-    unsafe { done(Op.Stat, aster_fs_stat(path, inout size_bytes, inout mode_bits, inout kind, inout mtime))? }
-    return Result.Ok(Metadata { size_bytes: size_bytes, mode_bits: mode_bits, kind: kind, mtime: mtime })
+    return stat_at(-1, path)
 }
 
 // Reports whether `path` exists (following symlinks).

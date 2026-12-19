@@ -44,11 +44,8 @@ uint8_t* aster_os_env_fetch(AsterStr name) {
 
 int32_t aster_os_env_set(AsterStr name, AsterStr value) {
     const char* n = env_name(name);
-    if (!n) {
-        return -EINVAL;
-    }
     const char* v = aster_cstr(value);
-    if (!v) {
+    if (!n || !v) {
         return -EINVAL;
     }
     pthread_mutex_lock(&env_mu);
