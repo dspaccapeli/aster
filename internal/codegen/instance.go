@@ -225,6 +225,11 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 			return e.renderGenericSliceArg(arg, p), ct
 		case genericFnPtr(p.Type) && !e.paramIsPtr(p, false):
 			return fmt.Sprintf("((%s)%s)", ct, e.renderExpr(arg)), ct
+		case genericPtr(p.Type):
+			// A Ptr to an instance that mentions a type parameter, such as Ptr<Holder<T>>, is a pointer to the instance's
+			// erased C struct (Holder<void>) in generic code, and the caller's Ptr<Holder<Res>> is a pointer to another
+			// struct: C converts it only when told to.
+			return fmt.Sprintf("((%s)%s)", ct, e.renderCallArg(arg, p, false)), ct
 		}
 		return e.renderCallArg(arg, p, false), ct
 	})...)
@@ -251,6 +256,13 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 // name for the pointer, which such code passes along but never calls: it does not know the function's real C type.
 func genericFnPtr(t *types.Type) bool {
 	return t.Kind == types.KindFn && types.ContainsTypeParam(t)
+}
+
+// genericPtr reports whether t is a Ptr whose target type mentions a type parameter without being one: its C type in
+// generic code points to an erased struct that differs from the one a caller's instance points to. (Ptr<T> itself is a
+// void*, which C converts implicitly.)
+func genericPtr(t *types.Type) bool {
+	return t.Kind == types.KindPtr && t.Elem != nil && t.Elem.Kind != types.KindTypeParam && types.ContainsTypeParam(t.Elem)
 }
 
 // callsGeneric reports whether a call of s, a method of an instance, goes straight to the generic method: when the

@@ -1,6 +1,13 @@
 package tests
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"aster-lang/internal/driver"
+)
 
 // In generic code Ptr.take moves the value out of the slot (§3.6), into storage of its own: the slot can then be freed
 // or overwritten while the value is still in use. The cases below do that to a value passed on as an argument (to a
@@ -226,5 +233,43 @@ func TestGenericTakeOwnsItsValue(t *testing.T) {
 		if code != 0 || hasSanitizerReport(out) || out != genericTakeWant {
 			t.Fatalf("%q: exit %d, output:\n%s\nwant:\n%s", san, code, out, genericTakeWant)
 		}
+	}
+}
+
+// The C emitted for the program converts pointers only where it says so, as gcc 14 and later require: a Ptr<Holder<Res>>
+// passed to a generic function's Ptr<Holder<T>> is cast to the erased struct's pointer type. Older compilers only warn,
+// so the test makes the warning an error.
+func TestGenericTakeEmitsTypeCorrectC(t *testing.T) {
+	cfg := driver.ResolveCC("")
+	real, err := exec.LookPath(cfg.Compiler)
+	if err != nil || filepath.Base(real) == "tcc" {
+		t.Skip("needs clang or gcc")
+	}
+	command := "exec '" + real + "' -Werror=incompatible-pointer-types"
+	if cfg.Sysroot != "" {
+		command += " -isysroot '" + cfg.Sysroot + "'"
+	}
+	cc := filepath.Join(t.TempDir(), filepath.Base(real)) // same name, so the driver passes it the same options
+	if err := os.WriteFile(cc, []byte("#!/bin/sh\n"+command+" \"$@\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "app")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "main.aster"), []byte(genericTakeProgram), 0644); err != nil {
+		t.Fatal(err)
+	}
+	rt, _ := filepath.Abs("../runtime")
+	std, _ := filepath.Abs("../std")
+	if _, err := driver.BuildProject(root, "app", driver.Options{
+		RuntimeDir: rt,
+		StdDir:     std,
+		CacheDir:   filepath.Join(t.TempDir(), "cache"),
+		Output:     filepath.Join(t.TempDir(), "app"),
+		CC:         cc,
+	}); err != nil {
+		t.Fatalf("the emitted C converts pointers implicitly:\n%v", err)
 	}
 }
