@@ -2,6 +2,8 @@ package codegen
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -298,8 +300,8 @@ func (e *Emitter) emitWitnessInstances(exportPub bool) {
 			emitTI(impl.Target)
 		}
 	}
-	for _, targs := range e.checked.GenericCalls {
-		for _, ta := range targs {
+	for _, eid := range slices.Sorted(maps.Keys(e.checked.GenericCalls)) { // sorted, so that every build emits the same C
+		for _, ta := range e.checked.GenericCalls[eid] {
 			emitTI(ta)
 		}
 	}
