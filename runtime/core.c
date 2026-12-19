@@ -256,7 +256,7 @@ static _Thread_local int32_t tls_aster_errno;
 
 const char* aster_cstr(AsterStr s) {
     if (s.len == 0) {
-        return s.ptr ? s.ptr : "";
+        return "";
     }
     if (memchr(s.ptr, '\0', s.len) != NULL) {
         errno = EINVAL;

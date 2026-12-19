@@ -84,7 +84,7 @@ int64_t mock_parker_unparks(void) {
     return atomic_load(&g_unparks);
 }
 
-bool mock_cstr_abi_ok(void) {
+bool mock_cstr_empty_ok(void) {
     AsterStr empty_null = { NULL, 0, NULL };
     const char* z = aster_cstr(empty_null);
     return z && z[0] == '\0';
@@ -96,14 +96,14 @@ extern "C" fn mock_parker_set_task(on: bool)
 extern "C" fn mock_parker_in_task() -> bool
 extern "C" fn mock_parker_parks() -> i64
 extern "C" fn mock_parker_unparks() -> i64
-extern "C" fn mock_cstr_abi_ok() -> bool
+extern "C" fn mock_cstr_empty_ok() -> bool
 
 pub fn install() { unsafe { mock_parker_install() } }
 pub fn set_task(on: bool) { unsafe { mock_parker_set_task(on) } }
 pub fn in_task() -> bool { unsafe { return mock_parker_in_task() } }
 pub fn parks() -> i64 { unsafe { return mock_parker_parks() } }
 pub fn unparks() -> i64 { unsafe { return mock_parker_unparks() } }
-pub fn cstr_abi_ok() -> bool { unsafe { return mock_cstr_abi_ok() } }
+pub fn cstr_empty_ok() -> bool { unsafe { return mock_cstr_empty_ok() } }
 `,
 		"app/main.aster": `
 import "mockparker"
@@ -129,8 +129,8 @@ fn main() -> i32 {
     let v = rx.recv().unwrap()
     let _ = t.join()
     mockparker.set_task(false)
-    if v != 42 || mockparker.parks() < 1 || mockparker.unparks() < 1 || !mockparker.cstr_abi_ok() {
-        io.println("FAIL: hook or cstr ABI check failed")
+    if v != 42 || mockparker.parks() < 1 || mockparker.unparks() < 1 || !mockparker.cstr_empty_ok() {
+        io.println("FAIL: hook or cstr empty check failed")
         return 1
     }
     io.println("parker hook ok")

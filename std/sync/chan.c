@@ -42,6 +42,7 @@ typedef struct AsterChanBlock {
     _Atomic size_t tail; /* senders put here */
     char pad2[ASTER_CACHE_LINE];
     pthread_mutex_t mu;
+    /* Measured: separating mu, for_value, and for_room avoids a channel/select slowdown under contention. */
     char pad3[ASTER_CACHE_LINE];
     AsterChanWaiters for_value;
     char pad4[ASTER_CACHE_LINE];

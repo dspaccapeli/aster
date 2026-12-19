@@ -73,9 +73,6 @@ fn write<T: core.Display>(fd: i32, v: T, nl: bool) {
     if nl {
         b.push("\n")
     }
-    if b.is_empty() {
-        return
-    }
     unsafe { aster_io_write(fd, b.as_ptr().as_str(b.len())) }
 }
 

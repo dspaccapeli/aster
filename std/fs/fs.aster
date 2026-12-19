@@ -370,9 +370,6 @@ impl io.Reader for File {
 
 impl io.Writer for File {
     fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, io.Error> {
-        if buf.len() == 0 {
-            return Result.Ok(0)
-        }
         unsafe { return io_result(aster_fs_write_bytes(self.fd, buf.as_ptr(), buf.len())) }
     }
 }
