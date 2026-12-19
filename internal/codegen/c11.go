@@ -348,8 +348,12 @@ func (e *Emitter) dropPlaceStmt(t *types.Type, ptr string) string {
 	switch t.Kind {
 	case types.KindSlice:
 		i := e.freshTmp("i")
+		elemPtr := fmt.Sprintf("&(%s)->ptr[%s]", ptr, i)
+		if opaque(t.Elem) {
+			elemPtr = fmt.Sprintf("((char*)(%s)->ptr + %s * %s->size)", ptr, i, e.typeInfoExpr(t.Elem))
+		}
 		return fmt.Sprintf("for (size_t %s = 0; %s < (%s)->len; %s++) { %s }", i, i, ptr, i,
-			e.dropPlaceStmt(t.Elem, fmt.Sprintf("&(%s)->ptr[%s]", ptr, i)))
+			e.dropPlaceStmt(t.Elem, elemPtr))
 	}
 	return fmt.Sprintf("%s(%s);", e.dropFn(t), ptr)
 }
@@ -1517,6 +1521,16 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		ct := e.cType(slT, false)
 		if len(ex.Args) == 0 {
 			return fmt.Sprintf("((%s){ .ptr = NULL, .len = 0 })", ct)
+		}
+		if opaque(slT.Elem) {
+			ti := e.typeInfoExpr(slT.Elem)
+			elems := e.renderOrdered(ex.Args, func(i int) (string, string) { return e.renderExpr(ex.Args[i]), "void*" })
+			buf := e.freshTmp("sbuf")
+			e.preStmts = append(e.preStmts, fmt.Sprintf("_Alignas(max_align_t) uint8_t %s[%d * %s->size];", buf, len(elems), ti))
+			for i, el := range elems {
+				e.preStmts = append(e.preStmts, fmt.Sprintf("memcpy(%s + %d * %s->size, %s, %s->size);", buf, i, ti, el, ti))
+			}
+			return fmt.Sprintf("((%s){ .ptr = %s, .len = %d })", ct, buf, len(elems))
 		}
 		elemCT := e.cType(slT.Elem, false)
 		elems := e.renderOrdered(ex.Args, func(i int) (string, string) { return e.renderExpr(ex.Args[i]), elemCT })

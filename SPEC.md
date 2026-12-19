@@ -211,7 +211,7 @@ A `fn` value can be stored in a local, field or slice, passed, returned and call
 (`pkg.name` is a value too). `extern` and `unsafe` functions cannot be used as values, nor can functions that take a
 `borrow fn`.
 
-> **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded, not called, and a `fn` value cannot be passed for a type parameter `T` itself. (`thread.spawn` and `task.spawn` take `once fn() -> i32`, §3.5.)
+> **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded, not called. (`thread.spawn` and `task.spawn` take `once fn() -> T`, §3.5.)
 
 #### Generic structs and enums
 

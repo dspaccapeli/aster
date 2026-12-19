@@ -38,3 +38,24 @@ jobs:
           CC: gcc
           ASTER_TEST_SANITIZERS: "1"
         run: go test ./tests -run 'TestSanitizer|TestHardening'
+
+  macos:
+    name: macOS (clang + sanitizers)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Unit and integration tests
+        run: go test ./...
+
+      - name: Sanitizers (clang ASan, TSan, UBSan)
+        env:
+          ASTER_TEST_SANITIZERS: "1"
+        run: go test ./tests -run 'TestSanitizer|TestHardening|TestRuntimeParkerHookContract|TestAsterTest|TestBorrowClosureInsideGenericOnceFn'

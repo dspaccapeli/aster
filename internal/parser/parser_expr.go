@@ -444,7 +444,7 @@ func (p *Parser) genericTypeExprAhead() bool {
 				next := p.peek(i + 1).Kind
 				return next == lexer.Dot || (next == lexer.LBrace && p.allowStructLit)
 			}
-		case lexer.Ident, lexer.Comma, lexer.Dot: // a dot qualifies a type: `<geometry.Vec2>`
+		case lexer.Ident, lexer.Comma, lexer.Dot, lexer.KwFn, lexer.KwBorrow, lexer.KwInout, lexer.KwSink, lexer.LParen, lexer.RParen, lexer.Arrow:
 		default:
 			return false
 		}

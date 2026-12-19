@@ -431,10 +431,6 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			c.diags.Add(argSpan, "a closure cannot be passed for the type parameter %s", p.Type.Name)
 			got = Invalid
 		}
-		if got != nil && got.Kind == KindFn && p.Type.Kind == KindTypeParam {
-			c.diags.Add(argSpan, "a function value cannot be passed for the type parameter %s yet", p.Type.Name)
-			got = Invalid
-		}
 		if got != nil && got != Invalid {
 			if !c.unify(p.Type, got, bindings) {
 				exp := c.checked.Substitute(p.Type, bindings)

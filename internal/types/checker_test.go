@@ -82,13 +82,6 @@ fn main() -> i32 { return 0 }`,
 			"trait bounds belong on impl blocks",
 		},
 		{
-			"slice literal of generic struct rejected",
-			`struct Box<T> { x: T }
-fn f<T>(sink x: T) { let xs = [Box<T> { x: x }] }
-fn main() -> i32 { return 0 }`,
-			"slice literal of generic element type",
-		},
-		{
 			"extern C returning str rejected",
 			`extern "C" fn getenv(name: str) -> str
 fn main() -> i32 { return 0 }`,

@@ -29,14 +29,7 @@ func (c *Checker) checkSliceInit(s ast.Stmt, t *Type) {
 // checkSliceLit checks a literal's elements for ownership: they live in the enclosing block, and a
 // variable initialized with the literal drops them.
 func (c *Checker) checkSliceLit(eid ast.ExprID, e ast.Expr, elem *Type) *Type {
-	switch {
-	case elem.Kind == KindTypeParam:
-		c.diags.Add(e.Span, "a slice literal of type parameter %s is not supported yet", elem)
-		return Invalid
-	case ContainsTypeParam(elem):
-		c.diags.Add(e.Span, "a slice literal of generic element type %s is not supported yet", elem)
-		return Invalid
-	case len(e.Args) > 0 && elem.NeedsDrop() && !c.sliceInit[eid] && !c.allConst(e.Args):
+	if len(e.Args) > 0 && elem.NeedsDrop() && !c.sliceInit[eid] && !c.allConst(e.Args) {
 		c.diags.Add(e.Span, "bind this slice to a variable first: its %s elements must be dropped", elem)
 		return Invalid
 	}
