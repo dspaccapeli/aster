@@ -1,6 +1,8 @@
 package borrow
 
 import (
+	"slices"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
@@ -132,6 +134,21 @@ func (c *checker) restore(snap map[*varSlot]varState) {
 	for sl, st := range snap {
 		sl.state = st
 	}
+}
+
+// disagreeing returns the variables of snapshot first whose state is not the same in all the others, in declaration
+// order, so that errors about them always come out in that order.
+func (c *checker) disagreeing(first map[*varSlot]varState, others ...map[*varSlot]varState) []*varSlot {
+	var slots []*varSlot
+	for _, sc := range c.scopes {
+		for _, sl := range sc.slots {
+			st, ok := first[sl]
+			if ok && slices.ContainsFunc(others, func(snap map[*varSlot]varState) bool { return snap[sl] != st }) {
+				slots = append(slots, sl)
+			}
+		}
+	}
+	return slots
 }
 
 func (c *checker) collectDropsFrom(minScope int) []DropOp {
@@ -271,10 +288,8 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 			c.restore(thenSnap)
 			return false
 		default:
-			for sl := range before {
-				if thenSnap[sl] != elseSnap[sl] {
-					c.diags.Add(s.Span, "conditional move: variable %q is moved in only one branch of if/else", sl.name)
-				}
+			for _, sl := range c.disagreeing(thenSnap, elseSnap) {
+				c.diags.Add(s.Span, "conditional move: variable %q is moved in only one branch of if/else", sl.name)
 			}
 			c.restore(thenSnap)
 			return false
@@ -370,10 +385,8 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 				if firstLiveSnap == nil {
 					firstLiveSnap = cur
 				} else {
-					for sl := range before {
-						if firstLiveSnap[sl] != cur[sl] {
-							c.diags.Add(arm.Span, "conditional move: variable %q is moved inconsistently across match arms", sl.name)
-						}
+					for _, sl := range c.disagreeing(firstLiveSnap, cur) {
+						c.diags.Add(arm.Span, "conditional move: variable %q is moved inconsistently across match arms", sl.name)
 					}
 				}
 			}
@@ -454,14 +467,8 @@ func (c *checker) checkLoopBody(s ast.Stmt, before map[*varSlot]varState) {
 	if !terminated {
 		paths = append(paths, c.snapshot())
 	}
-	reported := make(map[*varSlot]bool)
-	for _, path := range paths {
-		for sl, st := range before {
-			if path[sl] != st && !reported[sl] {
-				reported[sl] = true
-				c.diags.Add(s.Span, "conditional move: variable %q does not have the same ownership state on every path through this loop; re-initialize it before the loop or declare it inside the loop", sl.name)
-			}
-		}
+	for _, sl := range c.disagreeing(before, paths...) {
+		c.diags.Add(s.Span, "conditional move: variable %q does not have the same ownership state on every path through this loop; re-initialize it before the loop or declare it inside the loop", sl.name)
 	}
 	c.restore(before)
 	c.loopExits = c.loopExits[:len(c.loopExits)-1]
