@@ -5,6 +5,34 @@ release-mode run time close to C. Treat the numbers as indicative, since they de
 
 ## Build time
 
+### Dev versus release, phase by phase
+
+```sh
+go run ./bench/buildbench                      # synthetic project: 10 library packages of 100 functions + an app
+go run ./bench/buildbench -pkgs 20 -fns 150     # bigger (about 57k lines)
+go run ./bench/buildbench -project examples/parallel_workers -entry app
+```
+
+`buildbench` builds the same code base in both profiles and splits each build into its phases, the same split
+`aster build --timings` prints:
+
+- **Aster -> C**: finding packages, lexing, parsing, type- and borrow-checking them and emitting C. Packages run one
+  after another; a cached package is only read.
+- **C -> obj**: the C compiler runs, one per package to compile, in parallel. *(summed)* adds their times up.
+- **link**: in release builds this is also where link-time optimization optimizes and generates code.
+
+| Build | What changed |
+| :--- | :--- |
+| `cold` | Nothing cached: std, dependencies and the project are all compiled |
+| `cold-std` | std and dependencies cached (as after the first build on a machine), the project not |
+| `no-op` | Nothing |
+| `edit-entry` | A comment added in the entry package: that package recompiles |
+| `edit-leaf` | A function body in the package everything depends on: only it recompiles (synthetic project only) |
+
+It uses private caches, so the machine-wide cache is left alone.
+
+### Driver benchmarks
+
 ```sh
 go test ./internal/driver -run '^$' -bench . -benchtime 5x
 ```
@@ -14,8 +42,8 @@ plus an app) in a temp directory and time `driver.BuildProject`:
 
 | Benchmark | What it measures |
 | :--- | :--- |
-| `ColdBuildDev` / `ColdBuildRelease` | From-scratch build, `-O0 -g` versus `-O2 -flto` |
-| `NoopRebuild` | Nothing changed: all packages cached, link only |
+| `ColdBuildDev` / `ColdBuildRelease` | From-scratch build, dev versus `--release` |
+| `NoopRebuild` | Nothing changed: all packages cached, nothing linked |
 | `IncrementalBodyEdit` | One-line body edit in the bottom package: only that package recompiles (asserted) |
 | `IncrementalInterfaceEdit` | A new `pub fn` in the bottom package: dependents must recompile as well (asserted) |
 | `CheckOnly` | Front end only (`aster check`), on a 200-function package |
@@ -28,11 +56,12 @@ just making it slower.
 ```sh
 go run ./bench/runtimebench            # all kernels
 go run ./bench/runtimebench -runs 10 fib
+go run ./bench/runtimebench -dev       # also Aster's dev build ("a-dev"), to see what the dev profile costs at run time
 ```
 
 Each kernel in `bench/testdata/kernels/<name>/` has equivalent `main.aster`, `main.c`, `main.go` and
 `main.rs` sources. Aster is built with `--release`, C with `clang -O2 -flto`, Go with `go build`, and
-Rust with `rustc -O`. Missing toolchains are skipped. All implementations must print identical output,
+Rust with `rustc -O` (opt-level 2; `cargo build --release` uses 3, which measured the same on these kernels). Missing toolchains are skipped. All implementations must print identical output,
 otherwise the run fails. The best of N runs is reported.
 
 | Kernel | Stresses |
@@ -56,12 +85,54 @@ as a single score.
 
 ## Reference numbers
 
+### Linux, 4 cores (clang 18, gcc 13, Go 1.24, Rust 1.97)
+
+`go run ./bench/buildbench`, a synthetic project of 11 packages and 19k lines; medians of 3:
+
+| Profile | Build | Total | Aster -> C | C -> obj (summed) | Link |
+| :--- | :--- | ---: | ---: | ---: | ---: |
+| dev | cold | 906 ms | 213 ms | 652 ms (2,308 ms) | 41 ms |
+| dev | cold-std | 667 ms | 196 ms | 429 ms (1,471 ms) | 41 ms |
+| dev | no-op | 23 ms | 23 ms | – | skipped |
+| dev | edit-entry | 123 ms | 30 ms | 52 ms | 40 ms |
+| dev | edit-leaf | 230 ms | 49 ms | 140 ms | 41 ms |
+| release | cold | 9,482 ms | 211 ms | 1,036 ms (3,677 ms) | 8,234 ms |
+| release | cold-std | 9,464 ms | 193 ms | 959 ms (3,239 ms) | 8,312 ms |
+| release | no-op | 26 ms | 25 ms | – | skipped |
+| release | edit-entry | 129 ms | 31 ms | 53 ms | 45 ms |
+| release | edit-leaf | 8,743 ms | 42 ms | 317 ms | 8,384 ms |
+
+- Turning Aster into C is a small part of a build: about a quarter of a cold dev build's wall time and a tenth of its
+  CPU time, and under a third of an edit's. The rest is the C compiler and the linker.
+- A release build spends its time in link-time optimization: once std's generic code (`Vec` here, in every function)
+  can be inlined across packages, there is much more code to optimize. ThinLTO's cache makes up for it whenever the
+  change is local: `edit-entry` costs the same in both profiles. A body edit in the package everything calls into is
+  the worst case, since every package that inlined from it is optimized again.
+- Before ThinLTO, release builds used full LTO, which optimized the whole program on one core at every link: on a
+  57k-line version of this project every release build, a no-op included, took about 28 s. With ThinLTO and its cache, an edit in the entry
+  package took 0.26 s and a no-op 0.19 s, which no longer links at all.
+
+The 8 kernels with the `aster` CLI (geometric means; build: from nothing cached / std cached / no-op / one-line edit
+in the kernel), before and after the current profiles:
+
+| Profile | Cold | Cold, std cached | No-op | Edit | Run |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| dev, before (`-O0 -g` everywhere, always linked) | 256 ms | 120 ms | 55 ms | 120 ms | 708 ms |
+| dev, now (std and deps `-O2`, link skipped) | 439 ms | 112 ms | 17 ms | 111 ms | 551 ms |
+| release, before (full LTO) | 420 ms | 244 ms | 172 ms | 244 ms | 354 ms |
+| release, now (ThinLTO, cached) | 348 ms | 122 ms | 17 ms | 123 ms | 334 ms |
+
+A dev build's first compile of std costs about 180 ms more, once per machine; in exchange dev binaries spend less time
+in unoptimized std code (`sieve` 2.5 s to 1.1 s, `wordcount` 0.67 s to 0.44 s).
+
+### Apple M-series (before the current build profiles)
+
 Measured on an Apple M-series laptop (8 cores, Apple clang, Go 1.25, rustc 1.100). Best of 5 runs: wall time and peak RSS. Aster builds from an empty cache (compiling `std/` and `@aster/*` too); Go builds with its warm build cache.
 
 | Build benchmark (9 packages) | Result |
 | :--- | :--- |
 | `ColdBuildDev` (`-O0 -g`, parallel C) | ~163 ms |
-| `ColdBuildRelease` (`-O2 -flto`, parallel C) | ~182 ms |
+| `ColdBuildRelease` (`-O2 -flto`, full LTO, parallel C) | ~182 ms |
 | `NoopRebuild` (cached, link only) | ~24 ms |
 | `IncrementalBodyEdit` (1-line edit) | ~55 ms |
 | `IncrementalInterfaceEdit` (new `pub fn`) | ~152 ms |
@@ -79,7 +150,7 @@ Measured on an Apple M-series laptop (8 cores, Apple clang, Go 1.25, rustc 1.100
 | `echo` | 1,104 ms, 20.8 MB | — | 1,203 ms, 16.3 MB | 1,336 ms, 18.2 MB |
 
 Notes:
-- Scalar code (`fib`, `lcg`) matches C (`clang -O2`). Rust (`rustc -O`, which uses `-O3`) is ~25% faster on `lcg` because `-O3` unrolls the loop 4× and takes the bitmask off the multiply-add recurrence chain.
+- Scalar code (`fib`, `lcg`) matches C (`clang -O2`). Rust is ~25% faster on `lcg`, at opt-level 2 as at 3: its newer LLVM unrolls the loop and computes two steps of the recurrence independently, where clang keeps one serial multiply-add chain. A newer clang speeds up Aster and C alike.
 - `echo` is level with Go: `@aster/net`'s poller parks tasks the way Go parks goroutines.
 - `spawn` and `pipeline` use per-worker run queues with work stealing (Go's model) and lock-free bounded channels (Rust's model) with 128-byte cache-line padding. On one core Aster runs `pipeline` in 90 ms vs Go's 100 ms; on 8 cores Aster runs ahead of Rust.
 - `wordcount` uses `core.Builder.into_str` (zero-copy) and `Map.update` (single-lookup upsert with packed hash-tag slots), running ~240 ms on Apple M-series with lower RSS than Go.

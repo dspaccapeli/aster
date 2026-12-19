@@ -75,15 +75,37 @@ Requirements: Go (see [go.mod](go.mod)) and a C11 compiler on `PATH` (`clang` by
 ```sh
 go build -o aster ./cmd/aster
 
-./aster run    examples/hello.aster            # build to a temp binary and run
+./aster run    examples/hello.aster            # build (cached) and run
 ./aster run    examples/pipeline               # run a package directory
-./aster build  examples/hello.aster --release  # clang -O2 -flto
+./aster build  examples/hello.aster --release  # -O2 + ThinLTO: slower to build, fast to run
 ./aster check  examples/pipeline               # type- & borrow-check without building
 ./aster test   ./...                           # compile and run @test functions in *_test.aster
 ./aster fetch                                  # fetch & SHA-256 pin deps from aster.pkg
 ./aster vendor                                 # vendor locked deps for offline builds
 ./aster lsp                                    # start the language server (JSON-RPC 2.0 over stdio)
 ```
+
+### Dev and release builds
+
+`build`, `run` and `test` build in one of two profiles, and `build` prints which one it used:
+
+| | dev (default) | `--release` |
+| :--- | :--- | :--- |
+| For | the edit–build–run loop | shipping, benchmarks |
+| Your packages | `-O0 -g` | `-O2` |
+| std & dependencies | `-O2`, compiled once per machine and cached | `-O2` |
+| Linking | skipped when nothing changed | ThinLTO across all packages, cached per package |
+
+```console
+$ ./aster build examples/parallel_workers/app --timings
+built app in 115.3 ms (dev: -O0 -g; std and dependencies -O2, clang)
+  Aster -> C        18.7 ms   1 of 7 packages checked and emitted as C, 6 cached
+  C -> objects      61.2 ms   1 compiler run
+  link              35.4 ms
+  total            115.3 ms
+```
+
+`go run ./bench/buildbench` compares the two profiles on one code base, phase by phase; see [bench/](bench).
 
 Run the test suite (including opt-in ASan/TSan/UBSan checks):
 

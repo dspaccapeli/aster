@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"sync"
 )
 
 type CCConfig struct {
@@ -13,6 +15,9 @@ type CCConfig struct {
 	Sysroot   string
 	Release   bool
 	Sanitizer string // optional: "thread", "address", or "undefined"
+	// LTOCacheDir is where ThinLTO keeps the code it generated for each module, so a release link only
+	// re-optimizes the modules that changed. Empty means no cache.
+	LTOCacheDir string
 }
 
 // ResolveCC finds a C11 compiler: the one asked for, $CC, or clang. On macOS /usr/bin/clang is a shim that looks up the
@@ -64,29 +69,114 @@ func isTCC(compiler string) bool {
 	return filepath.Base(compiler) == "tcc"
 }
 
-// flags returns the options for compiling C11 source files. tcc takes none of them.
-func (cfg CCConfig) flags() []string {
+// ccFamily is "clang", "gcc" or "tcc": the option dialect the C compiler speaks.
+type ccFamily string
+
+var familyCache sync.Map // compiler -> ccFamily
+
+// family tells clang from gcc by name, and asks the compiler (once per process) when the name does not say, as for
+// cc or a wrapper script.
+func (cfg CCConfig) family() ccFamily {
+	if isTCC(cfg.Compiler) {
+		return "tcc"
+	}
+	base := strings.ToLower(filepath.Base(cfg.Compiler))
+	switch {
+	case strings.Contains(base, "clang"):
+		return "clang"
+	case strings.Contains(base, "gcc"):
+		return "gcc"
+	}
+	if f, ok := familyCache.Load(cfg.Compiler); ok {
+		return f.(ccFamily)
+	}
+	f := ccFamily("gcc")
+	if out, err := exec.Command(cfg.Compiler, "--version").Output(); err == nil && strings.Contains(strings.ToLower(string(out)), "clang") {
+		f = "clang"
+	}
+	familyCache.Store(cfg.Compiler, f)
+	return f
+}
+
+// LTO modes. Every release build links with link-time optimization: without it, generic std code such as Vec and Map
+// cannot be inlined into the packages that use it.
+const (
+	ltoNone = ""
+	// ltoThin is clang's ThinLTO with a cache: each module is optimized on its own, in parallel, and a module whose
+	// inputs did not change reuses the code generated for it before, so a release rebuild costs about what the change costs.
+	ltoThin = "thin"
+	// ltoFull is clang's full LTO, used when no linker that can run ThinLTO with a cache is installed. It optimizes the
+	// whole program on one core on every link.
+	ltoFull = "full"
+	// ltoGCC is gcc's LTO, partitioned over all cores (-flto=auto).
+	ltoGCC = "gcc"
+)
+
+var lldAvailable = sync.OnceValue(func() bool {
+	_, err := exec.LookPath("ld.lld")
+	return err == nil
+})
+
+// lto returns the link-time optimization mode of the configuration.
+func (cfg CCConfig) lto() string {
+	if !cfg.Release {
+		return ltoNone
+	}
+	switch cfg.family() {
+	case "tcc":
+		return ltoNone
+	case "gcc":
+		return ltoGCC
+	}
+	// Apple's ld64 runs ThinLTO itself; elsewhere ThinLTO with a cache needs lld.
+	if runtime.GOOS == "darwin" || lldAvailable() {
+		return ltoThin
+	}
+	return ltoFull
+}
+
+// optFlags returns the optimization and debug-info options of one translation unit. In dev builds, prebuilt code (std,
+// locked dependencies and the runtime, which are compiled once per machine and cached) is optimized while the
+// project's own packages are not, so dev builds stay fast and dev binaries do not crawl through unoptimized std code.
+func (cfg CCConfig) optFlags(prebuilt bool) []string {
+	switch {
+	case cfg.Release:
+		return []string{"-O2"}
+	case prebuilt:
+		if cfg.family() == "gcc" {
+			return []string{"-O2", "-g1"}
+		}
+		return []string{"-O2", "-gline-tables-only"} // keeps file:line in backtraces and sanitizer reports
+	default:
+		return []string{"-O0", "-g"}
+	}
+}
+
+// flags returns the options for compiling C11 source files. tcc takes none of them. prebuilt marks code that is built
+// once per machine (see optFlags).
+func (cfg CCConfig) flags(prebuilt bool) []string {
 	if isTCC(cfg.Compiler) {
 		return nil
 	}
 	args := []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
-	if cfg.Release {
-		args = append(args, "-O2")
-	} else {
-		args = append(args, "-O0", "-g")
+	args = append(args, cfg.optFlags(prebuilt)...)
+	switch cfg.lto() {
+	case ltoThin:
+		args = append(args, "-flto=thin")
+	case ltoFull:
+		args = append(args, "-flto")
+	case ltoGCC:
+		args = append(args, "-flto=auto")
 	}
-	return append(args, cfg.linkFlags()...)
+	return append(args, cfg.sharedFlags()...)
 }
 
-// linkFlags returns the options that compiling and linking share.
-func (cfg CCConfig) linkFlags() []string {
+// sharedFlags returns the options that compiling and linking share.
+func (cfg CCConfig) sharedFlags() []string {
 	if isTCC(cfg.Compiler) {
 		return nil
 	}
 	var args []string
-	if cfg.Release {
-		args = append(args, "-flto")
-	}
 	if cfg.Sysroot != "" {
 		args = append(args, "-isysroot", cfg.Sysroot)
 	}
@@ -97,6 +187,62 @@ func (cfg CCConfig) linkFlags() []string {
 		}
 	}
 	return args
+}
+
+// linkFlags returns the options for linking. With LTO the optimizer and code generator run at link time, so the
+// optimization level is passed again.
+func (cfg CCConfig) linkFlags() []string {
+	if isTCC(cfg.Compiler) {
+		return nil
+	}
+	var args []string
+	switch cfg.lto() {
+	case ltoThin:
+		args = append(args, "-O2", "-flto=thin")
+		if runtime.GOOS != "darwin" {
+			args = append(args, "-fuse-ld=lld")
+		}
+		if cfg.LTOCacheDir != "" {
+			if runtime.GOOS == "darwin" {
+				args = append(args, "-Wl,-cache_path_lto,"+cfg.LTOCacheDir, "-Wl,-prune_after_lto,604800")
+			} else {
+				// Entries unused for a week go, and the cache stays under 1 GiB.
+				args = append(args, "-Wl,--thinlto-cache-dir="+cfg.LTOCacheDir,
+					"-Wl,--thinlto-cache-policy=prune_after=168h:cache_size_bytes=1g")
+			}
+		}
+	case ltoFull:
+		args = append(args, "-O2", "-flto")
+	case ltoGCC:
+		args = append(args, "-O2", "-flto=auto")
+	}
+	return append(args, cfg.sharedFlags()...)
+}
+
+// Describe says in a few words how the configuration compiles, for the line a build prints.
+func (cfg CCConfig) Describe() string {
+	name := filepath.Base(cfg.Compiler)
+	if isTCC(cfg.Compiler) {
+		return name
+	}
+	var s string
+	if cfg.Release {
+		s = "release: -O2"
+		switch cfg.lto() {
+		case ltoThin:
+			s += ", ThinLTO"
+		case ltoFull:
+			s += ", full LTO (install lld for cached ThinLTO)"
+		case ltoGCC:
+			s += ", LTO"
+		}
+	} else {
+		s = "dev: -O0 -g; std and dependencies -O2"
+	}
+	if cfg.Sanitizer != "" {
+		s += ", " + cfg.Sanitizer + " sanitizer"
+	}
+	return s + ", " + name
 }
 
 // run runs the C compiler. what names the step in the error.
@@ -110,14 +256,16 @@ func (cfg CCConfig) run(what string, args []string) error {
 
 // CompileC compiles C11 source files (a program and the runtime's) into a native executable.
 func CompileC(cfg CCConfig, cFiles []string, includeDir, outBin string) error {
-	args := append(cfg.flags(), "-I", includeDir)
+	args := append(cfg.flags(false), cfg.linkFlags()...)
+	args = append(args, "-I", includeDir)
 	args = append(args, cFiles...)
 	return cfg.run("C compilation", append(args, "-lpthread", "-o", outBin))
 }
 
-// CompileToObject compiles a single C11 translation unit into a `.o` object file.
-func CompileToObject(cfg CCConfig, cFile string, includeDirs []string, outObj string) error {
-	args := cfg.flags()
+// CompileToObject compiles a single C11 translation unit into a `.o` object file. prebuilt marks code that is built once
+// per machine: std, locked dependencies and the runtime.
+func CompileToObject(cfg CCConfig, cFile string, includeDirs []string, outObj string, prebuilt bool) error {
+	args := cfg.flags(prebuilt)
 	for _, inc := range includeDirs {
 		args = append(args, "-I", inc)
 	}

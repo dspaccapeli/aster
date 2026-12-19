@@ -687,15 +687,27 @@ Library packages add, in their own C files:
 *(Because structs cannot store references and a closure's `sink` captures transfer full ownership, a value moved into `thread.spawn` is data-race free with zero compiler extensions.)*
 
 ### 8.4 C11 Compiler Invocations
-- **Dev build (default):**
+Every build prints which profile it used; `--timings` adds where the time went (Aster to C, C to objects, linking).
+All C is compiled with `-std=c11 -fwrapv -fno-strict-aliasing`; `-fwrapv` is what makes integer overflow wrap (§2).
+
+- **Dev build (default): fast to build.** The project's own packages are not optimized; std, locked dependencies and
+  the runtime are compiled once per machine, cached, and optimized, so dev binaries do not run unoptimized std code.
   ```sh
-  clang -std=c11 -O0 -g -fwrapv -fno-strict-aliasing -c pkg.c -o pkg.o
+  clang ... -O0 -g -c pkg.c -o pkg.o                       # the project's packages
+  clang ... -O2 -gline-tables-only -c std_core.c -o ...   # std, dependencies, runtime (gcc: -O2 -g1)
+  clang *.o -lpthread -o app                              # skipped when nothing changed
   # (or `tcc -c pkg.c -o pkg.o` on supported x86_64 targets)
   ```
-- **Release build (`--release`):**
+- **Release build (`--release`): fast to run.** Everything at `-O2`, with link-time optimization across packages so
+  that generic std code (compiled once, §6) is inlined where it is used.
   ```sh
-  clang -std=c11 -O2 -flto -fwrapv -fno-strict-aliasing -c pkg.c -o pkg.o
+  clang ... -O2 -flto=thin -c pkg.c -o pkg.o
+  clang -O2 -flto=thin -fuse-ld=lld -Wl,--thinlto-cache-dir=<cache>/lto *.o -lpthread -o app
   ```
+  ThinLTO optimizes each package on its own core, and its cache keeps the code generated for every package whose
+  inputs did not change, so a release rebuild costs about what the change costs. Apple's linker runs ThinLTO itself
+  (`-Wl,-cache_path_lto,<cache>/lto`). Without lld, clang falls back to full LTO (`-flto`), which re-optimizes the whole
+  program on one core at every link; gcc uses its own LTO (`-flto=auto`).
 
 ---
 

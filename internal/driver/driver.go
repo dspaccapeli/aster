@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"aster-lang/internal/borrow"
 	"aster-lang/internal/codegen"
@@ -32,12 +33,32 @@ type Options struct {
 	Sanitizer      string
 	Args           []string // program arguments forwarded by RunFile / `aster run -- ...`
 	TestMode       bool     // include *_test.aster in entry package and emit test-runner main()
+	// CacheOutput puts the program in the build cache (bin/ in the toolchain's cache directory) in place of Output, so
+	// that running an unchanged program again does not link it again. `aster run` sets it.
+	CacheOutput bool
 }
 
+// BuildReport says what a build did and where its time went.
 type BuildReport struct {
 	Recompiled []string
 	Cached     []string
 	OutputBin  string
+
+	// Profile says how C was compiled, as CCConfig.Describe puts it.
+	Profile string
+	// FrontEnd is the time spent turning Aster into C: finding packages, checking them and emitting C. Cached packages
+	// are only read.
+	FrontEnd time.Duration
+	// CCompile is the wall time of compiling C into object files. CJobs jobs run in parallel; CCompileSum adds up
+	// their times.
+	CCompile    time.Duration
+	CCompileSum time.Duration
+	CJobs       int
+	// Link is the time of linking, which in release builds is also where LTO optimizes and generates code.
+	Link time.Duration
+	// Linked is false when the program was up to date and was not linked again.
+	Linked bool
+	Total  time.Duration
 }
 
 type pkgMeta struct {
@@ -83,13 +104,23 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 
 // BuildFile compiles a single .aster file, and the packages it imports, to a native binary.
 func BuildFile(srcPath string, opts Options) (string, error) {
+	rep, err := BuildFileReport(srcPath, opts)
+	if err != nil {
+		return "", err
+	}
+	return rep.OutputBin, nil
+}
+
+// BuildFileReport is BuildFile, reporting what the build did.
+func BuildFileReport(srcPath string, opts Options) (*BuildReport, error) {
+	start := time.Now()
 	src, err := os.ReadFile(srcPath)
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", srcPath, err)
+		return nil, fmt.Errorf("read %s: %w", srcPath, err)
 	}
 
 	outBin := opts.Output
-	if outBin == "" {
+	if outBin == "" && !opts.CacheOutput {
 		base := filepath.Base(srcPath)
 		outBin = strings.TrimSuffix(base, filepath.Ext(base))
 	}
@@ -98,20 +129,21 @@ func BuildFile(srcPath string, opts Options) (string, error) {
 	if _, err := os.Stat(filepath.Join(stdDirFor(opts, srcPath), "core")); err == nil || len(pkg.ScanImports(srcPath, src)) > 0 {
 		pkgs, manifest, entryPkg, err := discoverFile(srcPath, opts)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		// The cache sits next to the file; its own artifacts live under a per-file subdirectory so sibling
 		// standalone files share std/library objects without colliding with each other.
 		opts.Output = outBin
-		if _, err := buildPackages(pkgs, manifest, filepath.Dir(srcPath), entryPkg, filepath.Base(srcPath), opts); err != nil {
-			return "", withSiblingHint(srcPath, err)
+		rep, err := buildPackages(pkgs, manifest, filepath.Dir(srcPath), entryPkg, filepath.Base(srcPath), opts, start)
+		if err != nil {
+			return nil, withSiblingHint(srcPath, err)
 		}
-		return outBin, nil
+		return rep, nil
 	}
 
 	cSrc, diagText, err := CheckSource(srcPath, src)
 	if err != nil {
-		return "", withSiblingHint(srcPath, errors.New(diagText))
+		return nil, withSiblingHint(srcPath, errors.New(diagText))
 	}
 
 	runtimeDir := opts.RuntimeDir
@@ -119,24 +151,29 @@ func BuildFile(srcPath string, opts Options) (string, error) {
 		runtimeDir = findRuntimeDir(srcPath)
 	}
 
+	frontEnd := time.Since(start)
 	tmpDir, err := os.MkdirTemp("", "aster-build-*")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer os.RemoveAll(tmpDir)
 
 	cFile := filepath.Join(tmpDir, "main.c")
 	if err := os.WriteFile(cFile, []byte(cSrc), 0644); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	ccCfg := ResolveCC(opts.CC)
 	ccCfg.Release = opts.Release
 	ccCfg.Sanitizer = opts.Sanitizer
+	// One compiler run compiles and links, so its time counts as compiling.
+	ccStart := time.Now()
 	if err := CompileC(ccCfg, append([]string{cFile}, runtimeSources(runtimeDir)...), runtimeDir, outBin); err != nil {
-		return "", err
+		return nil, err
 	}
-	return outBin, nil
+	cc := time.Since(ccStart)
+	return &BuildReport{Recompiled: []string{"main"}, OutputBin: outBin, Profile: ccCfg.Describe(), FrontEnd: frontEnd,
+		CCompile: cc, CCompileSum: cc, CJobs: 1, Linked: true, Total: time.Since(start)}, nil
 }
 
 // RunFile builds a single .aster file to a temp binary, executes it, and returns its exit code.
@@ -147,7 +184,10 @@ func RunFile(srcPath string, opts Options) (int, error) {
 	}
 	defer os.RemoveAll(tmpDir)
 
+	// The program goes in the build cache, so running it again unchanged does not link it again. The temporary
+	// directory is for a file that imports nothing and has no std to build against.
 	opts.Output = filepath.Join(tmpDir, "app")
+	opts.CacheOutput = true
 	binPath, err := BuildFile(srcPath, opts)
 	if err != nil {
 		return 1, err
@@ -241,6 +281,7 @@ func findToolchainSubdir(srcPath, sub, sentinel string) string {
 
 // BuildProject compiles a multi-package project in topological order using `.iface` + `.h` + `.o` caching.
 func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) {
+	start := time.Now()
 	pkgs, manifest, resolvedEntry, err := discoverProject(rootDir, entryPkg, opts)
 	if err != nil {
 		return nil, err
@@ -249,14 +290,15 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 	if manifest != nil {
 		buildRoot = manifest.Dir
 	}
-	return buildPackages(pkgs, manifest, buildRoot, resolvedEntry, "", opts)
+	return buildPackages(pkgs, manifest, buildRoot, resolvedEntry, "", opts, start)
 }
 
 // buildPackages compiles and links packages listed dependencies first. Unless opts say otherwise, the local cache
 // and the program go in dir, while immutable std/*, runtime/, and locked dependencies share the global cache.
 // When singleFile is non-empty, the entry package's own cached artifacts are isolated by filename so sibling
 // standalone files never overwrite each other.
-func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, singleFile string, opts Options) (*BuildReport, error) {
+// start is when the build began, for the report's timings.
+func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, singleFile string, opts Options, start time.Time) (*BuildReport, error) {
 	runtimeDir := opts.RuntimeDir
 	if runtimeDir == "" {
 		runtimeDir = findRuntimeDir(dir)
@@ -291,6 +333,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		}
 	}
 
+	// ThinLTO's cache of generated code sits with the machine-wide objects: most of a program's code is std's.
+	ccCfg.LTOCacheDir = filepath.Join(globDir, "lto")
+
 	allowedUnsafe := manifest.AllowUnsafeSet()
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
@@ -298,14 +343,15 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	var objFiles []string
 	var jobs []compileJob
 	var metas []pendingMeta
-	report := &BuildReport{}
+	report := &BuildReport{Profile: ccCfg.Describe()}
 
 	for _, p := range pkgs {
 		isMain := p.ImportPath == entryPkg
+		prebuilt := p.Immutable && !isMain
 		stem := codegen.SanitizePkgName(p.ImportPath)
 		pkgCacheDir := cacheDir
 		pkgIncDir := incDir
-		if p.Immutable && !isMain {
+		if prebuilt {
 			pkgCacheDir = globDir
 			pkgIncDir = globIncDir
 		} else if isMain && opts.TestMode {
@@ -457,11 +503,11 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		}
 		pkgIdx := len(metas)
 		metas = append(metas, pendingMeta{metaPath: metaPath, metaBytes: metaBytes})
-		jobs = append(jobs, compileJob{cFile: cPath, incDirs: incDirs, outObj: objPath, pkgIdx: pkgIdx})
+		jobs = append(jobs, compileJob{cFile: cPath, incDirs: incDirs, outObj: objPath, pkgIdx: pkgIdx, prebuilt: prebuilt})
 		if len(p.CFiles) > 0 {
 			cIncDirs := append([]string{p.Dir}, incDirs...)
 			for i, cf := range p.CFiles {
-				jobs = append(jobs, compileJob{cFile: cf, incDirs: cIncDirs, outObj: cObjPaths[i], pkgIdx: pkgIdx})
+				jobs = append(jobs, compileJob{cFile: cf, incDirs: cIncDirs, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
 			}
 		}
 
@@ -479,19 +525,24 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if key, err := os.ReadFile(keyPath); err != nil || string(key) != toolchain || !fileExists(obj) {
 			_ = os.Remove(keyPath)
 			jobs = append(jobs, compileJob{
-				cFile:   src,
-				incDirs: []string{runtimeDir},
-				outObj:  obj,
-				pkgIdx:  -1,
-				keyPath: keyPath,
-				keyData: []byte(toolchain),
+				cFile:    src,
+				incDirs:  []string{runtimeDir},
+				outObj:   obj,
+				pkgIdx:   -1,
+				keyPath:  keyPath,
+				keyData:  []byte(toolchain),
+				prebuilt: true,
 			})
 		}
 		objFiles = append(objFiles, obj)
 	}
 
+	report.FrontEnd = time.Since(start)
+	report.CJobs = len(jobs)
 	if len(jobs) > 0 {
-		errs := compileJobsParallel(ccCfg, jobs)
+		ccStart := time.Now()
+		errs, sum := compileJobsParallel(ccCfg, jobs)
+		report.CCompile, report.CCompileSum = time.Since(ccStart), sum
 		pkgFailed := make([]bool, len(metas))
 		var firstErr error
 		for i, err := range errs {
@@ -522,23 +573,37 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	}
 
 	outBin := opts.Output
-	if outBin == "" {
+	if opts.CacheOutput {
+		name := codegen.SanitizePkgName(entryPkg)
+		if singleFile != "" {
+			name = codegen.SanitizePkgName(singleFile)
+		}
+		if opts.TestMode {
+			name += "_test"
+		}
+		outBin = filepath.Join(cacheDir, "bin", name)
+	} else if outBin == "" {
 		outBin = filepath.Join(dir, codegen.SanitizePkgName(entryPkg))
 	}
-	if err := LinkObjects(ccCfg, objFiles, outBin); err != nil {
+	linkStart := time.Now()
+	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, outBin)
+	if err != nil {
 		return nil, err
 	}
+	report.Link, report.Linked = time.Since(linkStart), linked
 	report.OutputBin = outBin
+	report.Total = time.Since(start)
 	return report, nil
 }
 
 type compileJob struct {
-	cFile   string
-	incDirs []string
-	outObj  string
-	pkgIdx  int // index into pendingMeta slice, or -1 for runtime object
-	keyPath string
-	keyData []byte
+	cFile    string
+	incDirs  []string
+	outObj   string
+	pkgIdx   int // index into pendingMeta slice, or -1 for runtime object
+	keyPath  string
+	keyData  []byte
+	prebuilt bool // std, a locked dependency or the runtime: built once per machine (see CCConfig.optFlags)
 }
 
 type pendingMeta struct {
@@ -546,11 +611,26 @@ type pendingMeta struct {
 	metaBytes []byte
 }
 
-func compileJobsParallel(cfg CCConfig, jobs []compileJob) []error {
+// compileJobsParallel runs the jobs on all cores. It returns each job's error and the jobs' times added up.
+func compileJobsParallel(cfg CCConfig, jobs []compileJob) ([]error, time.Duration) {
 	errs := make([]error, len(jobs))
+	times := make([]time.Duration, len(jobs))
+	runJob := func(i int) {
+		j := jobs[i]
+		s := time.Now()
+		errs[i] = compileToObjectAtomic(cfg, j.cFile, j.incDirs, j.outObj, j.prebuilt)
+		times[i] = time.Since(s)
+	}
+	sum := func() time.Duration {
+		var d time.Duration
+		for _, t := range times {
+			d += t
+		}
+		return d
+	}
 	if len(jobs) == 1 {
-		errs[0] = compileToObjectAtomic(cfg, jobs[0].cFile, jobs[0].incDirs, jobs[0].outObj)
-		return errs
+		runJob(0)
+		return errs, sum()
 	}
 	workers := runtime.GOMAXPROCS(0)
 	if workers < 1 {
@@ -570,13 +650,12 @@ func compileJobsParallel(cfg CCConfig, jobs []compileJob) []error {
 		go func() {
 			defer wg.Done()
 			for i := range ch {
-				j := jobs[i]
-				errs[i] = compileToObjectAtomic(cfg, j.cFile, j.incDirs, j.outObj)
+				runJob(i)
 			}
 		}()
 	}
 	wg.Wait()
-	return errs
+	return errs, sum()
 }
 
 func readPkgMeta(path string) (pkgMeta, bool) {
@@ -597,14 +676,14 @@ func fileExists(path string) bool {
 }
 
 // compileToObjectAtomic compiles cFile into a temp object in outObj's directory and renames it into place.
-func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs []string, outObj string) error {
+func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs []string, outObj string, prebuilt bool) error {
 	f, err := os.CreateTemp(filepath.Dir(outObj), ".tmp-*.o")
 	if err != nil {
 		return err
 	}
 	f.Close()
 	defer os.Remove(f.Name()) // does nothing once it is renamed
-	if err := CompileToObject(cfg, cFile, includeDirs, f.Name()); err != nil {
+	if err := CompileToObject(cfg, cFile, includeDirs, f.Name(), prebuilt); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), outObj)
