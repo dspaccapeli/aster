@@ -1,6 +1,13 @@
 package tests
 
-import "testing"
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"aster-lang/internal/driver"
+)
 
 // In generic code Ptr.take moves the value out of the slot (§3.6), into storage of its own: the slot can then be freed
 // or overwritten while the value is still in use. The cases below do that to a value passed on as an argument (to a
@@ -226,5 +233,133 @@ func TestGenericTakeOwnsItsValue(t *testing.T) {
 		if code != 0 || hasSanitizerReport(out) || out != genericTakeWant {
 			t.Fatalf("%q: exit %d, output:\n%s\nwant:\n%s", san, code, out, genericTakeWant)
 		}
+	}
+}
+
+const genericPtrCastsProgram = `struct Holder<T> { ptr: Ptr<T>, }
+
+struct Box<T> { ptr: Ptr<T>, }
+
+impl<T> Box<T> {
+    fn roundtrip_holder(self, p: Ptr<Holder<T>>) -> Ptr<Holder<T>> { return p }
+    fn roundtrip_pp(self, p: Ptr<Ptr<T>>) -> Ptr<Ptr<T>> { return p }
+    fn swap_ptr(self, inout a: Ptr<T>, inout b: Ptr<T>) {
+        let t = a
+        a = b
+        b = t
+    }
+}
+
+fn id_holder<T>(p: Ptr<Holder<T>>) -> Ptr<Holder<T>> { return p }
+fn id_pp<T>(p: Ptr<Ptr<T>>) -> Ptr<Ptr<T>> { return p }
+fn swap_ptr<T>(inout a: Ptr<T>, inout b: Ptr<T>) {
+    let t = a
+    a = b
+    b = t
+}
+fn swap_holder<T>(inout a: Ptr<Holder<T>>, inout b: Ptr<Holder<T>>) {
+    let t = a
+    a = b
+    b = t
+}
+
+fn main() -> i32 {
+    unsafe {
+        var a: Ptr<i32> = ptr_alloc(1)
+        var b: Ptr<i32> = ptr_alloc(1)
+        a.write(10)
+        b.write(20)
+
+        swap_ptr(inout a, inout b)
+        if a.read() != 20 || b.read() != 10 { return 1 }
+
+        var h1: Ptr<Holder<i32>> = ptr_alloc(1)
+        var h2: Ptr<Holder<i32>> = ptr_alloc(1)
+        h1.write(Holder<i32> { ptr: a })
+        h2.write(Holder<i32> { ptr: b })
+
+        let h1_back: Ptr<Holder<i32>> = id_holder(h1)
+        let hv1 = h1_back.take()
+        if hv1.ptr.read() != 20 { return 2 }
+        h1_back.write(sink hv1)
+
+        swap_holder(inout h1, inout h2)
+
+        let pp: Ptr<Ptr<i32>> = ptr_alloc(1)
+        pp.write(a)
+        let pp_back: Ptr<Ptr<i32>> = id_pp(pp)
+        if pp_back.read().read() != 20 { return 4 }
+
+        let bx = Box<i32> { ptr: a }
+        let mh: Ptr<Holder<i32>> = bx.roundtrip_holder(h1)
+        if mh.take().ptr.read() != 10 { return 5 }
+        if h2.take().ptr.read() != 20 { return 3 }
+        let mpp: Ptr<Ptr<i32>> = bx.roundtrip_pp(pp)
+        if mpp.read().read() != 20 { return 6 }
+        bx.swap_ptr(inout a, inout b)
+        if a.read() != 10 || b.read() != 20 { return 7 }
+
+        pp.free()
+        h1.free()
+        h2.free()
+        a.free()
+        b.free()
+    }
+    return 0
+}
+`
+
+// The C emitted for generic Ptr parameters and return values converts pointers only where it says so, as gcc 14 and
+// later require: concrete pointers passed to or returned from generic functions and instance wrappers are cast
+// explicitly. Older compilers only warn, so the test makes the warning an error.
+func TestGenericTakeEmitsTypeCorrectC(t *testing.T) {
+	cfg := driver.ResolveCC("")
+	real, err := exec.LookPath(cfg.Compiler)
+	if err != nil || filepath.Base(real) == "tcc" {
+		t.Skip("needs clang or gcc")
+	}
+	command := "exec '" + real + "' -Werror=incompatible-pointer-types"
+	if cfg.Sysroot != "" {
+		command += " -isysroot '" + cfg.Sysroot + "'"
+	}
+	cc := filepath.Join(t.TempDir(), filepath.Base(real)) // same name, so the driver passes it the same options
+	if err := os.WriteFile(cc, []byte("#!/bin/sh\n"+command+" \"$@\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	rt, _ := filepath.Abs("../runtime")
+	std, _ := filepath.Abs("../std")
+	for _, tc := range []struct {
+		name string
+		src  string
+		run  bool
+	}{
+		{"generic_take", genericTakeProgram, false},
+		{"generic_ptr_casts", genericPtrCastsProgram, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			dir := filepath.Join(root, "app")
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "main.aster"), []byte(tc.src), 0644); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "app")
+			if _, err := driver.BuildProject(root, "app", driver.Options{
+				RuntimeDir: rt,
+				StdDir:     std,
+				CacheDir:   filepath.Join(t.TempDir(), "cache"),
+				Output:     out,
+				CC:         cc,
+			}); err != nil {
+				t.Fatalf("the emitted C converts pointers implicitly:\n%v", err)
+			}
+			if tc.run {
+				if code, text := runSanitized(t, out); code != 0 {
+					t.Fatalf("exit %d, output:\n%s", code, text)
+				}
+			}
+		})
 	}
 }
