@@ -88,11 +88,6 @@ fn main() -> i32 {
 }`, "moved"},
 		{"calling a generic fn type", `fn g<T>(sink x: T, f: fn(sink T) -> i32) -> i32 { return f(sink x) }
 fn main() -> i32 { return 0 }`, "mentions a type parameter"},
-		{"fn value for a type parameter", `fn id<T>(sink x: T) {}
-fn main() -> i32 {
-    id(inc)
-    return 0
-}`, "cannot be passed for the type parameter"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

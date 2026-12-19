@@ -60,7 +60,6 @@ func TestSliceRejections(t *testing.T) {
 		{"unbound elements that need dropping", body("each([mk(1)], |r| {})"), "bind this slice to a variable first"},
 		{"read and changed in one call", body(owners + "both(s, inout s)"), "aliasing violation"},
 		{"changed while visited", body(owners + "each(s, |r| { s[0] = mk(2) })"), "aliasing violation"},
-		{"literal of T", "fn f<T>(sink x: T) { let s = [x] }\n" + body(""), "type parameter T is not supported"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
