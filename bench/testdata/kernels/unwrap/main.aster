@@ -1,0 +1,31 @@
+// 30M rounds of Option and Result defaults: Result.unwrap_or on a function's result and Vec.get(i).unwrap_or(0),
+// both generic methods that take and return an enum.
+import "std/io"
+import "std/vec"
+
+enum E { Bad(i64) }
+
+fn step(x: i64) -> Result<i64, E> {
+    if x % 1000003 == 0 { return Result.Err(E.Bad(x)) }
+    return Result.Ok(x % 1000)
+}
+
+fn main() -> i32 {
+    var v = vec.Vec<i64>.new()
+    var i: i64 = 0
+    while i < 1000 {
+        v.push(i * 7)
+        i += 1
+    }
+    var s: i64 = 0
+    var x: i64 = 1
+    var r: i64 = 0
+    while r < 30000000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        s += step(x).unwrap_or(-1)
+        s += v.get((x % 1200) as usize).unwrap_or(0)
+        r += 1
+    }
+    io.println(s)
+    return 0
+}

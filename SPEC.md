@@ -655,7 +655,10 @@ returns an opaque value through a buffer its caller provides (`out_ret`, of the 
 ```c
 void pkg_min(const AsterTypeInfo* ti_T, const Ord_Witness* w_T_Ord, void* out_ret, const void* a, const void* b);
 ```
-Inside generic code, a value whose layout depends on a type parameter is a pointer to its bytes. A method of a concrete
+Inside generic code, a value whose layout depends on a type parameter is a pointer to its bytes. A variant that a
+generic function returns (`return Option.Some(x)`) is built directly in `out_ret`. A `match` on such a value reads its
+tag and payload where they are if no arm can change it: a temporary, or a place rooted in a `let` or in a parameter
+that is not `inout`. Any other scrutinee is copied first. A method of a concrete
 instance, such as `Vec<i32>.push`, is called through a small wrapper with the instance's C types, which passes the
 descriptors to the one compiled body.
 

@@ -281,6 +281,19 @@ func (c *Checker) notAssignable(target ast.ExprID, name string) {
 	c.diags.Add(c.file.Exprs[target].Span, "cannot change %s %q", what, name)
 }
 
+// immutablePlace reports whether eid names a variable that cannot be assigned (let, a parameter that is not inout, a
+// pattern binding) or a field of one. No code can change such a place while it is in scope.
+func (c *Checker) immutablePlace(eid ast.ExprID) bool {
+	switch ex := c.file.Exprs[eid]; ex.Kind {
+	case ast.ExprIdent:
+		v, _, ok := c.resolveLocal(ex.Text)
+		return ok && !v.mutable
+	case ast.ExprField:
+		return c.immutablePlace(ex.LHS)
+	}
+	return false
+}
+
 func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	scrutT := c.checkExpr(s.Expr, nil)
 	if scrutT == Invalid {
@@ -358,6 +371,9 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	}
 
 	c.checked.ArmVariantIdx[sid] = armIndices
+	if c.immutablePlace(s.Expr) {
+		c.checked.FrozenScrutinee[sid] = true
+	}
 
 	// Exhaustiveness check.
 	if !hasWildcard {

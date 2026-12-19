@@ -1014,6 +1014,12 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		if s.Expr == ast.NoExpr {
 			e.emitDropOps(earlyDrops)
 			e.line("return;")
+		} else if vref, ok := e.returnsVariantInPlace(s.Expr, e.curFn.Return); ok {
+			// Built where the caller wants it, not in a temporary that would then be copied there.
+			e.renderOpaqueVariantAt(s.Expr, e.file.Exprs[s.Expr], vref, "out_ret")
+			e.flushPreStmts()
+			e.emitDropOps(earlyDrops)
+			e.line("return;")
 		} else if opaque(e.curFn.Return) {
 			val := e.renderExpr(s.Expr)
 			e.flushPreStmts()
@@ -1271,16 +1277,24 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 	e.flushPreStmts()
 
 	tmp := e.freshTmp("m")
-	scrutTI := ""
-	if opaque(scrutT) {
-		scrutTI = e.typeInfoExpr(scrutT)
-		e.line("%s", e.opaqueStorage(scrutT, tmp))
-		e.line("memcpy(%s, %s, %s->size);", tmp, scrutVal, scrutTI)
+	// A generic value that no arm can change (one in storage of its own, or a place rooted in a let or a parameter that
+	// is not inout) is read where it is: its tag in place, and a payload of a type parameter as a pointer into it. Any
+	// other is copied first, so that the arms see the value as it was when the match began. Its descriptor is computed
+	// only where it is used, so a match that only reads the tag computes none.
+	generic := opaque(scrutT)
+	inPlace := generic && (e.checked.FrozenScrutinee[sid] || e.ownStorage(s.Expr))
+	if generic {
+		if inPlace {
+			e.line("uint8_t* %s = (uint8_t*)(%s);", tmp, scrutVal)
+		} else {
+			e.line("%s", e.opaqueStorage(scrutT, tmp))
+			e.line("memcpy(%s, %s, %s->size);", tmp, scrutVal, e.typeInfoExpr(scrutT))
+		}
 	} else {
 		e.line("%s %s = %s;", e.cType(scrutT, false), tmp, scrutVal)
 	}
 
-	if scrutTI != "" {
+	if generic {
 		e.line("switch (*(uint32_t*)%s) {", tmp)
 	} else if scrutT.Kind == types.KindEnum {
 		e.line("switch (%s.tag) {", tmp)
@@ -1313,8 +1327,10 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 			if pat.Binding != "" && pat.Binding != "_" {
 				v := scrutT.Variants[vIdx]
 				e.indent++
-				if scrutTI != "" {
-					e.line("%s", e.copyOutOf(v.Payload, MangleLocal(pat.Binding), fmt.Sprintf("%s + %s", tmp, payloadOffset(scrutTI))))
+				if inPlace && opaque(v.Payload) {
+					e.line("uint8_t* %s = %s + %s;", MangleLocal(pat.Binding), tmp, payloadOffset(e.typeInfoExpr(scrutT)))
+				} else if generic {
+					e.line("%s", e.copyOutOf(v.Payload, MangleLocal(pat.Binding), fmt.Sprintf("%s + %s", tmp, payloadOffset(e.typeInfoExpr(scrutT)))))
 				} else {
 					e.line("%s %s = %s.%s;", e.cType(v.Payload, false), MangleLocal(pat.Binding), tmp, MangleField(v.Name))
 				}
@@ -1325,7 +1341,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 		e.indent++
 		if owning := e.drops.OwningMatch[sid]; owning && !bindsPayload(pat) && !(pat.Kind == ast.PatVariant && unitVariant(scrutT.Variants[armIndices[i]])) {
 			// The arm owns the whole value, to drop it.
-			if scrutTI != "" {
+			if generic {
 				e.line("void* %s = %s;", MangleLocal(borrow.MatchValueName(sid)), tmp)
 			} else {
 				e.line("%s %s = %s;", e.cType(scrutT, false), MangleLocal(borrow.MatchValueName(sid)), tmp)
@@ -1348,6 +1364,20 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 
 	e.indent--
 	e.line("}")
+}
+
+// ownStorage reports whether eid, which is not a place, yields a value in storage of its own (a call's result, a
+// temporary) that nothing else reaches. In generic code Ptr.read and Ptr.take do not: they yield the pointer itself,
+// so the value is still in the slot, which an arm may free or overwrite.
+func (e *Emitter) ownStorage(eid ast.ExprID) bool {
+	if e.isPlace(eid) {
+		return false
+	}
+	switch e.checked.BuiltinMethods[eid] {
+	case "ptr.read", "ptr.take":
+		return false
+	}
+	return true
 }
 
 // unitVariant reports whether v has no payload.
@@ -1446,7 +1476,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 
 	// Enum unit or payload variant constructor.
 	if vref, ok := e.checked.VariantExprs[eid]; ok && opaque(e.checked.ExprTypes[eid]) {
-		return e.renderOpaqueVariant(eid, ex, vref)
+		return e.renderOpaqueVariantAt(eid, ex, vref, "")
 	}
 	if vref, ok := e.checked.VariantExprs[eid]; ok {
 		v := vref.Enum.Variants[vref.VariantIdx]
