@@ -12,17 +12,25 @@ import (
 
 var linkSeq atomic.Int64
 
-// linkIfChanged links objFiles into outBin unless outBin is what the same link made last time: same objects, same
-// options, and outBin untouched since. It reports whether it linked. The record of the last link lives in cacheDir.
+// linkInput is an object to link and what it was built from: a key that changes whenever the build would compile the
+// object differently. The build's own cache keys say when an object is out of date, so they also say when the program is.
+type linkInput struct {
+	path     string
+	identity string
+}
+
+// linkIfChanged links objs into outBin unless outBin is what the same link made last time: same objects, built from the
+// same inputs, same options, and outBin untouched since. It reports whether it linked. The record of the last link
+// lives in cacheDir.
 //
 // It links into a temporary file next to outBin and renames it into place, so a program that is running, or another
 // build of the same program, never sees half a file.
-func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objFiles []string, outBin string) (bool, error) {
+func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, outBin string) (bool, error) {
 	absOut, err := filepath.Abs(outBin)
 	if err != nil {
 		return false, err
 	}
-	key, err := linkKey(cfg, toolchain, objFiles, absOut)
+	key, err := linkKey(cfg, toolchain, objs, absOut)
 	if err != nil {
 		return false, err
 	}
@@ -40,6 +48,10 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objFiles []string, 
 	}
 	tmp := filepath.Join(filepath.Dir(absOut), fmt.Sprintf(".%s.%d-%d.link-tmp", filepath.Base(absOut), os.Getpid(), linkSeq.Add(1)))
 	defer os.Remove(tmp) // does nothing once it is renamed
+	objFiles := make([]string, len(objs))
+	for i, o := range objs {
+		objFiles[i] = o.path
+	}
 	if err := LinkObjects(cfg, objFiles, tmp); err != nil {
 		return false, err
 	}
@@ -53,17 +65,18 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objFiles []string, 
 	return true, nil
 }
 
-// linkKey identifies a link by everything that goes into it. Objects are identified by size and modification time:
-// the build replaces an object by renaming a new file over it, which always gives it a new modification time.
-func linkKey(cfg CCConfig, toolchain string, objFiles []string, absOut string) (string, error) {
+// linkKey identifies a link by everything that goes into it. Each object counts by what it was built from, and by its
+// size and modification time. The modification time alone is not enough: a filesystem that keeps it to the second,
+// or coarser, gives an object rebuilt in the same second at the same size the same stamp.
+func linkKey(cfg CCConfig, toolchain string, objs []linkInput, absOut string) (string, error) {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n%s\n%q\n", toolchain, cfg.Compiler, absOut, cfg.linkFlags())
-	for _, obj := range objFiles {
-		stamp, ok := fileStamp(obj)
+	for _, obj := range objs {
+		stamp, ok := fileStamp(obj.path)
 		if !ok {
-			return "", fmt.Errorf("linking: missing object %s", obj)
+			return "", fmt.Errorf("linking: missing object %s", obj.path)
 		}
-		fmt.Fprintf(&b, "%s %s\n", obj, stamp)
+		fmt.Fprintf(&b, "%s %s %s\n", obj.path, obj.identity, stamp)
 	}
 	sum := sha256.Sum256([]byte(b.String()))
 	return hex.EncodeToString(sum[:]), nil

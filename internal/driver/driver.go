@@ -72,6 +72,24 @@ type pkgMeta struct {
 	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
 }
 
+// identity is what a package's objects were built from: its sources, its dependencies' interfaces and the toolchain.
+func (m pkgMeta) identity() string {
+	b, err := json.Marshal(m) // deterministic: struct fields in order, map keys sorted
+	if err != nil {
+		panic(err)
+	}
+	return pkg.HashBytes(b)
+}
+
+// appendPkgObjects adds a package's object and the objects of its C files, all built from the package's inputs.
+func appendPkgObjects(objs []linkInput, identity, objPath string, cObjPaths []string) []linkInput {
+	objs = append(objs, linkInput{path: objPath, identity: identity})
+	for _, co := range cObjPaths {
+		objs = append(objs, linkInput{path: co, identity: identity})
+	}
+	return objs
+}
+
 // CheckSource runs lexer -> parser -> type checker on in-memory source and returns emitted C11 on success.
 func CheckSource(filename string, src []byte) (string, string, error) {
 	fs := diag.NewFileSet()
@@ -340,7 +358,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
 	allDepHashes := make(map[string]map[string]string) // package -> interface+header hashes of all it depends on
-	var objFiles []string
+	var objFiles []linkInput
 	var jobs []compileJob
 	var metas []pendingMeta
 	report := &BuildReport{Profile: ccCfg.Describe()}
@@ -424,8 +442,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 					decoded.Deps = deps
 					ifaces[p.ImportPath] = decoded
 					ifaceHashes[p.ImportPath] = meta.IfaceHash
-					objFiles = append(objFiles, objPath)
-					objFiles = append(objFiles, cObjPaths...)
+					objFiles = appendPkgObjects(objFiles, meta.identity(), objPath, cObjPaths)
 					report.Cached = append(report.Cached, p.ImportPath)
 					continue
 				}
@@ -513,8 +530,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 
 		ifaces[p.ImportPath] = cp.iface
 		ifaceHashes[p.ImportPath] = ifaceHash
-		objFiles = append(objFiles, objPath)
-		objFiles = append(objFiles, cObjPaths...)
+		objFiles = appendPkgObjects(objFiles, meta.identity(), objPath, cObjPaths)
 		report.Recompiled = append(report.Recompiled, p.ImportPath)
 	}
 
@@ -534,7 +550,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 				prebuilt: true,
 			})
 		}
-		objFiles = append(objFiles, obj)
+		objFiles = append(objFiles, linkInput{path: obj, identity: "runtime " + toolchain})
 	}
 
 	report.FrontEnd = time.Since(start)

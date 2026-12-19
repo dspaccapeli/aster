@@ -55,6 +55,53 @@ func TestUnchangedProgramIsNotRelinked(t *testing.T) {
 	}
 }
 
+// A rebuilt object relinks the program even when it has the old object's size and modification time, as it can on a
+// filesystem that keeps modification times to the second.
+func TestRebuiltObjectWithSameStampIsRelinked(t *testing.T) {
+	root := t.TempDir()
+	writeBenchProject(t, root, 2, 3)
+	opts := benchOpts(t, root, false)
+	opts.GlobalCacheDir = filepath.Join(root, ".global-cache")
+	build := func(step, output string) *driver.BuildReport {
+		t.Helper()
+		opts.Output = output
+		rep, err := driver.BuildProject(root, "app", opts)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		return rep
+	}
+	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+	build("first program", first)
+	objs, _ := filepath.Glob(filepath.Join(opts.CacheDir, "*", "lib0.o"))
+	if len(objs) != 1 {
+		t.Fatalf("lib0's object: found %v", objs)
+	}
+	obj := objs[0]
+	before, err := os.Stat(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another program rebuilds lib0; then lib0's object is given back its old stamp.
+	writeFile(t, filepath.Join(root, "lib0", "lib0.aster"), libSource(0, 3, 7))
+	build("second program", second)
+	after, err := os.Stat(obj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != before.Size() {
+		t.Skipf("lib0.o changed size (%d to %d), so its stamp cannot repeat", before.Size(), after.Size())
+	}
+	if err := os.Chtimes(obj, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+
+	if rep := build("first program again", first); !rep.Linked {
+		t.Fatal("the first program was not relinked after lib0 was rebuilt")
+	}
+}
+
 // `aster run` keeps the program in the build cache, separately for dev and release, so running it again links nothing.
 func TestCachedOutputIsReused(t *testing.T) {
 	root := t.TempDir()
