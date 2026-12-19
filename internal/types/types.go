@@ -327,12 +327,15 @@ type CheckedFile struct {
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
 	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)
 	ArmVariantIdx    map[ast.StmtID][]int   // per StmtMatch, resolved variant index per arm (-1 for non-variant)
-	ClosureTypes     map[string]*Type       // interned borrow fn(...) -> R types by canonical name
-	FnTypes          map[string]*Type       // interned fn(...) -> R types
-	FnPtrCalls       map[ast.ExprID]*Type   // calls through a fn value (local, parameter or field), to that fn type
-	Lambdas          map[ast.ExprID]*LambdaInfo
-	ClosureCalls     map[ast.ExprID]*Type // calls whose callee is a closure-typed local, to that closure type
-	CaptureIdents    map[ast.ExprID]bool  // identifiers that name a variable captured by the innermost enclosing lambda
+	// FrozenScrutinee marks the StmtMatch whose scrutinee is a place no arm can change: a variable bound by let, a
+	// parameter that is not inout, or a field of one. Generic code then reads its tag and payload where they are.
+	FrozenScrutinee map[ast.StmtID]bool
+	ClosureTypes    map[string]*Type     // interned borrow fn(...) -> R types by canonical name
+	FnTypes         map[string]*Type     // interned fn(...) -> R types
+	FnPtrCalls      map[ast.ExprID]*Type // calls through a fn value (local, parameter or field), to that fn type
+	Lambdas         map[ast.ExprID]*LambdaInfo
+	ClosureCalls    map[ast.ExprID]*Type // calls whose callee is a closure-typed local, to that closure type
+	CaptureIdents   map[ast.ExprID]bool  // identifiers that name a variable captured by the innermost enclosing lambda
 
 	instantiate func(inst *Type, args []*Type) *Type // the instance of inst's generic struct for args
 }

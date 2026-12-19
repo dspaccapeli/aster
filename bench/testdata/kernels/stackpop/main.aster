@@ -1,0 +1,27 @@
+// A stack drained with pop, 10 rounds of 5M i64: Vec growth, indexing, and Option<T> returned from generic code.
+import "std/io"
+import "std/vec"
+
+fn main() -> i32 {
+    var total: i64 = 0
+    var round: i64 = 0
+    while round < 10 {
+        var v = vec.Vec<i64>.new()
+        var i: i64 = 0
+        while i < 5000000 {
+            v.push(i * 3 + round)
+            i += 1
+        }
+        for k in 0..v.len() { total = (total + v[k]) % 1000000007 }
+        var going = true
+        while going {
+            match v.pop() {
+                Option.Some(x) => { total = (total * 7 + x) % 1000000007 },
+                Option.None => { going = false },
+            }
+        }
+        round += 1
+    }
+    io.println(total)
+    return 0
+}

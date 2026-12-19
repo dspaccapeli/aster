@@ -79,6 +79,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		GenericCalls:     make(map[ast.ExprID][]*Type),
 		DeclSigs:         make(map[ast.DeclID]*FnSig),
 		ArmVariantIdx:    make(map[ast.StmtID][]int),
+		FrozenScrutinee:  make(map[ast.StmtID]bool),
 		ClosureTypes:     make(map[string]*Type),
 		Lambdas:          make(map[ast.ExprID]*LambdaInfo),
 		ClosureCalls:     make(map[ast.ExprID]*Type),

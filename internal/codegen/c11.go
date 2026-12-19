@@ -1014,6 +1014,12 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		if s.Expr == ast.NoExpr {
 			e.emitDropOps(earlyDrops)
 			e.line("return;")
+		} else if vref, ok := e.returnsVariantInPlace(s.Expr); ok && opaque(e.curFn.Return) {
+			// Built where the caller wants it, not in a temporary that would then be copied there.
+			e.renderOpaqueVariantAt(s.Expr, e.file.Exprs[s.Expr], vref, "out_ret")
+			e.flushPreStmts()
+			e.emitDropOps(earlyDrops)
+			e.line("return;")
 		} else if opaque(e.curFn.Return) {
 			val := e.renderExpr(s.Expr)
 			e.flushPreStmts()
@@ -1272,10 +1278,19 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 
 	tmp := e.freshTmp("m")
 	scrutTI := ""
+	// A generic value that no arm can change (a temporary, or a place rooted in a let or a parameter that is not
+	// inout) is read where it is: its tag in place, and a payload of a type parameter as a pointer into it. Any other
+	// is copied first, so that the arms see the value as it was when the match began.
+	inPlace := false
 	if opaque(scrutT) {
 		scrutTI = e.typeInfoExpr(scrutT)
-		e.line("%s", e.opaqueStorage(scrutT, tmp))
-		e.line("memcpy(%s, %s, %s->size);", tmp, scrutVal, scrutTI)
+		inPlace = !e.isPlace(s.Expr) || e.checked.FrozenScrutinee[sid]
+		if inPlace {
+			e.line("uint8_t* %s = (uint8_t*)(%s);", tmp, scrutVal)
+		} else {
+			e.line("%s", e.opaqueStorage(scrutT, tmp))
+			e.line("memcpy(%s, %s, %s->size);", tmp, scrutVal, scrutTI)
+		}
 	} else {
 		e.line("%s %s = %s;", e.cType(scrutT, false), tmp, scrutVal)
 	}
@@ -1313,7 +1328,9 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 			if pat.Binding != "" && pat.Binding != "_" {
 				v := scrutT.Variants[vIdx]
 				e.indent++
-				if scrutTI != "" {
+				if inPlace && opaque(v.Payload) {
+					e.line("uint8_t* %s = %s + %s;", MangleLocal(pat.Binding), tmp, payloadOffset(scrutTI))
+				} else if scrutTI != "" {
 					e.line("%s", e.copyOutOf(v.Payload, MangleLocal(pat.Binding), fmt.Sprintf("%s + %s", tmp, payloadOffset(scrutTI))))
 				} else {
 					e.line("%s %s = %s.%s;", e.cType(v.Payload, false), MangleLocal(pat.Binding), tmp, MangleField(v.Name))

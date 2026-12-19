@@ -1,0 +1,27 @@
+// 20M lookups, half of them misses, in a Map<i64, i64> of 1M entries with Map.get: hashing, probing, and an
+// Option<V> returned from generic code.
+import "std/io"
+import "std/map"
+
+fn main() -> i32 {
+    var m = map.Map<i64, i64>.new()
+    var k: i64 = 0
+    while k < 1000000 {
+        m.insert(k * 7, k)
+        k += 1
+    }
+    var s: i64 = 0
+    var x: i64 = 1
+    var i: i64 = 0
+    while i < 20000000 {
+        x = (x * 1103515245 + 12345) % 2147483648
+        let q = (x % 2000000) * 7 / 2 * 2
+        match m.get(q) {
+            Option.Some(v) => { s += v },
+            Option.None => {},
+        }
+        i += 1
+    }
+    io.println(s)
+    return 0
+}
