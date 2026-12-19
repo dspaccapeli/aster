@@ -62,3 +62,19 @@ func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestCLILSPHelpAndArgs(t *testing.T) {
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"lsp", "--help"}, &out, &errBuf); code != 0 {
+		t.Fatalf("lsp --help: exit %d, stderr %q", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "aster lsp") {
+		t.Fatalf("expected aster lsp in usage, got %q", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"lsp", "--bogus"}, &out, &errBuf); code != 2 {
+		t.Fatalf("lsp --bogus: expected exit 2, got %d", code)
+	}
+}

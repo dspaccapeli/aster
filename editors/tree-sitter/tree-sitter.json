@@ -1,0 +1,29 @@
+{
+  "grammars": [
+    {
+      "name": "aster",
+      "camelcase": "Aster",
+      "scope": "source.aster",
+      "file-types": [
+        "aster"
+      ],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.0.1",
+    "license": "MIT OR Apache-2.0",
+    "description": "Aster grammar for tree-sitter",
+    "links": {
+      "repository": "https://github.com/aster-lang/aster"
+    }
+  },
+  "bindings": {
+    "c": true,
+    "go": false,
+    "node": false,
+    "python": false,
+    "rust": false,
+    "swift": false
+  }
+}

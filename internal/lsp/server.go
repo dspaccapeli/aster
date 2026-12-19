@@ -1,0 +1,336 @@
+package lsp
+
+import (
+	"encoding/json"
+	"io"
+	"path/filepath"
+
+	"aster-lang/internal/driver"
+)
+
+type document struct {
+	uri      string
+	path     string
+	version  int
+	text     string
+	analysis *driver.AnalysisResult
+}
+
+// Server implements a zero-dependency LSP server over JSON-RPC 2.0 stdio.
+type Server struct {
+	transport   *Transport
+	opts        driver.Options
+	docs        map[string]*document // uri -> open document
+	initialized bool
+	shutdown    bool
+	exitCode    int
+	exited      bool
+}
+
+// NewServer creates an LSP server reading from in and writing to out.
+func NewServer(in io.Reader, out io.Writer, opts driver.Options) *Server {
+	return &Server{
+		transport: NewTransport(in, out),
+		opts:      opts,
+		docs:      make(map[string]*document),
+		exitCode:  1,
+	}
+}
+
+// ExitCode returns 0 if shutdown was requested before exit, or 1 otherwise (per LSP spec).
+func (s *Server) ExitCode() int {
+	return s.exitCode
+}
+
+// Serve runs the JSON-RPC message loop until `exit` or EOF on input.
+func (s *Server) Serve() error {
+	for !s.exited {
+		raw, err := s.transport.ReadMessage()
+		if err != nil {
+			if err == io.EOF {
+				if s.shutdown {
+					s.exitCode = 0
+				}
+				return nil
+			}
+			return err
+		}
+		var msg rpcMessage
+		if err := json.Unmarshal(raw, &msg); err != nil {
+			_ = s.sendError(json.RawMessage("null"), CodeParseError, "parse error: "+err.Error())
+			continue
+		}
+		if msg.Method == "" {
+			// Ignore responses or malformed messages without a method.
+			continue
+		}
+		s.handleMessage(msg)
+	}
+	return nil
+}
+
+func (s *Server) isRequest(msg rpcMessage) bool {
+	return len(msg.ID) > 0 && string(msg.ID) != "null"
+}
+
+func (s *Server) sendResult(id json.RawMessage, result any) error {
+	return s.transport.WriteMessage(rpcSuccess{
+		JSONRPC: "2.0",
+		ID:      id,
+		Result:  result,
+	})
+}
+
+func (s *Server) sendError(id json.RawMessage, code int, message string) error {
+	return s.transport.WriteMessage(rpcFailure{
+		JSONRPC: "2.0",
+		ID:      id,
+		Error:   &rpcError{Code: code, Message: message},
+	})
+}
+
+func (s *Server) sendNotification(method string, params any) error {
+	return s.transport.WriteMessage(rpcNotification{
+		JSONRPC: "2.0",
+		Method:  method,
+		Params:  params,
+	})
+}
+
+func (s *Server) handleMessage(msg rpcMessage) {
+	if msg.Method == "exit" {
+		if s.shutdown {
+			s.exitCode = 0
+		} else {
+			s.exitCode = 1
+		}
+		s.exited = true
+		return
+	}
+
+	if !s.initialized && msg.Method != "initialize" {
+		if s.isRequest(msg) {
+			_ = s.sendError(msg.ID, CodeServerNotInitialized, "server not initialized")
+		}
+		return
+	}
+
+	switch msg.Method {
+	case "initialize":
+		s.handleInitialize(msg)
+	case "initialized":
+		// Notification; nothing to do.
+	case "shutdown":
+		s.shutdown = true
+		if s.isRequest(msg) {
+			_ = s.sendResult(msg.ID, nil)
+		}
+	case "textDocument/didOpen":
+		s.handleDidOpen(msg)
+	case "textDocument/didChange":
+		s.handleDidChange(msg)
+	case "textDocument/didSave":
+		s.handleDidSave(msg)
+	case "textDocument/didClose":
+		s.handleDidClose(msg)
+	case "textDocument/hover":
+		s.handleHover(msg)
+	case "textDocument/definition":
+		s.handleDefinition(msg)
+	case "$/cancelRequest", "$/setTrace":
+		// Standard optional notifications; ignore cleanly.
+	default:
+		if s.isRequest(msg) {
+			_ = s.sendError(msg.ID, CodeMethodNotFound, "method not found: "+msg.Method)
+		}
+	}
+}
+
+func (s *Server) handleInitialize(msg rpcMessage) {
+	var params InitializeParams
+	if len(msg.Params) > 0 {
+		_ = json.Unmarshal(msg.Params, &params)
+	}
+	s.initialized = true
+	res := InitializeResult{
+		Capabilities: ServerCapabilities{
+			TextDocumentSync: TextDocumentSyncOptions{
+				OpenClose: true,
+				Change:    SyncFull,
+				Save:      &SaveOptions{IncludeText: true},
+			},
+			HoverProvider:      true,
+			DefinitionProvider: true,
+		},
+		ServerInfo: &ServerInfo{
+			Name:    "aster-lsp",
+			Version: "0.0.1",
+		},
+	}
+	if s.isRequest(msg) {
+		_ = s.sendResult(msg.ID, res)
+	}
+}
+
+func (s *Server) handleDidOpen(msg rpcMessage) {
+	var params DidOpenTextDocumentParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		return
+	}
+	td := params.TextDocument
+	doc := &document{
+		uri:     td.URI,
+		path:    uriToPath(td.URI),
+		version: td.Version,
+		text:    td.Text,
+	}
+	s.docs[td.URI] = doc
+	s.invalidateDir(filepath.Dir(doc.path))
+	s.analyzeAndPublish(doc)
+}
+
+func (s *Server) handleDidChange(msg rpcMessage) {
+	var params DidChangeTextDocumentParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		return
+	}
+	doc, ok := s.docs[params.TextDocument.URI]
+	if !ok {
+		doc = &document{
+			uri:  params.TextDocument.URI,
+			path: uriToPath(params.TextDocument.URI),
+		}
+		s.docs[params.TextDocument.URI] = doc
+	}
+	doc.version = params.TextDocument.Version
+	for _, ch := range params.ContentChanges {
+		doc.text = applyContentChange(doc.text, ch)
+	}
+	s.invalidateDir(filepath.Dir(doc.path))
+	s.analyzeAndPublish(doc)
+}
+
+func (s *Server) handleDidSave(msg rpcMessage) {
+	var params DidSaveTextDocumentParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		return
+	}
+	doc, ok := s.docs[params.TextDocument.URI]
+	if !ok {
+		return
+	}
+	if params.Text != nil {
+		doc.text = *params.Text
+	}
+	s.invalidateDir(filepath.Dir(doc.path))
+	s.analyzeAndPublish(doc)
+}
+
+func (s *Server) handleDidClose(msg rpcMessage) {
+	var params DidCloseTextDocumentParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		return
+	}
+	if doc, ok := s.docs[params.TextDocument.URI]; ok {
+		dir := filepath.Dir(doc.path)
+		delete(s.docs, params.TextDocument.URI)
+		s.invalidateDir(dir)
+	}
+	// Clear diagnostics for the closed document.
+	_ = s.sendNotification("textDocument/publishDiagnostics", PublishDiagnosticsParams{
+		URI:         params.TextDocument.URI,
+		Diagnostics: []Diagnostic{},
+	})
+}
+
+func (s *Server) handleHover(msg rpcMessage) {
+	if !s.isRequest(msg) {
+		return
+	}
+	var params TextDocumentPositionParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		_ = s.sendError(msg.ID, CodeInvalidParams, "invalid hover params: "+err.Error())
+		return
+	}
+	doc := s.ensureAnalyzed(params.TextDocument.URI)
+	if doc == nil || doc.analysis == nil {
+		_ = s.sendResult(msg.ID, nil)
+		return
+	}
+	hover := computeHover(doc.analysis, doc.path, params.Position)
+	_ = s.sendResult(msg.ID, hover)
+}
+
+func (s *Server) handleDefinition(msg rpcMessage) {
+	if !s.isRequest(msg) {
+		return
+	}
+	var params TextDocumentPositionParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		_ = s.sendError(msg.ID, CodeInvalidParams, "invalid definition params: "+err.Error())
+		return
+	}
+	doc := s.ensureAnalyzed(params.TextDocument.URI)
+	if doc == nil || doc.analysis == nil {
+		_ = s.sendResult(msg.ID, nil)
+		return
+	}
+	loc := computeDefinition(doc.analysis, doc.path, params.Position, s.overlays())
+	_ = s.sendResult(msg.ID, loc)
+}
+
+func (s *Server) overlays() map[string][]byte {
+	m := make(map[string][]byte, len(s.docs))
+	for _, d := range s.docs {
+		m[d.path] = []byte(d.text)
+	}
+	return m
+}
+
+func (s *Server) invalidateDir(dir string) {
+	for _, d := range s.docs {
+		if filepath.Dir(d.path) == dir {
+			d.analysis = nil
+		}
+	}
+}
+
+func (s *Server) ensureAnalyzed(uri string) *document {
+	doc, ok := s.docs[uri]
+	if !ok {
+		return nil
+	}
+	if doc.analysis == nil {
+		doc.analysis = driver.AnalyzeFile(doc.path, s.overlays(), s.opts)
+	}
+	return doc
+}
+
+func (s *Server) analyzeAndPublish(doc *document) {
+	res := driver.AnalyzeFile(doc.path, s.overlays(), s.opts)
+	doc.analysis = res
+
+	diags := make([]Diagnostic, 0)
+	targetClean := filepath.Clean(doc.path)
+	if res != nil && res.Diags != nil {
+		for _, d := range res.Diags.Diags {
+			fpath, rng := spanToLocation(res.FileSet, d.Span)
+			if fpath != "" && filepath.Clean(fpath) != targetClean {
+				continue
+			}
+			diags = append(diags, Diagnostic{
+				Range:    rng,
+				Severity: SeverityError,
+				Source:   "aster",
+				Message:  d.Msg,
+			})
+		}
+	}
+
+	ver := doc.version
+	_ = s.sendNotification("textDocument/publishDiagnostics", PublishDiagnosticsParams{
+		URI:         doc.uri,
+		Version:     &ver,
+		Diagnostics: diags,
+	})
+}
