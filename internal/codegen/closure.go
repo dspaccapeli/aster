@@ -115,6 +115,12 @@ func (e *Emitter) emitClosureBody(eid ast.ExprID, ex ast.Expr, ret *types.Type) 
 		e.emitDropOps(e.drops.LambdaDrops[eid])
 		return
 	}
+	if vref, ok := e.returnsVariantInPlace(ex.RHS, ret); ok {
+		e.renderOpaqueVariantAt(ex.RHS, e.file.Exprs[ex.RHS], vref, "out_ret")
+		e.flushPreStmts()
+		e.emitDropOps(e.drops.LambdaDrops[eid])
+		return
+	}
 	val := e.renderExpr(ex.RHS)
 	e.flushPreStmts()
 	switch {

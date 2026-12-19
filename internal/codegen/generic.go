@@ -128,23 +128,24 @@ func (e *Emitter) copyOutOf(t *types.Type, name, src string) string {
 	return fmt.Sprintf("%s %s; memcpy(&%s, %s, sizeof(%s));", ct, name, name, src, ct)
 }
 
-// renderOpaqueVariant builds an enum value whose layout depends on a type parameter, such as Option<T>.Some(x), in
-// storage of its descriptor's size, and returns a pointer to it.
-func (e *Emitter) renderOpaqueVariant(eid ast.ExprID, ex ast.Expr, vref types.VariantRef) string {
-	return e.renderOpaqueVariantAt(eid, ex, vref, "")
-}
-
-// renderOpaqueVariantAt builds the variant at dst, storage the caller provides (out_ret, when the variant is what a
-// function returns), or, if dst is empty, in storage of its own, and returns where it is. The payload is evaluated
-// before anything is written to dst.
+// renderOpaqueVariantAt builds an enum value whose layout depends on a type parameter, such as Option<T>.Some(x), at
+// dst, storage the caller provides (out_ret, when the variant is what a function or closure returns), or, if dst is
+// empty, in storage of its own, and returns where it is. The payload is evaluated, and held in a temporary if its type
+// is concrete, before anything is written to dst.
 func (e *Emitter) renderOpaqueVariantAt(eid ast.ExprID, ex ast.Expr, vref types.VariantRef, dst string) string {
 	t := e.checked.ExprTypes[eid]
-	ti := e.typeInfoExpr(t)
 	v := t.Variants[vref.VariantIdx]
-	var val string
-	hasPayload := ex.Kind != ast.ExprField && v.Payload != nil && v.Payload != types.Void
-	if hasPayload {
-		val = e.renderExpr(ex.Args[0])
+	var copyIn string
+	if ex.Kind != ast.ExprField && v.Payload != nil && v.Payload != types.Void {
+		val := e.renderExpr(ex.Args[0])
+		if opaque(v.Payload) {
+			copyIn = fmt.Sprintf("%s, %s->size", val, e.typeInfoExpr(v.Payload))
+		} else {
+			ct := e.cType(v.Payload, false)
+			tmp := e.freshTmp("pl")
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", ct, tmp, val))
+			copyIn = fmt.Sprintf("&%s, sizeof(%s)", tmp, ct)
+		}
 	}
 	buf := dst
 	if buf == "" {
@@ -152,28 +153,18 @@ func (e *Emitter) renderOpaqueVariantAt(eid ast.ExprID, ex ast.Expr, vref types.
 		e.preStmts = append(e.preStmts, e.opaqueStorage(t, buf))
 	}
 	e.preStmts = append(e.preStmts, fmt.Sprintf("*(uint32_t*)%s = %d;", buf, vref.VariantIdx))
-	if hasPayload {
-		at := fmt.Sprintf("(uint8_t*)%s + %s", buf, payloadOffset(ti))
-		if opaque(v.Payload) {
-			e.preStmts = append(e.preStmts, fmt.Sprintf("memcpy(%s, %s, %s->size);", at, val, e.typeInfoExpr(v.Payload)))
-		} else {
-			ct := e.cType(v.Payload, false)
-			tmp := e.freshTmp("pl")
-			e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", ct, tmp, val), fmt.Sprintf("memcpy(%s, &%s, sizeof(%s));", at, tmp, ct))
-		}
+	if copyIn != "" {
+		e.preStmts = append(e.preStmts, fmt.Sprintf("memcpy((uint8_t*)%s + %s, %s);", buf, payloadOffset(e.typeInfoExpr(t)), copyIn))
 	}
 	return buf
 }
 
-// returnsVariantInPlace reports whether `return x` can build x at out_ret: x constructs a variant of the function's
-// own result type, an enum whose layout depends on a type parameter.
-func (e *Emitter) returnsVariantInPlace(x ast.ExprID) (types.VariantRef, bool) {
+// returnsVariantInPlace reports whether x, the value a function or closure returns as ret, can be built at out_ret:
+// x constructs a variant of ret, an enum whose layout depends on a type parameter.
+func (e *Emitter) returnsVariantInPlace(x ast.ExprID, ret *types.Type) (types.VariantRef, bool) {
 	vref, ok := e.checked.VariantExprs[x]
-	if !ok || e.checked.ConstExprs[x] != nil {
-		return vref, false
-	}
 	t := e.checked.ExprTypes[x]
-	return vref, opaque(t) && t.String() == e.curFn.Return.String()
+	return vref, ok && t == ret && opaque(t)
 }
 
 // renderOpaqueTry renders `x?` where x or the function's result is an Option or Result whose layout depends on a

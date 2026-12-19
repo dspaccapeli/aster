@@ -43,7 +43,6 @@ otherwise the run fails. The best of N runs is reported.
 | `wordcount` | 2M words built with `core.Builder` into a `Map<str, i64>`: hashing, counted text, drops |
 | `stackpop` | A `Vec<i64>` of 5M filled, summed and drained with `pop`, 10 times: `Option<T>` returned from generic code |
 | `unwrap` | 30M rounds of `Result.unwrap_or` on a function's result and `Vec.get(i).unwrap_or(0)`: generic methods that take and return an enum |
-| `mapget` | 20M `Map.get` lookups, half of them misses, in a `Map<i64, i64>` of 1M entries (C: the same table as `std/map`, specialised to `i64`) |
 | `psort` | Parallel quicksort of 5M `i64` in place: `task.join` over `core.split_at` halves (Go: goroutines) |
 | `pipeline` | 2M jobs through bounded channels to 4 worker tasks and back to a collecting task (`std/sync`, `@aster/task`; Go: goroutines; Rust: threads) |
 | `spawn` | 100k tasks spawned and joined in batches of 1,000 (`@aster/task`; Go: goroutines; Rust: OS threads, having no tasks) |

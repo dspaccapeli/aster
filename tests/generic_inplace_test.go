@@ -1,120 +1,174 @@
 package tests
 
-import (
-	"strings"
-	"testing"
-)
+import "testing"
 
 // Generic code builds a returned Option or Result where the caller wants it (out_ret), and a match reads a scrutinee
-// that no arm can change where it is, binding a payload of a type parameter as a pointer into it. These programs move
-// heap-owning payloads through both paths, and through the copying path that a scrutinee an arm can change still
-// takes. Each runs plainly and, when ASTER_TEST_SANITIZERS=1, under AddressSanitizer.
-func TestGenericResultsAndMatchesInPlace(t *testing.T) {
-	const prelude = `
-import "std/mem"
+// that no arm can change where it is, binding a payload of a type parameter as a pointer into it. A scrutinee an arm
+// can change is copied first: a var, or a value taken from a Ptr whose slot the arm frees or overwrites. Res prints
+// when it is dropped, so the output shows that every value is dropped once, and when.
+const genericInPlaceProgram = `import "std/io"
 import "std/vec"
 
+struct Res { name: str, }
+
+impl Drop for Res {
+    fn drop(inout self) {
+        io.print("drop ")
+        io.println(self.name)
+    }
+}
+
+fn res(name: str) -> Res { return Res { name: name } }
+fn name_of(r: Res) -> str { return r.name }
+
+fn show(sink o: Option<Res>) {
+    match sink o {
+        Option.Some(r) => { io.println(r.name) },
+        Option.None => { io.println("none") },
+    }
+}
+
+// Variants returned into out_ret, from a function and from an expression-bodied closure.
 fn wrap<T>(sink x: T, keep: bool) -> Option<T> {
     if keep { return Option.Some(x) }
     return Option.None
 }
 fn nest<T>(sink x: T) -> Option<Option<T>> { return Option.Some(Option.Some(x)) }
+fn apply<T>(sink x: T, f: borrow fn(sink T) -> Option<T>) -> Option<T> { return f(sink x) }
+fn lift<T>(sink x: T) -> Option<T> { return apply(sink x, |y| Option.Some(y)) }
+
+// Scrutinees read in place: a sink parameter, a let parameter.
 fn pick<T>(sink r: Result<T, T>) -> T {
     match sink r { Result.Ok(v) => { return v }, Result.Err(e) => { return e } }
 }
-fn again<T>(sink o: Option<T>) -> Option<T> {
-    match sink o { Option.Some(v) => { return Option.Some(v) }, Option.None => { return Option.None } }
+fn dropped<T>(sink o: Option<T>) {
+    match sink o { Option.None => { io.println("was none") }, _ => { io.println("was some") } }
 }
-fn dropped<T>(sink o: Option<T>) -> i32 {
-    match sink o { Option.None => { return 0 }, _ => { return 1 } }
+fn peek<T>(o: Option<T>, f: borrow fn(T) -> str) -> str {
+    match o { Option.Some(v) => { return f(v) }, Option.None => { return "none" } }
 }
-fn size_of<T>(o: Option<T>, f: borrow fn(T) -> i32) -> i32 {
-    match o { Option.Some(v) => { return f(v) }, Option.None => { return -1 } }
-}
-fn refill<T>(inout o: Option<T>, sink y: T, f: borrow fn(T) -> i32) -> i32 {
-    var n = 0
-    match o { Option.Some(v) => { n = f(v) }, Option.None => {} }
-    match o {
-        Option.Some(_) => {
+
+// Scrutinees an arm changes, which must be copied first: a var given to match sink, and a value taken from a Ptr.
+fn replace_bound<T>(sink first: Option<T>, sink y: T, f: borrow fn(T) -> str) {
+    var o = first
+    match sink o {
+        Option.Some(v) => {
             o = Option.Some(y)
-            return n + 1000
+            io.println(f(v))
+            io.println(peek(o, f))
         },
-        Option.None => {
-            o = Option.Some(y)
-            return n
-        },
+        Option.None => { o = Option.Some(y) },
+    }
+    io.println(peek(o, f))
+}
+fn replace_unbound<T>(sink first: Option<T>, sink y: T, f: borrow fn(T) -> str) {
+    var o = first
+    match sink o {
+        Option.None => { o = Option.Some(y) },
+        _ => { o = Option.Some(y) },
+    }
+    io.println(peek(o, f))
+}
+fn take_free<T>(p: Ptr<Option<T>>, f: borrow fn(T) -> str) {
+    unsafe {
+        match p.take() {
+            Option.Some(v) => {
+                p.free()
+                io.println(f(v))
+            },
+            Option.None => { p.free() },
+        }
     }
 }
-fn blen(b: mem.Buffer) -> i32 { return b.len() as i32 }
-fn olen(o: Option<mem.Buffer>) -> i32 {
-    match o { Option.Some(b) => { return b.len() as i32 }, Option.None => { return 100 } }
-}
-`
-	cases := []struct {
-		name, src string
-		want      int
-	}{
-		{"variants returned into out_ret, and the argument dropped on the early exit", `fn main() -> i32 {
-    return olen(wrap(mem.new_buffer(3), true)) + olen(wrap(mem.new_buffer(5), false))
-}`, 103},
-
-		{"a nested variant evaluates its payload before writing", `fn main() -> i32 {
-    match nest(mem.new_buffer(7)) {
-        Option.Some(inner) => { return olen(inner) },
-        Option.None => { return 99 },
+fn take_overwrite<T>(p: Ptr<Option<T>>, sink y: T) {
+    unsafe {
+        match p.take() {
+            Option.None => { p.write(Option.Some(y)) },
+            _ => { p.write(Option.Some(y)) },
+        }
     }
-}`, 7},
+}
 
-		{"match sink binds payloads in place and moves them out", `fn main() -> i32 {
-    let a = pick(Result<mem.Buffer, mem.Buffer>.Ok(mem.new_buffer(2)))
-    let b = pick(Result<mem.Buffer, mem.Buffer>.Err(mem.new_buffer(4)))
-    return a.len() as i32 + b.len() as i32 + olen(again(Option.Some(mem.new_buffer(6))))
-}`, 12},
-
-		{"an arm that does not bind drops the whole value once", `fn main() -> i32 {
-    return dropped(Option.Some(mem.new_buffer(9))) + dropped(Option<mem.Buffer>.None) * 10
-}`, 1},
-
-		{"a let parameter is read in place and left to its owner", `fn main() -> i32 {
-    let o = Option.Some(mem.new_buffer(5))
-    let n = size_of(o, blen) + size_of(o, blen)
-    return n + olen(o)
-}`, 15},
-
-		{"an inout scrutinee that an arm replaces is copied first", `fn main() -> i32 {
-    var o = Option.Some(mem.new_buffer(2))
-    let first = refill(inout o, mem.new_buffer(30), blen)
-    var e = Option<mem.Buffer>.None
-    let none = refill(inout e, mem.new_buffer(4), blen)
-    return first + none + olen(o) + olen(e)
-}`, 1036 % 256},
-
-		{"popping a Vec of heap values", `fn main() -> i32 {
-    var v = vec.Vec<mem.Buffer>.new()
-    for i in 0..5 { v.push(mem.new_buffer(i as usize)) }
-    var n = 0
+fn main() -> i32 {
+    show(wrap(res("a"), true))
+    show(wrap(res("b"), false))
+    match nest(res("c")) { Option.Some(inner) => { show(sink inner) }, Option.None => {} }
+    show(lift(res("d")))
+    let e = pick(Result<Res, Res>.Ok(res("e")))
+    let f = pick(Result<Res, Res>.Err(res("f")))
+    io.println(e.name)
+    io.println(f.name)
+    dropped(Option.Some(res("g")))
+    dropped(Option<Res>.None)
+    let h = Option.Some(res("h"))
+    io.println(peek(h, name_of))
+    replace_bound(Option.Some(res("i-old")), res("i-new"), name_of)
+    replace_unbound(Option.Some(res("j-old")), res("j-new"), name_of)
+    unsafe {
+        let p: Ptr<Option<Res>> = ptr_alloc(1)
+        p.write(Option.Some(res("k")))
+        take_free(p, name_of)
+        let q: Ptr<Option<Res>> = ptr_alloc(1)
+        q.write(Option.Some(res("l-old")))
+        take_overwrite(q, res("l-new"))
+        show(q.take())
+        q.free()
+    }
+    var v = vec.Vec<Res>.new()
+    v.push(res("m1"))
+    v.push(res("m2"))
     var going = true
     while going {
         match v.pop() {
-            Option.Some(b) => { n = n * 10 + b.len() as i32 },
+            Option.Some(r) => { io.println(r.name) },
             Option.None => { going = false },
         }
     }
-    return n % 256
-}`, 43210 % 256},
-	}
-	for _, tc := range cases {
-		modes := []string{""}
-		if len(sanitizerModes()) > 0 {
-			modes = append(modes, "address")
-		}
-		for _, san := range modes {
-			t.Run(tc.name+"/"+san, func(t *testing.T) {
-				code, out := runSanitized(t, sanitizedProgram(t, prelude+tc.src, san))
-				if code != tc.want || strings.Contains(out, "Sanitizer") {
-					t.Fatalf("exit %d, want %d:\n%s", code, tc.want, out)
-				}
-			})
+    return 0
+}
+`
+
+const genericInPlaceWant = `a
+drop a
+drop b
+none
+c
+drop c
+d
+drop d
+e
+f
+was some
+drop g
+was none
+h
+i-old
+i-new
+drop i-old
+i-new
+drop i-new
+drop j-old
+j-new
+drop j-new
+k
+drop k
+drop l-old
+l-new
+drop l-new
+m2
+drop m2
+m1
+drop m1
+drop h
+drop f
+drop e
+`
+
+func TestGenericResultsAndMatchesInPlace(t *testing.T) {
+	for _, san := range append([]string{""}, sanitizerModes()...) {
+		code, out := runSanitized(t, sanitizedProgram(t, genericInPlaceProgram, san))
+		if code != 0 || hasSanitizerReport(out) || out != genericInPlaceWant {
+			t.Fatalf("%q: exit %d, output:\n%s\nwant:\n%s", san, code, out, genericInPlaceWant)
 		}
 	}
 }
