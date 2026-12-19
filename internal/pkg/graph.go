@@ -56,14 +56,9 @@ func Discover(rootDir, stdDir, entryPkg string) ([]*Package, error) {
 	})
 }
 
-// DiscoverFile is Discover for an entry package that consists of a single file.
-func DiscoverFile(rootDir, stdDir, entryPkg, entryFile string) ([]*Package, error) {
-	return DiscoverWithOptions(DiscoverOptions{
-		RootDir:   rootDir,
-		StdDir:    stdDir,
-		EntryPkg:  entryPkg,
-		EntryFile: entryFile,
-	})
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // DiscoverWithOptions resolves the package DAG using 3-way resolution:
@@ -95,12 +90,9 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		// 1. Check vendor/@org/pkg when a project manifest is present.
 		if opts.Manifest != nil {
 			vendorBase := filepath.Join(opts.Manifest.Dir, "vendor", filepath.FromSlash(depName))
-			if info, err := os.Stat(vendorBase); err == nil && info.IsDir() {
-				cand := vendorBase
-				if subRel != "" {
-					cand = filepath.Join(vendorBase, subRel)
-				}
-				if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			if isDir(vendorBase) {
+				cand := filepath.Join(vendorBase, subRel)
+				if isDir(cand) {
 					return resolved{dir: cand, depName: depName, immutable: false}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in vendored %s (looked in %s)", impPath, depName, cand)
@@ -116,11 +108,8 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				}
 				base = filepath.Clean(base)
 				depDirs[depName] = base
-				cand := base
-				if subRel != "" {
-					cand = filepath.Join(base, subRel)
-				}
-				if info, err := os.Stat(cand); err == nil && info.IsDir() {
+				cand := filepath.Join(base, subRel)
+				if isDir(cand) {
 					return resolved{dir: cand, depName: depName, immutable: false}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
@@ -129,11 +118,8 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 
 		// 3. Check transitive path dependencies from already-resolved path deps.
 		if base, ok := depDirs[depName]; ok {
-			cand := base
-			if subRel != "" {
-				cand = filepath.Join(base, subRel)
-			}
-			if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			cand := filepath.Join(base, subRel)
+			if isDir(cand) {
 				return resolved{dir: cand, depName: depName, immutable: false}, nil
 			}
 			return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
@@ -153,14 +139,11 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 					}
 				}
 				base := filepath.Join(cacheDir, "src", locked.SHA256)
-				if info, err := os.Stat(base); err != nil || !info.IsDir() {
+				if !isDir(base) {
 					return resolved{}, fmt.Errorf("dependency %q is locked (sha256 %s) but not in the local cache; run \"aster fetch\"", depName, locked.SHA256[:min(12, len(locked.SHA256))])
 				}
-				cand := base
-				if subRel != "" {
-					cand = filepath.Join(base, subRel)
-				}
-				if info, err := os.Stat(cand); err == nil && info.IsDir() {
+				cand := filepath.Join(base, subRel)
+				if isDir(cand) {
 					return resolved{dir: cand, depName: depName, immutable: true}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in %s (looked in %s)", impPath, depName, cand)
@@ -203,7 +186,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		if strings.HasPrefix(impPath, "std/") && opts.StdDir != "" {
 			sub := strings.TrimPrefix(impPath, "std/")
 			cand := filepath.Join(opts.StdDir, filepath.FromSlash(sub))
-			if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			if isDir(cand) {
 				return resolved{dir: cand, immutable: true}, nil
 			}
 		}
@@ -211,12 +194,12 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			return resolveScoped(impPath)
 		}
 		cand := filepath.Join(opts.RootDir, filepath.FromSlash(impPath))
-		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+		if isDir(cand) {
 			return resolved{dir: cand}, nil
 		}
 		if opts.Manifest != nil && opts.Manifest.Dir != opts.RootDir {
 			alt := filepath.Join(opts.Manifest.Dir, filepath.FromSlash(impPath))
-			if info, err := os.Stat(alt); err == nil && info.IsDir() {
+			if isDir(alt) {
 				return resolved{dir: alt}, nil
 			}
 		}

@@ -12,6 +12,14 @@ const U64_MAX: u64 = 0xFFFFFFFFFFFFFFFF
 const I64_MAX: i64 = 9223372036854775807
 const I64_MIN: i64 = -9223372036854775807 - 1
 
+// n units of `unit` nanoseconds each, or the longest Duration if that is too long.
+fn span(n: u64, unit: u64) -> Duration {
+    if n > U64_MAX / unit {
+        return Duration { ns: U64_MAX }
+    }
+    return Duration { ns: n * unit }
+}
+
 // A non-negative span of time, stored in nanoseconds (up to ~584 years).
 @copy
 @derive(Eq, Clone, Debug, Hash)
@@ -29,24 +37,15 @@ impl Duration {
     }
 
     pub fn from_micros(us: u64) -> Duration {
-        if us > U64_MAX / NS_PER_US {
-            return Duration { ns: U64_MAX }
-        }
-        return Duration { ns: us * NS_PER_US }
+        return span(us, NS_PER_US)
     }
 
     pub fn from_millis(ms: u64) -> Duration {
-        if ms > U64_MAX / NS_PER_MS {
-            return Duration { ns: U64_MAX }
-        }
-        return Duration { ns: ms * NS_PER_MS }
+        return span(ms, NS_PER_MS)
     }
 
     pub fn from_secs(s: u64) -> Duration {
-        if s > U64_MAX / NS_PER_SEC {
-            return Duration { ns: U64_MAX }
-        }
-        return Duration { ns: s * NS_PER_SEC }
+        return span(s, NS_PER_SEC)
     }
 
     // Converts a non-negative finite number of seconds to a Duration, or None if negative, NaN, Inf, or out of range.
@@ -108,74 +107,47 @@ impl Duration {
     }
 
     pub fn saturating_add(self, other: Duration) -> Duration {
-        if other.ns > U64_MAX - self.ns {
-            return Duration { ns: U64_MAX }
-        }
-        return Duration { ns: self.ns + other.ns }
+        return self.checked_add(other).unwrap_or(Duration { ns: U64_MAX })
     }
 
     pub fn saturating_sub(self, other: Duration) -> Duration {
-        if other.ns > self.ns {
-            return Duration { ns: 0 }
-        }
-        return Duration { ns: self.ns - other.ns }
+        return self.checked_sub(other).unwrap_or(Duration.zero())
     }
 }
 
 impl core.Ord for Duration {
     fn cmp(self, other: Self) -> i32 {
-        if self.ns < other.ns { return -1 }
-        if self.ns > other.ns { return 1 }
-        return 0
+        return self.ns.cmp(other.ns)
     }
 }
 
-fn write_scaled(inout b: core.Builder, whole: u64, frac: u64, width: usize, unit: str) {
-    b.push(whole)
-    if frac != 0 {
+// Writes ns in units of `unit` nanoseconds, a power of 10, as a decimal without zeros at its end.
+fn write_scaled(inout b: core.Builder, ns: u64, unit: u64, name: str) {
+    b.push(ns / unit)
+    var rest = ns % unit
+    if rest != 0 {
         b.push(".")
-        var f = frac
-        var digits = width
-        while digits > 0 && f % 10 == 0 {
-            f /= 10
-            digits -= 1
-        }
-        // Leading zeros before f: compute power of 10 for `digits` places.
-        var div: u64 = 1
-        var i: usize = 1
-        while i < digits {
-            div *= 10
-            i += 1
-        }
-        while div > 0 {
-            let d = ((f / div) % 10) as u8
-            unsafe { b.push_byte(48 + d) }
-            div /= 10
-        }
     }
-    b.push(unit)
+    var digit = unit / 10
+    while rest != 0 {
+        b.push(rest / digit)
+        rest %= digit
+        digit /= 10
+    }
+    b.push(name)
 }
 
 impl core.Display for Duration {
     fn write(self, inout b: core.Builder) {
-        if self.ns == 0 {
-            b.push("0ns")
-            return
-        }
         if self.ns >= NS_PER_SEC {
-            write_scaled(inout b, self.ns / NS_PER_SEC, self.ns % NS_PER_SEC, 9, "s")
-            return
+            write_scaled(inout b, self.ns, NS_PER_SEC, "s")
+        } else if self.ns >= NS_PER_MS {
+            write_scaled(inout b, self.ns, NS_PER_MS, "ms")
+        } else if self.ns >= NS_PER_US {
+            write_scaled(inout b, self.ns, NS_PER_US, "us")
+        } else {
+            write_scaled(inout b, self.ns, 1, "ns")
         }
-        if self.ns >= NS_PER_MS {
-            write_scaled(inout b, self.ns / NS_PER_MS, self.ns % NS_PER_MS, 6, "ms")
-            return
-        }
-        if self.ns >= NS_PER_US {
-            write_scaled(inout b, self.ns / NS_PER_US, self.ns % NS_PER_US, 3, "us")
-            return
-        }
-        b.push(self.ns)
-        b.push("ns")
     }
 }
 
@@ -198,10 +170,7 @@ impl Instant {
 
     // Duration from `earlier` to `self`, saturating at zero if `earlier` is later.
     pub fn duration_since(self, earlier: Instant) -> Duration {
-        if self.ns <= earlier.ns {
-            return Duration.zero()
-        }
-        return Duration { ns: self.ns - earlier.ns }
+        return self.checked_duration_since(earlier).unwrap_or(Duration.zero())
     }
 
     // Duration from `earlier` to `self`, or None if `earlier` is later than `self`.
@@ -229,9 +198,7 @@ impl Instant {
 
 impl core.Ord for Instant {
     fn cmp(self, other: Self) -> i32 {
-        if self.ns < other.ns { return -1 }
-        if self.ns > other.ns { return 1 }
-        return 0
+        return self.ns.cmp(other.ns)
     }
 }
 
@@ -284,25 +251,20 @@ impl SystemTime {
 
     // Duration from `earlier` to `self`, or None if `earlier` is later than `self` or overflows Duration.
     pub fn duration_since(self, earlier: SystemTime) -> Option<Duration> {
-        if self.secs < earlier.secs || (self.secs == earlier.secs && self.nanos < earlier.nanos) {
+        if self.cmp(earlier) < 0 {
             return Option.None
         }
-        var diff_secs: u64 = (self.secs as u64) - (earlier.secs as u64)
-        var dn: u64 = 0
-        if self.nanos >= earlier.nanos {
-            dn = (self.nanos - earlier.nanos) as u64
+        var secs: u64 = (self.secs as u64) - (earlier.secs as u64)
+        var nanos: u64 = NS_PER_SEC + (self.nanos as u64) - (earlier.nanos as u64)
+        if nanos >= NS_PER_SEC {
+            nanos -= NS_PER_SEC
         } else {
-            diff_secs -= 1
-            dn = (1000000000 + self.nanos - earlier.nanos) as u64
+            secs -= 1
         }
-        if diff_secs > U64_MAX / NS_PER_SEC {
+        if secs > U64_MAX / NS_PER_SEC {
             return Option.None
         }
-        let sec_ns = diff_secs * NS_PER_SEC
-        if dn > U64_MAX - sec_ns {
-            return Option.None
-        }
-        return Option.Some(Duration { ns: sec_ns + dn })
+        return Duration.from_secs(secs).checked_add(Duration { ns: nanos })
     }
 
     pub fn checked_add(self, d: Duration) -> Option<SystemTime> {
@@ -341,11 +303,10 @@ impl SystemTime {
 
 impl core.Ord for SystemTime {
     fn cmp(self, other: Self) -> i32 {
-        if self.secs < other.secs { return -1 }
-        if self.secs > other.secs { return 1 }
-        if self.nanos < other.nanos { return -1 }
-        if self.nanos > other.nanos { return 1 }
-        return 0
+        if self.secs != other.secs {
+            return self.secs.cmp(other.secs)
+        }
+        return self.nanos.cmp(other.nanos)
     }
 }
 
@@ -360,8 +321,5 @@ pub fn system_now() -> SystemTime {
 
 // Sleeps for at least `d`. In an `@aster/task` task, only the task waits: its worker runs other tasks meanwhile.
 pub fn sleep(d: Duration) {
-    if d.ns == 0 {
-        return
-    }
     unsafe { aster_time_sleep_ns(d.ns) }
 }

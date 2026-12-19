@@ -12,12 +12,12 @@ import "std/vec"
 
 extern "C" fn aster_fs_open(path: str, mode: i32) -> i32
 extern "C" fn aster_fs_read(fd: i32, buf: Ptr<u8>, n: usize) -> i64
+extern "C" fn aster_fs_write_bytes(fd: i32, buf: Ptr<u8>, n: usize) -> i64
 extern "C" fn aster_fs_write(fd: i32, s: str) -> i64
 extern "C" fn aster_fs_seek(fd: i32, offset: i64, whence: i32) -> i64
 extern "C" fn aster_fs_sync(fd: i32) -> i32
 extern "C" fn aster_fs_close(fd: i32)
-extern "C" fn aster_fs_stat(path: str, out: Ptr<i64>) -> i32
-extern "C" fn aster_fs_fstat(fd: i32, out: Ptr<i64>) -> i32
+extern "C" fn aster_fs_stat(fd: i32, path: str, inout size_bytes: u64, inout mode_bits: u32, inout kind: i32, inout mtime: i64) -> i32
 extern "C" fn aster_fs_remove(path: str) -> i32
 extern "C" fn aster_fs_remove_dir(path: str) -> i32
 extern "C" fn aster_fs_rename(from: str, to: str) -> i32
@@ -88,8 +88,18 @@ impl core.Display for Error {
     }
 }
 
-fn fail(op: Op, rc: i64) -> Error {
-    return Error { op: op, code: (0 - rc) as i32 }
+// What a C call gave: n, or the error whose code is -n.
+fn check(op: Op, n: i64) -> Result<u64, Error> {
+    if n < 0 {
+        return Result.Err(Error { op: op, code: (0 - n) as i32 })
+    }
+    return Result.Ok(n as u64)
+}
+
+// The same for a call that gives nothing.
+fn done(op: Op, rc: i32) -> Result<bool, Error> {
+    check(op, rc as i64)?
+    return Result.Ok(true)
 }
 
 // Metadata for a filesystem entry.
@@ -129,17 +139,6 @@ impl Metadata {
     }
 }
 
-fn metadata_from_buf(p: Ptr<i64>) -> Metadata {
-    unsafe {
-        return Metadata {
-            size_bytes: p.read() as u64,
-            mode_bits: p.add(1).read() as u32,
-            kind: p.add(2).read() as i32,
-            mtime: p.add(3).read(),
-        }
-    }
-}
-
 // An open file descriptor. Dropping it closes it.
 pub struct File {
     fd: i32,
@@ -151,48 +150,32 @@ impl Drop for File {
     }
 }
 
+// `mode` is one of those of aster_fs_open in fs.c.
+fn open_as(op: Op, path: str, mode: i32) -> Result<File, Error> {
+    unsafe {
+        let fd = check(op, aster_fs_open(path, mode) as i64)?
+        return Result.Ok(File { fd: fd as i32 })
+    }
+}
+
 // Opens an existing file for reading.
 pub fn open(path: str) -> Result<File, Error> {
-    unsafe {
-        let fd = aster_fs_open(path, 0)
-        if fd < 0 {
-            return Result.Err(fail(Op.Open, fd as i64))
-        }
-        return Result.Ok(File { fd: fd })
-    }
+    return open_as(Op.Open, path, 0)
 }
 
 // Creates a file for writing, truncating it if it already exists.
 pub fn create(path: str) -> Result<File, Error> {
-    unsafe {
-        let fd = aster_fs_open(path, 1)
-        if fd < 0 {
-            return Result.Err(fail(Op.Create, fd as i64))
-        }
-        return Result.Ok(File { fd: fd })
-    }
+    return open_as(Op.Create, path, 1)
 }
 
 // Opens or creates a file for appending.
 pub fn open_append(path: str) -> Result<File, Error> {
-    unsafe {
-        let fd = aster_fs_open(path, 2)
-        if fd < 0 {
-            return Result.Err(fail(Op.Open, fd as i64))
-        }
-        return Result.Ok(File { fd: fd })
-    }
+    return open_as(Op.Open, path, 2)
 }
 
 // Opens or creates a file for reading and writing without truncating.
 pub fn open_rw(path: str) -> Result<File, Error> {
-    unsafe {
-        let fd = aster_fs_open(path, 3)
-        if fd < 0 {
-            return Result.Err(fail(Op.Open, fd as i64))
-        }
-        return Result.Ok(File { fd: fd })
-    }
+    return open_as(Op.Open, path, 3)
 }
 
 impl File {
@@ -208,12 +191,12 @@ impl File {
         unsafe {
             let buf: Ptr<u8> = ptr_alloc(cap)
             let n = aster_fs_read(self.fd, buf, cap)
-            if n < 0 {
-                buf.free()
-                return Result.Err(fail(Op.Read, n))
+            var s = ""
+            if n > 0 {
+                s = aster_str_from_bytes(buf, n as usize)
             }
-            let s = aster_str_from_bytes(buf, n as usize)
             buf.free()
+            check(Op.Read, n)?
             return Result.Ok(s)
         }
     }
@@ -234,50 +217,34 @@ impl File {
     // Writes all bytes of `data`.
     pub fn write(inout self, data: str) -> Result<usize, Error> {
         unsafe {
-            let n = aster_fs_write(self.fd, data)
-            if n < 0 {
-                return Result.Err(fail(Op.Write, n))
-            }
+            let n = check(Op.Write, aster_fs_write(self.fd, data))?
             return Result.Ok(n as usize)
         }
     }
 
     // Moves the file offset (use SEEK_START, SEEK_CURRENT, or SEEK_END) and returns the new offset.
     pub fn seek(inout self, offset: i64, whence: i32) -> Result<u64, Error> {
-        unsafe {
-            let pos = aster_fs_seek(self.fd, offset, whence)
-            if pos < 0 {
-                return Result.Err(fail(Op.Seek, pos))
-            }
-            return Result.Ok(pos as u64)
-        }
+        unsafe { return check(Op.Seek, aster_fs_seek(self.fd, offset, whence)) }
     }
 
     // Flushes file data and metadata to disk.
     pub fn sync(inout self) -> Result<bool, Error> {
-        unsafe {
-            let rc = aster_fs_sync(self.fd)
-            if rc < 0 {
-                return Result.Err(fail(Op.Sync, rc as i64))
-            }
-            return Result.Ok(true)
-        }
+        unsafe { return done(Op.Sync, aster_fs_sync(self.fd)) }
     }
 
     // Returns metadata for this open file.
     pub fn metadata(self) -> Result<Metadata, Error> {
-        unsafe {
-            let buf: Ptr<i64> = ptr_alloc(4)
-            let rc = aster_fs_fstat(self.fd, buf)
-            if rc < 0 {
-                buf.free()
-                return Result.Err(fail(Op.Stat, rc as i64))
-            }
-            let m = metadata_from_buf(buf)
-            buf.free()
-            return Result.Ok(m)
-        }
+        return stat_at(self.fd, "")
     }
+}
+
+fn stat_at(fd: i32, path: str) -> Result<Metadata, Error> {
+    var size_bytes: u64 = 0
+    var mode_bits: u32 = 0
+    var kind: i32 = 0
+    var mtime: i64 = 0
+    unsafe { done(Op.Stat, aster_fs_stat(fd, path, inout size_bytes, inout mode_bits, inout kind, inout mtime))? }
+    return Result.Ok(Metadata { size_bytes: size_bytes, mode_bits: mode_bits, kind: kind, mtime: mtime })
 }
 
 // --- Convenience functions ---
@@ -302,121 +269,61 @@ pub fn append_file(path: str, data: str) -> Result<usize, Error> {
 
 // Returns metadata for `path`.
 pub fn metadata(path: str) -> Result<Metadata, Error> {
-    unsafe {
-        let buf: Ptr<i64> = ptr_alloc(4)
-        let rc = aster_fs_stat(path, buf)
-        if rc < 0 {
-            buf.free()
-            return Result.Err(fail(Op.Stat, rc as i64))
-        }
-        let m = metadata_from_buf(buf)
-        buf.free()
-        return Result.Ok(m)
-    }
+    return stat_at(-1, path)
 }
 
 // Reports whether `path` exists (following symlinks).
 pub fn exists(path: str) -> bool {
-    match metadata(path) {
-        Result.Ok(m) => { return true }
-        Result.Err(e) => { return false }
-    }
+    return metadata(path).is_ok()
 }
 
 // Removes a file or symlink.
 pub fn remove(path: str) -> Result<bool, Error> {
-    unsafe {
-        let rc = aster_fs_remove(path)
-        if rc < 0 {
-            return Result.Err(fail(Op.Remove, rc as i64))
-        }
-        return Result.Ok(true)
-    }
+    unsafe { return done(Op.Remove, aster_fs_remove(path)) }
 }
 
 // Removes an empty directory.
 pub fn remove_dir(path: str) -> Result<bool, Error> {
-    unsafe {
-        let rc = aster_fs_remove_dir(path)
-        if rc < 0 {
-            return Result.Err(fail(Op.Remove, rc as i64))
-        }
-        return Result.Ok(true)
-    }
+    unsafe { return done(Op.Remove, aster_fs_remove_dir(path)) }
 }
 
 // Renames or moves a file or directory.
 pub fn rename(from: str, to: str) -> Result<bool, Error> {
-    unsafe {
-        let rc = aster_fs_rename(from, to)
-        if rc < 0 {
-            return Result.Err(fail(Op.Rename, rc as i64))
-        }
-        return Result.Ok(true)
-    }
+    unsafe { return done(Op.Rename, aster_fs_rename(from, to)) }
 }
 
 // Creates a single directory.
 pub fn mkdir(path: str) -> Result<bool, Error> {
-    unsafe {
-        let rc = aster_fs_mkdir(path)
-        if rc < 0 {
-            return Result.Err(fail(Op.Mkdir, rc as i64))
-        }
+    unsafe { return done(Op.Mkdir, aster_fs_mkdir(path)) }
+}
+
+fn is_dir(path: str) -> bool {
+    match metadata(path) {
+        Result.Ok(m) => { return m.is_dir() }
+        Result.Err(_) => { return false }
+    }
+}
+
+// Creates a directory, unless `path` is one already.
+fn ensure_dir(path: str) -> Result<bool, Error> {
+    let made = mkdir(path)
+    if made.is_err() && is_dir(path) {
         return Result.Ok(true)
     }
+    return made
 }
 
 // Creates `path` and any missing parent directories. Succeeds if `path` is already a directory.
 pub fn mkdir_all(path: str) -> Result<bool, Error> {
-    if path.len() == 0 {
-        return Result.Err(Error { op: Op.Mkdir, code: 2 })
+    if is_dir(path) {
+        return Result.Ok(true)
     }
-    match metadata(path) {
-        Result.Ok(m) => {
-            if m.is_dir() {
-                return Result.Ok(true)
-            }
-        }
-        Result.Err(e) => {}
-    }
-    var b = core.Builder.with_capacity(path.len())
-    var i: usize = 0
-    while i < path.len() {
-        let ch = path[i]
-        unsafe { b.push_byte(ch) }
-        if ch == 47 && b.len() > 1 {
-            let prefix = b.to_str()
-            match mkdir(prefix) {
-                Result.Ok(ok) => {}
-                Result.Err(e) => {
-                    match metadata(prefix) {
-                        Result.Ok(m) => {
-                            if !m.is_dir() {
-                                return Result.Err(e)
-                            }
-                        }
-                        Result.Err(e2) => { return Result.Err(e) }
-                    }
-                }
-            }
-        }
-        i += 1
-    }
-    match mkdir(path) {
-        Result.Ok(ok) => { return Result.Ok(true) }
-        Result.Err(e) => {
-            match metadata(path) {
-                Result.Ok(m) => {
-                    if m.is_dir() {
-                        return Result.Ok(true)
-                    }
-                }
-                Result.Err(e2) => {}
-            }
-            return Result.Err(e)
+    for i in 1..path.len() {
+        if path[i] == 47 {
+            ensure_dir(path[0..i])?
         }
     }
+    return ensure_dir(path)
 }
 
 // Lists the names of all entries in directory `path` (excluding "." and "..").
@@ -444,34 +351,25 @@ pub fn read_dir(path: str) -> Result<vec.Vec<str>, Error> {
     }
 }
 
+fn io_result(n: i64) -> Result<usize, io.Error> {
+    if n < 0 {
+        let code = (0 - n) as i32
+        unsafe { return Result.Err(io.Error.new(code, aster_errno_text(code))) }
+    }
+    return Result.Ok(n as usize)
+}
+
 impl io.Reader for File {
     fn read_buf(inout self, inout buf: Slice<u8>) -> Result<usize, io.Error> {
         if buf.len() == 0 {
             return Result.Ok(0)
         }
-        unsafe {
-            let n = aster_fs_read(self.fd, buf.as_ptr(), buf.len())
-            if n < 0 {
-                let code = (0 - n) as i32
-                return Result.Err(io.Error.new(code, aster_errno_text(code)))
-            }
-            return Result.Ok(n as usize)
-        }
+        unsafe { return io_result(aster_fs_read(self.fd, buf.as_ptr(), buf.len())) }
     }
 }
 
 impl io.Writer for File {
     fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, io.Error> {
-        if buf.len() == 0 {
-            return Result.Ok(0)
-        }
-        unsafe {
-            let n = aster_fs_write(self.fd, buf.as_ptr().as_str(buf.len()))
-            if n < 0 {
-                let code = (0 - n) as i32
-                return Result.Err(io.Error.new(code, aster_errno_text(code)))
-            }
-            return Result.Ok(n as usize)
-        }
+        unsafe { return io_result(aster_fs_write_bytes(self.fd, buf.as_ptr(), buf.len())) }
     }
 }

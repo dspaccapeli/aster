@@ -150,7 +150,7 @@ func (c *Checker) processDerives(d ast.Decl) {
 
 func (c *Checker) validateDeriveFields(d ast.Decl, target *Type, traitName string) bool {
 	ok := true
-	checkField := func(name string, ft *Type, span ast.Decl) {
+	checkField := func(name string, ft *Type) {
 		if ft == nil || ft == Invalid {
 			return
 		}
@@ -160,11 +160,11 @@ func (c *Checker) validateDeriveFields(d ast.Decl, target *Type, traitName strin
 		}
 	}
 	for _, f := range target.Fields {
-		checkField(f.Name, f.Type, d)
+		checkField(f.Name, f.Type)
 	}
 	for _, v := range target.Variants {
 		if v.Payload != nil {
-			checkField(v.Name, v.Payload, d)
+			checkField(v.Name, v.Payload)
 		}
 	}
 	return ok

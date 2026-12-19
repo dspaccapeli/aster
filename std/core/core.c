@@ -23,17 +23,14 @@ uint8_t* aster_builder_realloc(uint8_t* ptr, size_t cap) {
 
 void aster_builder_free(uint8_t* ptr) {
     if (ptr) {
-        AsterTextBlock* b = (AsterTextBlock*)(ptr - offsetof(AsterTextBlock, bytes));
-        free(b);
+        free(ptr - offsetof(AsterTextBlock, bytes));
     }
 }
 
 /* Transfers ownership of a Builder's AsterTextBlock-backed buffer into a counted AsterStr. */
 AsterStr aster_builder_into_str(uint8_t* ptr, size_t len) {
     if (len == 0 || !ptr) {
-        if (ptr) {
-            aster_builder_free(ptr);
-        }
+        aster_builder_free(ptr);
         return aster_str_lit("", 0);
     }
     AsterTextBlock* b = (AsterTextBlock*)(ptr - offsetof(AsterTextBlock, bytes));
@@ -65,33 +62,18 @@ static void builder_reserve_exact(uint8_t** ptr_io, size_t count, size_t* cap_io
     *cap_io = cap;
 }
 
-/* Formats u64 into a stack buffer first so Builder only reserves the exact digit count (avoiding realloc). */
-void aster_builder_push_u64(uint8_t** ptr_io, size_t* count_io, size_t* cap_io, uint64_t n) {
+/* Appends n, or the negative number whose bits n holds if neg. Formats into a stack buffer first so Builder only
+   reserves the exact digit count (avoiding realloc). */
+void aster_builder_push_int(uint8_t** ptr_io, size_t* count_io, size_t* cap_io, uint64_t n, bool neg) {
     char tmp[24];
     size_t len = 0;
+    if (neg) {
+        n = 0 - n;
+    }
     do {
         tmp[len++] = (char)('0' + (n % 10));
         n /= 10;
     } while (n > 0);
-    size_t count = *count_io;
-    builder_reserve_exact(ptr_io, count, cap_io, len);
-    uint8_t* dst = *ptr_io + count;
-    for (size_t j = 0; j < len; j++) {
-        dst[j] = (uint8_t)tmp[len - 1 - j];
-    }
-    dst[len] = 0;
-    *count_io = count + len;
-}
-
-void aster_builder_push_i64(uint8_t** ptr_io, size_t* count_io, size_t* cap_io, int64_t n) {
-    char tmp[24];
-    size_t len = 0;
-    bool neg = n < 0;
-    uint64_t u = neg ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
-    do {
-        tmp[len++] = (char)('0' + (u % 10));
-        u /= 10;
-    } while (u > 0);
     if (neg) {
         tmp[len++] = '-';
     }

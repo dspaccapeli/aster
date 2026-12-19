@@ -1,6 +1,7 @@
 package types
 
 import (
+	"slices"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -568,48 +569,14 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		}
 		c.allowClosureType = false // closures cannot take closures
 		defer func() { c.allowClosureType = false }()
-		params := make([]ParamInfo, 0, len(te.Args))
-		for i, a := range te.Args {
-			pt := c.resolveType(a)
-			if pt.Kind == KindClosure {
-				c.diags.Add(te.Span, "closure parameter types cannot be closures yet")
-				return Invalid
-			}
-			mode := ast.ModeLet
-			if i < len(te.ParamModes) {
-				mode = te.ParamModes[i]
-			}
-			params = append(params, ParamInfo{Mode: mode, Type: pt})
-		}
-		ret := Void
-		if te.ReturnType != ast.NoType {
-			ret = c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
-		}
-		for _, p := range params {
-			if p.Type == Invalid {
-				return Invalid
-			}
-		}
-		if ret == Invalid {
+		params, ret := c.resolveFnParts(te)
+		if ret == Invalid || slices.ContainsFunc(params, func(p ParamInfo) bool { return p.Type == Invalid }) {
 			return Invalid
 		}
 		return c.checked.InternClosure(params, ret)
 	}
 	if te.Kind == ast.TypeFn {
-		params := make([]ParamInfo, 0, len(te.Args))
-		for i, a := range te.Args {
-			pt := c.resolveType(a)
-			mode := ast.ModeLet
-			if i < len(te.ParamModes) {
-				mode = te.ParamModes[i]
-			}
-			params = append(params, ParamInfo{Mode: mode, Type: pt})
-		}
-		ret := Void
-		if te.ReturnType != ast.NoType {
-			ret = c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
-		}
-		return c.checked.InternFn(params, ret)
+		return c.checked.InternFn(c.resolveFnParts(te))
 	}
 	switch te.Name {
 	case "Slice":
@@ -697,23 +664,25 @@ func (c *Checker) resolveOwnedFnType(te ast.TypeExpr) *Type {
 	saved := c.allowClosureType
 	c.allowClosureType = false // its parameters cannot be borrow fn types: it is not called right away
 	defer func() { c.allowClosureType = saved }()
+	params, ret := c.resolveFnParts(te)
+	if ret == Invalid || slices.ContainsFunc(params, func(p ParamInfo) bool { return p.Type == Invalid }) {
+		return Invalid
+	}
+	return c.checked.InternOwned(params, ret, te.Kind == ast.TypeOnce)
+}
+
+// resolveFnParts resolves the parameters and the return type of a function or closure type.
+func (c *Checker) resolveFnParts(te ast.TypeExpr) ([]ParamInfo, *Type) {
 	params := make([]ParamInfo, 0, len(te.Args))
 	for i, a := range te.Args {
-		pt := c.resolveType(a)
-		if pt == Invalid {
-			return Invalid
-		}
 		mode := ast.ModeLet
 		if i < len(te.ParamModes) {
 			mode = te.ParamModes[i]
 		}
-		params = append(params, ParamInfo{Mode: mode, Type: pt})
+		params = append(params, ParamInfo{Mode: mode, Type: c.resolveType(a)})
 	}
-	ret := Void
-	if te.ReturnType != ast.NoType {
-		if ret = c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned"); ret == Invalid {
-			return Invalid
-		}
+	if te.ReturnType == ast.NoType {
+		return params, Void
 	}
-	return c.checked.InternOwned(params, ret, te.Kind == ast.TypeOnce)
+	return params, c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
 }

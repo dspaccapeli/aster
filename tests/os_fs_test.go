@@ -215,6 +215,16 @@ fn run_fs(root: str) -> Result<i32, fs.Error> {
         Result.Ok(f) => { return Result.Ok(28) }
         Result.Err(e) => {}
     }
+    match fs.rename(nul_path.to_str(), p1) {
+        Result.Ok(_) => { return Result.Ok(29) }
+        Result.Err(e) => {
+            if !e.op().eq(fs.Op.Rename) || e.code() <= 0 { return Result.Ok(30) }
+        }
+    }
+
+    // Empty print/eprint must not pass a NULL Builder pointer to fwrite (UBSan regression).
+    io.print("")
+    io.eprint("")
 
     return Result.Ok(0)
 }

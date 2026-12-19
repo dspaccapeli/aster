@@ -2,113 +2,94 @@ pub trait Ord {
     fn cmp(self, other: Self) -> i32
 }
 
+fn cmp_i64(a: i64, b: i64) -> i32 {
+    if a < b { return -1 }
+    if a > b { return 1 }
+    return 0
+}
+
+fn cmp_u64(a: u64, b: u64) -> i32 {
+    if a < b { return -1 }
+    if a > b { return 1 }
+    return 0
+}
+
 impl Ord for i8 {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_i64(self as i64, other as i64)
     }
 }
 
 impl Ord for i16 {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_i64(self as i64, other as i64)
     }
 }
 
 impl Ord for i32 {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_i64(self as i64, other as i64)
     }
 }
 
 impl Ord for i64 {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_i64(self, other)
     }
 }
 
 impl Ord for isize {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_i64(self as i64, other as i64)
     }
 }
 
 impl Ord for u8 {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_u64(self as u64, other as u64)
     }
 }
 
 impl Ord for u16 {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_u64(self as u64, other as u64)
     }
 }
 
 impl Ord for u32 {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_u64(self as u64, other as u64)
     }
 }
 
 impl Ord for u64 {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_u64(self, other)
     }
 }
 
 impl Ord for usize {
     fn cmp(self, other: Self) -> i32 {
-        if self < other { return -1 }
-        if self > other { return 1 }
-        return 0
+        return cmp_u64(self as u64, other as u64)
     }
 }
 
 impl Ord for bool {
     fn cmp(self, other: Self) -> i32 {
-        if !self && other { return -1 }
-        if self && !other { return 1 }
-        return 0
+        if self == other { return 0 }
+        if other { return -1 }
+        return 1
     }
 }
 
 impl Ord for str {
     fn cmp(self, other: Self) -> i32 {
-        let alen = self.len()
-        let blen = other.len()
-        var n = alen
-        if blen < n {
-            n = blen
+        for i in 0..min(self.len(), other.len()) {
+            if self[i] != other[i] {
+                return cmp_u64(self[i] as u64, other[i] as u64)
+            }
         }
-        var i: usize = 0
-        while i < n {
-            let ab = self[i]
-            let bb = other[i]
-            if ab < bb { return -1 }
-            if ab > bb { return 1 }
-            i += 1
-        }
-        if alen < blen { return -1 }
-        if alen > blen { return 1 }
-        return 0
+        return cmp_u64(self.len() as u64, other.len() as u64)
     }
 }
 

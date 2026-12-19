@@ -14,24 +14,19 @@ import (
 )
 
 type Emitter struct {
-	pkgName   string
-	fs        *diag.FileSet
-	checked   *types.CheckedFile
-	drops     *borrow.DropPlan
-	file      *ast.File
-	sb        *strings.Builder
-	indent    int
-	tmpID     int
-	lastLine  int
-	lastFile  string
-	curFn     *types.FnSig
-	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
-	preStmts  []string        // statements hoisted before the current statement
-	loops     []*loopCtx      // enclosing loops, innermost last
-	lifted    strings.Builder // closure bodies lifted to static C functions (and their environment structs)
-	lamID     int
-	descs     *descriptors  // descriptors the function being emitted computes on entry
-	tparams   []*types.Type // type parameters of the enclosing generic function (kept inside closure bodies)
+	pkgName string
+	fs      *diag.FileSet
+	checked *types.CheckedFile
+	drops   *borrow.DropPlan
+	file    *ast.File
+	fnState
+	tmpID    int
+	lastFile string
+	loops    []*loopCtx      // enclosing loops, innermost last
+	lifted   strings.Builder // closure bodies lifted to static C functions (and their environment structs)
+	lamID    int
+	descs    *descriptors  // descriptors the function being emitted computes on entry
+	tparams  []*types.Type // type parameters of the enclosing generic function (kept inside closure bodies)
 
 	// Emitted on demand, and put in place once everything else is: descriptors of concrete types, and the wrappers that
 	// call generic methods for concrete instances.
@@ -40,14 +35,24 @@ type Emitter struct {
 	wrappers   map[string]bool
 	wrapProtos strings.Builder
 	wrapDefs   strings.Builder
-	lamMode    int             // how captures are reached in the closure body being emitted: lamScoped, lamOwned or lamOnce
-	lamRetOut  bool            // the code being emitted is a closure's, which returns a value of a known type through out_ret
 	witDefs    strings.Builder // witness tables of concrete instances, emitted on first use
+}
+
+// fnState is the state of the function being emitted. A closure's body is emitted with one of its own.
+type fnState struct {
+	sb        *strings.Builder
+	indent    int
+	lastLine  int
+	curFn     *types.FnSig
+	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
+	preStmts  []string        // statements hoisted before the current statement
+	lamMode   int             // how captures are reached in a closure's body: lamScoped, lamOwned or lamOnce
+	lamRetOut bool            // this is a closure's body, which returns a value of a known type through out_ret
 }
 
 func newEmitter(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) *Emitter {
 	return &Emitter{
-		pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File, sb: &strings.Builder{},
+		pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File, fnState: fnState{sb: &strings.Builder{}},
 		tiDone: map[string]bool{}, wrappers: map[string]bool{},
 	}
 }

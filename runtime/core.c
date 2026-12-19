@@ -52,19 +52,14 @@ void aster_cond_timedwait_ms(pthread_cond_t* cv, pthread_mutex_t* mu, int64_t le
     rel.tv_sec = (time_t)(left_ms / 1000);
     rel.tv_nsec = (long)((left_ms % 1000) * 1000000);
     pthread_cond_timedwait_relative_np(cv, mu, &rel);
-#elif defined(__linux__)
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    ts.tv_sec += (time_t)(left_ms / 1000);
-    ts.tv_nsec += (long)((left_ms % 1000) * 1000000);
-    if (ts.tv_nsec >= 1000000000L) {
-        ts.tv_sec++;
-        ts.tv_nsec -= 1000000000L;
-    }
-    pthread_cond_timedwait(cv, mu, &ts);
 #else
+#if defined(__linux__)
+    const clockid_t clock = CLOCK_MONOTONIC; /* as aster_cond_init_monotonic set it */
+#else
+    const clockid_t clock = CLOCK_REALTIME;
+#endif
     struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
+    clock_gettime(clock, &ts);
     ts.tv_sec += (time_t)(left_ms / 1000);
     ts.tv_nsec += (long)((left_ms % 1000) * 1000000);
     if (ts.tv_nsec >= 1000000000L) {
@@ -259,22 +254,15 @@ bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline) {
 
 static _Thread_local int32_t tls_aster_errno;
 
-const char* aster_cstr_copy(AsterStr s, char* stack_buf, size_t stack_cap, char** heap_out) {
-    *heap_out = NULL;
-    if (s.len > 0 && memchr(s.ptr, '\0', s.len) != NULL) {
+const char* aster_cstr(AsterStr s) {
+    if (s.len == 0) {
+        return "";
+    }
+    if (memchr(s.ptr, '\0', s.len) != NULL) {
         errno = EINVAL;
         return NULL;
     }
-    char* dst = stack_buf;
-    if (s.len >= stack_cap) {
-        *heap_out = (char*)aster_alloc(s.len + 1);
-        dst = *heap_out;
-    }
-    if (s.len > 0) {
-        memcpy(dst, s.ptr, s.len);
-    }
-    dst[s.len] = '\0';
-    return dst;
+    return s.ptr;
 }
 
 uint8_t* aster_cstr_dup(const char* s) {

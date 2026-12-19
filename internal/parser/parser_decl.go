@@ -16,17 +16,14 @@ func (p *Parser) parseAttrs() []ast.Attr {
 		}
 		end := nameTok.Span.End
 		var args []string
-		if p.cur().Kind == lexer.LParen {
-			p.advance()
+		if p.accept(lexer.LParen) {
 			for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
 				aTok, ok := p.expect(lexer.Ident)
 				if !ok {
 					break
 				}
 				args = append(args, aTok.Text)
-				if p.cur().Kind == lexer.Comma {
-					p.advance()
-				} else {
+				if !p.accept(lexer.Comma) {
 					break
 				}
 			}
@@ -53,8 +50,7 @@ func (p *Parser) parseConstDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		return ast.NoDecl
 	}
 	typ := ast.NoType
-	if p.cur().Kind == lexer.Colon {
-		p.advance()
+	if p.accept(lexer.Colon) {
 		typ = p.parseType()
 	}
 	if _, ok := p.expect(lexer.Assign); !ok {
@@ -67,7 +63,7 @@ func (p *Parser) parseConstDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	return p.file.AddDecl(ast.Decl{
 		Kind:  ast.DeclConst,
 		Pub:   pub,
-		Span:  diag.Span{File: start.File, Start: start.Start, End: p.file.Exprs[val].Span.End},
+		Span:  start.To(p.file.Exprs[val].Span),
 		Name:  nameTok.Text,
 		Type:  typ,
 		Value: val,
@@ -92,7 +88,7 @@ func (p *Parser) parseTraitDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 			if ok {
 				mid := p.file.AddDecl(ast.Decl{
 					Kind:       ast.DeclFn,
-					Span:       diag.Span{File: fnStart.File, Start: fnStart.Start, End: endSpan.End},
+					Span:       fnStart.To(endSpan),
 					Name:       mName,
 					TypeParams: tparams,
 					Params:     params,
@@ -112,7 +108,7 @@ func (p *Parser) parseTraitDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		Kind:    ast.DeclTrait,
 		Pub:     pub,
 		Attrs:   attrs,
-		Span:    diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Span:    start.To(rb.Span),
 		Name:    nameTok.Text,
 		Methods: methods,
 	})
@@ -124,50 +120,23 @@ func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
 	if !ok {
 		return ast.NoDecl
 	}
-	first, ok := p.expect(lexer.Ident)
+	// A trait of another package, `impl core.Display for P`, or a foreign type, which the checker rejects.
+	targetName, _, ok := p.parseQualifiedName()
+	if !ok {
+		return ast.NoDecl
+	}
+	targetArgs, ok := p.parseTypeArgs()
 	if !ok {
 		return ast.NoDecl
 	}
 	traitName := ""
-	targetName := first.Text
-	if p.cur().Kind == lexer.Dot {
-		// A trait of another package, `impl core.Display for P`, or a foreign type, which the checker rejects.
-		p.advance()
-		subTok, ok := p.expect(lexer.Ident)
-		if !ok {
-			return ast.NoDecl
-		}
-		targetName = first.Text + "." + subTok.Text
-	}
-	var targetArgs []ast.TypeID
-	if p.cur().Kind == lexer.Lt {
-		targetArgs, ok = p.parseTypeArgs()
-		if !ok {
-			return ast.NoDecl
-		}
-	}
-	if p.cur().Kind == lexer.KwFor {
-		p.advance()
-		tTok, ok := p.expect(lexer.Ident)
-		if !ok {
-			return ast.NoDecl
-		}
+	if p.accept(lexer.KwFor) {
 		traitName = targetName
-		targetName = tTok.Text
-		targetArgs = nil
-		if p.cur().Kind == lexer.Dot {
-			p.advance()
-			subTok, ok := p.expect(lexer.Ident)
-			if !ok {
-				return ast.NoDecl
-			}
-			targetName = tTok.Text + "." + subTok.Text
+		if targetName, _, ok = p.parseQualifiedName(); !ok {
+			return ast.NoDecl
 		}
-		if p.cur().Kind == lexer.Lt {
-			targetArgs, ok = p.parseTypeArgs()
-			if !ok {
-				return ast.NoDecl
-			}
+		if targetArgs, ok = p.parseTypeArgs(); !ok {
+			return ast.NoDecl
 		}
 	}
 	if _, ok := p.expect(lexer.LBrace); !ok {
@@ -177,16 +146,8 @@ func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
 	p.skipSemis()
 	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
 		mAttrs := p.parseAttrs()
-		mPub := false
-		if p.cur().Kind == lexer.KwPub {
-			mPub = true
-			p.advance()
-		}
-		mUnsafe := false
-		if p.cur().Kind == lexer.KwUnsafe {
-			mUnsafe = true
-			p.advance()
-		}
+		mPub := p.accept(lexer.KwPub)
+		mUnsafe := p.accept(lexer.KwUnsafe)
 		if p.cur().Kind == lexer.KwFn {
 			mid := p.parseFnDecl(mPub, mAttrs)
 			if mid != ast.NoDecl {
@@ -207,7 +168,7 @@ func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
 	return p.file.AddDecl(ast.Decl{
 		Kind:       ast.DeclImpl,
 		Attrs:      attrs,
-		Span:       diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Span:       start.To(rb.Span),
 		Name:       targetName,
 		TypeParams: implParams,
 		TargetArgs: targetArgs,
@@ -233,11 +194,7 @@ func (p *Parser) parseStructDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	var fields []ast.FieldDecl
 	p.skipSemis()
 	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
-		fPub := false
-		if p.cur().Kind == lexer.KwPub {
-			fPub = true
-			p.advance()
-		}
+		fPub := p.accept(lexer.KwPub)
 		fName, ok := p.expect(lexer.Ident)
 		if !ok {
 			break
@@ -253,11 +210,9 @@ func (p *Parser) parseStructDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 			Pub:  fPub,
 			Name: fName.Text,
 			Type: fType,
-			Span: diag.Span{File: fName.Span.File, Start: fName.Span.Start, End: p.file.Types[fType].Span.End},
+			Span: fName.Span.To(p.file.Types[fType].Span),
 		})
-		if p.cur().Kind == lexer.Comma {
-			p.advance()
-		}
+		p.accept(lexer.Comma)
 		p.skipSemis()
 	}
 	rb, _ := p.expect(lexer.RBrace)
@@ -265,7 +220,7 @@ func (p *Parser) parseStructDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		Kind:       ast.DeclStruct,
 		Pub:        pub,
 		Attrs:      attrs,
-		Span:       diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Span:       start.To(rb.Span),
 		Name:       nameTok.Text,
 		TypeParams: structParams,
 		Fields:     fields,
@@ -354,8 +309,7 @@ func (p *Parser) parseEnumDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		}
 		payload := ast.NoType
 		end := vName.Span.End
-		if p.cur().Kind == lexer.LParen {
-			p.advance()
+		if p.accept(lexer.LParen) {
 			payload = p.parseType()
 			rp, _ := p.expect(lexer.RParen)
 			end = rp.Span.End
@@ -365,9 +319,7 @@ func (p *Parser) parseEnumDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 			Payload: payload,
 			Span:    diag.Span{File: vName.Span.File, Start: vName.Span.Start, End: end},
 		})
-		if p.cur().Kind == lexer.Comma {
-			p.advance()
-		}
+		p.accept(lexer.Comma)
 		p.skipSemis()
 	}
 	rb, _ := p.expect(lexer.RBrace)
@@ -375,7 +327,7 @@ func (p *Parser) parseEnumDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		Kind:       ast.DeclEnum,
 		Pub:        pub,
 		Attrs:      attrs,
-		Span:       diag.Span{File: start.File, Start: start.Start, End: rb.Span.End},
+		Span:       start.To(rb.Span),
 		Name:       nameTok.Text,
 		TypeParams: enumParams,
 		Variants:   variants,
@@ -399,7 +351,7 @@ func (p *Parser) parseExternFnDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		Kind:       ast.DeclExternFn,
 		Pub:        pub,
 		Attrs:      attrs,
-		Span:       diag.Span{File: start.File, Start: start.Start, End: endSpan.End},
+		Span:       start.To(endSpan),
 		Name:       name,
 		ABI:        abiTok.Text,
 		TypeParams: tparams,
@@ -468,7 +420,6 @@ func (p *Parser) parseFnSig() (string, []ast.TypeParam, []ast.Param, ast.TypeID,
 	return nameTok.Text, tparams, params, retType, endSpan, true
 }
 
-// parseTypeParams parses an optional `<T, U: Bound>` list.
 // oneBoundEach reports type parameters of a struct with several bounds.
 func (p *Parser) oneBoundEach(tps []ast.TypeParam) {
 	for _, tp := range tps {
@@ -478,8 +429,9 @@ func (p *Parser) oneBoundEach(tps []ast.TypeParam) {
 	}
 }
 
-// parseTraitName parses a trait name in a bound: `Ord`, or `core.Ord` for a trait of an imported package.
-func (p *Parser) parseTraitName() (string, int, bool) {
+// parseQualifiedName parses the name of a trait or type, `Ord`, or `core.Ord` for one of an imported package, and
+// returns where it ends too.
+func (p *Parser) parseQualifiedName() (string, int, bool) {
 	tok, ok := p.expect(lexer.Ident)
 	if !ok {
 		return "", 0, false
@@ -495,10 +447,10 @@ func (p *Parser) parseTraitName() (string, int, bool) {
 	return tok.Text + "." + sub.Text, sub.Span.End, true
 }
 
+// parseTypeParams parses an optional `<T, U: Bound>` list.
 func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 	var tparams []ast.TypeParam
-	if p.cur().Kind == lexer.Lt {
-		p.advance()
+	if p.accept(lexer.Lt) {
 		for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
 			tpTok, ok := p.expect(lexer.Ident)
 			if !ok {
@@ -506,16 +458,15 @@ func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 			}
 			bound := ""
 			end := tpTok.Span.End
-			if p.cur().Kind == lexer.Colon {
-				p.advance()
-				if bound, end, ok = p.parseTraitName(); !ok {
+			if p.accept(lexer.Colon) {
+				if bound, end, ok = p.parseQualifiedName(); !ok {
 					return nil, false
 				}
 			}
 			var more []string
 			for bound != "" && p.cur().Kind == lexer.Plus {
 				p.advance()
-				b, e, ok := p.parseTraitName()
+				b, e, ok := p.parseQualifiedName()
 				if !ok {
 					return nil, false
 				}
@@ -528,9 +479,7 @@ func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 				More:  more,
 				Span:  diag.Span{File: tpTok.Span.File, Start: tpTok.Span.Start, End: end},
 			})
-			if p.cur().Kind == lexer.Comma {
-				p.advance()
-			} else {
+			if !p.accept(lexer.Comma) {
 				break
 			}
 		}
@@ -554,9 +503,7 @@ func (p *Parser) parseTypeArgs() ([]ast.TypeID, bool) {
 			return nil, false
 		}
 		targs = append(targs, ta)
-		if p.cur().Kind == lexer.Comma {
-			p.advance()
-		} else {
+		if !p.accept(lexer.Comma) {
 			break
 		}
 	}
@@ -581,7 +528,7 @@ func (p *Parser) parseParamsAndReturn() ([]ast.Param, ast.TypeID, diag.Span, boo
 				IsSelf: true,
 				Name:   "self",
 				Type:   ast.NoType,
-				Span:   diag.Span{File: pStart.File, Start: pStart.Start, End: sTok.Span.End},
+				Span:   pStart.To(sTok.Span),
 			})
 		} else {
 			pName, ok := p.expect(lexer.Ident)
@@ -599,12 +546,10 @@ func (p *Parser) parseParamsAndReturn() ([]ast.Param, ast.TypeID, diag.Span, boo
 				Mode: mode,
 				Name: pName.Text,
 				Type: pType,
-				Span: diag.Span{File: pStart.File, Start: pStart.Start, End: p.file.Types[pType].Span.End},
+				Span: pStart.To(p.file.Types[pType].Span),
 			})
 		}
-		if p.cur().Kind == lexer.Comma {
-			p.advance()
-		} else {
+		if !p.accept(lexer.Comma) {
 			break
 		}
 	}
@@ -614,8 +559,7 @@ func (p *Parser) parseParamsAndReturn() ([]ast.Param, ast.TypeID, diag.Span, boo
 	}
 	retType := ast.NoType
 	endSpan := rp.Span
-	if p.cur().Kind == lexer.Arrow {
-		p.advance()
+	if p.accept(lexer.Arrow) {
 		retType = p.parseType()
 		if retType == ast.NoType {
 			return nil, ast.NoType, rp.Span, false

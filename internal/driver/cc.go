@@ -64,103 +64,68 @@ func isTCC(compiler string) bool {
 	return filepath.Base(compiler) == "tcc"
 }
 
-// CompileC compiles C11 source files (a program and the runtime's) into a native executable.
-func CompileC(cfg CCConfig, cFiles []string, includeDir, outBin string) error {
-	var args []string
+// flags returns the options for compiling C11 source files. tcc takes none of them.
+func (cfg CCConfig) flags() []string {
 	if isTCC(cfg.Compiler) {
-		args = append([]string{"-I", includeDir}, cFiles...)
-		args = append(args, "-lpthread", "-o", outBin)
-	} else {
-		args = []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
-		if cfg.Release {
-			args = append(args, "-O2", "-flto")
-		} else {
-			args = append(args, "-O0", "-g")
-		}
-		if cfg.Sysroot != "" {
-			args = append(args, "-isysroot", cfg.Sysroot)
-		}
-		if cfg.Sanitizer != "" {
-			args = append(args, "-fsanitize="+cfg.Sanitizer)
-			if cfg.Sanitizer == "undefined" {
-				args = append(args, "-fno-sanitize-recover=undefined")
-			}
-		}
-		args = append(args, "-I", includeDir)
-		args = append(args, cFiles...)
-		args = append(args, "-lpthread", "-o", outBin)
+		return nil
 	}
+	args := []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
+	if cfg.Release {
+		args = append(args, "-O2")
+	} else {
+		args = append(args, "-O0", "-g")
+	}
+	return append(args, cfg.linkFlags()...)
+}
 
-	cmd := exec.Command(cfg.Compiler, args...)
-	out, err := cmd.CombinedOutput()
+// linkFlags returns the options that compiling and linking share.
+func (cfg CCConfig) linkFlags() []string {
+	if isTCC(cfg.Compiler) {
+		return nil
+	}
+	var args []string
+	if cfg.Release {
+		args = append(args, "-flto")
+	}
+	if cfg.Sysroot != "" {
+		args = append(args, "-isysroot", cfg.Sysroot)
+	}
+	if cfg.Sanitizer != "" {
+		args = append(args, "-fsanitize="+cfg.Sanitizer)
+		if cfg.Sanitizer == "undefined" {
+			args = append(args, "-fno-sanitize-recover=undefined")
+		}
+	}
+	return args
+}
+
+// run runs the C compiler. what names the step in the error.
+func (cfg CCConfig) run(what string, args []string) error {
+	out, err := exec.Command(cfg.Compiler, args...).CombinedOutput()
 	if err != nil {
-		return fmt.Errorf("C compilation failed (%s): %v\n%s", cfg.Compiler, err, string(out))
+		return fmt.Errorf("%s failed (%s): %v\n%s", what, cfg.Compiler, err, out)
 	}
 	return nil
+}
+
+// CompileC compiles C11 source files (a program and the runtime's) into a native executable.
+func CompileC(cfg CCConfig, cFiles []string, includeDir, outBin string) error {
+	args := append(cfg.flags(), "-I", includeDir)
+	args = append(args, cFiles...)
+	return cfg.run("C compilation", append(args, "-lpthread", "-o", outBin))
 }
 
 // CompileToObject compiles a single C11 translation unit into a `.o` object file.
 func CompileToObject(cfg CCConfig, cFile string, includeDirs []string, outObj string) error {
-	var args []string
-	if isTCC(cfg.Compiler) {
-		for _, inc := range includeDirs {
-			args = append(args, "-I", inc)
-		}
-		args = append(args, "-c", cFile, "-o", outObj)
-	} else {
-		args = []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
-		if cfg.Release {
-			args = append(args, "-O2", "-flto")
-		} else {
-			args = append(args, "-O0", "-g")
-		}
-		if cfg.Sysroot != "" {
-			args = append(args, "-isysroot", cfg.Sysroot)
-		}
-		if cfg.Sanitizer != "" {
-			args = append(args, "-fsanitize="+cfg.Sanitizer)
-			if cfg.Sanitizer == "undefined" {
-				args = append(args, "-fno-sanitize-recover=undefined")
-			}
-		}
-		for _, inc := range includeDirs {
-			args = append(args, "-I", inc)
-		}
-		args = append(args, "-c", cFile, "-o", outObj)
+	args := cfg.flags()
+	for _, inc := range includeDirs {
+		args = append(args, "-I", inc)
 	}
-
-	cmd := exec.Command(cfg.Compiler, args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("C object compilation failed (%s): %v\n%s", cfg.Compiler, err, string(out))
-	}
-	return nil
+	return cfg.run("C object compilation", append(args, "-c", cFile, "-o", outObj))
 }
 
 // LinkObjects links one or more `.o` files into a native executable.
 func LinkObjects(cfg CCConfig, objFiles []string, outBin string) error {
-	var args []string
-	if !isTCC(cfg.Compiler) {
-		if cfg.Release {
-			args = append(args, "-flto")
-		}
-		if cfg.Sysroot != "" {
-			args = append(args, "-isysroot", cfg.Sysroot)
-		}
-		if cfg.Sanitizer != "" {
-			args = append(args, "-fsanitize="+cfg.Sanitizer)
-			if cfg.Sanitizer == "undefined" {
-				args = append(args, "-fno-sanitize-recover=undefined")
-			}
-		}
-	}
-	args = append(args, objFiles...)
-	args = append(args, "-lpthread", "-o", outBin)
-
-	cmd := exec.Command(cfg.Compiler, args...)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("linking failed (%s): %v\n%s", cfg.Compiler, err, string(out))
-	}
-	return nil
+	args := append(cfg.linkFlags(), objFiles...)
+	return cfg.run("linking", append(args, "-lpthread", "-o", outBin))
 }

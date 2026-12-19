@@ -244,30 +244,26 @@ func (s *Server) handleDidClose(msg rpcMessage) {
 }
 
 func (s *Server) handleHover(msg rpcMessage) {
-	if !s.isRequest(msg) {
-		return
-	}
-	var params TextDocumentPositionParams
-	if err := json.Unmarshal(msg.Params, &params); err != nil {
-		_ = s.sendError(msg.ID, CodeInvalidParams, "invalid hover params: "+err.Error())
-		return
-	}
-	doc := s.ensureAnalyzed(params.TextDocument.URI)
-	if doc == nil || doc.analysis == nil {
-		_ = s.sendResult(msg.ID, nil)
-		return
-	}
-	hover := computeHover(doc.analysis, doc.path, params.Position)
-	_ = s.sendResult(msg.ID, hover)
+	s.answerAtPosition(msg, "hover", func(doc *document, pos Position) any {
+		return computeHover(doc.analysis, doc.path, pos)
+	})
 }
 
 func (s *Server) handleDefinition(msg rpcMessage) {
+	s.answerAtPosition(msg, "definition", func(doc *document, pos Position) any {
+		return computeDefinition(doc.analysis, doc.path, pos, s.overlays())
+	})
+}
+
+// answerAtPosition answers a request about a position in a document with what compute finds there, or with null if the
+// document could not be analyzed.
+func (s *Server) answerAtPosition(msg rpcMessage, what string, compute func(*document, Position) any) {
 	if !s.isRequest(msg) {
 		return
 	}
 	var params TextDocumentPositionParams
 	if err := json.Unmarshal(msg.Params, &params); err != nil {
-		_ = s.sendError(msg.ID, CodeInvalidParams, "invalid definition params: "+err.Error())
+		_ = s.sendError(msg.ID, CodeInvalidParams, "invalid "+what+" params: "+err.Error())
 		return
 	}
 	doc := s.ensureAnalyzed(params.TextDocument.URI)
@@ -275,8 +271,7 @@ func (s *Server) handleDefinition(msg rpcMessage) {
 		_ = s.sendResult(msg.ID, nil)
 		return
 	}
-	loc := computeDefinition(doc.analysis, doc.path, params.Position, s.overlays())
-	_ = s.sendResult(msg.ID, loc)
+	_ = s.sendResult(msg.ID, compute(doc, params.Position))
 }
 
 func (s *Server) overlays() map[string][]byte {

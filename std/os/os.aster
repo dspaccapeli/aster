@@ -59,8 +59,12 @@ impl core.Display for Error {
     }
 }
 
-fn fail(op: Op, rc: i32) -> Error {
-    return Error { op: op, code: 0 - rc }
+// What a C call that gives nothing returned: 0, or the negative of an error's code.
+fn done(op: Op, rc: i32) -> Result<bool, Error> {
+    if rc < 0 {
+        return Result.Err(Error { op: op, code: 0 - rc })
+    }
+    return Result.Ok(true)
 }
 
 // Command-line arguments passed to the program (args[0] is the program name).
@@ -88,24 +92,12 @@ pub fn env(name: str) -> Option<str> {
 
 // Sets environment variable `name` to `value`.
 pub fn set_env(name: str, value: str) -> Result<bool, Error> {
-    unsafe {
-        let rc = aster_os_env_set(name, value)
-        if rc < 0 {
-            return Result.Err(fail(Op.SetEnv, rc))
-        }
-        return Result.Ok(true)
-    }
+    unsafe { return done(Op.SetEnv, aster_os_env_set(name, value)) }
 }
 
 // Removes environment variable `name`.
 pub fn unset_env(name: str) -> Result<bool, Error> {
-    unsafe {
-        let rc = aster_os_env_unset(name)
-        if rc < 0 {
-            return Result.Err(fail(Op.UnsetEnv, rc))
-        }
-        return Result.Ok(true)
-    }
+    unsafe { return done(Op.UnsetEnv, aster_os_env_unset(name)) }
 }
 
 // The current working directory.
@@ -121,13 +113,7 @@ pub fn cwd() -> Result<str, Error> {
 
 // Changes the current working directory.
 pub fn chdir(path: str) -> Result<bool, Error> {
-    unsafe {
-        let rc = aster_os_chdir(path)
-        if rc < 0 {
-            return Result.Err(fail(Op.Chdir, rc))
-        }
-        return Result.Ok(true)
-    }
+    unsafe { return done(Op.Chdir, aster_os_chdir(path)) }
 }
 
 // Flushes stdio and terminates the process immediately with `code`.
