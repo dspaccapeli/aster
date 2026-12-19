@@ -121,7 +121,7 @@ func (e *Emitter) emitClosureBody(eid ast.ExprID, ex ast.Expr, ret *types.Type) 
 		e.emitDropOps(e.drops.LambdaDrops[eid])
 		return
 	}
-	val := e.renderExpr(ex.RHS)
+	val := e.renderConsumed(ex.RHS) // copied into out_ret right away
 	e.flushPreStmts()
 	switch {
 	case ret == types.Void:

@@ -38,16 +38,19 @@ func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, meth
 	val := e.ptrOp(op, pt, recv, eid, args)
 	if (op == "read" || op == "take") && opaque(pt.Elem) && !consumed {
 		// val points into the slot, which may be freed or overwritten while the value is still in use: the value
-		// gets storage of its own. Only the storage is hoisted; the copy is made where the expression is evaluated.
+		// gets storage of its own. As for every other generic value made in storage, the copy is hoisted with the
+		// storage, so it runs before anything rendered after it (renderOrdered hoists earlier operands that call).
 		tmp := e.freshTmp("taken")
-		e.preStmts = append(e.preStmts, e.opaqueStorage(pt.Elem, tmp))
-		val = fmt.Sprintf("((void*)memcpy(%s, %s, %s->size))", tmp, val, e.typeInfoExpr(pt.Elem))
+		e.preStmts = append(e.preStmts,
+			e.opaqueStorage(pt.Elem, tmp),
+			fmt.Sprintf("memcpy(%s, %s, %s->size);", tmp, val, e.typeInfoExpr(pt.Elem)))
+		val = tmp
 	}
 	return val
 }
 
 // renderConsumed renders eid for a consumer that copies its value out before anything else runs (a let's storage,
-// out_ret, an enum's payload, a Ptr.write): a generic Ptr.read or Ptr.take there may yield the slot itself, with no copy of its own.
+// out_ret, an enum's payload, a Ptr.write, a `?`'s temporary, a variable assigned to): a generic Ptr.read or Ptr.take there may yield the slot itself, with no copy of its own.
 func (e *Emitter) renderConsumed(eid ast.ExprID) string {
 	switch e.checked.BuiltinMethods[eid] {
 	case "ptr.read", "ptr.take":

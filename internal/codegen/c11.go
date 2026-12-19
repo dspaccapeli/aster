@@ -1176,8 +1176,14 @@ func (e *Emitter) renderDivision(op lexer.Kind, t *types.Type, a, b string, divi
 }
 
 func (e *Emitter) emitAssign(sid ast.StmtID, s ast.Stmt) {
-	// The value is evaluated before the target, as the borrow checker assumes.
-	rhs := e.renderExpr(s.Expr)
+	// The value is evaluated before the target, as the borrow checker assumes. A variable as the target runs nothing,
+	// so the value is copied out right away.
+	var rhs string
+	if e.file.Exprs[s.Target].Kind == ast.ExprIdent {
+		rhs = e.renderConsumed(s.Expr)
+	} else {
+		rhs = e.renderExpr(s.Expr)
+	}
 	lhs := e.renderExpr(s.Target)
 	e.flushPreStmts()
 	tgtT := e.checked.ExprTypes[s.Target]
