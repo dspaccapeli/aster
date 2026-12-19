@@ -58,8 +58,8 @@ func toolchainKey(cfg CCConfig, runtimeDir string) (string, error) {
 			cc = fmt.Sprintf("%s %d %d", path, info.Size(), info.ModTime().UnixNano())
 		}
 	}
-	// The LTO mode changes what objects hold (ThinLTO and full LTO bitcode differ), and it depends on whether lld is
-	// installed, which this compiler's hash does not cover.
+	// The LTO mode changes what objects hold (ThinLTO and full LTO bitcode differ), and it depends on whether a
+	// matching lld is installed, which this compiler's hash does not cover.
 	key := fmt.Sprintf("%s\n%s\n%s\n%s\n%s\n%t\n%s", self, pkg.HashBytes(header), cc, cfg.Sysroot, cfg.Sanitizer, cfg.Release, cfg.lto())
 	return pkg.HashBytes([]byte(key)), nil
 }

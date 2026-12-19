@@ -5,7 +5,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -112,10 +114,41 @@ const (
 	ltoGCC = "gcc"
 )
 
-var lldAvailable = sync.OnceValue(func() bool {
-	_, err := exec.LookPath("ld.lld")
-	return err == nil
-})
+var thinLTOLinkerCache sync.Map // compiler -> bool
+
+// hasThinLTOLinker reports whether clang has an lld that can link its ThinLTO objects: the lld that clang itself would
+// run, from the same LLVM release or a newer one. An older lld cannot read newer bitcode, so it would fail every release
+// link. It asks clang and lld once per process.
+func (cfg CCConfig) hasThinLTOLinker() bool {
+	if ok, found := thinLTOLinkerCache.Load(cfg.Compiler); found {
+		return ok.(bool)
+	}
+	ok := false
+	if out, err := exec.Command(cfg.Compiler, "-print-prog-name=ld.lld").Output(); err == nil {
+		// A full path, or the bare name when clang finds no lld of its own.
+		if lld, err := exec.LookPath(strings.TrimSpace(string(out))); err == nil {
+			ccOut, _ := exec.Command(cfg.Compiler, "--version").Output()
+			lldOut, _ := exec.Command(lld, "--version").Output()
+			cc, ld := llvmMajor(string(ccOut)), llvmMajor(string(lldOut))
+			ok = cc > 0 && ld >= cc
+		}
+	}
+	thinLTOLinkerCache.Store(cfg.Compiler, ok)
+	return ok
+}
+
+var versionRE = regexp.MustCompile(`\b(\d+)\.\d+\.\d+`)
+
+// llvmMajor finds the major version in `clang --version` or `ld.lld --version` output, such as 18 in
+// "Ubuntu clang version 18.1.3" or "LLD 18.1.3 (compatible with GNU linkers)". It returns 0 when there is none.
+func llvmMajor(versionOutput string) int {
+	m := versionRE.FindStringSubmatch(versionOutput)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
 
 // lto returns the link-time optimization mode of the configuration.
 func (cfg CCConfig) lto() string {
@@ -128,8 +161,8 @@ func (cfg CCConfig) lto() string {
 	case "gcc":
 		return ltoGCC
 	}
-	// Apple's ld64 runs ThinLTO itself; elsewhere ThinLTO with a cache needs lld.
-	if runtime.GOOS == "darwin" || lldAvailable() {
+	// Apple's ld64 runs ThinLTO itself; elsewhere ThinLTO with a cache needs an lld that matches clang.
+	if runtime.GOOS == "darwin" || cfg.hasThinLTOLinker() {
 		return ltoThin
 	}
 	return ltoFull
@@ -232,7 +265,7 @@ func (cfg CCConfig) Describe() string {
 		case ltoThin:
 			s += ", ThinLTO"
 		case ltoFull:
-			s += ", full LTO (install lld for cached ThinLTO)"
+			s += ", full LTO (install clang's lld for cached ThinLTO)"
 		case ltoGCC:
 			s += ", LTO"
 		}

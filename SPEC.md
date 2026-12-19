@@ -706,8 +706,9 @@ All C is compiled with `-std=c11 -fwrapv -fno-strict-aliasing`; `-fwrapv` is wha
   ```
   ThinLTO optimizes each package on its own core, and its cache keeps the code generated for every package whose
   inputs did not change, so a release rebuild costs about what the change costs. Apple's linker runs ThinLTO itself
-  (`-Wl,-cache_path_lto,<cache>/lto`). Without lld, clang falls back to full LTO (`-flto`), which re-optimizes the whole
-  program on one core at every link; gcc uses its own LTO (`-flto=auto`).
+  (`-Wl,-cache_path_lto,<cache>/lto`). Without an lld from clang's LLVM release or a newer one (an older lld cannot
+  read clang's bitcode), clang falls back to full LTO (`-flto`), which re-optimizes the whole program on one core at
+  every link; gcc uses its own LTO (`-flto=auto`).
 
 ---
 
