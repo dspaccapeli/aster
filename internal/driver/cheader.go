@@ -3,16 +3,14 @@ package driver
 import (
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
 	"aster-lang/internal/pkg"
 )
 
-// headerStamps reads the files that a C compiler listed in depFile as included, and returns the stamp of each. Headers
-// of C libraries are outside the project and can change without it, when a library is upgraded.
-func headerStamps(depFiles []string) map[string]string {
+// cInputStamps records files read by the C compiler, including headers and included C sources.
+func cInputStamps(depFiles []string) map[string]string {
 	stamps := make(map[string]string)
 	for _, depFile := range depFiles {
 		data, err := os.ReadFile(depFile)
@@ -22,7 +20,7 @@ func headerStamps(depFiles []string) map[string]string {
 		// A make rule: "main.o: main.c a.h \" and more files on the next lines.
 		_, files, _ := strings.Cut(strings.ReplaceAll(string(data), "\\\n", " "), ": ")
 		for _, f := range splitFlags(strings.ReplaceAll(files, "$$", "$")) {
-			if stamp, ok := fileStamp(f); ok && filepath.Ext(f) != ".c" {
+			if stamp, ok := fileStamp(f); ok {
 				stamps[f] = stamp
 			}
 		}
@@ -30,8 +28,8 @@ func headerStamps(depFiles []string) map[string]string {
 	return stamps
 }
 
-// headersUnchanged reports whether every header still has its stamp.
-func headersUnchanged(stamps map[string]string) bool {
+// cInputsUnchanged reports whether every C input still has its stamp.
+func cInputsUnchanged(stamps map[string]string) bool {
 	for f, want := range stamps {
 		if stamp, ok := fileStamp(f); !ok || stamp != want {
 			return false

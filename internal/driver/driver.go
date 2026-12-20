@@ -70,7 +70,7 @@ type pkgMeta struct {
 	IsTest         bool              `json:"is_test,omitempty"`
 	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
 	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
-	CHeaders       map[string]string `json:"c_headers,omitempty"` // stamps of the headers its calls to C libraries read
+	CInputs        map[string]string `json:"c_inputs,omitempty"` // stamps of files the C compiler read
 }
 
 // identity is what a package's objects were built from: its sources, its dependencies' interfaces and the toolchain.
@@ -443,7 +443,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			meta.IsMain == isMain &&
 			meta.IsTest == (isMain && opts.TestMode) &&
 			maps.Equal(meta.DepIfaceHashes, depHashes) &&
-			headersUnchanged(meta.CHeaders) &&
+			cInputsUnchanged(meta.CInputs) &&
 			allObjsExist && fileExists(ifacePath) && fileExists(headerPath) {
 			if err := checkAllowUnsafe(p, meta.UsesUnsafe, meta.UnsafeReason, allowedUnsafe); err != nil {
 				return nil, err
@@ -496,8 +496,11 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err := pkg.WriteFileAtomic(ifacePath, ifaceBytes, 0644); err != nil {
 			return nil, err
 		}
-		if err := pkg.WriteFileAtomic(headerPath, []byte(headerC), 0644); err != nil {
-			return nil, err
+		// C dependency files track this header's stamp too. Preserve it when its contents agree.
+		if old, err := os.ReadFile(headerPath); err != nil || string(old) != headerC {
+			if err := pkg.WriteFileAtomic(headerPath, []byte(headerC), 0644); err != nil {
+				return nil, err
+			}
 		}
 		if err := pkg.WriteFileAtomic(cPath, []byte(sourceC), 0644); err != nil {
 			return nil, err
@@ -524,19 +527,19 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		}
 		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles)}
 		// Track transitive includes for both wrappers and companion C, even without link.
-		readsHeaders := func(obj string) []string {
+		depFlags := func(obj string) []string {
 			depFile := obj + ".d"
 			pending.depFiles = append(pending.depFiles, depFile)
 			return append([]string{"-MD", "-MF", depFile}, libCflags...)
 		}
 		var cflags []string
 		if codegen.CallsC(cp.checked) {
-			cflags = readsHeaders(objPath)
+			cflags = depFlags(objPath)
 		}
 		pkgIdx := len(metas)
 		jobs = append(jobs, compileJob{cFile: cPath, incDirs: incDirs, cflags: cflags, outObj: objPath, pkgIdx: pkgIdx, prebuilt: prebuilt})
 		for i, cf := range p.CFiles {
-			flags := append([]string{"-I", p.Dir}, readsHeaders(cObjPaths[i])...)
+			flags := append([]string{"-I", p.Dir, "-I", runtimeDir}, depFlags(cObjPaths[i])...)
 			jobs = append(jobs, compileJob{cFile: cf, incDirs: incDirs, cflags: flags, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
 		}
 
@@ -594,7 +597,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 				continue
 			}
 			if len(m.depFiles) > 0 {
-				m.meta.CHeaders = headerStamps(m.depFiles)
+				m.meta.CInputs = cInputStamps(m.depFiles)
 			}
 			identity := m.meta.identity()
 			for i := m.firstObj; i < m.endObj; i++ {

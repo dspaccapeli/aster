@@ -12,7 +12,6 @@ import (
 const imageH = `#include <stdint.h>
 typedef struct Image Image;
 typedef struct { double x, y; } Point;
-typedef struct { Point min; Point max; int32_t tag; } Box;
 typedef struct { char *data; int64_t size; } Buffer;
 void inspect(Buffer buf);
 Image *image_open(const char *path);
@@ -21,7 +20,7 @@ long long image_bytes(Image *image);
 void image_seek(Image *image, long long offset);
 void image_size(Image *image, int *width, long long *bytes);
 Point point_add(Point a, Point b);
-double box_area(const Box *box);
+Point get_point(void);
 void set_callback(int (*cb)(int));
 int (*get_callback(void))(int);
 void variadic(int count, ...);
@@ -46,14 +45,20 @@ func TestExternIsCheckedAgainstHeader(t *testing.T) {
 		{"pointer to another type", `extern "C" fn image_size(image: rawptr, width: Ptr<f64>, bytes: Ptr<i64>)`, "pointer"},
 		{"unknown function", `extern "C" fn image_resise(image: rawptr) -> i32`, "a C header must declare"},
 		{"struct", "@copy struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, ""},
-		{"struct with fields swapped", "@copy struct Point { y: f64, x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "field y of struct Point"},
-		{"struct with another field type", "@copy struct Point { x: i64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "field x of struct Point"},
-		{"struct missing a field", "@copy struct Point { x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "struct Point has another size"},
+		{"struct with fields swapped", "@copy struct Point { y: f64, x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, ""},
+		{"struct with narrowing field", "@copy struct Point { x: i64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "conversion"},
+		{"struct with extra C field", "@copy struct Point { x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, ""},
+		{"struct with missing C field", "@copy struct Point { x: f64, z: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "z"},
+		{"returned struct with missing C field", "@copy struct Point { z: f64 }\n" + `extern "C" fn get_point() -> Point`, "z"},
 		{"pointer field", "@copy struct Buffer { data: rawptr, size: i64 }\n" + `extern "C" fn inspect(buf: Buffer)`, ""},
-		{"integer for pointer field", "@copy struct Buffer { data: usize, size: i64 }\n" + `extern "C" fn inspect(buf: Buffer)`, "field data of struct Buffer"},
-		{"pointer for integer field", "@copy struct Buffer { data: rawptr, size: rawptr }\n" + `extern "C" fn inspect(buf: Buffer)`, "field size of struct Buffer"},
-		{"nested struct behind a pointer", "@copy struct P { x: f64, y: f64 }\n@copy struct Box { min: P, max: P, tag: i32 }\n" + `extern "C" fn box_area(box: Ptr<Box>) -> f64`, ""},
-		{"nested struct that differs", "@copy struct P { x: f64, y: i64 }\n@copy struct Box { min: P, max: P, tag: i32 }\n" + `extern "C" fn box_area(box: Ptr<Box>) -> f64`, "field min.y of struct Box"},
+		{"integer for pointer field", "@copy struct Buffer { data: usize, size: i64 }\n" + `extern "C" fn inspect(buf: Buffer)`, "pointer"},
+		{"pointer for integer field", "@copy struct Buffer { data: rawptr, size: rawptr }\n" + `extern "C" fn inspect(buf: Buffer)`, "pointer"},
+		{"pointer to nonempty struct", "@copy struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_scale(p: Ptr<Point>)`, "C has no type like"},
+		{"returned pointer to nonempty struct", "@copy struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_ptr() -> Ptr<Point>`, "C has no type like"},
+		{"pointer to pointer to nonempty struct", "@copy struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_ptr(p: Ptr<Ptr<Point>>)`, "C has no type like"},
+		{"nested struct", "@copy struct P { x: f64 }\n@copy struct Point { x: P, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "C has no type like"},
+		{"noncopy struct", "struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "C has no type like"},
+		{"empty struct by value", "@copy struct Point {}\n" + `extern "C" fn get_point() -> Point`, "C has no type like"},
 		{"callback", `extern "C" fn set_callback(cb: fn(i32) -> i32)`, ""},
 		{"callback parameter type", `extern "C" fn set_callback(cb: fn(f64) -> i32)`, "incompatible"},
 		{"callback parameter count", `extern "C" fn set_callback(cb: fn() -> i32)`, "incompatible"},
@@ -102,11 +107,12 @@ func TestExternRequiresPrototype(t *testing.T) {
 	}
 }
 
-func TestCompanionTracksPrivateHeadersWithoutLink(t *testing.T) {
+func TestCompanionTracksPrivateIncludesWithoutLink(t *testing.T) {
 	root := writeProject(t, map[string]string{
 		"app/private/value.h": "#ifndef API_IMPL\n#error private header\n#endif\n#define VALUE 11\n",
+		"app/private/value.c": "int number(void) { return VALUE; }\n",
 		"app/api.h":           "int number(void);\n",
-		"app/api.c":           "#define API_IMPL\n#include \"private/value.h\"\nint number(void) { return VALUE; }\n",
+		"app/api.c":           "#define API_IMPL\n#include \"private/value.h\"\n#include \"private/value.c\"\n",
 		"app/main.aster":      "extern \"C\" fn number() -> i32\nfn main() -> i32 { unsafe { return number() } }\n",
 	})
 	opts := packageOptions(t)
@@ -114,46 +120,54 @@ func TestCompanionTracksPrivateHeadersWithoutLink(t *testing.T) {
 	if _, err := driver.BuildProject(root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "app/private/value.h"), []byte("#error changed private header\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), "changed private header") {
-		t.Fatalf("want the changed private header to be read, got %v", err)
+	for _, file := range []string{"value.h", "value.c"} {
+		path := filepath.Join(root, "app/private", file)
+		original, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("#error changed private include\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), "changed private include") {
+			t.Fatalf("want the changed private %s to be read, got %v", file, err)
+		}
+		if err := os.WriteFile(path, original, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
 // Calls convert as C does, whatever the function: standard ones, variadic ones, macros, callbacks and structs by value.
 func TestCallsThroughHeader(t *testing.T) {
 	root := writeProject(t, map[string]string{
-		"geo/geo.h": `typedef struct { double x, y; } Point;
+		"geo/geo.h": `typedef struct __attribute__((packed)) { double y; int flags; double x; } Point;
 Point point_add(Point a, Point b);
-void point_scale(Point *p, double k);
+Point point_scale(Point p, double k);
 long long wide(long long n);
 #define TWICE(n) ((n) * 2)
 #define main not_main
 #define v_a broken(
 `,
 		"geo/geo.c": `#include "geo.h"
-Point point_add(Point a, Point b) { Point r = { a.x + b.x, a.y + b.y }; return r; }
-void point_scale(Point *p, double k) { p->x *= k; p->y *= k; }
+Point point_add(Point a, Point b) {
+    return (Point){ .x = a.x + b.x + a.flags, .y = a.y + b.y + b.flags, .flags = 123 };
+}
+Point point_scale(Point p, double k) {
+    return (Point){ .x = p.x * k + p.flags, .y = p.y * k, .flags = 456 };
+}
 long long wide(long long n) { return n; }
 `,
 		"geo/geo.aster": `@copy pub struct Point { pub x: f64, pub y: f64 }
 extern "C" fn point_add(a: Point, b: Point) -> Point
-extern "C" fn point_scale(p: Ptr<Point>, k: f64)
+extern "C" fn point_scale(p: Point, k: f64) -> Point
 extern "C" fn TWICE(n: i32) -> i32
 pub extern "C" fn wide(n: i32) -> i64
 pub fn add(a: Point, b: Point) -> Point { unsafe { return point_add(a, b) } }
-pub fn scaled(a: Point, k: f64) -> Point {
-    unsafe {
-        let p: Ptr<Point> = ptr_alloc(1)
-        p.write(a)
-        point_scale(p, k)
-        let r = p.read()
-        p.free()
-        return r
-    }
-}
+pub fn scaled(a: Point, k: f64) -> Point { unsafe { return point_scale(a, k) } }
 pub fn twice(n: i32) -> i32 { unsafe { return TWICE(n) } }
 `,
 		"app/callback.h": `static inline int twice(int n) { return n * 2; }

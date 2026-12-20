@@ -61,16 +61,11 @@ func (e *Emitter) emitCCalls(libs []pkg.CLibrary, localHeaders []string) {
 	}
 	e.sb.WriteString(cCallDiagnostics)
 
-	checkedStructs := map[*types.Type]bool{}
 	for _, did := range e.file.Top {
 		sig := e.checked.DeclSigs[did]
 		if e.file.Decls[did].Kind != ast.DeclExternFn || !isForeign(sig) {
 			continue
 		}
-		for _, p := range sig.Params {
-			e.emitCLayoutCheck(sig, p.Type, checkedStructs)
-		}
-		e.emitCLayoutCheck(sig, sig.Return, checkedStructs)
 		e.emitCCall(sig)
 	}
 }
@@ -105,16 +100,12 @@ const cCallDiagnostics = `#pragma GCC diagnostic error "-Wconversion"
 // line of the declaration.
 func (e *Emitter) emitCCall(sig *types.FnSig) {
 	var params, args []string
-	var body strings.Builder
 	for i, p := range sig.Params {
 		name := fmt.Sprintf("a%d", i)
 		params = append(params, e.cParamType(p, true)+" "+name)
 		switch {
-		case isCStruct(p.Type):
-			fmt.Fprintf(&body, "%s c%d; memcpy(&c%d, &%s, sizeof c%d); ", p.Type.Name, i, i, name, i)
-			name = fmt.Sprintf("c%d", i)
-		case p.Type.Kind == types.KindPtr && isCStruct(p.Type.Elem):
-			name = fmt.Sprintf("(%s*)%s", p.Type.Elem.Name, name)
+		case p.Type.Kind == types.KindStruct:
+			name = convertCStruct(p.Type, p.Type.Name, name, true)
 		case passAsVoidPtr(p.Type):
 			name = "(void*)" + name
 		}
@@ -125,26 +116,33 @@ func (e *Emitter) emitCCall(sig *types.FnSig) {
 	}
 	call := fmt.Sprintf("%s(%s)", sig.Name, strings.Join(args, ", "))
 	ret := e.cType(sig.Return, true)
+	var body string
 	switch t := sig.Return; {
 	case t == nil || t.Kind == types.KindVoid:
-		fmt.Fprintf(&body, "(void)%s;", call)
-	case isCStruct(t):
-		fmt.Fprintf(&body, "%s c = %s; %s r; memcpy(&r, &c, sizeof r); return r;", t.Name, call, ret)
-	case t.Kind == types.KindPtr && isCStruct(t.Elem):
-		fmt.Fprintf(&body, "%s* r = %s; return (void*)r;", t.Elem.Name, call)
+		body = "(void)" + call + ";"
+	case t.Kind == types.KindStruct:
+		body = fmt.Sprintf("%s c = %s; return %s;", t.Name, call, convertCStruct(t, ret, "c", false))
 	case passAsVoidPtr(t):
-		fmt.Fprintf(&body, "void* r = %s; return r;", call)
+		body = fmt.Sprintf("void* r = %s; return r;", call)
 	default:
-		fmt.Fprintf(&body, "return %s;", call)
+		body = "return " + call + ";"
 	}
 	e.emitLineDirective(sig.Span)
 	e.lastLine = 0
-	e.line("%s %s(%s) { %s }", ret, e.fnCSymbol(sig), strings.Join(params, ", "), body.String())
+	e.line("%s %s(%s) { %s }", ret, e.fnCSymbol(sig), strings.Join(params, ", "), body)
 }
 
-// isCStruct reports whether t is a struct that stands for the C struct of the same name.
-func isCStruct(t *types.Type) bool {
-	return t != nil && t.Kind == types.KindStruct && t.InstArgs == nil && len(t.Fields) > 0
+// convertCStruct constructs a value by copying fields by name. C owns the layout and ABI of both values.
+func convertCStruct(t *types.Type, target, value string, toC bool) string {
+	var fields []string
+	for _, f := range t.Fields {
+		dst, src := f.Name, MangleField(f.Name)
+		if !toC {
+			dst, src = src, dst
+		}
+		fields = append(fields, fmt.Sprintf(".%s = %s.%s", dst, value, src))
+	}
+	return fmt.Sprintf("(%s){ %s }", target, strings.Join(fields, ", "))
 }
 
 // passAsVoidPtr reports whether the C compiler would reject a correct pointer of type t, so that it is passed unchecked.
@@ -158,38 +156,7 @@ func passAsVoidPtr(t *types.Type) bool {
 	case types.KindI64, types.KindU64, types.KindIsize, types.KindUsize, types.KindPtr, types.KindRawPtr, types.KindFn:
 		return true
 	case types.KindStruct:
-		return !isCStruct(t.Elem) // an empty struct: a handle whose C type is only known by pointer
+		return true // an opaque handle; the checker disallows pointers to nonempty structs
 	}
 	return false
-}
-
-// emitCLayoutCheck emits assertions that a struct which t is, or points to, is laid out as the C struct of its name.
-func (e *Emitter) emitCLayoutCheck(sig *types.FnSig, t *types.Type, done map[*types.Type]bool) {
-	if t != nil && t.Kind == types.KindPtr {
-		t = t.Elem
-	}
-	if !isCStruct(t) || done[t] {
-		return
-	}
-	done[t] = true
-	asterC := e.cType(t, false)
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "_Static_assert(sizeof(%s) == sizeof(%s), \"struct %s has another size in C\");", t.Name, asterC, t.Name)
-	var fields func(st *types.Type, cPath, asterPath string)
-	fields = func(st *types.Type, cPath, asterPath string) {
-		for _, f := range st.Fields {
-			c, a := cPath+f.Name, asterPath+MangleField(f.Name)
-			cv, av := fmt.Sprintf("((%s*)0)->%s", t.Name, c), fmt.Sprintf("((%s*)0)->%s", asterC, a)
-			// GCC and Clang distinguish pointers, integers, floats and records even when their sizes match.
-			fmt.Fprintf(&sb, " _Static_assert(offsetof(%s, %s) == offsetof(%s, %s) && sizeof(%s) == sizeof(%s) && __builtin_classify_type(%s) == __builtin_classify_type(%s), \"field %s of struct %s has another type or place in C\");",
-				t.Name, c, asterC, a, cv, av, cv, av, c, t.Name)
-			if isCStruct(f.Type) {
-				fields(f.Type, c+".", a+".")
-			}
-		}
-	}
-	fields(t, "", "")
-	e.emitLineDirective(sig.Span)
-	e.lastLine = 0
-	e.line("%s", sb.String())
 }

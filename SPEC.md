@@ -643,7 +643,8 @@ that library. Paths are relative to the C compiler's include directories.
 
 When generating C wrappers, Aster also includes standard C headers and every `.h` file directly in the package directory.
 For companion C code, declare the function in a header beside the `.c` file and include that header in the `.c` file
-so the compiler checks the definition too. Keep private headers in a subdirectory.
+so the compiler checks the definition too. Keep private headers in a subdirectory. Native companion C code can include
+`runtime.h` with quotes or angle brackets.
 
 - Aster generates a C wrapper that takes the Aster types and calls the function declared in the header. Clang and GCC
   reject wrong argument counts, many narrowing conversions and incompatible pointer types. The build does not verify
@@ -654,14 +655,20 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 - A variadic function or a macro can be declared with the arguments it is called with. C applies its usual variadic
   argument promotions, and the prototype checks the fixed arguments. Use a fixed-signature C adapter when the types of
   arguments passed through `...` depend on a format string or another value.
-- `str` is passed as a `const char*`. For a struct, Aster checks the size of the C type of the same name and each declared
-  field's offset, size and category (integer, floating point, pointer or record). It does not check the target type of a
-  pointer field. An empty struct can represent an opaque handle behind a pointer. `Slice`, enums and generic types cannot be passed.
+- `str` is passed as a `const char*`. Nonempty, non-generic `@copy` structs with primitive fields (numbers, `bool` and
+  `rawptr`) can be passed and returned by value. The C wrapper copies fields by name between the Aster struct and a C
+  type of the same name. The C compiler handles field order, padding and alignment, and diagnoses missing fields and
+  incompatible conversions. Extra C fields are zero-initialized when passing a value and ignored when returning one.
+  The caller is responsible for ensuring that omitted fields can safely be zero.
+- For pointers to C structs, use an empty Aster struct as an opaque handle or a companion C adapter. Nested structs,
+  enums, `Slice` and generic structs by value require a C adapter.
 - With ordinary pointer and integer conversions the checks permit differences in signedness and `const`. They also
   leave the target types of `rawptr`, pointers to pointers and pointers to 64-bit integers or `isize`/`usize` unchecked.
   Function pointers passed through those unchecked pointer types can bypass signature validation.
-- A package rebuilds when a header included by its wrappers or companion C files changes. Programs that link installed
-  libraries relink on every build. `aster check` and the language server do not read C headers.
+- A package rebuilds when a file included by its wrappers or companion C files changes. Generated Aster headers retain
+  their timestamps when their contents stay the same, so changing a dependency's implementation alone does not force
+  recompilation. Programs that link installed libraries relink on every build. `aster check` and the language server
+  do not read C headers.
 - The `aster_` prefix is reserved for native Aster C backends (§8). Extern declarations using this prefix call the
   native ABI directly, with Aster-specific types and parameter modes, and bypass foreign header checks. Use other
   names for ordinary C functions. Calls to native backends still require `unsafe`.

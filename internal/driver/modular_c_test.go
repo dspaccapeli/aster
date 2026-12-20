@@ -123,13 +123,14 @@ pub fn add(a: i32, b: i32) -> i32 {
     return result
 }
 `,
-		"cwrap/cwrap.c": `#include "runtime.h"
+		"cwrap/cwrap.c": `#include <runtime.h>
 void aster_cwrap_native_add(int32_t* a, int32_t b) { *a += b; }
 `,
 		"app/main.aster": `import "cwrap"
 import "std/io"
+extern "C" fn abs(n: i32) -> i32
 fn main() -> i32 {
-    io.println(cwrap.add(20, 22))
+    unsafe { io.println(abs(cwrap.add(20, 22))) }
     return 0
 }
 `,
@@ -159,7 +160,7 @@ fn main() -> i32 {
 	}
 
 	// Editing cwrap/cwrap.c must recompile ONLY cwrap (not app or std/*).
-	if err := os.WriteFile(filepath.Join(root, "cwrap", "cwrap.c"), []byte(`#include "runtime.h"
+	if err := os.WriteFile(filepath.Join(root, "cwrap", "cwrap.c"), []byte(`#include <runtime.h>
 void aster_cwrap_native_add(int32_t* a, int32_t b) { *a += b + 100; }
 `), 0644); err != nil {
 		t.Fatal(err)

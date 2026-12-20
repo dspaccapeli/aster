@@ -177,7 +177,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.diags.Add(p.Span, "extern \"C\" parameter %q cannot use inout; pass a Ptr<T> or rawptr instead", p.Name)
 		}
 		if foreign && !hasCType(pt) {
-			c.diags.Add(p.Span, "extern \"C\" parameter %q: C has no type like %s", p.Name, pt)
+			c.diags.Add(p.Span, "extern \"C\" parameter %q: C has no type like %s; use a companion C adapter", p.Name, pt)
 		}
 		params = append(params, ParamInfo{Mode: p.Mode, Name: p.Name, Type: pt, Span: p.Span})
 	}
@@ -188,7 +188,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or rawptr and convert", d.Name)
 		}
 		if foreign && !hasCType(ret) {
-			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q: C has no type like %s", d.Name, ret)
+			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q: C has no type like %s; use a companion C adapter", d.Name, ret)
 		}
 	}
 	isTest := false
@@ -706,7 +706,21 @@ func hasCType(t *Type) bool {
 	case KindEnum, KindSlice:
 		return false
 	case KindStruct:
-		return t.InstArgs == nil
+		if !t.IsCopy || t.InstArgs != nil || len(t.Fields) == 0 {
+			return false
+		}
+		for _, f := range t.Fields {
+			if !f.Type.IsNumeric() && f.Type.Kind != KindBool && f.Type.Kind != KindRawPtr {
+				return false
+			}
+		}
+	case KindPtr:
+		// Shared memory requires a known layout. Struct pointers are opaque handles only.
+		elem := t.Elem
+		for elem.Kind == KindPtr {
+			elem = elem.Elem
+		}
+		return elem.Kind != KindStruct || (len(elem.Fields) == 0 && elem.InstArgs == nil)
 	}
 	return true
 }
