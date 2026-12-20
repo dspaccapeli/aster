@@ -102,6 +102,34 @@ func TestRebuiltObjectWithSameStampIsRelinked(t *testing.T) {
 	}
 }
 
+// A build records the program it linked itself. When another build of the same output renames its program over this
+// one in between, the next build must not take that program for its own.
+func TestLinkRecordsItsOwnProgram(t *testing.T) {
+	root := t.TempDir()
+	writeBenchProject(t, root, 1, 2)
+	opts := benchOpts(t, root, false)
+	opts.GlobalCacheDir = filepath.Join(root, ".global-cache")
+	other := filepath.Join(root, "other-program")
+	writeFile(t, other, "another build's program, of another size")
+	restore := driver.SetAfterLinkRename(func(out string) {
+		if err := os.Rename(other, out); err != nil {
+			t.Error(err)
+		}
+	})
+	_, err := driver.BuildProject(root, "app", opts)
+	restore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := driver.BuildProject(root, "app", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.Linked {
+		t.Fatal("another build's program was kept as up to date")
+	}
+}
+
 // `aster run` keeps the program in the build cache, separately for dev and release, so running it again links nothing.
 func TestCachedOutputIsReused(t *testing.T) {
 	root := t.TempDir()

@@ -12,6 +12,9 @@ import (
 
 var linkSeq atomic.Int64
 
+// afterLinkRename, when set by a test, runs right after a link's program is renamed into place.
+var afterLinkRename func(out string)
+
 // linkInput is an object to link and what it was built from: a key that changes whenever the build would compile the
 // object differently. The build's own cache keys say when an object is out of date, so they also say when the program is.
 type linkInput struct {
@@ -24,7 +27,8 @@ type linkInput struct {
 // lives in cacheDir.
 //
 // It links into a temporary file next to outBin and renames it into place, so a program that is running, or another
-// build of the same program, never sees half a file.
+// build of the same program, never sees half a file. An outBin that exists and is not a regular file, such as
+// /dev/null, is linked to directly and every time: renaming over it would replace the device itself.
 func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, outBin string) (bool, error) {
 	absOut, err := filepath.Abs(outBin)
 	if err != nil {
@@ -36,6 +40,17 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, o
 	}
 	sum := sha256.Sum256([]byte(absOut))
 	recordPath := filepath.Join(cacheDir, "link", hex.EncodeToString(sum[:8]))
+	objFiles := make([]string, len(objs))
+	for i, o := range objs {
+		objFiles[i] = o.path
+	}
+	if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
+		_ = os.Remove(recordPath)
+		if err := LinkObjects(cfg, objFiles, absOut); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
 	if rec, err := os.ReadFile(recordPath); err == nil {
 		if stamp, ok := fileStamp(absOut); ok && string(rec) == key+"\n"+stamp {
 			return false, nil
@@ -48,18 +63,20 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, o
 	}
 	tmp := filepath.Join(filepath.Dir(absOut), fmt.Sprintf(".%s.%d-%d.link-tmp", filepath.Base(absOut), os.Getpid(), linkSeq.Add(1)))
 	defer os.Remove(tmp) // does nothing once it is renamed
-	objFiles := make([]string, len(objs))
-	for i, o := range objs {
-		objFiles[i] = o.path
-	}
 	if err := LinkObjects(cfg, objFiles, tmp); err != nil {
 		return false, err
 	}
+	// The stamp is taken from this link's own file, which the rename keeps. Taken from outBin after the rename, it
+	// could be that of another build's program renamed over this one in between, which this record would then vouch for.
+	stamp, stamped := fileStamp(tmp)
 	if err := os.Rename(tmp, absOut); err != nil {
 		return false, err
 	}
+	if afterLinkRename != nil {
+		afterLinkRename(absOut)
+	}
 	// The record is only an optimization: if it cannot be written, the next build links again.
-	if stamp, ok := fileStamp(absOut); ok && os.MkdirAll(filepath.Dir(recordPath), 0755) == nil {
+	if stamped && os.MkdirAll(filepath.Dir(recordPath), 0755) == nil {
 		_ = os.WriteFile(recordPath, []byte(key+"\n"+stamp), 0644)
 	}
 	return true, nil
