@@ -214,7 +214,8 @@ A `fn` value can be stored in a local, field or slice, passed, returned and call
 (`pkg.name` is a value too). `extern` and `unsafe` functions cannot be used as values, nor can functions that take a
 `borrow fn`.
 
-> **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded, not called. (`thread.spawn` and `task.spawn` take `once fn() -> T`, §3.5.)
+> **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded, not called.
+> (`thread.spawn` and `task.spawn` take `@sendable once fn() -> T` with `T: Sendable`, §3.5 and §6.3.)
 
 #### Generic structs and enums
 
@@ -820,15 +821,17 @@ lives as `*.c`/`*.h` files inside its own package directory, and is compiled and
   wait lists therefore serve both (§10.3).
 
 Library packages add, in their own C files:
-- `std/thread`: `aster_thread_spawn_any` / `aster_thread_join_any` (`pthread`). `thread.spawn<T>` takes a `once fn() -> T`
-  (§3.5): the new thread calls it, which hands it everything the closure captured.
+- `std/thread`: `aster_thread_spawn_any` / `aster_thread_join_any` (`pthread`).
+  `thread.spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T>` moves the closure to the new thread,
+  which calls it (§3.5 and §6.3).
 - The blocks behind `std/sync`'s handles: each starts with an atomic count of handles (`aster_handle_retain`,
   `aster_handle_release`). A mutex block adds whether it is held, by whom, and a list of waiters; a channel block a
   lock-free ring's `head`, `tail` and per-slot stamps (after Rust's bounded channel), and, under a lock taken only to
   wait or wake, lists of waiting receivers, senders and selects and the counts of senders and receivers. The values
   themselves live in memory the Aster code allocates with `Ptr<T>`, so one compiled body serves every `T` (D3).
 
-*(Because structs cannot store references and a closure's `sink` captures transfer full ownership, a value moved into `thread.spawn` is data-race free with zero compiler extensions.)*
+Thread safety follows from ownership, call-site exclusivity (§4.4) and the compiler's `Sendable` checks (§6.3),
+provided that underlying `unsafe` code is sound. `Sendable` adds no witness table or runtime check.
 
 ### 8.4 C11 Compiler Invocations
 Every build prints which profile it used; `--timings` adds where the time went (Aster to C, C to objects, linking).
@@ -895,12 +898,12 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `std/mem` | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | `Vec<T>`, a growable array that owns its elements |
 | `std/map` | `Map<K, V>`, an insertion-ordered hash map (`Eq + Hash` keys) |
-| `std/thread` | OS threads: `spawn<T: Sendable>(f: @sendable once fn() -> T) -> JoinHandle<T>`; `Bound`, for types that stay on their thread (§6.3) |
+| `std/thread` | OS threads: `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T>`; `Bound`, for types that stay on their thread (§6.3) |
 | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
 | `std/os`, `std/fs` | Arguments, environment, working directory, exit; files and directories |
 | `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) for `aster test` |
-| `@aster/task` | Tasks: `spawn<T: Sendable>(f: @sendable once fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
+| `@aster/task` | Tasks: `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
 | `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |
 
 `@aster/task` ([dspaccapeli/aster-task](https://github.com/dspaccapeli/aster-task)) and `@aster/net` ([dspaccapeli/aster-net](https://github.com/dspaccapeli/aster-net)) are official external packages imported through `aster.pkg` (§7.1).
@@ -953,10 +956,10 @@ while sync.select(|s| {
 
 ### 10.2 Fork-join
 
-`task.join(f, g)` (in `@aster/task`) runs two `borrow fn()` closures at the same time, `f` here and `g` as a task, and
-returns when both are done. Because neither outlives the call, they may borrow the caller's variables, which `spawn`'s
-closures cannot. The rule for two closures in one call (§3.5) is what makes this safe: if either closure changes a
-variable, the other cannot use it. Results come back through captured variables.
+`task.join(f: @sendable borrow fn(), g: @sendable borrow fn())` (in `@aster/task`) runs `f` here and `g` as a task,
+and returns when both are done. Because neither outlives the call, they may borrow the caller's variables. The compiler
+checks their captures for `Sendable` (§6.3) and enforces exclusive access to overlapping places (§4.4). Results come back
+through captured variables.
 
 ```sway
 fn scale(inout s: Slice<f64>, k: f64) {
@@ -984,9 +987,9 @@ scale(inout v.as_slice(), 2.0)
 ### 10.3 Tasks
 
 `task.spawn(f)` starts `f` as a *task*: a lightweight thread, many of which run on one worker thread per CPU (D12).
-It takes the same `@sendable once fn() -> T` as `thread.spawn`, with the same `sink` captures, and returns a `Task<T>` whose
-`join` waits for the result. Tasks and threads follow the same rules and share through the same `std/sync` types, so
-which one runs a piece of code is a choice made where it starts, not a kind of function (no `async`, P5).
+It takes the same `@sendable once fn() -> T` as `thread.spawn`, with `T: Sendable` and the same `sink` captures, and
+returns a `Task<T>` whose `join` waits for the result. Tasks and threads follow the same rules and share through the same
+`std/sync` types, so which one runs a piece of code is a choice made where it starts, not a kind of function (no `async`, P5).
 
 ```sway
 let results = sync.Receiver<i64>.new(100)
