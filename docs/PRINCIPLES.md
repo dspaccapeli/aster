@@ -28,9 +28,12 @@ point. Sharing by counting is used only where a value is naturally shared and im
 - Every operation that panics has a form that returns `Option` or `Result` instead (`m[k]` and `m.get(k)`).
 
 **P5. No special cases. One way to do each thing.**
+- Keep the language as small as possible while making it useful. Make common operations simple, make dangerous
+  operations explicit, and provide an escape hatch for uncommon operations.
 - One text type, one generics model, one way to index.
 - Before adding a construct, compare with Go, Swift, Rust and Zig, and prefer what they share.
 - Prefer a library over a language feature, and a general feature over a narrow one.
+- Delegate C-specific complexity to companion C code and the C compiler where practical.
 
 **P6. A small compiler.** Go host, C11 output, forward-only type inference, no macros, no LLVM dependency.
 

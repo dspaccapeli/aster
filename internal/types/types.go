@@ -291,6 +291,11 @@ type FnSig struct {
 	Span     diag.Span
 }
 
+// IsRuntimeSymbol reports whether a C symbol uses the reserved Aster-native ABI.
+func IsRuntimeSymbol(name string) bool {
+	return strings.HasPrefix(name, "aster_")
+}
+
 // VariantRef records a resolved enum variant constructor (unit or payload).
 type VariantRef struct {
 	Enum       *Type

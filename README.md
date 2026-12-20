@@ -19,7 +19,7 @@ Systems languages usually force a painful trade-off: manual memory safety (C/Zig
 - **No GC, no `'a` lifetimes.** References cannot be stored in structs or returned from functions. Ownership and aliasing are checked locally using three parameter modes (`let`, `inout`, `sink`) with deterministic `Drop` — giving you native speed and memory safety without fighting a lifetime solver.
 - **Fast builds that scale to large codebases.** Generics are compiled *once* per package (Swift-style witness tables, not per-type monomorphization), packages compile separately in parallel to C11, and `std/` + locked dependencies are cached machine-wide (`~/.cache/aster/`).
 - **Ergonomic, uncolored concurrency.** No `async`/`await` function coloring. Use 1:1 OS threads (`std/thread`) or opt into Go-style work-stealing stackful tasks (`@aster/task`) and non-blocking TCP (`@aster/net`) over the exact same `std/sync` channels, `Mutex`, and `select`.
-- **Zero-registry, auditable packages (`allow_unsafe`).** Declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts. Any external dependency using `unsafe`, `extern "C"`, or companion `.c` files fails to build unless explicitly listed in your root `aster.pkg`.
+- **Zero-registry, auditable packages (`allow_unsafe`).** Declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts. Any external dependency using `unsafe`, `extern "C"`, companion `.c` files, or `link` fails to build unless explicitly listed in your root `aster.pkg`. Use `link = ["sqlite3"]` to link SQLite. The build checks [foreign C calls](SPEC.md#72-calling-c) against their headers.
 
 | | Memory safety | GC | Lifetimes (`'a`) | Build speed | Concurrency |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -85,6 +85,19 @@ go build -o aster ./cmd/aster
 ./aster lsp                                    # start the language server (JSON-RPC 2.0 over stdio)
 ```
 
+### Calling installed C libraries
+
+List libraries in `aster.pkg` before `[deps]`. This example finds `sqlite3.h` automatically and uses the specified header for OpenSSL.
+
+```toml
+link = [
+    "sqlite3",
+    { name = "openssl", headers = ["openssl/crypto.h"] },
+]
+```
+
+Each override applies only to its library. See [Calling C](SPEC.md#72-calling-c) for version bounds, header selection and checks.
+
 ### Dev and release builds
 
 `build`, `run` and `test` build in one of two profiles, and `build` prints which one it used:
@@ -94,7 +107,7 @@ go build -o aster ./cmd/aster
 | For | the edit–build–run loop | shipping, benchmarks |
 | Your packages | `-O0 -g` | `-O2` |
 | std & dependencies | `-O2`, compiled once per machine and cached | `-O2` |
-| Linking | skipped when nothing changed | ThinLTO across all packages, cached per package |
+| Linking | skipped when unchanged, except with installed C libraries | ThinLTO across all packages, cached per package |
 
 ```console
 $ ./aster build examples/parallel_workers/app --timings
@@ -123,7 +136,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 - **No stored or returned references, partial moves, unwinding panics, `async`/`await`, or macros.**
 - **`Slice<T>` is a non-escaping borrowed view:** usable (`s[i]`, `s[a..b]`, `s.len()`) and passable to calls, but not stored, copied, or returned.
 - **Simple iteration and matching:** `for` reads elements (loop over indexes to mutate); `match` reads payloads or moves them out with `match sink`.
-- **Explicit `unsafe` boundary:** `rawptr`, `Ptr<T>`, and `extern "C"` require `unsafe`, and external packages using `unsafe` or `.c` files must be approved via `allow_unsafe` in the root `aster.pkg`.
+- **Explicit `unsafe` boundary:** `rawptr`, `Ptr<T>`, and `extern "C"` require `unsafe`, and external packages using `unsafe`, `.c` files, or `link` must be approved via `allow_unsafe` in the root `aster.pkg`.
 
 ---
 

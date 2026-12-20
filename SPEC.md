@@ -607,10 +607,84 @@ allow_unsafe = ["@aster/task"]
 - An import is `std/<name>`, `@org/name` (or `@org/name/subpkg`), or a path relative to the project root.
 - `aster fetch` downloads `git` and `url` dependencies and pins each by SHA-256 in `aster.lock`; `aster vendor` copies the locked
   sources into `vendor/`. `build` and `check` never use the network, and no dependency can run code during a build.
-- An external package, direct or indirect, that uses `unsafe`, `extern "C"` or companion `.c` files is an error unless the
-  **root** `aster.pkg` lists it in `allow_unsafe`.
+- An external package, direct or indirect, that uses `unsafe`, `extern "C"`, companion `.c` files or `link` is an error unless
+  the **root** `aster.pkg` lists it in `allow_unsafe`.
+- `link = ["sqlite3", "openssl"]` names installed C libraries. Aster uses `pkg-config` to compile the generated wrappers and
+  companion C files and to link the program. If `pkg-config` is missing or the library is unknown, Aster tries `-l<name>`
+  for unversioned libraries. A dependency names its libraries in its own `aster.pkg`. Programs that import it link them too.
+- `link = ["openssl >= 3.0, < 4"]` limits the version. Either bound may be omitted. The build fails if `pkg-config` cannot
+  resolve the library within those bounds. `aster.lock` does not pin installed libraries.
+- A `link` entry can also specify the headers for one library (§7.2).
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/`
   (`$ASTER_CACHE_DIR` overrides it).
+
+### 7.2 Calling C
+
+```rust
+extern "C" fn sqlite3_open(path: str, out: Ptr<rawptr>) -> i32
+```
+
+An ordinary `extern "C"` function needs a C prototype. Use `f(void)` for a function with no arguments. In C11, `f()`
+leaves the arguments unspecified. Aster checks the function's type in the generated wrapper, including declarations
+from system headers where the C compiler may suppress warnings.
+
+For each library named by a string, Aster looks for `name.h` and `name/name.h`, also trying the shorter name after
+removing a leading `lib`. To override one library, use an inline table in `aster.pkg` before `[deps]`.
+
+```toml
+link = [
+    "sqlite3",
+    { name = "openssl >= 3.0", headers = ["openssl/crypto.h", "openssl/ssl.h"] },
+]
+```
+
+Here Aster still discovers `sqlite3.h` automatically. The table requires a `name` with the same optional version bounds
+as a string entry and a nonempty `headers` list. Aster includes those installed headers in order and skips guessing for
+that library. Paths are relative to the C compiler's include directories.
+
+When generating C wrappers, Aster also includes standard C headers and every `.h` file directly in the package directory.
+For companion C code, declare the function in a header beside the `.c` file and include that header in the `.c` file
+so the compiler checks the definition too. Keep private headers in a subdirectory. Native companion C code can include
+`runtime.h` with quotes or angle brackets.
+
+- Aster generates a C wrapper that takes the Aster types and calls the function declared in the header. Clang and GCC
+  reject wrong argument counts, many narrowing conversions and incompatible pointer types. The build does not verify
+  that a linked binary matches its headers. Calls still require `unsafe`.
+- Function pointers (`fn(...)`) keep their native signatures. The C compiler checks compatibility with typed callback
+  parameters and return types, including parameter counts, parameter types and result types. An old-style C function
+  pointer such as `int (*)()` can match multiple signatures, and system headers can suppress the missing-prototype
+  warning. This applies to callbacks passed in or returned. Use fully prototyped callback types or a companion C
+  adapter, including when a C signature uses types Aster cannot express, such as a callback taking `const void*`.
+- A variadic function or a macro can be declared with the arguments it is called with. C applies its usual variadic
+  argument promotions, and the prototype checks the fixed arguments. Macro expansions are checked as C expressions.
+  A macro alias can hide an unprototyped function, and system-header macros can suppress conversion diagnostics.
+  Use a fully prototyped C adapter when a macro requires stronger checks or when the types of arguments passed
+  through `...` depend on a format string or another value.
+- `str` is passed as a `const char*`. Nonempty, non-generic `@copy` structs with primitive fields (numbers, `bool` and
+  `rawptr`) can be passed and returned by value. The C wrapper copies fields by name between the Aster struct and a C
+  type of the same name. The C compiler handles field order, padding and alignment, and diagnoses missing fields and
+  incompatible conversions. Extra C fields are zero-initialized when passing a value and ignored when returning one.
+  The caller is responsible for ensuring that omitted fields can safely be zero.
+- For pointers to C structs, use an empty Aster struct as an opaque handle or a companion C adapter. Nested structs,
+  enums, `Slice` and generic structs by value require a C adapter.
+- With ordinary pointer and integer conversions the checks permit differences in signedness and `const`. They also
+  leave the target types of `rawptr`, pointers to pointers and pointers to 64-bit integers or `isize`/`usize` unchecked.
+  Function pointers passed through those unchecked pointer types can bypass signature validation.
+- A package rebuilds when a file included by its wrappers or companion C files changes. Aster controls the compiler's
+  ordinary make dependency flags. If dependency data is missing or unreliable, including when a library directly
+  forwards dependency flags to the preprocessor, the affected compilation is reusable only within the current build.
+  Generated Aster headers retain their timestamps when their contents stay the same,
+  so changing a dependency's implementation alone does not force recompilation. Programs that link installed libraries
+  relink on every build. `aster check` and the language server do not read C headers.
+- Dependency tracking records the files actually included. If an installed header is added or an include search
+  directory changes so an existing include would resolve to a different file, do a clean build. Clear the project's
+  `.aster-cache/` and the shared Aster cache's `build/` directory for affected locked dependencies. The shared cache
+  is `$ASTER_CACHE_DIR` or the platform's user cache directory under `aster/`. Locked dependency sources in its
+  `src/` directory can remain.
+- The `aster_` prefix is reserved for native Aster C backends (§8). Extern declarations using this prefix call the
+  native ABI directly, with Aster-specific types and parameter modes, and bypass foreign header checks. Use other
+  names for ordinary C functions. Public native externs export their native signature to importing packages. Calls
+  to native backends still require `unsafe`, including imported calls.
 
 ---
 

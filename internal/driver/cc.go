@@ -296,17 +296,24 @@ func CompileC(cfg CCConfig, cFiles []string, includeDir, outBin string) error {
 }
 
 // CompileToObject compiles a single C11 translation unit into a `.o` object file. prebuilt marks code that is built once
-// per machine: std, locked dependencies and the runtime.
-func CompileToObject(cfg CCConfig, cFile string, includeDirs []string, outObj string, prebuilt bool) error {
+// per machine: std, locked dependencies and the runtime. cflags are those of the installed C libraries it uses.
+func CompileToObject(cfg CCConfig, cFile string, includeDirs, cflags []string, outObj string, prebuilt bool) error {
 	args := cfg.flags(prebuilt)
-	for _, inc := range includeDirs {
-		args = append(args, "-I", inc)
+	// Aster headers use quoted includes. A generated sqlite3.h must never satisfy <sqlite3.h>.
+	include := "-iquote"
+	if isTCC(cfg.Compiler) {
+		include = "-I"
 	}
+	for _, inc := range includeDirs {
+		args = append(args, include, inc)
+	}
+	args = append(args, cflags...)
 	return cfg.run("C object compilation", append(args, "-c", cFile, "-o", outObj))
 }
 
-// LinkObjects links one or more `.o` files into a native executable.
-func LinkObjects(cfg CCConfig, objFiles []string, outBin string) error {
+// LinkObjects links one or more `.o` files, and the installed C libraries libFlags name, into a native executable.
+func LinkObjects(cfg CCConfig, objFiles, libFlags []string, outBin string) error {
 	args := append(cfg.linkFlags(), objFiles...)
+	args = append(args, libFlags...) // after the objects: some linkers only look back for what needs them
 	return cfg.run("linking", append(args, "-lpthread", "-o", outBin))
 }

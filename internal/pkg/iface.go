@@ -79,6 +79,7 @@ type FnIface struct {
 	Params     []ParamIface     `json:"params,omitempty"`
 	Return     string           `json:"return"`
 	Unsafe     bool             `json:"unsafe,omitempty"`
+	Extern     bool             `json:"extern,omitempty"`
 	Borrow     bool             `json:"borrow,omitempty"` // a `borrow [i]` accessor
 	View       bool             `json:"view,omitempty"`   // a `borrow name` accessor
 }

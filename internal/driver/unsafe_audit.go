@@ -9,11 +9,14 @@ import (
 	"aster-lang/internal/pkg"
 )
 
-// detectUnsafe reports whether package p uses any unsafe capability (companion .c files,
+// detectUnsafe reports whether package p uses any unsafe capability (companion .c files, linked C libraries,
 // extern "C" declarations, unsafe fn, or unsafe blocks) and returns a human-readable reason.
 func detectUnsafe(p *pkg.Package, astFile *ast.File, fs *diag.FileSet) (bool, string) {
 	if len(p.CFiles) > 0 {
 		return true, fmt.Sprintf("companion C file %s", filepath.Base(p.CFiles[0]))
+	}
+	if len(p.Link) > 0 {
+		return true, fmt.Sprintf("links C library %q", p.Link[0].Name)
 	}
 	if astFile == nil {
 		return false, ""

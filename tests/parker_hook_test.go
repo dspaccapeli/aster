@@ -90,6 +90,16 @@ bool mock_cstr_empty_ok(void) {
     return z && z[0] == '\0';
 }
 `,
+		"mockparker/mock.h": `
+#include <stdbool.h>
+#include <stdint.h>
+void mock_parker_install(void);
+void mock_parker_set_task(bool on);
+bool mock_parker_in_task(void);
+int64_t mock_parker_parks(void);
+int64_t mock_parker_unparks(void);
+bool mock_cstr_empty_ok(void);
+`,
 		"mockparker/mockparker.aster": `
 extern "C" fn mock_parker_install()
 extern "C" fn mock_parker_set_task(on: bool)

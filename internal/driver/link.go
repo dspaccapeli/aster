@@ -24,12 +24,13 @@ type linkInput struct {
 
 // linkIfChanged links objs into outBin unless outBin is what the same link made last time: same objects, built from the
 // same inputs, same options, and outBin untouched since. It reports whether it linked. The record of the last link
-// lives in cacheDir.
+// lives in cacheDir. A program that links installed C libraries, which libFlags name, is linked every time: nothing here
+// would notice that one of them was upgraded in place.
 //
 // It links into a temporary file next to outBin and renames it into place, so a program that is running, or another
 // build of the same program, never sees half a file. An outBin that exists and is not a regular file, such as
 // /dev/null, is linked to directly and every time: renaming over it would replace the device itself.
-func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, outBin string) (bool, error) {
+func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, libFlags []string, outBin string) (bool, error) {
 	absOut, err := filepath.Abs(outBin)
 	if err != nil {
 		return false, err
@@ -46,12 +47,12 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, o
 	}
 	if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
 		_ = os.Remove(recordPath)
-		if err := LinkObjects(cfg, objFiles, absOut); err != nil {
+		if err := LinkObjects(cfg, objFiles, libFlags, absOut); err != nil {
 			return false, err
 		}
 		return true, nil
 	}
-	if rec, err := os.ReadFile(recordPath); err == nil {
+	if rec, err := os.ReadFile(recordPath); err == nil && len(libFlags) == 0 {
 		if stamp, ok := fileStamp(absOut); ok && string(rec) == key+"\n"+stamp {
 			return false, nil
 		}
@@ -63,7 +64,7 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, o
 	}
 	tmp := filepath.Join(filepath.Dir(absOut), fmt.Sprintf(".%s.%d-%d.link-tmp", filepath.Base(absOut), os.Getpid(), linkSeq.Add(1)))
 	defer os.Remove(tmp) // does nothing once it is renamed
-	if err := LinkObjects(cfg, objFiles, tmp); err != nil {
+	if err := LinkObjects(cfg, objFiles, libFlags, tmp); err != nil {
 		return false, err
 	}
 	// The stamp is taken from this link's own file, which the rename keeps. Taken from outBin after the rename, it
@@ -76,7 +77,7 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, o
 		afterLinkRename(absOut)
 	}
 	// The record is only an optimization: if it cannot be written, the next build links again.
-	if stamped && os.MkdirAll(filepath.Dir(recordPath), 0755) == nil {
+	if stamped && len(libFlags) == 0 && os.MkdirAll(filepath.Dir(recordPath), 0755) == nil {
 		_ = os.WriteFile(recordPath, []byte(key+"\n"+stamp), 0644)
 	}
 	return true, nil

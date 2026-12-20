@@ -3,6 +3,7 @@ package pkg
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -14,6 +15,14 @@ name = "myapp"
 allow_unsafe = [
     "@aster/task",
     "@aster/net",
+]
+link = [
+    "sqlite3 >= 3.40",
+    "gtk+-3.0",
+    { name = "openssl >= 3.0, < 4", headers = [
+        "openssl/crypto.h", "openssl/ssl.h", # both are required
+    ]
+    },
 ]
 
 [deps]
@@ -31,6 +40,14 @@ allow_unsafe = [
 	}
 	if len(m.AllowUnsafe) != 2 || m.AllowUnsafe[0] != "@aster/task" || m.AllowUnsafe[1] != "@aster/net" {
 		t.Fatalf("AllowUnsafe = %v", m.AllowUnsafe)
+	}
+	want := []CLibrary{
+		{Name: "sqlite3", MinVersion: "3.40"},
+		{Name: "gtk+-3.0"},
+		{Name: "openssl", MinVersion: "3.0", BelowVersion: "4", Headers: []string{"openssl/crypto.h", "openssl/ssl.h"}},
+	}
+	if !reflect.DeepEqual(m.Link, want) {
+		t.Fatalf("Link = %#v", m.Link)
 	}
 	if got := m.Deps["@aster/task"]; got.Git != "https://example.com/task.git" || got.Tag != "v0.1.0" {
 		t.Fatalf("@aster/task = %+v", got)
@@ -58,6 +75,26 @@ func TestParseManifestErrors(t *testing.T) {
 		{"git tag and rev", "[deps]\n\"@a/b\" = { git = \"https://x\", tag = \"v1\", rev = \"abc\" }\n", "cannot specify both"},
 		{"multiple sources", "[deps]\n\"@a/b\" = { path = \"x\", url = \"https://x\" }\n", "exactly one"},
 		{"unknown section", "[other]\nname = \"x\"\n", "unknown section"},
+		{"link with -l", "link = [\"-lz\"]\n", "invalid C library"},
+		{"link with a path", "link = [\"lib/z\"]\n", "invalid C library"},
+		{"link with a linker option", "link = [\"z,-e,main\"]\n", "invalid C library"},
+		{"link without the version", "link = [\"z >=\"]\n", "invalid C library"},
+		{"link with another operator", "link = [\"z = 2\"]\n", "invalid C library"},
+		{"link with two minimums", "link = [\"z >= 1, >= 2\"]\n", "invalid C library"},
+		{"link with a trailing comma", "link = [\"z >= 1,\"]\n", "invalid C library"},
+		{"top-level headers", `headers = ["x.h"]`, "unknown key"},
+		{"absolute header", `link = [{ name = "x", headers = ["/etc/x.h"] }]`, "invalid C header"},
+		{"header with more C", `link = [{ name = "x", headers = ["x.h>"] }]`, "invalid C header"},
+		{"empty link name", "link = [\"\"]\n", "invalid C library"},
+		{"missing library name", `link = [{ headers = ["x.h"] }]`, "name"},
+		{"missing headers", `link = [{ name = "x" }]`, "headers"},
+		{"unterminated link array", `link = [{ name = "x", headers = ["x.h"] }`, "unterminated array"},
+		{"unsafe library name", `link = [{ name = "-lx", headers = ["x.h"] }]`, "invalid C library"},
+		{"unsafe library header", `link = [{ name = "x", headers = ["../x.h"] }]`, "invalid C header"},
+		{"empty override", `link = [{ name = "x", headers = [] }]`, "headers"},
+		{"invalid header list", `link = [{ name = "x", headers = "x.h" }]`, "array"},
+		{"unknown link field", `link = [{ name = "x", header = ["x.h"] }]`, "unknown"},
+		{"duplicate link field", `link = [{ name = "x", name = "y", headers = ["x.h"] }]`, "duplicate"},
 		{"bad allow_unsafe", "allow_unsafe = [\"std/io\"]\n", "must start with '@'"},
 	}
 	for _, tc := range cases {

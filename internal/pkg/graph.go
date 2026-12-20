@@ -18,7 +18,7 @@ type Package struct {
 	Dir        string
 	Files      []string
 	CFiles     []string // companion .c files compiled and linked with this package
-	HFiles     []string // companion .h files hashed into this package's cache key
+	HFiles     []string // absolute paths so generated C can include local headers from the build cache
 	Imports    []string // what it imports, the prelude included
 	// ImplicitPrelude says that the prelude is among Imports only because every package depends on it: the source
 	// does not import it, so it has no alias there.
@@ -29,6 +29,9 @@ type Package struct {
 	// Immutable is true for std/* and content-addressed locked dependencies (git/url), which may be
 	// cached in the machine-wide shared build cache.
 	Immutable bool
+	// Link lists the installed C libraries named by `link` in the aster.pkg of the project or dependency this package
+	// belongs to.
+	Link []CLibrary
 }
 
 // Prelude is the package whose Option and Result every package sees without importing it.
@@ -74,6 +77,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	type resolved struct {
 		dir       string
 		depName   string
+		depRoot   string // the dependency's own root, which may hold its aster.pkg
 		immutable bool
 	}
 
@@ -93,7 +97,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			if isDir(vendorBase) {
 				cand := filepath.Join(vendorBase, subRel)
 				if isDir(cand) {
-					return resolved{dir: cand, depName: depName, immutable: false}, nil
+					return resolved{dir: cand, depName: depName, depRoot: vendorBase, immutable: false}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in vendored %s (looked in %s)", impPath, depName, cand)
 			}
@@ -110,7 +114,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				depDirs[depName] = base
 				cand := filepath.Join(base, subRel)
 				if isDir(cand) {
-					return resolved{dir: cand, depName: depName, immutable: false}, nil
+					return resolved{dir: cand, depName: depName, depRoot: base, immutable: false}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
 			}
@@ -120,7 +124,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		if base, ok := depDirs[depName]; ok {
 			cand := filepath.Join(base, subRel)
 			if isDir(cand) {
-				return resolved{dir: cand, depName: depName, immutable: false}, nil
+				return resolved{dir: cand, depName: depName, depRoot: base, immutable: false}, nil
 			}
 			return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
 		}
@@ -144,7 +148,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				}
 				cand := filepath.Join(base, subRel)
 				if isDir(cand) {
-					return resolved{dir: cand, depName: depName, immutable: true}, nil
+					return resolved{dir: cand, depName: depName, depRoot: base, immutable: true}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in %s (looked in %s)", impPath, depName, cand)
 			}
@@ -157,11 +161,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	}
 
 	// Register transitive path deps declared inside a resolved path dependency's aster.pkg.
-	loadTransitivePathDeps := func(depDir string) {
-		m, err := LoadManifest(depDir)
-		if err != nil {
-			return
-		}
+	registerPathDeps := func(m *Manifest) {
 		for name, spec := range m.Deps {
 			if spec.Path == "" {
 				continue
@@ -176,10 +176,34 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 			base := spec.Path
 			if !filepath.IsAbs(base) {
-				base = filepath.Join(depDir, filepath.FromSlash(base))
+				base = filepath.Join(m.Dir, filepath.FromSlash(base))
 			}
 			depDirs[name] = filepath.Clean(base)
 		}
+	}
+
+	manifests := make(map[string]*Manifest) // one manifest per dependency, shared by its packages
+	manifestOf := func(res resolved) (*Manifest, error) {
+		if res.depRoot == "" {
+			if res.immutable || opts.Manifest == nil {
+				return &Manifest{}, nil // std/*, or no project
+			}
+			return opts.Manifest, nil
+		}
+		if m := manifests[res.depRoot]; m != nil {
+			return m, nil
+		}
+		m, err := LoadManifest(res.depRoot)
+		if errors.Is(err, os.ErrNotExist) {
+			m = &Manifest{}
+		} else if err != nil {
+			return nil, fmt.Errorf("dependency %q: %w", res.depName, err)
+		}
+		if depDirs[res.depName] == res.depRoot {
+			registerPathDeps(m)
+		}
+		manifests[res.depRoot] = m
+		return m, nil
 	}
 
 	resolveDir := func(impPath string) (resolved, error) {
@@ -234,11 +258,6 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			if res, err = resolveDir(impPath); err != nil {
 				return err
 			}
-			if res.depName != "" && !res.immutable {
-				if base, ok := depDirs[res.depName]; ok {
-					loadTransitivePathDeps(base)
-				}
-			}
 			entries, err := os.ReadDir(res.dir)
 			if err != nil {
 				return fmt.Errorf("read package dir %s: %w", res.dir, err)
@@ -257,7 +276,11 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				case strings.HasSuffix(name, ".c"):
 					cFiles = append(cFiles, filepath.Join(res.dir, name))
 				case strings.HasSuffix(name, ".h"):
-					hFiles = append(hFiles, filepath.Join(res.dir, name))
+					header, err := filepath.Abs(filepath.Join(res.dir, name))
+					if err != nil {
+						return err
+					}
+					hFiles = append(hFiles, header)
 				}
 			}
 			sort.Strings(files)
@@ -268,6 +291,10 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 		}
 
+		manifest, err := manifestOf(res)
+		if err != nil {
+			return err
+		}
 		impSet := make(map[string]bool)
 		var imports []string
 		for _, fpath := range files {
@@ -304,6 +331,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			ImplicitPrelude: implicit,
 			DepName:         res.depName,
 			Immutable:       res.immutable,
+			Link:            manifest.Link,
 		}
 		pkgs[impPath] = p
 		state[impPath] = 1

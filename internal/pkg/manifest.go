@@ -22,7 +22,28 @@ type Manifest struct {
 	Name        string
 	Dir         string             // directory containing aster.pkg
 	Deps        map[string]DepSpec // "@org/pkg" -> source spec
-	AllowUnsafe []string           // "@org/pkg" entries allowed to use unsafe / extern "C" / *.c
+	AllowUnsafe []string           // "@org/pkg" entries allowed to use unsafe / extern "C" / *.c / link
+	Link        []CLibrary         // installed C libraries this project's packages call
+}
+
+// CLibrary is an entry of `link`: an installed C library, by its pkg-config or -l name.
+type CLibrary struct {
+	Name         string
+	MinVersion   string   // the oldest version that will do, or ""
+	BelowVersion string   // the version from which on none will do, or ""
+	Headers      []string // installed headers to use instead of guessing for this library
+}
+
+// Requirement identifies the library and version bounds independently of the headers used.
+func (l CLibrary) Requirement() string {
+	var limits []string
+	if l.MinVersion != "" {
+		limits = append(limits, ">= "+l.MinVersion)
+	}
+	if l.BelowVersion != "" {
+		limits = append(limits, "< "+l.BelowVersion)
+	}
+	return strings.TrimSpace(l.Name + " " + strings.Join(limits, ", "))
 }
 
 // DepSpec describes where an external @org/pkg dependency comes from.
@@ -89,6 +110,99 @@ func SplitScopedImport(impPath string) (depName, subPath string, ok bool) {
 		subPath = strings.Join(parts[2:], "/")
 	}
 	return depName, subPath, true
+}
+
+// A link entry is a quoted requirement or an inline table overriding its headers.
+func parseLinkEntry(raw string) (CLibrary, error) {
+	var headers []string
+	if strings.HasPrefix(raw, "{") {
+		fields, err := parseTable(raw)
+		if err != nil {
+			return CLibrary{}, err
+		}
+		for key := range fields {
+			if key != "name" && key != "headers" {
+				return CLibrary{}, fmt.Errorf("unknown link field %q", key)
+			}
+		}
+		raw = fields["name"]
+		if raw == "" {
+			return CLibrary{}, fmt.Errorf("link entry requires a name")
+		}
+		headers, err = parseArray(fields["headers"], parseHeader)
+		if err != nil {
+			return CLibrary{}, fmt.Errorf("headers: %w", err)
+		}
+		if len(headers) == 0 {
+			return CLibrary{}, fmt.Errorf("headers must contain at least one name")
+		}
+	}
+	name, err := parseQuotedString(raw)
+	if err != nil {
+		return CLibrary{}, err
+	}
+	lib, err := parseCLibrary(name)
+	lib.Headers = headers
+	return lib, err
+}
+
+// parseCLibrary parses a name and, optionally, the versions that will do: "openssl >= 3.0, < 4". The name and versions
+// become arguments of pkg-config, and the name one of the linker too, so nothing that either could read as an option or a
+// path may pass.
+func parseCLibrary(s string) (CLibrary, error) {
+	invalid := fmt.Errorf("invalid C library %q (expected a plain name, without -l or a path, and optionally versions, such as \"sqlite3\" or \"openssl >= 3.0, < 4\")", s)
+	name, limits := s, ""
+	if i := strings.IndexAny(s, "<>"); i >= 0 {
+		name, limits = s[:i], s[i:]
+	}
+	lib := CLibrary{Name: strings.TrimSpace(name)}
+	if !isPlainWord(lib.Name) {
+		return CLibrary{}, invalid
+	}
+	if limits == "" {
+		return lib, nil
+	}
+	for _, limit := range strings.Split(limits, ",") {
+		limit = strings.TrimSpace(limit)
+		field := &lib.MinVersion
+		version, ok := strings.CutPrefix(limit, ">=")
+		if !ok {
+			field = &lib.BelowVersion
+			version, ok = strings.CutPrefix(limit, "<")
+		}
+		version = strings.TrimSpace(version)
+		if !ok || !isPlainWord(version) || *field != "" {
+			return CLibrary{}, invalid
+		}
+		*field = version
+	}
+	return lib, nil
+}
+
+// isPlainWord reports whether s is made of letters, digits and "_-+.", and starts with a letter or digit.
+func isPlainWord(s string) bool {
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		alnum := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+		if !alnum && (i == 0 || !strings.ContainsRune("_-+.", rune(ch))) {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// Header paths go directly into #include, so allow only relative paths of plain words.
+func parseHeader(raw string) (string, error) {
+	name, err := parseQuotedString(raw)
+	if err != nil {
+		return "", err
+	}
+	for part := range strings.SplitSeq(name, "/") {
+		if !isPlainWord(part) {
+			return "", fmt.Errorf("invalid C header %q (expected a name such as \"curl/curl.h\")", name)
+		}
+	}
+	return name, nil
 }
 
 func isSafeSegment(s string) bool {
@@ -169,33 +283,28 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 			}
 			continue
 		}
-		eq := indexOutsideQuotes(line, '=')
+		eq := indexTopLevel(line, '=')
 		if eq < 0 {
 			return nil, fmt.Errorf("aster.pkg:%d: expected key = value", lineNo)
 		}
 		rawKey := strings.TrimSpace(line[:eq])
 		rawVal := strings.TrimSpace(line[eq+1:])
 
-		// Allow multi-line arrays (e.g. allow_unsafe = [\n ...\n]).
-		if strings.HasPrefix(rawVal, "[") && !strings.HasSuffix(rawVal, "]") {
+		// A link array can itself contain arrays of header names.
+		if strings.HasPrefix(rawVal, "[") && indexTopLevel(rawVal[1:], ']') < 0 {
 			var sb strings.Builder
 			sb.WriteString(rawVal)
-			closed := false
-			for i+1 < len(lines) {
+			for {
 				i++
-				next := strings.TrimSpace(stripComment(lines[i]))
-				if next == "" {
-					continue
+				if i == len(lines) {
+					return nil, fmt.Errorf("aster.pkg:%d: unterminated array", lineNo)
 				}
 				sb.WriteByte(' ')
+				next := strings.TrimSpace(stripComment(lines[i]))
 				sb.WriteString(next)
-				if strings.HasSuffix(next, "]") {
-					closed = true
+				if strings.HasSuffix(next, "]") && indexTopLevel(sb.String()[1:], ']') >= 0 {
 					break
 				}
-			}
-			if !closed {
-				return nil, fmt.Errorf("aster.pkg:%d: unterminated array", lineNo)
 			}
 			rawVal = sb.String()
 		}
@@ -210,7 +319,7 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 				}
 				m.Name = v
 			case "allow_unsafe":
-				items, err := parseStringArray(rawVal)
+				items, err := parseArray(rawVal, parseQuotedString)
 				if err != nil {
 					return nil, fmt.Errorf("aster.pkg:%d: allow_unsafe: %w", lineNo, err)
 				}
@@ -220,6 +329,12 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 					}
 				}
 				m.AllowUnsafe = append(m.AllowUnsafe, items...)
+			case "link":
+				items, err := parseArray(rawVal, parseLinkEntry)
+				if err != nil {
+					return nil, fmt.Errorf("aster.pkg:%d: link: %w", lineNo, err)
+				}
+				m.Link = append(m.Link, items...)
 			default:
 				return nil, fmt.Errorf("aster.pkg:%d: unknown key %q", lineNo, rawKey)
 			}
@@ -244,26 +359,33 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 	return m, nil
 }
 
-func parseDepSpec(raw string) (DepSpec, error) {
+func parseTable(raw string) (map[string]string, error) {
 	if !strings.HasPrefix(raw, "{") || !strings.HasSuffix(raw, "}") {
-		return DepSpec{}, fmt.Errorf("expected inline table { ... }")
+		return nil, fmt.Errorf("expected inline table { ... }")
 	}
-	inner := strings.TrimSpace(raw[1 : len(raw)-1])
-	if inner == "" {
-		return DepSpec{}, fmt.Errorf("empty dependency spec")
+	fields := make(map[string]string)
+	for _, field := range splitItems(raw[1 : len(raw)-1]) {
+		key, value, ok := strings.Cut(field, "=")
+		key = strings.TrimSpace(key)
+		if !ok || key == "" {
+			return nil, fmt.Errorf("expected key = value in %q", field)
+		}
+		if _, dup := fields[key]; dup {
+			return nil, fmt.Errorf("duplicate field %q", key)
+		}
+		fields[key] = strings.TrimSpace(value)
+	}
+	return fields, nil
+}
+
+func parseDepSpec(raw string) (DepSpec, error) {
+	fields, err := parseTable(raw)
+	if err != nil {
+		return DepSpec{}, err
 	}
 	var spec DepSpec
-	for _, field := range splitOutsideQuotes(inner, ',') {
-		field = strings.TrimSpace(field)
-		if field == "" {
-			continue
-		}
-		eq := indexOutsideQuotes(field, '=')
-		if eq < 0 {
-			return DepSpec{}, fmt.Errorf("expected key = \"value\" in %q", field)
-		}
-		k := strings.TrimSpace(field[:eq])
-		v, err := parseQuotedString(strings.TrimSpace(field[eq+1:]))
+	for k, value := range fields {
+		v, err := parseQuotedString(value)
 		if err != nil {
 			return DepSpec{}, fmt.Errorf("%s: %w", k, err)
 		}
@@ -346,7 +468,7 @@ func ParseLockfile(data []byte) (*Lockfile, error) {
 		if curPkg == "" {
 			return nil, fmt.Errorf("aster.lock:%d: key outside [pkg.\"...\"] section", lineNo)
 		}
-		eq := indexOutsideQuotes(line, '=')
+		eq := indexTopLevel(line, '=')
 		if eq < 0 {
 			return nil, fmt.Errorf("aster.lock:%d: expected key = value", lineNo)
 		}
@@ -434,46 +556,47 @@ func HashDir(dir string) (string, error) {
 }
 
 func stripComment(line string) string {
-	if i := indexOutsideQuotes(line, '#'); i >= 0 {
+	if i := indexTopLevel(line, '#'); i >= 0 {
 		return line[:i]
 	}
 	return line
 }
 
-func indexOutsideQuotes(s string, target byte) int {
-	inStr := false
-	escaped := false
+// Ignore delimiters in quoted strings and nested arrays or tables. Comments can start at any depth.
+func indexTopLevel(s string, target byte) int {
+	depth := 0
 	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		if escaped {
-			escaped = false
-			continue
-		}
-		if ch == '\\' && inStr {
-			escaped = true
-			continue
-		}
-		if ch == '"' {
-			inStr = !inStr
-			continue
-		}
-		if ch == target && !inStr {
+		if s[i] == target && (depth == 0 || target == '#') {
 			return i
+		}
+		switch s[i] {
+		case '"':
+			quoted, err := strconv.QuotedPrefix(s[i:])
+			if err != nil {
+				return -1
+			}
+			i += len(quoted) - 1
+		case '[', '{':
+			depth++
+		case ']', '}':
+			depth--
 		}
 	}
 	return -1
 }
 
-func splitOutsideQuotes(s string, sep byte) []string {
+func splitItems(s string) []string {
 	var parts []string
-	for {
-		i := indexOutsideQuotes(s, sep)
+	s = strings.TrimSpace(s)
+	for s != "" {
+		i := indexTopLevel(s, ',')
 		if i < 0 {
 			return append(parts, s)
 		}
-		parts = append(parts, s[:i])
-		s = s[i+1:]
+		parts = append(parts, strings.TrimSpace(s[:i]))
+		s = strings.TrimSpace(s[i+1:])
 	}
+	return parts
 }
 
 func parseQuotedString(s string) (string, error) {
@@ -483,21 +606,13 @@ func parseQuotedString(s string) (string, error) {
 	return strconv.Unquote(s)
 }
 
-func parseStringArray(s string) ([]string, error) {
+func parseArray[T any](s string, parse func(string) (T, error)) ([]T, error) {
 	if !strings.HasPrefix(s, "[") || !strings.HasSuffix(s, "]") {
 		return nil, fmt.Errorf("expected [...] array")
 	}
-	inner := strings.TrimSpace(s[1 : len(s)-1])
-	if inner == "" {
-		return nil, nil
-	}
-	var out []string
-	for _, part := range splitOutsideQuotes(inner, ',') {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue // allow trailing comma
-		}
-		v, err := parseQuotedString(part)
+	var out []T
+	for _, part := range splitItems(s[1 : len(s)-1]) {
+		v, err := parse(part)
 		if err != nil {
 			return nil, err
 		}

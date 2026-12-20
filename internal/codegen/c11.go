@@ -10,6 +10,7 @@ import (
 	"aster-lang/internal/borrow"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
+	"aster-lang/internal/pkg"
 	"aster-lang/internal/types"
 )
 
@@ -80,32 +81,34 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 	}
 	e := newEmitter(pkgName, fs, checked, drops)
 	e.emitFile()
+	e.emitCCalls(nil, nil)
 	return e.sb.String()
 }
 
 // EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package.
-func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, isMainPkg bool) (string, string) {
-	return emitPackage(pkgName, fs, checked, drops, depHeaders, isMainPkg, false)
+func EmitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
+	return emitPackage(p, fs, checked, drops, isMainPkg, false)
 }
 
 // EmitTestPackage generates a package header and implementation with a test-runner main() that
 // dispatches every @test function via --list, --run <name>, or sequentially when invoked with no args.
-func EmitTestPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string) (string, string) {
-	return emitPackage(pkgName, fs, checked, drops, depHeaders, false, true)
+func EmitTestPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
+	return emitPackage(p, fs, checked, drops, false, true)
 }
 
-func emitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, isMainPkg, isTestPkg bool) (string, string) {
+func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
+	pkgName := p.ImportPath
 	// 1. Header (pkg.h)
 	h := newEmitter(pkgName, fs, checked, drops)
 	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
 	h.line("#ifndef %s", guard)
 	h.line("#define %s", guard)
 	h.line("#include \"runtime.h\"")
-	for _, dh := range depHeaders {
-		h.line("#include %q", dh)
+	for _, dep := range p.Imports {
+		h.line("#include %q", SanitizePkgName(dep)+".h")
 	}
 	h.sb.WriteByte('\n')
 	h.emitTypes()
@@ -116,7 +119,7 @@ func emitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 		d := h.file.Decls[did]
 		switch d.Kind {
 		case ast.DeclExternFn:
-			if d.Pub && !strings.HasPrefix(d.Name, "aster_") {
+			if d.Pub && !isRuntimeHeaderInline(d.Name) {
 				h.emitFnProto(h.checked.DeclSigs[did], true)
 				h.sb.WriteString(";\n")
 			}
@@ -302,6 +305,7 @@ func emitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 			c.line("}")
 		}
 	}
+	c.emitCCalls(p.Link, p.HFiles)
 	return h.sb.String(), c.sb.String()
 }
 
@@ -386,13 +390,6 @@ func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
 // the caller's. A str is passed as a value, like a number: the caller keeps the text counted for the call.
 func passByValue(t *types.Type) bool {
 	return t.IsCopy || t.Kind == types.KindStr
-}
-
-// isRuntimeExtern reports whether sig is an `extern "C"` function using Aster's native C ABI
-// (names starting with `aster_`). Such functions receive Aster-native types (e.g. `str` as
-// AsterStr with its length, `inout` as pointer) instead of the foreign C-ABI lowering.
-func isRuntimeExtern(sig *types.FnSig) bool {
-	return sig != nil && sig.IsExtern && strings.HasPrefix(sig.Name, "aster_")
 }
 
 // isRuntimeHeaderInline reports whether name is a core `static inline` helper already defined in
@@ -541,7 +538,7 @@ func targetSym(pkg string, t *types.Type) string {
 }
 
 func (e *Emitter) fnCSymbol(sig *types.FnSig) string {
-	if sig.IsExtern {
+	if sig.IsExtern && !isForeign(sig) {
 		return sig.Name
 	}
 	if sig.Generic != nil {
@@ -873,7 +870,7 @@ func (e *Emitter) fnProtoString(sig *types.FnSig, name string, isExtern bool) st
 	var sb strings.Builder
 	// Foreign C functions (`extern "C"` without `aster_` prefix) use the C ABI (e.g. `str` -> `const char*`);
 	// Aster runtime/stdlib externs (`aster_*`) receive Aster-native C types (e.g. `AsterStr`, `inout` as pointer).
-	cABI := isExtern && !isRuntimeExtern(sig)
+	cABI := isExtern && isForeign(sig)
 	retC := e.cType(sig.Return, cABI)
 	returnsGeneric := !isExtern && opaque(sig.Return)
 	if returnsGeneric {
@@ -1836,7 +1833,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		if callsGeneric(sig) {
 			return e.genericCall(sig.Generic, sig.TypeArgs, ex.Args) // a static method, such as Vec<T>.new()
 		}
-		ext := sig.IsExtern && !isRuntimeExtern(sig)
+		ext := isForeign(sig)
 		args := e.renderOrdered(ex.Args, func(i int) (string, string) {
 			return e.renderCallArg(ex.Args[i], sig.Params[i], ext), e.cParamType(sig.Params[i], ext)
 		})

@@ -70,6 +70,7 @@ type pkgMeta struct {
 	IsTest         bool              `json:"is_test,omitempty"`
 	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
 	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
+	CInputs        map[string]string `json:"c_inputs,omitempty"` // stamps of files the C compiler read
 }
 
 // identity is what a package's objects were built from: its sources, its dependencies' interfaces and the toolchain.
@@ -355,6 +356,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	ccCfg.LTOCacheDir = filepath.Join(globDir, "lto")
 
 	allowedUnsafe := manifest.AllowUnsafeSet()
+	libs := make(cLibs)
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
 	allDepHashes := make(map[string]map[string]string) // package -> interface+header hashes of all it depends on
@@ -405,6 +407,15 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			return nil, err
 		}
 
+		libCflags, err := libs.cflags(p)
+		if err != nil {
+			return nil, err
+		}
+		if len(p.Link) > 0 {
+			// aster.pkg is not among the package's files, but its objects depend on what it says about C libraries.
+			src.hash = pkg.HashBytes([]byte(fmt.Sprintf("%s %q %q", src.hash, p.Link, libCflags)))
+		}
+
 		// Types reach a package through its imports' signatures too, so it depends on the interfaces of
 		// everything it imports directly or indirectly.
 		depHashes := make(map[string]string, len(p.Imports))
@@ -432,6 +443,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			meta.IsMain == isMain &&
 			meta.IsTest == (isMain && opts.TestMode) &&
 			maps.Equal(meta.DepIfaceHashes, depHashes) &&
+			cInputsUnchanged(meta.CInputs) &&
 			allObjsExist && fileExists(ifacePath) && fileExists(headerPath) {
 			if err := checkAllowUnsafe(p, meta.UsesUnsafe, meta.UnsafeReason, allowedUnsafe); err != nil {
 				return nil, err
@@ -457,10 +469,6 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
 		}
-		var depHeaders []string
-		for _, dep := range p.Imports {
-			depHeaders = append(depHeaders, codegen.SanitizePkgName(dep)+".h")
-		}
 		ifaceBytes, err := pkg.EncodeInterface(cp.iface)
 		if err != nil {
 			return nil, err
@@ -468,9 +476,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 
 		var headerC, sourceC string
 		if isMain && opts.TestMode {
-			headerC, sourceC = codegen.EmitTestPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders)
+			headerC, sourceC = codegen.EmitTestPackage(p, src.fs, cp.checked, cp.drops)
 		} else {
-			headerC, sourceC = codegen.EmitPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders, isMain)
+			headerC, sourceC = codegen.EmitPackage(p, src.fs, cp.checked, cp.drops, isMain)
 		}
 		// Hash both the .iface and the emitted .h: editing a private struct embedded in a pub struct
 		// changes the C layout in .h without changing .iface, and dependents must recompile.
@@ -488,8 +496,11 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err := pkg.WriteFileAtomic(ifacePath, ifaceBytes, 0644); err != nil {
 			return nil, err
 		}
-		if err := pkg.WriteFileAtomic(headerPath, []byte(headerC), 0644); err != nil {
-			return nil, err
+		// C dependency files track this header's stamp too. Preserve it when its contents agree.
+		if old, err := os.ReadFile(headerPath); err != nil || string(old) != headerC {
+			if err := pkg.WriteFileAtomic(headerPath, []byte(headerC), 0644); err != nil {
+				return nil, err
+			}
 		}
 		if err := pkg.WriteFileAtomic(cPath, []byte(sourceC), 0644); err != nil {
 			return nil, err
@@ -514,23 +525,37 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			UsesUnsafe:     cp.usesUnsafe,
 			UnsafeReason:   cp.unsafeReason,
 		}
-		metaBytes, err := json.MarshalIndent(meta, "", "  ")
-		if err != nil {
-			return nil, err
+		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles), reliableDeps: true}
+		// Track transitive includes for both wrappers and companion C, even without link.
+		depFlags := func(obj string) []string {
+			depFile := obj + ".d"
+			pending.depFiles = append(pending.depFiles, depFile)
+			flags, reliable := cDependencyFlags(libCflags, depFile)
+			pending.reliableDeps = pending.reliableDeps && reliable
+			return flags
+		}
+		var cflags []string
+		if codegen.CallsC(cp.checked) {
+			cflags = depFlags(objPath)
 		}
 		pkgIdx := len(metas)
-		metas = append(metas, pendingMeta{metaPath: metaPath, metaBytes: metaBytes})
-		jobs = append(jobs, compileJob{cFile: cPath, incDirs: incDirs, outObj: objPath, pkgIdx: pkgIdx, prebuilt: prebuilt})
-		if len(p.CFiles) > 0 {
-			cIncDirs := append([]string{p.Dir}, incDirs...)
-			for i, cf := range p.CFiles {
-				jobs = append(jobs, compileJob{cFile: cf, incDirs: cIncDirs, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
+		jobs = append(jobs, compileJob{cFile: cPath, incDirs: incDirs, cflags: cflags, outObj: objPath, pkgIdx: pkgIdx, prebuilt: prebuilt})
+		for i, cf := range p.CFiles {
+			flags := append([]string{"-I", p.Dir, "-I", runtimeDir}, depFlags(cObjPaths[i])...)
+			jobs = append(jobs, compileJob{cFile: cf, incDirs: incDirs, cflags: flags, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
+		}
+		// If the compiler produces no dependency file, an old one must not vouch for the new object.
+		for _, depFile := range pending.depFiles {
+			if err := os.Remove(depFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
 			}
 		}
 
 		ifaces[p.ImportPath] = cp.iface
 		ifaceHashes[p.ImportPath] = ifaceHash
-		objFiles = appendPkgObjects(objFiles, meta.identity(), objPath, cObjPaths)
+		objFiles = appendPkgObjects(objFiles, "", objPath, cObjPaths) // identified once compiled
+		pending.endObj = len(objFiles)
+		metas = append(metas, pending)
 		report.Recompiled = append(report.Recompiled, p.ImportPath)
 	}
 
@@ -564,7 +589,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		for i, err := range errs {
 			if err != nil {
 				if firstErr == nil {
-					firstErr = err
+					firstErr = withHeaderHint(err)
 				}
 				if jobs[i].pkgIdx >= 0 {
 					pkgFailed[jobs[i].pkgIdx] = true
@@ -579,7 +604,30 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			if pkgFailed[idx] {
 				continue
 			}
-			if werr := pkg.WriteFileAtomic(m.metaPath, m.metaBytes, 0644); werr != nil && firstErr == nil {
+			if len(m.depFiles) > 0 && m.reliableDeps {
+				m.meta.CInputs = cInputStamps(m.depFiles)
+			}
+			cacheable := len(m.depFiles) == 0 || m.meta.CInputs != nil
+			identity := m.meta.identity()
+			for i := m.firstObj; i < m.endObj; i++ {
+				objFiles[i].identity = identity
+				if !cacheable {
+					// The link cache can still identify an uncached object by its contents.
+					data, err := os.ReadFile(objFiles[i].path)
+					if err != nil {
+						return nil, err
+					}
+					objFiles[i].identity = pkg.HashBytes(data)
+				}
+			}
+			if !cacheable {
+				continue
+			}
+			metaBytes, err := json.MarshalIndent(m.meta, "", "  ")
+			if err != nil {
+				return nil, err
+			}
+			if werr := pkg.WriteFileAtomic(m.metaPath, metaBytes, 0644); werr != nil && firstErr == nil {
 				firstErr = werr
 			}
 		}
@@ -602,9 +650,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		outBin = filepath.Join(dir, codegen.SanitizePkgName(entryPkg))
 	}
 	linkStart := time.Now()
-	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, outBin)
+	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, libs.linkFlags(pkgs), outBin)
 	if err != nil {
-		return nil, err
+		return nil, withLinkHint(err)
 	}
 	report.Link, report.Linked = time.Since(linkStart), linked
 	report.OutputBin = outBin
@@ -615,6 +663,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 type compileJob struct {
 	cFile    string
 	incDirs  []string
+	cflags   []string // of the installed C libraries the file uses
 	outObj   string
 	pkgIdx   int // index into pendingMeta slice, or -1 for runtime object
 	keyPath  string
@@ -623,8 +672,11 @@ type compileJob struct {
 }
 
 type pendingMeta struct {
-	metaPath  string
-	metaBytes []byte
+	metaPath         string
+	meta             pkgMeta
+	depFiles         []string // where the C compiler lists the inputs of the package's C compilation
+	reliableDeps     bool     // false when a library directly forwards dependency options to the preprocessor
+	firstObj, endObj int      // the package's range of objects to link
 }
 
 // compileJobsParallel runs the jobs on all cores. It returns each job's error and the jobs' times added up.
@@ -634,7 +686,7 @@ func compileJobsParallel(cfg CCConfig, jobs []compileJob) ([]error, time.Duratio
 	runJob := func(i int) {
 		j := jobs[i]
 		s := time.Now()
-		errs[i] = compileToObjectAtomic(cfg, j.cFile, j.incDirs, j.outObj, j.prebuilt)
+		errs[i] = compileToObjectAtomic(cfg, j.cFile, j.incDirs, j.cflags, j.outObj, j.prebuilt)
 		times[i] = time.Since(s)
 	}
 	sum := func() time.Duration {
@@ -692,14 +744,14 @@ func fileExists(path string) bool {
 }
 
 // compileToObjectAtomic compiles cFile into a temp object in outObj's directory and renames it into place.
-func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs []string, outObj string, prebuilt bool) error {
+func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs, cflags []string, outObj string, prebuilt bool) error {
 	f, err := os.CreateTemp(filepath.Dir(outObj), ".tmp-*.o")
 	if err != nil {
 		return err
 	}
 	f.Close()
 	defer os.Remove(f.Name()) // does nothing once it is renamed
-	if err := CompileToObject(cfg, cFile, includeDirs, f.Name(), prebuilt); err != nil {
+	if err := CompileToObject(cfg, cFile, includeDirs, cflags, f.Name(), prebuilt); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), outObj)

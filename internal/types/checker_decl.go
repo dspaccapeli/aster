@@ -158,6 +158,10 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	tparams := c.declareTypeParams(d.TypeParams)
+	foreign := d.Kind == ast.DeclExternFn && !IsRuntimeSymbol(d.Name)
+	if foreign && len(tparams) > 0 {
+		c.diags.Add(d.Span, "extern \"C\" function %q cannot be generic", d.Name)
+	}
 	params := make([]ParamInfo, 0, len(d.Params))
 	for _, p := range d.Params {
 		if p.IsSelf {
@@ -169,16 +173,22 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		pt := c.resolveType(p.Type)
 		c.allowClosureType = false
 		c.checkClosureParamMode(p, pt)
-		if d.Kind == ast.DeclExternFn && p.Mode == ast.ModeInout && !strings.HasPrefix(d.Name, "aster_") {
+		if foreign && p.Mode == ast.ModeInout {
 			c.diags.Add(p.Span, "extern \"C\" parameter %q cannot use inout; pass a Ptr<T> or rawptr instead", p.Name)
+		}
+		if foreign && !hasCType(pt) {
+			c.diags.Add(p.Span, "extern \"C\" parameter %q: C has no type like %s; use a companion C adapter", p.Name, pt)
 		}
 		params = append(params, ParamInfo{Mode: p.Mode, Name: p.Name, Type: pt, Span: p.Span})
 	}
 	ret := Void
 	if d.ReturnType != ast.NoType {
 		ret = c.noSlice(c.resolveType(d.ReturnType), c.file.Types[d.ReturnType].Span, "be returned")
-		if d.Kind == ast.DeclExternFn && ret == Str && !strings.HasPrefix(d.Name, "aster_") {
+		if foreign && ret == Str {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or rawptr and convert", d.Name)
+		}
+		if foreign && !hasCType(ret) {
+			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q: C has no type like %s; use a companion C adapter", d.Name, ret)
 		}
 	}
 	isTest := false
@@ -685,4 +695,32 @@ func (c *Checker) resolveFnParts(te ast.TypeExpr) ([]ParamInfo, *Type) {
 		return params, Void
 	}
 	return params, c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
+}
+
+// hasCType reports whether a C library's function can take or return a t.
+func hasCType(t *Type) bool {
+	if t == nil {
+		return true // already reported
+	}
+	switch t.Kind {
+	case KindEnum, KindSlice:
+		return false
+	case KindStruct:
+		if !t.IsCopy || t.InstArgs != nil || len(t.Fields) == 0 {
+			return false
+		}
+		for _, f := range t.Fields {
+			if !f.Type.IsNumeric() && f.Type.Kind != KindBool && f.Type.Kind != KindRawPtr {
+				return false
+			}
+		}
+	case KindPtr:
+		// Shared memory requires a known layout. Struct pointers are opaque handles only.
+		elem := t.Elem
+		for elem.Kind == KindPtr {
+			elem = elem.Elem
+		}
+		return elem.Kind != KindStruct || (len(elem.Fields) == 0 && elem.InstArgs == nil)
+	}
+	return true
 }
