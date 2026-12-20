@@ -41,12 +41,14 @@ func (e *Emitter) emitCCalls(headers []CHeader) {
 	}
 	e.sb.WriteString("\n#line 1 \"<C headers>\"\n")
 	e.lastLine, e.lastFile = 0, ""
+	// In C11, f() accepts arbitrary arguments. Diagnose it at the declaration, before the wrappers.
+	e.line(`#pragma GCC diagnostic error "-Wstrict-prototypes"`)
 	for _, h := range []string{"ctype", "errno", "fenv", "inttypes", "locale", "math", "signal", "wchar", "wctype"} {
 		e.line("#include <%s.h>", h) // runtime.h includes the rest of the standard ones
 	}
 	for _, h := range headers {
 		if h.Own {
-			e.line("#include %s", quoteInclude(h.Name))
+			e.line(`#include "%s"`, h.Name)
 			continue
 		}
 		if len(h.Guesses) > 0 {
@@ -189,9 +191,9 @@ func (e *Emitter) emitCLayoutCheck(sig *types.FnSig, t *types.Type, done map[*ty
 		for _, f := range st.Fields {
 			c, a := cPath+f.Name, asterPath+MangleField(f.Name)
 			cv, av := fmt.Sprintf("((%s*)0)->%s", t.Name, c), fmt.Sprintf("((%s*)0)->%s", asterC, a)
-			isFloat := func(v string) string { return "_Generic(" + v + ", float: 1, double: 1, default: 0)" }
-			fmt.Fprintf(&sb, " _Static_assert(offsetof(%s, %s) == offsetof(%s, %s) && sizeof(%s) == sizeof(%s) && %s == %s, \"field %s of struct %s has another type or place in C\");",
-				t.Name, c, asterC, a, cv, av, isFloat(cv), isFloat(av), c, t.Name)
+			// GCC and Clang distinguish pointers, integers, floats and records even when their sizes match.
+			fmt.Fprintf(&sb, " _Static_assert(offsetof(%s, %s) == offsetof(%s, %s) && sizeof(%s) == sizeof(%s) && __builtin_classify_type(%s) == __builtin_classify_type(%s), \"field %s of struct %s has another type or place in C\");",
+				t.Name, c, asterC, a, cv, av, cv, av, c, t.Name)
 			if isCStruct(f.Type) {
 				fields(f.Type, c+".", a+".")
 			}
@@ -201,9 +203,4 @@ func (e *Emitter) emitCLayoutCheck(sig *types.FnSig, t *types.Type, done map[*ty
 	e.emitLineDirective(sig.Span)
 	e.lastLine = 0
 	e.line("%s", sb.String())
-}
-
-// quoteInclude quotes a path for #include, where a backslash is an ordinary character.
-func quoteInclude(path string) string {
-	return `"` + path + `"`
 }

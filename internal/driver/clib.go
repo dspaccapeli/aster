@@ -15,75 +15,67 @@ type cLib struct {
 	cflags, ldflags []string
 }
 
-// cLibs remembers the libraries named by `link` in aster.pkg files that a build has already looked up.
-type cLibs map[string]cLib
+// Cache by the full requirement. Two dependencies can constrain the same library differently.
+type cLibs map[pkg.CLibrary]cLib
 
-// find asks pkg-config for a library's flags. Without pkg-config, or for a library it does not know (libm has no
-// entry, for one), the name is what follows -l, and the library must be where the C compiler looks by default.
-func (c cLibs) find(name string) cLib {
-	if lib, ok := c[name]; ok {
-		return lib
-	}
-	lib := cLib{ldflags: []string{"-l" + name}}
-	if cflags, err := pkgConfig("--cflags", name); err == nil {
-		if ldflags, err := pkgConfig("--libs", name); err == nil {
-			lib = cLib{cflags: cflags, ldflags: ldflags}
-		}
-	}
-	c[name] = lib
-	return lib
-}
-
-// cflags returns the compiler flags for the libraries p links, once it has checked their versions.
 func (c cLibs) cflags(p *pkg.Package) ([]string, error) {
 	var out []string
-	for _, lib := range p.Link {
-		if err := checkVersion(lib); err != nil {
-			return nil, fmt.Errorf("package %q: %w", p.ImportPath, err)
+	for _, req := range p.Link {
+		lib, ok := c[req]
+		if !ok {
+			var err error
+			lib, err = resolveCLib(req)
+			if err != nil {
+				return nil, fmt.Errorf("package %q: %w", p.ImportPath, err)
+			}
+			c[req] = lib
 		}
-		out = append(out, c.find(lib.Name).cflags...)
+		out = append(out, lib.cflags...)
 	}
 	return out, nil
 }
 
-// checkVersion reports an error unless the installed library's version is within the limits asked for. Only pkg-config
-// knows which version is installed, so limits cannot be met without it.
-func checkVersion(lib pkg.CLibrary) error {
-	if lib.MinVersion == "" && lib.BelowVersion == "" {
-		return nil
+// Ask pkg-config for flags subject to both bounds. It expects the name before each comparison,
+// e.g. "openssl >= 3, openssl < 4". Only an unknown, unconstrained library can fall back to -l.
+func resolveCLib(req pkg.CLibrary) (cLib, error) {
+	query := strings.Replace(req.String(), ", ", ", "+req.Name+" ", 1)
+	cflags, err := pkgConfig("--cflags", query)
+	if err == nil {
+		ldflags, err := pkgConfig("--libs", query)
+		if err != nil {
+			return cLib{}, fmt.Errorf("pkg-config --libs %s: %w", req, err)
+		}
+		return cLib{cflags: cflags, ldflags: ldflags}, nil
 	}
-	found, err := pkgConfig("--modversion", lib.Name)
+	if found, err := pkgConfig("--modversion", req.Name); err == nil && len(found) > 0 {
+		return cLib{}, fmt.Errorf("C library %s is needed, found %s: pkg-config could not resolve its flags", req, found[0])
+	}
+	if req.MinVersion == "" && req.BelowVersion == "" {
+		return cLib{ldflags: []string{"-l" + req.Name}}, nil
+	}
 	if errors.Is(err, exec.ErrNotFound) {
-		return fmt.Errorf("C library %s is needed, but pkg-config, which tells the installed version, is not installed", lib)
+		return cLib{}, fmt.Errorf("C library %s is needed, but pkg-config is not installed", req)
 	}
-	if err != nil || len(found) == 0 {
-		return fmt.Errorf("C library %s is needed, but pkg-config does not know %s; is it installed, with its development files?", lib, lib.Name)
-	}
-	atLeast := func(version string) bool {
-		_, err := pkgConfig("--atleast-version="+version, lib.Name)
-		return err == nil
-	}
-	if (lib.MinVersion != "" && !atLeast(lib.MinVersion)) || (lib.BelowVersion != "" && atLeast(lib.BelowVersion)) {
-		return fmt.Errorf("C library %s is needed, found %s", lib, found[0])
-	}
-	return nil
+	return cLib{}, fmt.Errorf("C library %s is needed, but pkg-config does not know %s", req, req.Name)
 }
 
 // linkFlags returns the flags for every library that pkgs, listed dependencies first, link. A library follows
 // whatever uses it, since a linker may search a static library only for what it already knows is missing: so those of
 // dependents come first, and one named several times goes where it is named last.
 func (c cLibs) linkFlags(pkgs []*pkg.Package) []string {
-	var names []string // in reverse
+	var order []pkg.CLibrary // in reverse
+	seen := make(map[string]bool)
 	for _, p := range pkgs {
 		for _, lib := range slices.Backward(p.Link) {
-			if !slices.Contains(names, lib.Name) {
-				names = append(names, lib.Name)
+			if !seen[lib.Name] {
+				seen[lib.Name] = true
+				order = append(order, lib)
 			}
 		}
 	}
 	var out []string
-	for _, name := range slices.Backward(names) {
-		out = append(out, c.find(name).ldflags...)
+	for _, req := range slices.Backward(order) {
+		out = append(out, c[req].ldflags...)
 	}
 	return out
 }

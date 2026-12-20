@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -528,11 +527,11 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			UnsafeReason:   cp.unsafeReason,
 		}
 		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles)}
-		// The C files that read a C library's headers also write down which files they read.
+		// Track transitive includes for both wrappers and companion C, even without link.
 		readsHeaders := func(obj string) []string {
 			depFile := obj + ".d"
 			pending.depFiles = append(pending.depFiles, depFile)
-			return append(slices.Clone(libCflags), "-MD", "-MF", depFile)
+			return append([]string{"-MD", "-MF", depFile}, libCflags...)
 		}
 		var cflags []string
 		if codegen.CallsC(cp.checked) {
@@ -540,15 +539,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		}
 		pkgIdx := len(metas)
 		jobs = append(jobs, compileJob{cFile: cPath, incDirs: incDirs, cflags: cflags, outObj: objPath, pkgIdx: pkgIdx, prebuilt: prebuilt})
-		if len(p.CFiles) > 0 {
-			cIncDirs := append([]string{p.Dir}, incDirs...)
-			for i, cf := range p.CFiles {
-				cflags := libCflags
-				if len(p.Link) > 0 {
-					cflags = readsHeaders(cObjPaths[i])
-				}
-				jobs = append(jobs, compileJob{cFile: cf, incDirs: cIncDirs, cflags: cflags, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
-			}
+		for i, cf := range p.CFiles {
+			flags := append([]string{"-I", p.Dir}, readsHeaders(cObjPaths[i])...)
+			jobs = append(jobs, compileJob{cFile: cf, incDirs: incDirs, cflags: flags, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
 		}
 
 		ifaces[p.ImportPath] = cp.iface
@@ -607,8 +600,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			if len(m.depFiles) > 0 {
 				m.meta.CHeaders = headerStamps(m.depFiles)
 			}
+			identity := m.meta.identity()
 			for i := m.firstObj; i < m.endObj; i++ {
-				objFiles[i].identity = m.meta.identity()
+				objFiles[i].identity = identity
 			}
 			metaBytes, err := json.MarshalIndent(m.meta, "", "  ")
 			if err != nil {

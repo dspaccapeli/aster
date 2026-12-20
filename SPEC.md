@@ -609,14 +609,12 @@ allow_unsafe = ["@aster/task"]
   sources into `vendor/`. `build` and `check` never use the network, and no dependency can run code during a build.
 - An external package, direct or indirect, that uses `unsafe`, `extern "C"`, companion `.c` files or `link` is an error unless
   the **root** `aster.pkg` lists it in `allow_unsafe`.
-- `link = ["sqlite3", "openssl"]` names installed C libraries that the project's packages call. Each name is looked up with
-  `pkg-config`, whose compiler flags go to the packages' companion `.c` files and whose linker flags go to the program. If
-  `pkg-config` is missing or does not know the name, it is linked as `-l<name>`. A dependency names the libraries it needs in
-  its own `aster.pkg`, and a program that imports it links them too.
-- `link = ["openssl >= 3.0, < 4"]` also limits the version; either limit may be left out. The build fails if the installed
-  library is outside them, or if `pkg-config` cannot tell its version. `aster.lock` does not pin installed libraries: a
-  package that needs one exact version ships the C source instead.
-- `headers = ["openssl/ssl.h"]` names C headers of linked libraries whose names do not follow from the library's (§7.2).
+- `link = ["sqlite3", "openssl"]` names installed C libraries. Aster uses `pkg-config` to compile the generated wrappers and
+  companion C files and to link the program. If `pkg-config` is missing or the library is unknown, Aster tries `-l<name>`
+  for unversioned libraries. A dependency names its libraries in its own `aster.pkg`. Programs that import it link them too.
+- `link = ["openssl >= 3.0, < 4"]` limits the version. Either bound may be omitted. The build fails if `pkg-config` cannot
+  resolve the library within those bounds. `aster.lock` does not pin installed libraries.
+- `headers = ["sqlite3.h", "openssl/ssl.h"]` lists the library headers to include instead of guessing their names (§7.2).
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/`
   (`$ASTER_CACHE_DIR` overrides it).
 
@@ -626,19 +624,21 @@ allow_unsafe = ["@aster/task"]
 extern "C" fn sqlite3_open(path: str, out: Ptr<rawptr>) -> i32
 ```
 
-An `extern "C"` function must be declared in a C header, and the build fails if the two do not fit. The headers are those of
-standard C, the `.h` files in the package's directory, those of the libraries in `link`, and those in `headers`. The header of
-a library `name` or `libname` is looked for as `name.h` and `name/name.h`; `headers` is for the others. If `headers` names any
-of the package's own, only those are used.
+An `extern "C"` function needs a C prototype. Use `f(void)` for a function with no arguments. In C11, `f()` leaves the
+arguments unspecified. Aster includes standard C headers and the package's own `.h` files. If `headers` names any local
+headers, Aster includes only those local headers. Without an explicit list, Aster also looks for `name.h` and
+`name/name.h` for each linked library `name` or `libname`.
 
 - A call goes through a generated C function that takes the Aster types and calls the C function with its header included. So
   the C compiler converts arguments and results, and rejects a wrong number of them, a conversion that can lose part of a value,
   a number for a pointer, and a pointer to another type. Signedness and `const` are not compared.
 - A variadic function or a macro can be declared with the arguments it is called with.
-- `str` is passed as a `const char*`. A struct stands for the C type of the same name, whose size and fields must match. A struct
-  without fields can stand for a C type known only by pointer. `Slice`, enums and generic types cannot be passed.
+- `str` is passed as a `const char*`. For a struct, Aster checks the size of the C type of the same name and each declared
+  field's offset, size and category (integer, floating point, pointer or record). It does not check the target type of a
+  pointer field. An empty struct can represent an opaque handle behind a pointer. `Slice`, enums and generic types cannot be passed.
 - What a `rawptr`, a function pointer, or a pointer to a pointer or 64-bit integer points to is not compared.
-- A package is checked again when a header it read changes. `aster check` and the language server do not read C headers.
+- A package rebuilds when a header included by its wrappers or companion C files changes. Programs that link installed
+  libraries relink on every build. `aster check` and the language server do not read C headers.
 - Functions whose names start with `aster_` belong to Aster's runtime ABI (§8) and are not checked.
 
 ---

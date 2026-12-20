@@ -158,7 +158,8 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	tparams := c.declareTypeParams(d.TypeParams)
-	if d.Kind == ast.DeclExternFn && len(tparams) > 0 && !strings.HasPrefix(d.Name, "aster_") {
+	foreign := d.Kind == ast.DeclExternFn && !strings.HasPrefix(d.Name, "aster_")
+	if foreign && len(tparams) > 0 {
 		c.diags.Add(d.Span, "extern \"C\" function %q cannot be generic", d.Name)
 	}
 	params := make([]ParamInfo, 0, len(d.Params))
@@ -172,10 +173,10 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		pt := c.resolveType(p.Type)
 		c.allowClosureType = false
 		c.checkClosureParamMode(p, pt)
-		if d.Kind == ast.DeclExternFn && p.Mode == ast.ModeInout && !strings.HasPrefix(d.Name, "aster_") {
+		if foreign && p.Mode == ast.ModeInout {
 			c.diags.Add(p.Span, "extern \"C\" parameter %q cannot use inout; pass a Ptr<T> or rawptr instead", p.Name)
 		}
-		if d.Kind == ast.DeclExternFn && !strings.HasPrefix(d.Name, "aster_") && !hasCType(pt) {
+		if foreign && !hasCType(pt) {
 			c.diags.Add(p.Span, "extern \"C\" parameter %q: C has no type like %s", p.Name, pt)
 		}
 		params = append(params, ParamInfo{Mode: p.Mode, Name: p.Name, Type: pt, Span: p.Span})
@@ -183,10 +184,10 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	ret := Void
 	if d.ReturnType != ast.NoType {
 		ret = c.noSlice(c.resolveType(d.ReturnType), c.file.Types[d.ReturnType].Span, "be returned")
-		if d.Kind == ast.DeclExternFn && ret == Str && !strings.HasPrefix(d.Name, "aster_") {
+		if foreign && ret == Str {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or rawptr and convert", d.Name)
 		}
-		if d.Kind == ast.DeclExternFn && !strings.HasPrefix(d.Name, "aster_") && !hasCType(ret) {
+		if foreign && !hasCType(ret) {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q: C has no type like %s", d.Name, ret)
 		}
 	}

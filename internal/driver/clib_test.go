@@ -10,9 +10,8 @@ import (
 	"aster-lang/internal/driver"
 )
 
-// installCLib builds a static C library outside any project, and puts a pkg-config on PATH that knows it as "greet-1"
-// and "libgreet", version 1.10, and nothing else. Its directory has a space in it, which pkg-config escapes. The returned function replaces greet_add's
-// body, as upgrading the library would.
+// installCLib builds a static library and stubs pkg-config for "greet-1" and "libgreet" version 1.10.
+// The returned function replaces greet_add's body, as upgrading the library would.
 func installCLib(t *testing.T) (upgrade func(body string)) {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "my libs")
@@ -27,6 +26,7 @@ func installCLib(t *testing.T) (upgrade func(body string)) {
 		return path
 	}
 	write("greet.h", "#define GREET_BASE 40\nint greet_add(int a, int b);\n", 0644)
+	write("greet-1.h", "#error explicit headers should disable guessing\n", 0644)
 	install := func(body string) {
 		t.Helper()
 		src := write("greet.c", "int greet_add(int a, int b) { "+body+" }\n", 0644)
@@ -41,17 +41,42 @@ func installCLib(t *testing.T) (upgrade func(body string)) {
 	install("return a + b;")
 	escaped := strings.ReplaceAll(dir, " ", `\ `)
 	write("bin/pkg-config", `#!/bin/sh
-case "$2" in greet-1 | libgreet) ;; *) exit 1 ;; esac
+if [ -n "$ASTER_TEST_PKG_CONFIG_LOG" ]; then echo "$*" >> "$ASTER_TEST_PKG_CONFIG_LOG"; fi
+case "$2" in
+greet-1 | libgreet | "greet-1 >= 1.9" | "greet-1 < 2" | "greet-1 >= 1.9, greet-1 < 2") ;;
+pthread) [ "$1" = --modversion ] || exit 1; echo 100; exit 0 ;; # broken dependencies
+*) exit 1 ;;
+esac
 case "$1" in
 --cflags) echo '-I`+escaped+`' ;;
 --libs) echo '-L`+escaped+` -lgreet' ;;
 --modversion) echo 1.10 ;;
---atleast-version=1.9) ;; # newer, though not as text or as a decimal number
 *) exit 1 ;;
 esac
 `, 0755)
 	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return install
+}
+
+// Both packages share a version constraint. The generated greet.h must not hide the installed one.
+func TestLinkResolvesOncePerBuild(t *testing.T) {
+	installCLib(t)
+	log := filepath.Join(t.TempDir(), "queries")
+	t.Setenv("ASTER_TEST_PKG_CONFIG_LOG", log)
+	root := writeProject(t, map[string]string{
+		"aster.pkg":       "link = [\"greet-1 >= 1.9, < 2\"]\nheaders = [\"greet.h\"]\n",
+		"greet/lib.aster": "pub extern \"C\" fn greet_add(a: i32, b: i32) -> i32\n",
+		"app/main.aster":  "import \"greet\"\nfn main() -> i32 { unsafe { return greet.greet_add(1, -1) } }\n",
+	})
+	buildAndRunLinked(t, root)
+	queries, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const req = "greet-1 >= 1.9, greet-1 < 2\n"
+	if string(queries) != "--cflags "+req+"--libs "+req {
+		t.Fatalf("want one lookup with both version bounds for each flag set, got %s", queries)
+	}
 }
 
 func buildAndRunLinked(t *testing.T, root string) string {
@@ -185,10 +210,12 @@ func TestLinkVersionLimits(t *testing.T) {
 	installCLib(t)
 	cases := []struct{ name, link, wantErr string }{
 		{"recent enough", "greet-1 >= 1.9", ""},
+		{"upper bound only", "greet-1 < 2", ""},
 		{"within both limits", "greet-1 >= 1.9, < 2", ""},
 		{"too old", "greet-1 >= 2.0, < 3", "greet-1 >= 2.0, < 3 is needed, found 1.10"},
 		{"too new", "greet-1 < 1.9", "greet-1 < 1.9 is needed, found 1.10"},
 		{"unknown version", "m >= 1.0", "pkg-config does not know m"},
+		{"broken dependency cannot bypass upper bound", "pthread < 2", "pthread < 2 is needed, found 100"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

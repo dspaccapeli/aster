@@ -11,9 +11,8 @@ import (
 	"aster-lang/internal/pkg"
 )
 
-// cHeaders lists the headers that declare the C functions p calls: those its aster.pkg names, those of the libraries it
-// links, and p's own. If aster.pkg names any of p's own, only those are used, since a C library's source may have headers
-// that are not meant for callers.
+// Explicit headers replace library guesses. Naming a package's own header also selects
+// which of its local headers to expose, since some may be private to companion C files.
 func cHeaders(p *pkg.Package) []codegen.CHeader {
 	var out []codegen.CHeader
 	named := false
@@ -26,8 +25,10 @@ func cHeaders(p *pkg.Package) []codegen.CHeader {
 			out = append(out, codegen.CHeader{Name: h})
 		}
 	}
-	for _, lib := range p.Link {
-		out = append(out, codegen.CHeader{Guesses: headerGuesses(lib.Name)})
+	if len(p.Headers) == 0 {
+		for _, lib := range p.Link {
+			out = append(out, codegen.CHeader{Guesses: headerGuesses(lib.Name)})
+		}
 	}
 	if !named {
 		for _, h := range p.HFiles {
@@ -37,8 +38,7 @@ func cHeaders(p *pkg.Package) []codegen.CHeader {
 	return out
 }
 
-// headerGuesses returns what the header of a library is usually called: sqlite3.h for sqlite3, curl/curl.h for libcurl. A
-// wrong guess does no harm, since a function that no header declares is an error.
+// headerGuesses lists common names such as sqlite3.h for sqlite3 and curl/curl.h for libcurl.
 func headerGuesses(lib string) []string {
 	out := []string{lib + ".h", lib + "/" + lib + ".h"}
 	if short := strings.TrimPrefix(lib, "lib"); short != lib && short != "" {

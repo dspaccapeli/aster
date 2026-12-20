@@ -163,11 +163,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	}
 
 	// Register transitive path deps declared inside a resolved path dependency's aster.pkg.
-	loadTransitivePathDeps := func(depDir string) {
-		m, err := LoadManifest(depDir)
-		if err != nil {
-			return
-		}
+	registerPathDeps := func(m *Manifest) {
 		for name, spec := range m.Deps {
 			if spec.Path == "" {
 				continue
@@ -182,12 +178,13 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 			base := spec.Path
 			if !filepath.IsAbs(base) {
-				base = filepath.Join(depDir, filepath.FromSlash(base))
+				base = filepath.Join(m.Dir, filepath.FromSlash(base))
 			}
 			depDirs[name] = filepath.Clean(base)
 		}
 	}
 
+	manifests := make(map[string]*Manifest) // one manifest per dependency, shared by its packages
 	manifestOf := func(res resolved) (*Manifest, error) {
 		if res.depRoot == "" {
 			if res.immutable || opts.Manifest == nil {
@@ -195,13 +192,19 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 			return opts.Manifest, nil
 		}
+		if m := manifests[res.depRoot]; m != nil {
+			return m, nil
+		}
 		m, err := LoadManifest(res.depRoot)
 		if errors.Is(err, os.ErrNotExist) {
-			return &Manifest{}, nil
-		}
-		if err != nil {
+			m = &Manifest{}
+		} else if err != nil {
 			return nil, fmt.Errorf("dependency %q: %w", res.depName, err)
 		}
+		if depDirs[res.depName] == res.depRoot {
+			registerPathDeps(m)
+		}
+		manifests[res.depRoot] = m
 		return m, nil
 	}
 
@@ -257,11 +260,6 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			if res, err = resolveDir(impPath); err != nil {
 				return err
 			}
-			if res.depName != "" && !res.immutable {
-				if base, ok := depDirs[res.depName]; ok {
-					loadTransitivePathDeps(base)
-				}
-			}
 			entries, err := os.ReadDir(res.dir)
 			if err != nil {
 				return fmt.Errorf("read package dir %s: %w", res.dir, err)
@@ -291,6 +289,10 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 		}
 
+		manifest, err := manifestOf(res)
+		if err != nil {
+			return err
+		}
 		impSet := make(map[string]bool)
 		var imports []string
 		for _, fpath := range files {
@@ -317,10 +319,6 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		}
 		sort.Strings(imports)
 
-		manifest, err := manifestOf(res)
-		if err != nil {
-			return err
-		}
 		p := &Package{
 			ImportPath:      impPath,
 			Dir:             res.dir,

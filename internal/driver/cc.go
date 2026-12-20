@@ -299,8 +299,13 @@ func CompileC(cfg CCConfig, cFiles []string, includeDir, outBin string) error {
 // per machine: std, locked dependencies and the runtime. cflags are those of the installed C libraries it uses.
 func CompileToObject(cfg CCConfig, cFile string, includeDirs, cflags []string, outObj string, prebuilt bool) error {
 	args := cfg.flags(prebuilt)
+	// Aster headers use quoted includes. A generated sqlite3.h must never satisfy <sqlite3.h>.
+	include := "-iquote"
+	if isTCC(cfg.Compiler) {
+		include = "-I"
+	}
 	for _, inc := range includeDirs {
-		args = append(args, "-I", inc)
+		args = append(args, include, inc)
 	}
 	args = append(args, cflags...)
 	return cfg.run("C object compilation", append(args, "-c", cFile, "-o", outObj))

@@ -13,6 +13,8 @@ const imageH = `#include <stdint.h>
 typedef struct Image Image;
 typedef struct { double x, y; } Point;
 typedef struct { Point min; Point max; int32_t tag; } Box;
+typedef struct { char *data; int64_t size; } Buffer;
+void inspect(Buffer buf);
 Image *image_open(const char *path);
 int image_resize(Image *image, int width, int height);
 long long image_bytes(Image *image);
@@ -44,6 +46,9 @@ func TestExternIsCheckedAgainstHeader(t *testing.T) {
 		{"struct with fields swapped", "@copy struct Point { y: f64, x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "field y of struct Point"},
 		{"struct with another field type", "@copy struct Point { x: i64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "field x of struct Point"},
 		{"struct missing a field", "@copy struct Point { x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "struct Point has another size"},
+		{"pointer field", "@copy struct Buffer { data: rawptr, size: i64 }\n" + `extern "C" fn inspect(buf: Buffer)`, ""},
+		{"integer for pointer field", "@copy struct Buffer { data: usize, size: i64 }\n" + `extern "C" fn inspect(buf: Buffer)`, "field data of struct Buffer"},
+		{"pointer for integer field", "@copy struct Buffer { data: rawptr, size: rawptr }\n" + `extern "C" fn inspect(buf: Buffer)`, "field size of struct Buffer"},
 		{"nested struct behind a pointer", "@copy struct P { x: f64, y: f64 }\n@copy struct Box { min: P, max: P, tag: i32 }\n" + `extern "C" fn box_area(box: Ptr<Box>) -> f64`, ""},
 		{"nested struct that differs", "@copy struct P { x: f64, y: i64 }\n@copy struct Box { min: P, max: P, tag: i32 }\n" + `extern "C" fn box_area(box: Ptr<Box>) -> f64`, "field min.y of struct Box"},
 	}
@@ -69,6 +74,39 @@ func TestExternIsCheckedAgainstHeader(t *testing.T) {
 				t.Fatalf("want an error at line %d containing %q, got %v", line, tc.wantErr, err)
 			}
 		})
+	}
+}
+
+func TestExternRequiresPrototype(t *testing.T) {
+	root := writeProject(t, map[string]string{
+		"app/api.h":      "int two();\n",
+		"app/api.c":      "int two(int a, int b) { return a + b; }\n",
+		"app/main.aster": "extern \"C\" fn two(x: i32) -> i32\nfn main() -> i32 { unsafe { return two(1) } }\n",
+	})
+	opts := packageOptions(t)
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), "prototype") {
+		t.Fatalf("want a missing prototype error, got %v", err)
+	}
+}
+
+func TestCompanionTracksPrivateHeadersWithoutLink(t *testing.T) {
+	root := writeProject(t, map[string]string{
+		"app/private/value.h": "#define VALUE 11\n",
+		"app/api.h":           "int number(void);\n",
+		"app/api.c":           "#include \"private/value.h\"\nint number(void) { return VALUE; }\n",
+		"app/main.aster":      "extern \"C\" fn number() -> i32\nfn main() -> i32 { unsafe { return number() } }\n",
+	})
+	opts := packageOptions(t)
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "app/private/value.h"), []byte("#error changed private header\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), "changed private header") {
+		t.Fatalf("want the changed private header to be read, got %v", err)
 	}
 }
 

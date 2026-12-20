@@ -19,7 +19,7 @@ Systems languages usually force a painful trade-off: manual memory safety (C/Zig
 - **No GC, no `'a` lifetimes.** References cannot be stored in structs or returned from functions. Ownership and aliasing are checked locally using three parameter modes (`let`, `inout`, `sink`) with deterministic `Drop` — giving you native speed and memory safety without fighting a lifetime solver.
 - **Fast builds that scale to large codebases.** Generics are compiled *once* per package (Swift-style witness tables, not per-type monomorphization), packages compile separately in parallel to C11, and `std/` + locked dependencies are cached machine-wide (`~/.cache/aster/`).
 - **Ergonomic, uncolored concurrency.** No `async`/`await` function coloring. Use 1:1 OS threads (`std/thread`) or opt into Go-style work-stealing stackful tasks (`@aster/task`) and non-blocking TCP (`@aster/net`) over the exact same `std/sync` channels, `Mutex`, and `select`.
-- **Zero-registry, auditable packages (`allow_unsafe`).** Declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts. Any external dependency using `unsafe`, `extern "C"`, companion `.c` files, or `link` fails to build unless explicitly listed in your root `aster.pkg`. Installed C libraries need one line, `link = ["sqlite3"]`, and every `extern "C"` declaration is checked against its C header.
+- **Zero-registry, auditable packages (`allow_unsafe`).** Declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts. Any external dependency using `unsafe`, `extern "C"`, companion `.c` files, or `link` fails to build unless explicitly listed in your root `aster.pkg`. Use `link = ["sqlite3"]` to link SQLite. The build checks [foreign C calls](SPEC.md#72-calling-c) against their headers.
 
 | | Memory safety | GC | Lifetimes (`'a`) | Build speed | Concurrency |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -94,7 +94,7 @@ go build -o aster ./cmd/aster
 | For | the edit–build–run loop | shipping, benchmarks |
 | Your packages | `-O0 -g` | `-O2` |
 | std & dependencies | `-O2`, compiled once per machine and cached | `-O2` |
-| Linking | skipped when nothing changed | ThinLTO across all packages, cached per package |
+| Linking | skipped when unchanged, except with installed C libraries | ThinLTO across all packages, cached per package |
 
 ```console
 $ ./aster build examples/parallel_workers/app --timings
