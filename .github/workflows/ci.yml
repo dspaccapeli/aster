@@ -59,3 +59,20 @@ jobs:
         env:
           ASTER_TEST_SANITIZERS: "1"
         run: go test ./tests -run 'TestSanitizer|TestHardening|TestRuntimeParkerHookContract|TestAsterTest|TestBorrowClosureInsideGenericOnceFn'
+
+  tree-sitter:
+    name: Tree-sitter grammar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Keep in step with devDependencies in editors/tree-sitter/package.json.
+      - name: Install tree-sitter-cli
+        run: npm install -g tree-sitter-cli@0.24.7
+
+      - name: Generate, parse all .aster files, check highlights
+        run: editors/tree-sitter/check.sh

@@ -7,16 +7,26 @@ Tree-sitter grammar and syntax highlighting queries for the [Aster](../../README
 - `grammar.js` — Tree-sitter grammar definition covering Aster declarations, types, statements, patterns, expressions, closures, attributes, and comments.
 - `queries/highlights.scm` — Syntax highlighting capture queries compatible with standard Tree-sitter editors.
 - `tree-sitter.json` — Tree-sitter CLI metadata and file-type configuration (`.aster`).
-- `package.json` — Package manifest for generating and testing the parser with `tree-sitter-cli`.
+- `package.json` — Package manifest for generating and testing the parser with `tree-sitter-cli` (pinned to an exact version).
+- `check.sh` — Checks the grammar against the repository's Aster sources; CI runs it as the `Tree-sitter grammar` job.
 
 ## Generating and Testing
 
-Install `tree-sitter-cli`, then run:
+Install the `tree-sitter-cli` version pinned in `package.json` (tree-sitter also needs a C compiler to build the parser), then run:
 
 ```sh
 cd editors/tree-sitter
 tree-sitter generate
 tree-sitter parse ../../examples/hello.aster
 ```
+
+To run the same check as CI, from the repository root:
+
+```sh
+npm install -g tree-sitter-cli@0.24.7
+editors/tree-sitter/check.sh
+```
+
+`check.sh` generates the parser, parses every `.aster` file tracked by git and fails on any syntax error, printing the file and the line and column. It then runs `queries/highlights.scm` over the same files, which fails if the query names a node, field or token that the grammar no longer has. Run it after changing the language's syntax, `grammar.js` or `highlights.scm`.
 
 Generated parser files under `editors/tree-sitter/src/` are marked `linguist-generated=true` in the repository `.gitattributes`.
