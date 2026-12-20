@@ -1,0 +1,99 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.ref_name }}
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    name: Build and publish
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Tag matches the version constant
+        run: |
+          want=$(sed -n 's/^const version = "aster \(v[^"]*\)"$/\1/p' cmd/aster/main.go)
+          if [ "$TAG" != "$want" ]; then
+            echo "::error::tag $TAG differs from version \"$want\" in cmd/aster/main.go"
+            exit 1
+          fi
+
+      - name: Build archives
+        run: |
+          mkdir -p dist
+          for os in darwin linux; do
+            for arch in arm64 amd64; do
+              name="aster-$os-$arch"
+              mkdir -p "stage/$name"
+              CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "stage/$name/aster" ./cmd/aster
+              cp LICENSE-APACHE LICENSE-MIT "stage/$name/"
+              tar -czf "dist/$name.tar.gz" -C "stage/$name" aster LICENSE-APACHE LICENSE-MIT
+            done
+          done
+          (cd dist && sha256sum aster-*.tar.gz > SHA256SUMS)
+          cp install.sh dist/
+          cat dist/SHA256SUMS
+
+      - name: Smoke test the linux-amd64 binary
+        run: |
+          mkdir smoke && tar -xzf dist/aster-linux-amd64.tar.gz -C smoke
+          smoke/aster --version
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --latest --title "Aster $TAG" --generate-notes
+          fi
+
+  install:
+    name: Install from release (${{ matrix.os }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install with install.sh from the release
+        run: |
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/$TAG/install.sh" | ASTER_VERSION="$TAG" sh
+          echo "$HOME/.aster/bin" >> "$GITHUB_PATH"
+
+      - name: Re-running upgrades in place
+        run: curl -fsSL "https://github.com/${{ github.repository }}/releases/download/$TAG/install.sh" | ASTER_VERSION="$TAG" sh
+
+      - name: init, run and test in an empty folder
+        run: |
+          [ "$(aster --version)" = "aster $TAG" ]
+          work=$(mktemp -d)
+          cd "$work"
+          aster init hello
+          cd hello
+          aster run
+          aster test
