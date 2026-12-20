@@ -665,7 +665,7 @@ name = "myapp"
 allow_unsafe = ["@aster/task"]
 
 [deps]
-"@aster/task" = { git = "https://github.com/dspaccapeli/aster-task.git", tag = "v0.0.1" }
+"@aster/task" = { git = "https://github.com/dspaccapeli/aster-task.git", tag = "v0.0.2" }
 "@alice/json" = { url = "https://example.com/json-1.2.0.tar.gz" }
 "@bob/csv"    = { git = "https://example.com/csv.git", tag = "v1.0.0" }
 ```
