@@ -25,6 +25,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
 	fmt.Fprintln(w, "  aster vendor [project-dir]")
 	fmt.Fprintln(w, "  aster lsp")
+	fmt.Fprintln(w, "  aster env")
 	fmt.Fprintln(w, "  aster --help | --version")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Build profiles (build, run and test):")
@@ -201,6 +202,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runPkgCmd(cmd, args[1:], stdout, stderr)
 	case "lsp":
 		return runLSPCmd(args[1:], os.Stdin, stdout, stderr)
+	case "env":
+		return runEnvCmd(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "error: unknown command %q\n", cmd)
 		usage(stderr)
@@ -432,6 +435,30 @@ func runLSPCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return srv.ExitCode()
+}
+
+// runEnvCmd prints the version and the toolchain's paths, one NAME=value per line. Finding std may unpack the copy
+// embedded in the binary.
+func runEnvCmd(args []string, stdout, stderr io.Writer) int {
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			usage(stdout)
+			return 0
+		}
+		fmt.Fprintf(stderr, "error: unexpected argument %q for \"env\"\n", arg)
+		return 2
+	}
+	env, err := driver.Env(driver.Options{})
+	fmt.Fprintf(stdout, "ASTER_VERSION=%s\n", strings.TrimPrefix(version, "aster "))
+	fmt.Fprintf(stdout, "ASTER_STD=%s\n", env.StdDir)
+	fmt.Fprintf(stdout, "ASTER_RUNTIME=%s\n", env.RuntimeDir)
+	fmt.Fprintf(stdout, "ASTER_CACHE_DIR=%s\n", env.CacheDir)
+	fmt.Fprintf(stdout, "CC=%s\n", env.CC)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	return 0
 }
 
 func main() {

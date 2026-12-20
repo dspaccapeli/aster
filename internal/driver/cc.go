@@ -1,7 +1,9 @@
 package driver
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -281,10 +283,27 @@ func (cfg CCConfig) Describe() string {
 // run runs the C compiler. what names the step in the error.
 func (cfg CCConfig) run(what string, args []string) error {
 	out, err := exec.Command(cfg.Compiler, args...).CombinedOutput()
+	// On a Mac without developer tools, /usr/bin/clang is a shim that only says so.
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) ||
+		err != nil && strings.Contains(string(out), "xcrun: error: invalid active developer path") {
+		return missingCCError(cfg.Compiler)
+	}
 	if err != nil {
 		return fmt.Errorf("%s failed (%s): %v\n%s", what, cfg.Compiler, err, out)
 	}
 	return nil
+}
+
+// missingCCError says that the C compiler does not exist and how to install one. Aster does not bundle a C compiler:
+// it would make the download many times larger.
+func missingCCError(compiler string) error {
+	install := "Install clang or gcc with your package manager, for example: sudo apt install clang"
+	if runtime.GOOS == "darwin" {
+		install = "Install Apple's command line tools, which include clang: xcode-select --install"
+	}
+	return fmt.Errorf("C compiler %q not found: Aster compiles to C and needs a C11 compiler such as clang or gcc.\n"+
+		"%s\n"+
+		"To use another C compiler, pass --cc=<compiler> or set $CC.", compiler, install)
 }
 
 // CompileC compiles C11 source files (a program and the runtime's) into a native executable.

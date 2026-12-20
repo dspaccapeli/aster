@@ -103,7 +103,11 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 		return "", diags.Format(fs), errors.New("syntax error")
 	}
 
-	prelude, err := PreludeInterface(findStdDir(filename))
+	stdDir, err := findStdDir(filename, Options{})
+	if err != nil {
+		return "", err.Error(), err
+	}
+	prelude, err := PreludeInterface(stdDir)
 	if err != nil {
 		return "", err.Error(), err
 	}
@@ -145,7 +149,11 @@ func BuildFileReport(srcPath string, opts Options) (*BuildReport, error) {
 	}
 
 	// Every file depends on the prelude, std/core, so it is built as a package even when it imports nothing.
-	if _, err := os.Stat(filepath.Join(stdDirFor(opts, srcPath), "core")); err == nil || len(pkg.ScanImports(srcPath, src)) > 0 {
+	stdDir, err := stdDirFor(opts, srcPath)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(filepath.Join(stdDir, "core")); err == nil || len(pkg.ScanImports(srcPath, src)) > 0 {
 		pkgs, manifest, entryPkg, err := discoverFile(srcPath, opts)
 		if err != nil {
 			return nil, err
@@ -165,9 +173,9 @@ func BuildFileReport(srcPath string, opts Options) (*BuildReport, error) {
 		return nil, withSiblingHint(srcPath, errors.New(diagText))
 	}
 
-	runtimeDir := opts.RuntimeDir
-	if runtimeDir == "" {
-		runtimeDir = findRuntimeDir(srcPath)
+	runtimeDir, err := runtimeDirFor(opts, srcPath)
+	if err != nil {
+		return nil, err
 	}
 
 	frontEnd := time.Since(start)
@@ -226,18 +234,32 @@ func RunFile(srcPath string, opts Options) (int, error) {
 	return 0, nil
 }
 
-func findRuntimeDir(srcPath string) string {
-	return findToolchainSubdir(srcPath, "runtime", filepath.Join("runtime", "runtime.h"))
+func findRuntimeDir(srcPath string, opts Options) (string, error) {
+	return findToolchainSubdir(srcPath, "runtime", filepath.Join("runtime", "runtime.h"), opts)
 }
 
-func findStdDir(srcPath string) string {
-	return findToolchainSubdir(srcPath, "std", filepath.Join("std", "core", "core.aster"))
+func findStdDir(srcPath string, opts Options) (string, error) {
+	return findToolchainSubdir(srcPath, "std", filepath.Join("std", "core", "core.aster"), opts)
 }
 
-// findToolchainSubdir locates a compiler-shipped directory ("runtime" or "std") by checking:
-// $ASTER_HOME, the working directory and its parents, srcPath and its parents, and the aster
-// binary's own directory (resolving symlinks) and its parent.
-func findToolchainSubdir(srcPath, sub, sentinel string) string {
+// runtimeDirFor is the runtime a build uses: the one opts name, or else the one findRuntimeDir finds.
+func runtimeDirFor(opts Options, from string) (string, error) {
+	if opts.RuntimeDir != "" {
+		return opts.RuntimeDir, nil
+	}
+	return findRuntimeDir(from, opts)
+}
+
+// findToolchainSubdir locates a compiler-shipped directory ("runtime" or "std"), the first that holds sentinel of:
+//  1. $ASTER_HOME
+//  2. the working directory and its parents
+//  3. srcPath and its parents
+//  4. the aster binary's own directory (resolving symlinks) and its parent
+//  5. the copy embedded in the binary, unpacked into the cache of opts (see embeddedToolchainDir)
+//
+// A checkout of the compiler's repository is found before the embedded copy, so edits to its std/ and runtime/ take
+// effect without rebuilding the compiler. The error says why the embedded copy could not be unpacked.
+func findToolchainSubdir(srcPath, sub, sentinel string, opts Options) (string, error) {
 	has := func(base string) (string, bool) {
 		if base == "" {
 			return "", false
@@ -254,13 +276,13 @@ func findToolchainSubdir(srcPath, sub, sentinel string) string {
 
 	if home := os.Getenv("ASTER_HOME"); home != "" {
 		if d, ok := has(home); ok {
-			return d
+			return d, nil
 		}
 	}
 	if wd, err := os.Getwd(); err == nil {
 		for dir := wd; ; dir = filepath.Dir(dir) {
 			if d, ok := has(dir); ok {
-				return d
+				return d, nil
 			}
 			if filepath.Dir(dir) == dir {
 				break
@@ -274,7 +296,7 @@ func findToolchainSubdir(srcPath, sub, sentinel string) string {
 		}
 		for i := 0; i < 6; i++ {
 			if d, ok := has(dir); ok {
-				return d
+				return d, nil
 			}
 			parent := filepath.Dir(dir)
 			if parent == dir {
@@ -289,13 +311,17 @@ func findToolchainSubdir(srcPath, sub, sentinel string) string {
 		}
 		exeDir := filepath.Dir(exe)
 		if d, ok := has(exeDir); ok {
-			return d
+			return d, nil
 		}
 		if d, ok := has(filepath.Dir(exeDir)); ok {
-			return d
+			return d, nil
 		}
 	}
-	return sub
+	dir, err := embeddedToolchainDir(opts)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, sub), nil
 }
 
 // BuildProject compiles a multi-package project in topological order using `.iface` + `.h` + `.o` caching.
@@ -318,9 +344,9 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 // standalone files never overwrite each other.
 // start is when the build began, for the report's timings.
 func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, singleFile string, opts Options, start time.Time) (*BuildReport, error) {
-	runtimeDir := opts.RuntimeDir
-	if runtimeDir == "" {
-		runtimeDir = findRuntimeDir(dir)
+	runtimeDir, err := runtimeDirFor(opts, dir)
+	if err != nil {
+		return nil, err
 	}
 	baseCacheDir := opts.CacheDir
 	if baseCacheDir == "" {

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -151,5 +152,39 @@ func writeScript(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A C compiler that does not exist is reported as such, with how to install one or choose another.
+func TestMissingCCSaysHowToInstallOne(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "a.c")
+	if err := os.WriteFile(src, []byte("int x;\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	compilers := []string{"aster-no-such-cc", filepath.Join(dir, "missing", "cc")}
+	if runtime.GOOS != "windows" {
+		// What /usr/bin/clang does on a Mac without developer tools.
+		shim := filepath.Join(dir, "clang")
+		script := "#!/bin/sh\necho 'xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun' >&2\nexit 1\n"
+		if err := os.WriteFile(shim, []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+		compilers = append(compilers, shim)
+	}
+	install := "sudo apt install clang"
+	if runtime.GOOS == "darwin" {
+		install = "xcode-select --install"
+	}
+	for _, cc := range compilers {
+		err := CompileToObject(CCConfig{Compiler: cc}, src, nil, nil, filepath.Join(dir, "a.o"), false)
+		if err == nil {
+			t.Fatalf("%s: compiled", cc)
+		}
+		for _, want := range []string{cc, "not found", install, "--cc=", "$CC"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: the error does not say %q:\n%v", cc, want, err)
+			}
+		}
 	}
 }
