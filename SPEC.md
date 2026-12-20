@@ -616,7 +616,7 @@ allow_unsafe = ["@aster/task"]
 - `link = ["openssl >= 3.0, < 4"]` also limits the version; either limit may be left out. The build fails if the installed
   library is outside them, or if `pkg-config` cannot tell its version. `aster.lock` does not pin installed libraries: a
   package that needs one exact version ships the C source instead.
-- `headers = ["sqlite3.h", "curl/curl.h"]` names the C headers that declare the functions the project's packages call (§7.2).
+- `headers = ["openssl/ssl.h"]` names C headers of linked libraries whose names do not follow from the library's (§7.2).
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/`
   (`$ASTER_CACHE_DIR` overrides it).
 
@@ -627,8 +627,9 @@ extern "C" fn sqlite3_open(path: str, out: Ptr<rawptr>) -> i32
 ```
 
 An `extern "C"` function must be declared in a C header, and the build fails if the two do not fit. The headers are those of
-standard C, the `.h` files in the package's directory, and those in `headers`. If `headers` names any of the package's own,
-only those are used.
+standard C, the `.h` files in the package's directory, those of the libraries in `link`, and those in `headers`. The header of
+a library `name` or `libname` is looked for as `name.h` and `name/name.h`; `headers` is for the others. If `headers` names any
+of the package's own, only those are used.
 
 - A call goes through a generated C function that takes the Aster types and calls the C function with its header included. So
   the C compiler converts arguments and results, and rejects a wrong number of them, a conversion that can lose part of a value,

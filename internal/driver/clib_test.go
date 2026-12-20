@@ -10,8 +10,8 @@ import (
 	"aster-lang/internal/driver"
 )
 
-// installCLib builds a static C library outside any project, and puts a pkg-config on PATH that knows it as "greet-1",
-// version 1.10, and nothing else. Its directory has a space in it, which pkg-config escapes. The returned function replaces greet_add's
+// installCLib builds a static C library outside any project, and puts a pkg-config on PATH that knows it as "greet-1"
+// and "libgreet", version 1.10, and nothing else. Its directory has a space in it, which pkg-config escapes. The returned function replaces greet_add's
 // body, as upgrading the library would.
 func installCLib(t *testing.T) (upgrade func(body string)) {
 	t.Helper()
@@ -41,7 +41,7 @@ func installCLib(t *testing.T) (upgrade func(body string)) {
 	install("return a + b;")
 	escaped := strings.ReplaceAll(dir, " ", `\ `)
 	write("bin/pkg-config", `#!/bin/sh
-[ "$2" = greet-1 ] || exit 1
+case "$2" in greet-1 | libgreet) ;; *) exit 1 ;; esac
 case "$1" in
 --cflags) echo '-I`+escaped+`' ;;
 --libs) echo '-L`+escaped+` -lgreet' ;;
@@ -85,6 +85,20 @@ func TestLinkThroughPkgConfig(t *testing.T) {
 	installCLib(t)
 	root := writeProject(t, map[string]string{
 		"aster.pkg":      "name = \"app\"\nlink = [\"greet-1\"]\nheaders = [\"greet.h\"]\n",
+		"app/main.aster": greetMain,
+		"app/shim.c":     greetShim,
+		"app/shim.h":     "int greet_base(void);\n",
+	})
+	if out := buildAndRunLinked(t, root); out != "42\n" {
+		t.Fatalf("got %q, want 42", out)
+	}
+}
+
+// A header named after its library needs no mention.
+func TestLinkFindsHeader(t *testing.T) {
+	installCLib(t)
+	root := writeProject(t, map[string]string{
+		"aster.pkg":      "link = [\"libgreet\"]\n",
 		"app/main.aster": greetMain,
 		"app/shim.c":     greetShim,
 		"app/shim.h":     "int greet_base(void);\n",

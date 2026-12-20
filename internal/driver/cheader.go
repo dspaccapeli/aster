@@ -11,8 +11,9 @@ import (
 	"aster-lang/internal/pkg"
 )
 
-// cHeaders lists the headers that declare the C functions p calls: those its aster.pkg names, and p's own. If aster.pkg
-// names any of p's own, only those are used, since a C library's source may have headers that are not meant for callers.
+// cHeaders lists the headers that declare the C functions p calls: those its aster.pkg names, those of the libraries it
+// links, and p's own. If aster.pkg names any of p's own, only those are used, since a C library's source may have headers
+// that are not meant for callers.
 func cHeaders(p *pkg.Package) []codegen.CHeader {
 	var out []codegen.CHeader
 	named := false
@@ -25,10 +26,23 @@ func cHeaders(p *pkg.Package) []codegen.CHeader {
 			out = append(out, codegen.CHeader{Name: h})
 		}
 	}
+	for _, lib := range p.Link {
+		out = append(out, codegen.CHeader{Guesses: headerGuesses(lib.Name)})
+	}
 	if !named {
 		for _, h := range p.HFiles {
 			out = append(out, ownHeader(h))
 		}
+	}
+	return out
+}
+
+// headerGuesses returns what the header of a library is usually called: sqlite3.h for sqlite3, curl/curl.h for libcurl. A
+// wrong guess does no harm, since a function that no header declares is an error.
+func headerGuesses(lib string) []string {
+	out := []string{lib + ".h", lib + "/" + lib + ".h"}
+	if short := strings.TrimPrefix(lib, "lib"); short != lib && short != "" {
+		out = append(out, short+".h", short+"/"+short+".h")
 	}
 	return out
 }
@@ -77,6 +91,6 @@ func withHeaderHint(err error) error {
 	if !slices.ContainsFunc(undeclared, func(s string) bool { return strings.Contains(err.Error(), s) }) {
 		return err
 	}
-	return fmt.Errorf("%s\nnote: a C header must declare every extern \"C\" function. Name an installed library's in %s: headers = [\"sqlite3.h\"]. For the package's own .c files, put a .h file next to them",
+	return fmt.Errorf("%s\nnote: a C header must declare every extern \"C\" function. If a linked library's header is not named after it, name it in %s: headers = [\"openssl/ssl.h\"]. For the package's own .c files, put a .h file next to them",
 		strings.TrimRight(err.Error(), "\n"), pkg.ManifestFile)
 }

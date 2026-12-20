@@ -12,6 +12,8 @@ import (
 type CHeader struct {
 	Name string // as written between < > for an installed header, or the path of one of the package's own
 	Own  bool
+	// Guesses, in place of a Name, are what the header of a linked library may be called. The first that exists is used.
+	Guesses []string
 }
 
 // isForeign reports whether sig is an `extern "C"` function of some C library, rather than one written for Aster.
@@ -45,6 +47,20 @@ func (e *Emitter) emitCCalls(headers []CHeader) {
 	for _, h := range headers {
 		if h.Own {
 			e.line("#include %s", quoteInclude(h.Name))
+			continue
+		}
+		if len(h.Guesses) > 0 {
+			e.line("#ifdef __has_include")
+			for i, g := range h.Guesses {
+				directive := "#elif"
+				if i == 0 {
+					directive = "#if"
+				}
+				e.line("%s __has_include(<%s>)", directive, g)
+				e.line("#include <%s>", g)
+			}
+			e.line("#endif")
+			e.line("#endif")
 			continue
 		}
 		// Another package of the project may be the one that has this header. If it is missing here, and needed, the
