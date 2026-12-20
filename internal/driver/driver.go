@@ -355,6 +355,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	ccCfg.LTOCacheDir = filepath.Join(globDir, "lto")
 
 	allowedUnsafe := manifest.AllowUnsafeSet()
+	libs := make(cLibs)
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
 	allDepHashes := make(map[string]map[string]string) // package -> interface+header hashes of all it depends on
@@ -403,6 +404,15 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		src, err := readPackage(p)
 		if err != nil {
 			return nil, err
+		}
+
+		libCflags, err := libs.cflags(p)
+		if err != nil {
+			return nil, err
+		}
+		if len(p.Link) > 0 {
+			// aster.pkg and the installed libraries are not among the package's files, but its objects depend on them.
+			src.hash = pkg.HashBytes([]byte(strings.Join([]string{src.hash, fmt.Sprintf("%q", p.Link), strings.Join(libCflags, "\n")}, "\x00")))
 		}
 
 		// Types reach a package through its imports' signatures too, so it depends on the interfaces of
@@ -524,7 +534,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if len(p.CFiles) > 0 {
 			cIncDirs := append([]string{p.Dir}, incDirs...)
 			for i, cf := range p.CFiles {
-				jobs = append(jobs, compileJob{cFile: cf, incDirs: cIncDirs, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
+				jobs = append(jobs, compileJob{cFile: cf, incDirs: cIncDirs, cflags: libCflags, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
 			}
 		}
 
@@ -602,9 +612,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		outBin = filepath.Join(dir, codegen.SanitizePkgName(entryPkg))
 	}
 	linkStart := time.Now()
-	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, outBin)
+	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, libs.linkFlags(pkgs), outBin)
 	if err != nil {
-		return nil, err
+		return nil, withLinkHint(err)
 	}
 	report.Link, report.Linked = time.Since(linkStart), linked
 	report.OutputBin = outBin
@@ -615,6 +625,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 type compileJob struct {
 	cFile    string
 	incDirs  []string
+	cflags   []string // of the installed C libraries the file uses
 	outObj   string
 	pkgIdx   int // index into pendingMeta slice, or -1 for runtime object
 	keyPath  string
@@ -634,7 +645,7 @@ func compileJobsParallel(cfg CCConfig, jobs []compileJob) ([]error, time.Duratio
 	runJob := func(i int) {
 		j := jobs[i]
 		s := time.Now()
-		errs[i] = compileToObjectAtomic(cfg, j.cFile, j.incDirs, j.outObj, j.prebuilt)
+		errs[i] = compileToObjectAtomic(cfg, j.cFile, j.incDirs, j.cflags, j.outObj, j.prebuilt)
 		times[i] = time.Since(s)
 	}
 	sum := func() time.Duration {
@@ -692,14 +703,14 @@ func fileExists(path string) bool {
 }
 
 // compileToObjectAtomic compiles cFile into a temp object in outObj's directory and renames it into place.
-func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs []string, outObj string, prebuilt bool) error {
+func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs, cflags []string, outObj string, prebuilt bool) error {
 	f, err := os.CreateTemp(filepath.Dir(outObj), ".tmp-*.o")
 	if err != nil {
 		return err
 	}
 	f.Close()
 	defer os.Remove(f.Name()) // does nothing once it is renamed
-	if err := CompileToObject(cfg, cFile, includeDirs, f.Name(), prebuilt); err != nil {
+	if err := CompileToObject(cfg, cFile, includeDirs, cflags, f.Name(), prebuilt); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), outObj)

@@ -15,6 +15,7 @@ allow_unsafe = [
     "@aster/task",
     "@aster/net",
 ]
+link = ["sqlite3 >= 3.40", "gtk+-3.0", "openssl >= 3.0, < 4"]
 
 [deps]
 "@aster/task" = { git = "https://example.com/task.git", tag = "v0.1.0" }
@@ -31,6 +32,9 @@ allow_unsafe = [
 	}
 	if len(m.AllowUnsafe) != 2 || m.AllowUnsafe[0] != "@aster/task" || m.AllowUnsafe[1] != "@aster/net" {
 		t.Fatalf("AllowUnsafe = %v", m.AllowUnsafe)
+	}
+	if len(m.Link) != 3 || m.Link[0] != (CLibrary{Name: "sqlite3", MinVersion: "3.40"}) || m.Link[1] != (CLibrary{Name: "gtk+-3.0"}) || m.Link[2] != (CLibrary{"openssl", "3.0", "4"}) {
+		t.Fatalf("Link = %v", m.Link)
 	}
 	if got := m.Deps["@aster/task"]; got.Git != "https://example.com/task.git" || got.Tag != "v0.1.0" {
 		t.Fatalf("@aster/task = %+v", got)
@@ -58,6 +62,14 @@ func TestParseManifestErrors(t *testing.T) {
 		{"git tag and rev", "[deps]\n\"@a/b\" = { git = \"https://x\", tag = \"v1\", rev = \"abc\" }\n", "cannot specify both"},
 		{"multiple sources", "[deps]\n\"@a/b\" = { path = \"x\", url = \"https://x\" }\n", "exactly one"},
 		{"unknown section", "[other]\nname = \"x\"\n", "unknown section"},
+		{"link with -l", "link = [\"-lz\"]\n", "invalid C library"},
+		{"link with a path", "link = [\"lib/z\"]\n", "invalid C library"},
+		{"link with a linker option", "link = [\"z,-e,main\"]\n", "invalid C library"},
+		{"link without the version", "link = [\"z >=\"]\n", "invalid C library"},
+		{"link with another operator", "link = [\"z = 2\"]\n", "invalid C library"},
+		{"link with two minimums", "link = [\"z >= 1, >= 2\"]\n", "invalid C library"},
+		{"link with a trailing comma", "link = [\"z >= 1,\"]\n", "invalid C library"},
+		{"empty link name", "link = [\"\"]\n", "invalid C library"},
 		{"bad allow_unsafe", "allow_unsafe = [\"std/io\"]\n", "must start with '@'"},
 	}
 	for _, tc := range cases {

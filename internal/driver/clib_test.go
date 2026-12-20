@@ -1,0 +1,220 @@
+package driver_test
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"aster-lang/internal/driver"
+)
+
+// installCLib builds a static C library outside any project, and puts a pkg-config on PATH that knows it as "greet-1",
+// version 1.10, and nothing else. Its directory has a space in it, which pkg-config escapes. The returned function replaces greet_add's
+// body, as upgrading the library would.
+func installCLib(t *testing.T) (upgrade func(body string)) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "my libs")
+	write := func(name, text string, perm os.FileMode) string {
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), perm); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("greet.h", "#define GREET_BASE 40\nint greet_add(int a, int b);\n", 0644)
+	install := func(body string) {
+		t.Helper()
+		src := write("greet.c", "int greet_add(int a, int b) { "+body+" }\n", 0644)
+		obj, lib := filepath.Join(dir, "greet.o"), filepath.Join(dir, "libgreet.a")
+		if err := driver.CompileToObject(driver.ResolveCC(""), src, nil, nil, obj, false); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("ar", "rcs", lib, obj).CombinedOutput(); err != nil {
+			t.Fatalf("ar: %v\n%s", err, out)
+		}
+	}
+	install("return a + b;")
+	escaped := strings.ReplaceAll(dir, " ", `\ `)
+	write("bin/pkg-config", `#!/bin/sh
+[ "$2" = greet-1 ] || exit 1
+case "$1" in
+--cflags) echo '-I`+escaped+`' ;;
+--libs) echo '-L`+escaped+` -lgreet' ;;
+--modversion) echo 1.10 ;;
+--atleast-version=1.9) ;; # newer, though not as text or as a decimal number
+*) exit 1 ;;
+esac
+`, 0755)
+	t.Setenv("PATH", filepath.Join(dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return install
+}
+
+func buildAndRunLinked(t *testing.T, root string) string {
+	t.Helper()
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = t.TempDir()
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	out, err := exec.Command(opts.Output).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run: %v\n%s", err, out)
+	}
+	return string(out)
+}
+
+const greetMain = `import "std/io"
+extern "C" fn greet_add(a: i32, b: i32) -> i32
+extern "C" fn greet_base() -> i32
+fn main() -> i32 {
+    unsafe { io.println(greet_add(greet_base(), 2)) }
+    return 0
+}
+`
+
+const greetShim = "#include <greet.h>\nint greet_base(void) { return GREET_BASE; }\n"
+
+// The library's flags reach both the linker and the package's companion C files, which include its header.
+func TestLinkThroughPkgConfig(t *testing.T) {
+	installCLib(t)
+	root := writeProject(t, map[string]string{
+		"aster.pkg":      "name = \"app\"\nlink = [\"greet-1\"]\n",
+		"app/main.aster": greetMain,
+		"app/shim.c":     greetShim,
+	})
+	if out := buildAndRunLinked(t, root); out != "42\n" {
+		t.Fatalf("got %q, want 42", out)
+	}
+}
+
+// libm has no pkg-config entry, so it is linked by name. (On macOS it is part of the system library.)
+func TestLinkByNameWithoutPkgConfigEntry(t *testing.T) {
+	installCLib(t)
+	root := writeProject(t, map[string]string{
+		"aster.pkg": "name = \"app\"\nlink = [\"m\"]\n",
+		"app/main.aster": `import "std/io"
+extern "C" fn cos(x: f64) -> f64
+fn cosine(x: f64) -> f64 { unsafe { return cos(x) } }
+fn main() -> i32 {
+    io.println(cosine(0.0))
+    return 0
+}
+`,
+	})
+	if out := buildAndRunLinked(t, root); out != "1\n" {
+		t.Fatalf("got %q, want 1", out)
+	}
+}
+
+// A dependency's own aster.pkg names what it links. The project only has to allow it.
+func TestLinkFromDependencyNeedsAllowUnsafe(t *testing.T) {
+	installCLib(t)
+	project := func(allow string) string {
+		return writeProject(t, map[string]string{
+			"aster.pkg":            allow + "[deps]\n\"@acme/greet\" = { path = \"deps/greet\" }\n",
+			"deps/greet/aster.pkg": "name = \"@acme/greet\"\nlink = [\"greet-1\"]\n",
+			"deps/greet/greet.aster": `extern "C" fn greet_add(a: i32, b: i32) -> i32
+pub fn add(a: i32, b: i32) -> i32 { unsafe { return greet_add(a, b) } }
+`,
+			"app/main.aster": `import "std/io"
+import "@acme/greet"
+fn main() -> i32 {
+    io.println(greet.add(40, 2))
+    return 0
+}
+`,
+		})
+	}
+	err := driver.CheckProject(project(""), "app", packageOptions(t))
+	if err == nil || !strings.Contains(err.Error(), `links C library "greet-1"`) {
+		t.Fatalf("want an allow_unsafe error naming the library, got %v", err)
+	}
+	if out := buildAndRunLinked(t, project("allow_unsafe = [\"@acme/greet\"]\n")); out != "42\n" {
+		t.Fatalf("got %q, want 42", out)
+	}
+}
+
+// Adding `link` after a build that failed for want of it is enough: nothing stale is kept.
+func TestMissingLinkHintAndRebuild(t *testing.T) {
+	installCLib(t)
+	root := writeProject(t, map[string]string{
+		"aster.pkg":      "name = \"app\"\n",
+		"app/main.aster": strings.Replace(greetMain, "greet_add(greet_base(), 2)", "greet_add(40, 2)", 1),
+	})
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = t.TempDir()
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	_, err := driver.BuildProject(root, "app", opts)
+	if err == nil || !strings.Contains(err.Error(), "name the library in aster.pkg") {
+		t.Fatalf("want a hint about link, got %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "aster.pkg"), []byte("name = \"app\"\nlink = [\"greet-1\"]\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		t.Fatalf("build with link: %v", err)
+	}
+	if rep, err := driver.BuildProject(root, "app", opts); err != nil || len(rep.Recompiled) != 0 {
+		t.Fatalf("want a cached build, got %+v, %v", rep, err)
+	}
+}
+
+func TestLinkVersionLimits(t *testing.T) {
+	installCLib(t)
+	cases := []struct{ name, link, wantErr string }{
+		{"recent enough", "greet-1 >= 1.9", ""},
+		{"within both limits", "greet-1 >= 1.9, < 2", ""},
+		{"too old", "greet-1 >= 2.0, < 3", "greet-1 >= 2.0, < 3 is needed, found 1.10"},
+		{"too new", "greet-1 < 1.9", "greet-1 < 1.9 is needed, found 1.10"},
+		{"unknown version", "m >= 1.0", "pkg-config does not know m"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeProject(t, map[string]string{
+				"aster.pkg":      "name = \"app\"\nlink = [\"" + tc.link + "\"]\n",
+				"app/main.aster": greetMain,
+				"app/shim.c":     greetShim,
+			})
+			if tc.wantErr == "" {
+				if out := buildAndRunLinked(t, root); out != "42\n" {
+					t.Fatalf("got %q, want 42", out)
+				}
+				return
+			}
+			opts := packageOptions(t)
+			opts.GlobalCacheDir = t.TempDir()
+			opts.Output = filepath.Join(t.TempDir(), "app")
+			if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("want error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+}
+
+// The build cannot see that an installed library changed, so it must not take the program for up to date.
+func TestUpgradedLibraryIsLinkedAgain(t *testing.T) {
+	upgrade := installCLib(t)
+	root := writeProject(t, map[string]string{
+		"aster.pkg":      "name = \"app\"\nlink = [\"greet-1\"]\n",
+		"app/main.aster": greetMain,
+		"app/shim.c":     greetShim,
+	})
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = t.TempDir()
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	for _, step := range []struct{ body, want string }{{"return a + b;", "42\n"}, {"return a - b;", "38\n"}} {
+		upgrade(step.body)
+		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(opts.Output).CombinedOutput(); err != nil || string(out) != step.want {
+			t.Fatalf("after %q: got %q, %v, want %q", step.body, out, err, step.want)
+		}
+	}
+}

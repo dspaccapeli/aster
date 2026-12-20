@@ -607,8 +607,16 @@ allow_unsafe = ["@aster/task"]
 - An import is `std/<name>`, `@org/name` (or `@org/name/subpkg`), or a path relative to the project root.
 - `aster fetch` downloads `git` and `url` dependencies and pins each by SHA-256 in `aster.lock`; `aster vendor` copies the locked
   sources into `vendor/`. `build` and `check` never use the network, and no dependency can run code during a build.
-- An external package, direct or indirect, that uses `unsafe`, `extern "C"` or companion `.c` files is an error unless the
-  **root** `aster.pkg` lists it in `allow_unsafe`.
+- An external package, direct or indirect, that uses `unsafe`, `extern "C"`, companion `.c` files or `link` is an error unless
+  the **root** `aster.pkg` lists it in `allow_unsafe`.
+- `link = ["sqlite3", "openssl"]` names installed C libraries that the project's packages call. Each name is looked up with
+  `pkg-config`, whose compiler flags go to the packages' companion `.c` files and whose linker flags go to the program. If
+  `pkg-config` is missing or does not know the name, it is linked as `-l<name>`. A dependency names the libraries it needs in
+  its own `aster.pkg`, and a program that imports it links them too.
+- `link = ["openssl >= 3.0, < 4"]` also limits the version; either limit may be left out. The build fails if the installed
+  library is outside them, or if `pkg-config` cannot tell its version. Without `<`, a later major version is accepted, even if
+  its functions have changed, and nothing compares `extern "C"` declarations with the library's headers. `aster.lock` does not pin installed libraries: a package that needs one exact version
+  ships the C source instead.
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/`
   (`$ASTER_CACHE_DIR` overrides it).
 

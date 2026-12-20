@@ -22,7 +22,26 @@ type Manifest struct {
 	Name        string
 	Dir         string             // directory containing aster.pkg
 	Deps        map[string]DepSpec // "@org/pkg" -> source spec
-	AllowUnsafe []string           // "@org/pkg" entries allowed to use unsafe / extern "C" / *.c
+	AllowUnsafe []string           // "@org/pkg" entries allowed to use unsafe / extern "C" / *.c / link
+	Link        []CLibrary         // installed C libraries this project's packages call
+}
+
+// CLibrary is an entry of `link`: an installed C library, by its pkg-config or -l name.
+type CLibrary struct {
+	Name         string
+	MinVersion   string // the oldest version that will do, or ""
+	BelowVersion string // the version from which on none will do, or ""
+}
+
+func (l CLibrary) String() string {
+	var limits []string
+	if l.MinVersion != "" {
+		limits = append(limits, ">= "+l.MinVersion)
+	}
+	if l.BelowVersion != "" {
+		limits = append(limits, "< "+l.BelowVersion)
+	}
+	return strings.TrimSpace(l.Name + " " + strings.Join(limits, ", "))
 }
 
 // DepSpec describes where an external @org/pkg dependency comes from.
@@ -89,6 +108,51 @@ func SplitScopedImport(impPath string) (depName, subPath string, ok bool) {
 		subPath = strings.Join(parts[2:], "/")
 	}
 	return depName, subPath, true
+}
+
+// parseCLibrary parses a name and, optionally, the versions that will do: "openssl >= 3.0, < 4". The name and versions
+// become arguments of pkg-config, and the name one of the linker too, so nothing that either could read as an option or a
+// path may pass.
+func parseCLibrary(s string) (CLibrary, error) {
+	invalid := fmt.Errorf("invalid C library %q (expected a plain name, without -l or a path, and optionally versions, such as \"sqlite3\" or \"openssl >= 3.0, < 4\")", s)
+	name, limits := s, ""
+	if i := strings.IndexAny(s, "<>"); i >= 0 {
+		name, limits = s[:i], s[i:]
+	}
+	lib := CLibrary{Name: strings.TrimSpace(name)}
+	if !isPlainWord(lib.Name) {
+		return CLibrary{}, invalid
+	}
+	if limits == "" {
+		return lib, nil
+	}
+	for _, limit := range strings.Split(limits, ",") {
+		limit = strings.TrimSpace(limit)
+		field := &lib.MinVersion
+		version, ok := strings.CutPrefix(limit, ">=")
+		if !ok {
+			field = &lib.BelowVersion
+			version, ok = strings.CutPrefix(limit, "<")
+		}
+		version = strings.TrimSpace(version)
+		if !ok || !isPlainWord(version) || *field != "" {
+			return CLibrary{}, invalid
+		}
+		*field = version
+	}
+	return lib, nil
+}
+
+// isPlainWord reports whether s is made of letters, digits and "_-+.", and starts with a letter or digit.
+func isPlainWord(s string) bool {
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		alnum := (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+		if !alnum && (i == 0 || !strings.ContainsRune("_-+.", rune(ch))) {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func isSafeSegment(s string) bool {
@@ -220,6 +284,18 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 					}
 				}
 				m.AllowUnsafe = append(m.AllowUnsafe, items...)
+			case "link":
+				items, err := parseStringArray(rawVal)
+				if err != nil {
+					return nil, fmt.Errorf("aster.pkg:%d: link: %w", lineNo, err)
+				}
+				for _, item := range items {
+					lib, err := parseCLibrary(item)
+					if err != nil {
+						return nil, fmt.Errorf("aster.pkg:%d: link: %w", lineNo, err)
+					}
+					m.Link = append(m.Link, lib)
+				}
 			default:
 				return nil, fmt.Errorf("aster.pkg:%d: unknown key %q", lineNo, rawKey)
 			}

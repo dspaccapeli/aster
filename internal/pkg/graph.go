@@ -29,6 +29,9 @@ type Package struct {
 	// Immutable is true for std/* and content-addressed locked dependencies (git/url), which may be
 	// cached in the machine-wide shared build cache.
 	Immutable bool
+	// Link lists the installed C libraries named by `link` in the aster.pkg of the project or dependency this package
+	// belongs to.
+	Link []CLibrary
 }
 
 // Prelude is the package whose Option and Result every package sees without importing it.
@@ -74,6 +77,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	type resolved struct {
 		dir       string
 		depName   string
+		depRoot   string // the dependency's own root, which may hold its aster.pkg
 		immutable bool
 	}
 
@@ -93,7 +97,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			if isDir(vendorBase) {
 				cand := filepath.Join(vendorBase, subRel)
 				if isDir(cand) {
-					return resolved{dir: cand, depName: depName, immutable: false}, nil
+					return resolved{dir: cand, depName: depName, depRoot: vendorBase, immutable: false}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in vendored %s (looked in %s)", impPath, depName, cand)
 			}
@@ -110,7 +114,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				depDirs[depName] = base
 				cand := filepath.Join(base, subRel)
 				if isDir(cand) {
-					return resolved{dir: cand, depName: depName, immutable: false}, nil
+					return resolved{dir: cand, depName: depName, depRoot: base, immutable: false}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
 			}
@@ -120,7 +124,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		if base, ok := depDirs[depName]; ok {
 			cand := filepath.Join(base, subRel)
 			if isDir(cand) {
-				return resolved{dir: cand, depName: depName, immutable: false}, nil
+				return resolved{dir: cand, depName: depName, depRoot: base, immutable: false}, nil
 			}
 			return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
 		}
@@ -144,7 +148,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				}
 				cand := filepath.Join(base, subRel)
 				if isDir(cand) {
-					return resolved{dir: cand, depName: depName, immutable: true}, nil
+					return resolved{dir: cand, depName: depName, depRoot: base, immutable: true}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in %s (looked in %s)", impPath, depName, cand)
 			}
@@ -180,6 +184,23 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 			depDirs[name] = filepath.Clean(base)
 		}
+	}
+
+	linkOf := func(res resolved) ([]CLibrary, error) {
+		if res.depRoot == "" {
+			if res.immutable || opts.Manifest == nil {
+				return nil, nil // std/*, or no project
+			}
+			return opts.Manifest.Link, nil
+		}
+		m, err := LoadManifest(res.depRoot)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("dependency %q: %w", res.depName, err)
+		}
+		return m.Link, nil
 	}
 
 	resolveDir := func(impPath string) (resolved, error) {
@@ -294,6 +315,10 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		}
 		sort.Strings(imports)
 
+		link, err := linkOf(res)
+		if err != nil {
+			return err
+		}
 		p := &Package{
 			ImportPath:      impPath,
 			Dir:             res.dir,
@@ -304,6 +329,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			ImplicitPrelude: implicit,
 			DepName:         res.depName,
 			Immutable:       res.immutable,
+			Link:            link,
 		}
 		pkgs[impPath] = p
 		state[impPath] = 1
