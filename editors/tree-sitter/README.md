@@ -29,4 +29,6 @@ editors/tree-sitter/check.sh
 
 `check.sh` generates the parser, parses every `.aster` file tracked by git and fails on any syntax error, printing Tree-sitter's own diagnostics. It then runs `queries/highlights.scm` over the same files, which fails if the query names a node, field or token that the grammar no longer has. Run it after changing the language's syntax, `grammar.js` or `highlights.scm`.
 
+Valid complete programs from the parser tests live in `internal/parser/testdata/*.aster`, so the Go parser tests and this check use the same sources. Intentionally invalid syntax cases and expression-only test tables stay inline in Go tests.
+
 Generated parser files under `editors/tree-sitter/src/` are marked `linguist-generated=true` in the repository `.gitattributes`.
