@@ -40,11 +40,12 @@ type FieldIface struct {
 }
 
 type StructIface struct {
-	Name    string       `json:"name"`
-	IsCopy  bool         `json:"is_copy,omitempty"`
-	HasDrop bool         `json:"has_drop,omitempty"`
-	Fields  []FieldIface `json:"fields,omitempty"`
-	Methods []FnIface    `json:"methods,omitempty"`
+	Name        string       `json:"name"`
+	IsCopy      bool         `json:"is_copy,omitempty"`
+	HasDrop     bool         `json:"has_drop,omitempty"`
+	NotSendable string       `json:"not_sendable,omitempty"`
+	Fields      []FieldIface `json:"fields,omitempty"`
+	Methods     []FnIface    `json:"methods,omitempty"`
 }
 
 type VariantIface struct {
@@ -53,11 +54,12 @@ type VariantIface struct {
 }
 
 type EnumIface struct {
-	Name     string         `json:"name"`
-	IsCopy   bool           `json:"is_copy,omitempty"`
-	HasDrop  bool           `json:"has_drop,omitempty"`
-	Variants []VariantIface `json:"variants,omitempty"`
-	Methods  []FnIface      `json:"methods,omitempty"`
+	Name        string         `json:"name"`
+	IsCopy      bool           `json:"is_copy,omitempty"`
+	HasDrop     bool           `json:"has_drop,omitempty"`
+	NotSendable string         `json:"not_sendable,omitempty"`
+	Variants    []VariantIface `json:"variants,omitempty"`
+	Methods     []FnIface      `json:"methods,omitempty"`
 }
 
 type TypeParamIface struct {

@@ -9,6 +9,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `Slice<T>`, `str`, `rawptr`, `Ptr<T>`, primitives | Built-in types. `Slice<T>` has `.len()`, `.get(i) -> Option<T>` (for `T: Clone`), and unsafe `.as_ptr()`. `Ptr<T>` and its operations (`ptr_alloc`, `ptr_mut`, `.add`, `.take`, ...) need `unsafe`, see SPEC §3.6 |
 | `panic(msg)` | Compiler intrinsic, lowers to `aster_panic` |
 | `Drop` | Special-cased trait; `impl Drop for T` schedules `drop` at scope exit |
+| `Sendable` | Built-in trait that the compiler works out: whether a value may be used from another thread (SPEC §6.3) |
 | `Eq`, `Clone`, `Debug`, `Hash` | Built-in traits. `@derive(...)` synthesizes the methods, or a type implements them itself. `Hash` is seeded per run (SPEC §6.1) |
 
 ## `std/core`
@@ -28,6 +29,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `split_at<T>(inout s: Slice<T>, mid: usize, f: borrow fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`); your own type implements `core.Display` |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
+| `Own<T>` | Memory that one value owns, for types that manage their own storage (below) |
 
 ### `Builder`
 
@@ -53,6 +55,19 @@ impl core.Display for Point {
 | `to_str()` | A copy of the text so far, as a `str`. The builder can go on |
 | `into_str(sink self)` | Moves the builder's buffer directly into a `str` with no copy or second allocation |
 | `push_byte(b)`, `as_ptr()` | `unsafe`: the caller keeps the text valid UTF-8; the pointer lasts until the builder changes |
+
+### `Own<T>`
+
+A `Ptr<T>` that only `inout` can change. A type built on it, as `Vec` is, can be shared between threads without an
+`unsafe impl Sendable`, because a method that takes plain `self` cannot write to it. It frees its memory when dropped; the
+elements are its holder's to drop. Nothing is bounds-checked, so all but `empty` is `unsafe`.
+
+| Item | Description |
+| :--- | :--- |
+| `Own<T>.empty()`, `resize(n)` | No memory; room for `n` elements, keeping those that fit |
+| `write(i, sink v)`, `take(i) -> T`, `drop_at(i)`, `shift(from, to, n)` | Move an element in, out, drop it, or move `n` of them. They take `inout self` |
+| `own[i]`, `view(n)` | Element `i`; the first `n` as a `Slice<T>` |
+| `as_ptr()` | The `Ptr<T>`, for C. Writing through it without holding the value as `inout` is not safe |
 
 ## `std/text`
 
@@ -136,8 +151,9 @@ OS threads on top of `pthread`.
 
 | Item | Description |
 | :--- | :--- |
-| `spawn<T>(sink f: once fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. |
+| `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. What it captures and returns must be `Sendable`. |
 | `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result |
+| `Bound`, `Bound.new()` | A field for a type that must stay on the thread that made it, such as a window: `struct Window { id: i64, home: thread.Bound }` is not `Sendable`. `new` panics in a task, which can change threads |
 
 ## `@aster/task` *(official package: [dspaccapeli/aster-task](https://github.com/dspaccapeli/aster-task))*
 
@@ -146,9 +162,9 @@ and threads share through `std/sync`, whose waits park a task instead of blockin
 
 | Item | Description |
 | :--- | :--- |
-| `spawn<T>(sink f: once fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(sink job))` |
+| `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(sink job))` |
 | `Task<T>.join(sink self) -> T` | Waits for the task and returns its result; dropping a `Task<T>` without joining lets it finish on its own and drops its result |
-| `join(f: borrow fn(), g: borrow fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
+| `join(f: @sendable borrow fn(), g: @sendable borrow fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
 | `sleep(ms: i64)` | Waits `ms` milliseconds while other tasks run |
 | `yield()` | Lets other tasks run first |
 
@@ -175,7 +191,7 @@ Dropping a `Listener` or `Conn` closes it.
 ## `std/sync`
 
 What threads share. Every type is a handle: `clone()` gives another handle to the same mutex, value or channel, handles
-move to threads with `sink`, and what they share is freed with the last one. See SPEC §10.1.
+move to threads with `sink`, and what they share is freed with the last one. `T` must be `Sendable`. See SPEC §10.1.
 
 | Item | Description |
 | :--- | :--- |

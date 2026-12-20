@@ -358,14 +358,15 @@ func formatFnSig(sig *types.FnSig) string {
 				sb.WriteString(", ")
 			}
 			sb.WriteString(tp.Name)
-			if len(tp.Bounds) > 0 {
-				sb.WriteString(": ")
-				for bi, b := range tp.Bounds {
-					if bi > 0 {
-						sb.WriteString(" + ")
-					}
-					sb.WriteString(b.Name)
-				}
+			var bounds []string
+			for _, b := range tp.Bounds {
+				bounds = append(bounds, b.Name)
+			}
+			if tp.Sendable {
+				bounds = append(bounds, "Sendable")
+			}
+			if len(bounds) > 0 {
+				sb.WriteString(": " + strings.Join(bounds, " + "))
 			}
 		}
 		sb.WriteByte('>')

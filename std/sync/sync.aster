@@ -51,6 +51,9 @@ pub struct Mutex<T> {
     value: Ptr<T>,
 }
 
+@because("value is only reached inside lock, which holds the mutex, and the count of handles is atomic")
+unsafe impl<T> Sendable for Mutex<T> {}
+
 impl<T> Drop for Mutex<T> {
     fn drop(inout self) {
         unsafe {
@@ -73,11 +76,13 @@ impl<T> Clone for Mutex<T> {
     }
 }
 
-impl<T> Mutex<T> {
+impl<T: Sendable> Mutex<T> {
     pub fn new(sink v: T) -> Mutex<T> {
         unsafe { return Mutex<T> { raw: aster_mutex_new(), value: boxed(sink v) } }
     }
+}
 
+impl<T> Mutex<T> {
     // Runs f with the lock held and gives back its result. Other threads wait meanwhile. Locking the same mutex again
     // inside f panics.
     pub fn lock<R>(self, f: borrow fn(inout T) -> R) -> R {
@@ -96,6 +101,9 @@ pub struct Shared<T> {
     raw: rawptr,
     value: Ptr<T>,
 }
+
+@because("new takes only a Sendable value, nothing changes it, and the count of handles is atomic")
+unsafe impl<T> Sendable for Shared<T> {}
 
 impl<T> Drop for Shared<T> {
     fn drop(inout self) {
@@ -118,11 +126,13 @@ impl<T> Clone for Shared<T> {
     }
 }
 
-impl<T> Shared<T> {
+impl<T: Sendable> Shared<T> {
     pub fn new(sink v: T) -> Shared<T> {
         unsafe { return Shared<T> { raw: aster_shared_new(), value: boxed(sink v) } }
     }
+}
 
+impl<T> Shared<T> {
     // Runs f with the value and gives back its result.
     pub fn read<R>(self, f: borrow fn(T) -> R) -> R {
         let s = Slot<T> { p: self.value }
@@ -136,6 +146,9 @@ impl<T> Shared<T> {
 pub struct Atomic {
     raw: rawptr,
 }
+
+@because("every operation on the number and on the count of handles is atomic")
+unsafe impl Sendable for Atomic {}
 
 impl Drop for Atomic {
     fn drop(inout self) {

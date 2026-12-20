@@ -82,6 +82,9 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 	if info == nil {
 		return Invalid
 	}
+	if expected.Sendable {
+		c.checkCapturesSendable(info, e.Span)
+	}
 	return info.Type
 }
 
@@ -146,11 +149,7 @@ func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *L
 			c.lambdas = c.lambdas[:len(c.lambdas)-1]
 			return nil
 		}
-		if expected.Kind == KindOwnedFn {
-			info.Type = c.checked.InternOwned(expected.FnParams, ret, expected.Once)
-		} else {
-			info.Type = c.checked.InternClosure(expected.FnParams, ret)
-		}
+		info.Type = c.checked.internLike(expected, expected.FnParams, ret)
 	}
 
 	c.popScope()
@@ -209,6 +208,9 @@ func (c *Checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, expected *Type) *
 		return Invalid
 	}
 	info.Owned, info.List = true, list
+	if expected.Sendable {
+		c.checkCapturesSendable(info, e.Span)
+	}
 	for _, cp := range info.Captures {
 		if byName[cp.Name] == nil {
 			if e.Owned {
@@ -253,7 +255,7 @@ func (c *Checker) ownedAsScoped(a ast.ExprID, got, want *Type, span diag.Span) *
 		c.diags.Add(span, "a once fn cannot be passed as a %s, which may be called more than once", want)
 		return Invalid
 	}
-	if c.checked.InternClosure(got.FnParams, got.FnReturn) != want {
+	if want.Sendable && !got.Sendable || c.checked.internClosureKind(got.FnParams, got.FnReturn, KindClosure, false, want.Sendable) != want {
 		return got // reported as a type mismatch
 	}
 	c.checked.OwnedAsScoped[a] = true

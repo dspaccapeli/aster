@@ -212,6 +212,9 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	} else {
 		c.pendingImpls = append(c.pendingImpls, func() { c.addInstanceMethods(tm, inst) })
 	}
+	if c.boundsReady && c.resolvingInst == 0 && len(c.boundedImpls) > 0 {
+		c.flushBoundedImpls()
+	}
 	return inst
 }
 
@@ -317,7 +320,8 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 			if bindings[tp.Name] != nil {
 				c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
 			}
-			t := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds}
+			bounds, send := splitSendable(bounds)
+			t := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send}
 			bindings[tp.Name] = t
 			gi.Params = append(gi.Params, t)
 		}
@@ -349,7 +353,7 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 	c.inTemplate(tm, bindings, func() { c.addMethods(d, gi.Target, gi) })
 	if gi.Drop {
 		for _, p := range gi.Params {
-			if len(p.Bounds) > 0 {
+			if len(p.Bounds) > 0 || p.Sendable {
 				c.diags.Add(d.Span, "Drop for a generic type cannot have bounds: every %s is dropped the same way", tm.Name)
 				break
 			}
@@ -438,16 +442,21 @@ func (c *Checker) addInstanceMethods(tm *Template, inst *Type) {
 		if !c.unify(gi.Target, inst, bindings) {
 			continue // an impl for another instance, such as `impl Vec<i32>`
 		}
+		if gi.Trait == sendableTrait {
+			c.vouchForInstance(gi, inst, bindings)
+			continue
+		}
 		bounded := false
 		for _, p := range gi.Params {
-			bounded = bounded || len(p.Bounds) > 0
+			bounded = bounded || len(p.Bounds) > 0 || p.Sendable
 		}
 		switch {
 		case !bounded:
 			c.addInstanceImpl(gi, inst, bindings)
-		case c.boundsReady:
+		case c.boundsReady && c.resolvingInst == 0:
 			c.addBoundedImpl(gi, inst, bindings)
 		default:
+			// A recursive argument's fields may still be under construction.
 			gi := gi
 			c.boundedImpls = append(c.boundedImpls, func() { c.addBoundedImpl(gi, inst, bindings) })
 		}
@@ -459,6 +468,11 @@ func (c *Checker) addInstanceMethods(tm *Template, inst *Type) {
 func (c *Checker) addBoundedImpl(gi *GenericImpl, inst *Type, bindings []*Type) {
 	missing := ""
 	for i, p := range gi.Params {
+		if p.Sendable && missing == "" {
+			if why := whyNotSendable(bindings[i]); why != "" {
+				missing = fmt.Sprintf("%s is not Sendable: %s", bindings[i], why)
+			}
+		}
 		for _, tr := range p.Bounds {
 			if t := bindings[i]; missing == "" && t != Invalid && !c.satisfies(t, tr) {
 				missing = fmt.Sprintf("%s does not implement %s", t, tr.Name)
@@ -569,6 +583,9 @@ func (c *Checker) implements(t *Type, tr *TraitInfo) bool {
 		}
 		ok := true
 		for i, p := range gi.Params {
+			if p.Sendable {
+				ok = ok && bindings[i] != nil && whyNotSendable(bindings[i]) == ""
+			}
 			for _, need := range p.Bounds {
 				ok = ok && bindings[i] != nil && c.satisfies(bindings[i], need)
 			}

@@ -45,6 +45,12 @@ unsafe fn free_channel<T>(raw: rawptr, buf: Ptr<T>) {
     aster_chan_free(raw)
 }
 
+@because("a value is moved into a slot that one sender claimed, and out by one receiver; chan.c orders the two")
+unsafe impl<T> Sendable for Receiver<T> {}
+
+@because("a value is moved into a slot that one sender claimed, and out by one receiver; chan.c orders the two")
+unsafe impl<T> Sendable for Sender<T> {}
+
 impl<T> Drop for Receiver<T> {
     fn drop(inout self) {
         unsafe {
@@ -83,7 +89,7 @@ impl<T> Clone for Sender<T> {
     }
 }
 
-impl<T> Receiver<T> {
+impl<T: Sendable> Receiver<T> {
     // A channel that holds up to capacity values that were sent and not yet received.
     pub fn new(capacity: usize) -> Receiver<T> {
         if capacity == 0 {
@@ -91,7 +97,9 @@ impl<T> Receiver<T> {
         }
         unsafe { return Receiver<T> { raw: aster_chan_new(capacity), buf: ptr_alloc(capacity) } }
     }
+}
 
+impl<T> Receiver<T> {
     // A sender for this channel.
     pub fn sender(self) -> Sender<T> {
         unsafe {

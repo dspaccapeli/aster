@@ -6,6 +6,6 @@ rev = "632d301558419d02bd9856aeb156f7490f8a7f2a"
 sha256 = "1be67080c913b20fdae1b273b75fecfd7575e740ef7276cd828f63949faf3ae5"
 
 [pkg."@aster/task"]
-source = "git+https://github.com/dspaccapeli/aster-task.git#v0.0.1"
-rev = "e51c873b2bece98055a98c40ff8a7fbdcf48c100"
-sha256 = "10b856c6ef7b834dbe876f8e9d8d8f5be889d5573e0d56353a996fe571e6656c"
+source = "git+https://github.com/dspaccapeli/aster-task.git#v0.0.2"
+rev = "33c2b2762cc7091e836e8722f07f474a3f298714"
+sha256 = "64d5e8aa499bf1cae946f8dd1ed5463bfa376bd53ff206e4f601a756daeee9d3"

@@ -328,6 +328,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		if recvT.Kind == KindStruct && recvT.Methods["borrow[]"] != nil {
 			sig := recvT.Methods["borrow[]"]
 			c.checkMethodVisible(recvT, sig, e.Span)
+			c.requireUnsafe(sig, e.Span)
 			idxT := c.checkExpr(e.RHS, sig.Params[1].Type)
 			if idxT != Invalid && idxT != sig.Params[1].Type {
 				c.diags.Add(c.file.Exprs[e.RHS].Span, "index of %s must be %s, got %s", recvT, sig.Params[1].Type, idxT)
@@ -444,6 +445,9 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 
 	case ast.ExprLambda:
 		t = c.checkLambda(eid, e, expected)
+	}
+	if !c.exactType[eid] {
+		t = c.asPlainClosure(t, expected)
 	}
 
 	c.checked.ExprTypes[eid] = t

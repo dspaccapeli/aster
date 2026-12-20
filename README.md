@@ -19,14 +19,15 @@ Systems languages usually force a painful trade-off: manual memory safety (C/Zig
 - **No GC, no `'a` lifetimes.** References cannot be stored in structs or returned from functions. Ownership and aliasing are checked locally using three parameter modes (`let`, `inout`, `sink`) with deterministic `Drop` — giving you native speed and memory safety without fighting a lifetime solver.
 - **Fast builds that scale to large codebases.** Generics are compiled *once* per package (Swift-style witness tables, not per-type monomorphization), packages compile separately in parallel to C11, and `std/` + locked dependencies are cached machine-wide (`~/.cache/aster/` on Linux, `~/Library/Caches/aster/` on macOS).
 - **Ergonomic, uncolored concurrency.** No `async`/`await` function coloring. Use 1:1 OS threads (`std/thread`) or opt into Go-style work-stealing stackful tasks (`@aster/task`) and non-blocking TCP (`@aster/net`) over the exact same `std/sync` channels, `Mutex`, and `select`.
+- **No data races in safe code.** The compiler works out which types may cross a thread (`Sendable`) and rejects the rest, with no annotations on ordinary types. A library that vouches for a type itself has to write `unsafe` and say why.
 - **Zero-registry, auditable packages (`allow_unsafe`).** Declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts. Any external dependency using `unsafe`, `extern "C"`, companion `.c` files, or `link` fails to build unless explicitly listed in your root `aster.pkg`. Use `link = ["sqlite3"]` to link SQLite. The build checks [foreign C calls](SPEC.md#72-calling-c) against their headers.
 
-| | Memory safety | GC | Lifetimes (`'a`) | Build speed | Concurrency |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **C / Zig** | Manual | No | No | Fast | OS threads |
-| **Go** | Safe | Yes | No | Fast | Goroutines |
-| **Rust** | Safe | No | Yes | Slow (monomorphized) | `async`/`await` + threads |
-| **Aster** | **Safe** | **No** | **No** | **Fast (compile-once)** | **Threads + opt-in tasks** |
+| | Memory safety | Data races in safe code | GC | Lifetimes (`'a`) | Build speed | Concurrency |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **C / Zig** | Manual | Possible | No | No | Fast | OS threads |
+| **Go** | Safe | Possible (race detector) | Yes | No | Fast | Goroutines |
+| **Rust** | Safe | Compile error | No | Yes | Slow (monomorphized) | `async`/`await` + threads |
+| **Aster** | **Safe** | **Compile error** | **No** | **No** | **Fast (compile-once)** | **Threads + opt-in tasks** |
 
 ---
 
@@ -145,7 +146,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 
 ## Go deeper
 
-- **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 15 settled design decisions (**D1–D15**).
+- **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 16 settled design decisions (**D1–D16**).
 - **[SPEC.md](SPEC.md)** — Full language specification (syntax, types, ownership, traits, generics, concurrency, ABI).
 - **[std/README.md](std/README.md)** — Minimal portable `std/` (12 packages) and official `@aster/*` packages.
 - **[bench/README.md](bench/README.md)** — Compiler and runtime benchmarks vs. C, Go, and Rust.

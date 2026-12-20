@@ -809,7 +809,11 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		if t := c.checked.ExprTypes[a]; mode == ast.ModeSink && (t != nil && t.IsCopy || c.isTextPlace(a)) {
 			mode = ast.ModeLet // a copy is passed, so the argument is only read
 		}
-		paths = append(paths, extractPath(c.checked, a, mode))
+		path := extractPath(c.checked, a, mode)
+		if i+paramOffset < len(sig.Params) && c.lendsToThread(sig.Params[i+paramOffset].Type, a) {
+			path.mode, path.captured, path.thread = ast.ModeInout, true, true
+		}
+		paths = append(paths, path)
 		// A closure argument borrows each variable it captures for the whole call: writing one counts
 		// as an inout access, reading one as a let access.
 		if lam := c.file.Exprs[a]; lam.Kind == ast.ExprLambda {
@@ -826,10 +830,11 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 					// different field than the rest of the call are accepted.
 					for _, u := range cp.Uses {
 						cm := ast.ModeLet
-						if u.Written {
+						lent := info.Type.Sendable && cp.Type.Kind == types.KindClosure // see lendsToThread
+						if u.Written || lent {
 							cm = ast.ModeInout
 						}
-						paths = append(paths, accessPath{root: cp.Name, fields: u.Fields, mode: cm, span: lam.Span, captured: true})
+						paths = append(paths, accessPath{root: cp.Name, fields: u.Fields, mode: cm, span: lam.Span, captured: true, thread: lent})
 					}
 				}
 			}
@@ -863,6 +868,16 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		ops = append(ops, operand{a, move, inout || t != nil && !t.IsCopy})
 	}
 	c.checkOperands(ops)
+}
+
+// lendsToThread reports whether argument a is a borrow fn that this function was given, passed on to a parameter of type
+// param that may run it on another thread. The closure may change what it captured, so only one thread at a time may run
+// it: lending it like this counts as an inout access to it, and so does using it inside another @sendable closure. An
+// owned fn only reads what it captured, so any number of threads may run that.
+func (c *checker) lendsToThread(param *types.Type, a ast.ExprID) bool {
+	t := c.checked.ExprTypes[a]
+	return param != nil && param.Kind == types.KindClosure && param.Sendable &&
+		t != nil && t.Kind == types.KindClosure && c.file.Exprs[a].Kind == ast.ExprIdent && c.checked.FnClosureExprs[a] == nil
 }
 
 // checkForEach checks `for x in v`. v is evaluated once, and a temporary lives until the loop is done. v cannot

@@ -34,6 +34,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 	}
 	c.curFn = sig
 	c.curSelf = sig.OwnerType
+	c.curSameThread = hasAttr(d.Attrs, "same_thread")
 	c.unsafeDepth = 0
 	if d.Unsafe {
 		c.unsafeDepth = 1

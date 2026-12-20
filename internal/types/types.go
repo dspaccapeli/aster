@@ -78,6 +78,10 @@ type Type struct {
 	FnParams       []ParamInfo       // for KindFn and KindClosure
 	FnReturn       *Type             // for KindFn and KindClosure
 	Once           bool              // for KindOwnedFn: a once fn, used up by its call
+	Sendable       bool              // for a closure type: @sendable; for KindTypeParam: it has a Sendable bound
+	Vouched        bool              // its package says `unsafe impl Sendable`
+	VouchedIf      []*Type           // for an instance that is Vouched: the arguments that must be Sendable for it to hold
+	NotSendable    string            // for an imported type: why it is not Sendable, or ""
 }
 
 // NeedsDrop reports whether values of this type require running Drop (directly or recursively).
@@ -504,10 +508,7 @@ func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
 		if t.Kind == KindFn {
 			return cf.InternFn(ps, ret)
 		}
-		if t.Kind == KindOwnedFn {
-			return cf.InternOwned(ps, ret, t.Once)
-		}
-		return cf.InternClosure(ps, ret)
+		return cf.internLike(t, ps, ret)
 	}
 	return t
 }
@@ -542,10 +543,7 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 		if t.Kind == KindFn {
 			return cf.InternFn(ps, cf.Substitute(t.FnReturn, bindings))
 		}
-		if t.Kind == KindOwnedFn {
-			return cf.InternOwned(ps, cf.Substitute(t.FnReturn, bindings), t.Once)
-		}
-		return cf.InternClosure(ps, cf.Substitute(t.FnReturn, bindings))
+		return cf.internLike(t, ps, cf.Substitute(t.FnReturn, bindings))
 	}
 	return t
 }
@@ -613,17 +611,13 @@ func (cf *CheckedFile) InternFn(params []ParamInfo, ret *Type) *Type {
 	return t
 }
 
-// InternClosure returns the canonical borrow fn(...) -> R type for the given signature.
-func (cf *CheckedFile) InternClosure(params []ParamInfo, ret *Type) *Type {
-	return cf.internClosureKind(params, ret, KindClosure, false)
+// internLike returns the closure type of t's kind with the given signature.
+func (cf *CheckedFile) internLike(t *Type, params []ParamInfo, ret *Type) *Type {
+	return cf.internClosureKind(params, ret, t.Kind, t.Once, t.Sendable)
 }
 
-// InternOwned returns the canonical owned fn(...) -> R type, or once fn(...) -> R if once.
-func (cf *CheckedFile) InternOwned(params []ParamInfo, ret *Type, once bool) *Type {
-	return cf.internClosureKind(params, ret, KindOwnedFn, once)
-}
-
-func (cf *CheckedFile) internClosureKind(params []ParamInfo, ret *Type, kind Kind, once bool) *Type {
+// internClosureKind returns the canonical closure type of the given kind, with once and sendable as its type says.
+func (cf *CheckedFile) internClosureKind(params []ParamInfo, ret *Type, kind Kind, once, sendable bool) *Type {
 	parts := make([]string, len(params))
 	for i, p := range params {
 		if p.Mode != ast.ModeLet {
@@ -638,6 +632,9 @@ func (cf *CheckedFile) internClosureKind(params []ParamInfo, ret *Type, kind Kin
 		if once {
 			prefix = "once"
 		}
+	}
+	if sendable {
+		prefix = "@sendable " + prefix
 	}
 	name := prefix + " fn(" + strings.Join(parts, ", ") + ") -> " + ret.String()
 	key := name
@@ -655,7 +652,7 @@ func (cf *CheckedFile) internClosureKind(params []ParamInfo, ret *Type, kind Kin
 	for i, p := range params {
 		ps[i] = ParamInfo{Mode: p.Mode, Type: p.Type}
 	}
-	t := &Type{Kind: kind, Name: name, IsCopy: kind == KindClosure, FnParams: ps, FnReturn: ret, Once: once}
+	t := &Type{Kind: kind, Name: name, IsCopy: kind == KindClosure, FnParams: ps, FnReturn: ret, Once: once, Sendable: sendable}
 	cf.ClosureTypes[key] = t
 	return t
 }

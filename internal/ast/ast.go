@@ -117,6 +117,7 @@ type Param struct {
 type Attr struct {
 	Name string
 	Args []string
+	Text string // the text of @name("text")
 	Span diag.Span
 }
 
@@ -297,6 +298,7 @@ type TypeExpr struct {
 	Pkg        string // optional package qualifier (e.g. "math" in math.Vec2)
 	Name       string
 	Args       []TypeID
+	Sendable   bool        // for the closure types: written @sendable
 	ParamModes []ParamMode // for TypeFn
 	ReturnType TypeID      // for TypeFn (NoType = void)
 }

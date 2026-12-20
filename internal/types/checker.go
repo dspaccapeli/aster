@@ -39,7 +39,10 @@ type Checker struct {
 	boundedImpls     []func()                // impls with bounds, waiting until every other impl is known
 	implsReady       bool
 	boundsReady      bool
+	vouches          []vouch                   // the `unsafe impl Sendable`s of this package
+	curSameThread    bool                      // in the body of a @same_thread function
 	derives          map[*Type]map[string]bool // traits each type derives
+	exactType        map[ast.ExprID]bool       // an inout argument: what the callee stores in it must fit its own type
 	provingBounds    map[TraitImplKey]bool
 	consts           map[string]*constDecl
 	argOK            map[ast.ExprID]bool // expressions in a position where a closure value may appear
@@ -104,6 +107,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		derives:       make(map[*Type]map[string]bool),
 
 		provingBounds: make(map[TraitImplKey]bool),
+		exactType:     make(map[ast.ExprID]bool),
 	}
 
 	c.registerBuiltinTraits()
@@ -127,6 +131,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		}
 	}
 	for _, did := range file.Top {
+		c.checkThreadAttrs(file.Decls[did])
 		if d := file.Decls[did]; d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
 			c.noteDerives(d)
 		}
@@ -190,6 +195,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		}
 	}
 	c.flushBoundedImpls()
+	c.checkVouches()
 	for _, name := range sortedKeys(c.templates) {
 		c.checkExportable(c.templates[name])
 		c.checkDerived(c.templates[name])

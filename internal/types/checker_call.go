@@ -397,18 +397,19 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 				fp.Type = c.checked.Substitute(fp.Type, bindings)
 				params[j] = fp
 			}
-			want = &Type{Kind: p.Type.Kind, Once: p.Type.Once, FnParams: params, FnReturn: inferReturn}
+			want = &Type{Kind: p.Type.Kind, Once: p.Type.Once, Sendable: p.Type.Sendable, FnParams: params, FnReturn: inferReturn}
 		} else if isLambda {
 			c.diags.Add(c.file.Exprs[a].Span, "cannot infer the closure's parameter types in call to %q: pass the argument that fixes the type parameter before the closure", sig.Name)
 			c.checkExpr(a, nil)
 			return Invalid
 		}
 		c.argOK[a] = true
+		c.exactType[a] = p.Mode == ast.ModeInout
 		if want == nil && (p.Type.Kind == KindClosure || p.Type.Kind == KindOwnedFn) {
 			// A named function gives the type parameters that its type fixes; resolve before checking so it is
 			// checked once as a closure rather than first as a plain fn value.
 			if fnSig := c.lookupNamedFnExpr(a); fnSig != nil {
-				as := &Type{Kind: p.Type.Kind, Once: p.Type.Once, FnParams: fnSig.Params, FnReturn: fnSig.Return}
+				as := &Type{Kind: p.Type.Kind, Once: p.Type.Once, Sendable: p.Type.Sendable, FnParams: fnSig.Params, FnReturn: fnSig.Return}
 				if c.unify(p.Type, as, bindings) {
 					want = c.checked.Substitute(p.Type, bindings)
 				}
@@ -417,7 +418,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		got := c.checkExpr(a, want)
 		if want == nil && got != nil && got.Kind == KindOwnedFn && p.Type.Kind == KindClosure {
 			// An owned fn lent as a borrow fn gives the type parameters that its type fixes.
-			as := &Type{Kind: KindClosure, FnParams: got.FnParams, FnReturn: got.FnReturn}
+			as := &Type{Kind: KindClosure, Sendable: p.Type.Sendable, FnParams: got.FnParams, FnReturn: got.FnReturn}
 			if c.unify(p.Type, as, bindings) {
 				want = c.checked.Substitute(p.Type, bindings)
 			}
@@ -430,6 +431,10 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			// Binding T to a closure type would let a non-escaping closure be stored by generic code.
 			c.diags.Add(argSpan, "a closure cannot be passed for the type parameter %s", p.Type.Name)
 			got = Invalid
+		}
+		if got != nil && got.isClosure() && got.Sendable && !p.Type.Sendable && got.Kind == p.Type.Kind && p.Mode != ast.ModeInout {
+			// An @sendable closure whose plain kind still has type parameters to give.
+			got = c.checked.internClosureKind(got.FnParams, got.FnReturn, got.Kind, got.Once, false)
 		}
 		if got != nil && got != Invalid {
 			if !c.unify(p.Type, got, bindings) {
@@ -450,6 +455,9 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		}
 		if c.noSlice(concrete, e.Span, fmt.Sprintf("be passed for the type parameter %s of %q", tp.Name, sig.Name)) == Invalid {
 			return Invalid
+		}
+		if tp.Sendable {
+			c.requireSendable(concrete, e.Span, fmt.Sprintf("%q may use its %s on another thread", sig.Name, tp.Name))
 		}
 		for _, b := range tp.Bounds {
 			if !c.satisfies(concrete, b) {
@@ -521,7 +529,7 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 			return true
 		}
 	case KindClosure, KindFn, KindOwnedFn:
-		if got.Kind != pt.Kind || pt.Once != got.Once || len(pt.FnParams) != len(got.FnParams) {
+		if got.Kind != pt.Kind || pt.Once != got.Once || pt.Sendable != got.Sendable || len(pt.FnParams) != len(got.FnParams) {
 			return false
 		}
 		for i, p := range pt.FnParams {
@@ -543,6 +551,7 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 		var want *Type
 		if i+paramOffset < len(sig.Params) {
 			want = sig.Params[i+paramOffset].Type
+			c.exactType[a] = sig.Params[i+paramOffset].Mode == ast.ModeInout
 		}
 		c.argOK[a] = true
 		got := c.checkExpr(a, want)

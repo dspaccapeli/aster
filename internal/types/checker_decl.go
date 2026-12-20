@@ -1,6 +1,7 @@
 package types
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -162,6 +163,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	if foreign && len(tparams) > 0 {
 		c.diags.Add(d.Span, "extern \"C\" function %q cannot be generic", d.Name)
 	}
+	sameThread := c.sameThread(d)
 	params := make([]ParamInfo, 0, len(d.Params))
 	for _, p := range d.Params {
 		if p.IsSelf {
@@ -173,6 +175,9 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		pt := c.resolveType(p.Type)
 		c.allowClosureType = false
 		c.checkClosureParamMode(p, pt)
+		if d.Kind == ast.DeclExternFn && !sameThread {
+			c.requireSendableForC(pt, p.Span, fmt.Sprintf("extern %q parameter %q", d.ABI, p.Name))
+		}
 		if foreign && p.Mode == ast.ModeInout {
 			c.diags.Add(p.Span, "extern \"C\" parameter %q cannot use inout; pass a Ptr<T> or rawptr instead", p.Name)
 		}
@@ -198,7 +203,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 				c.diags.Add(attr.Span, "@test does not take arguments")
 			}
 			isTest = true
-		} else {
+		} else if attr.Name != "same_thread" {
 			c.diags.Add(attr.Span, "unsupported attribute @%s on function %q", attr.Name, d.Name)
 		}
 	}
@@ -329,7 +334,8 @@ func (c *Checker) addTypeParams(tps []ast.TypeParam, first int) []*Type {
 		if c.typeParams[tp.Name] != nil {
 			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
 		}
-		tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds}
+		bounds, send := splitSendable(bounds)
+		tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send}
 		c.typeParams[tp.Name] = tpt
 		tparams = append(tparams, tpt)
 	}
@@ -543,6 +549,10 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				c.diags.Add(d.Span, "missing method %q in impl %s for %s", req.Name, traitInfo.Name, target.Name)
 			}
 		}
+		if traitInfo == sendableTrait {
+			c.registerVouch(d, target, gi)
+			return
+		}
 		if gi != nil {
 			gi.Trait = traitInfo
 			return
@@ -583,7 +593,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		if ret == Invalid || slices.ContainsFunc(params, func(p ParamInfo) bool { return p.Type == Invalid }) {
 			return Invalid
 		}
-		return c.checked.InternClosure(params, ret)
+		return c.checked.internClosureKind(params, ret, KindClosure, false, te.Sendable)
 	}
 	if te.Kind == ast.TypeFn {
 		return c.checked.InternFn(c.resolveFnParts(te))
@@ -678,7 +688,7 @@ func (c *Checker) resolveOwnedFnType(te ast.TypeExpr) *Type {
 	if ret == Invalid || slices.ContainsFunc(params, func(p ParamInfo) bool { return p.Type == Invalid }) {
 		return Invalid
 	}
-	return c.checked.InternOwned(params, ret, te.Kind == ast.TypeOnce)
+	return c.checked.internClosureKind(params, ret, KindOwnedFn, te.Kind == ast.TypeOnce, te.Sendable)
 }
 
 // resolveFnParts resolves the parameters and the return type of a function or closure type.

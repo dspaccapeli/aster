@@ -7,8 +7,10 @@
 // Elements are dropped when they are replaced, when the vector shrinks and when it is dropped itself.
 // Indexing, `insert`, `remove` and `swap` panic if an index is out of bounds.
 
+import "std/core"
+
 pub struct Vec<T> {
-    ptr: Ptr<T>,
+    items: core.Own<T>, // the first count elements exist
     count: usize,
     cap: usize,
 }
@@ -16,14 +18,13 @@ pub struct Vec<T> {
 impl<T> Drop for Vec<T> {
     fn drop(inout self) {
         self.truncate(0)
-        unsafe { self.ptr.free() }
     }
 }
 
 impl<T> Vec<T> {
     // An empty vector. It allocates nothing until the first element is added.
     pub fn new() -> Vec<T> {
-        unsafe { return Vec<T> { ptr: ptr_null(), count: 0, cap: 0 } }
+        return Vec<T> { items: core.Own<T>.empty(), count: 0, cap: 0 }
     }
 
     // An empty vector with room for `n` elements.
@@ -61,7 +62,7 @@ impl<T> Vec<T> {
         if cap < 4 && extra == 1 {
             cap = 4
         }
-        unsafe { self.ptr = self.ptr.realloc(cap) }
+        unsafe { self.items.resize(cap) }
         self.cap = cap
     }
 
@@ -69,7 +70,7 @@ impl<T> Vec<T> {
         if self.count == self.cap {
             self.reserve(1)
         }
-        unsafe { self.ptr.add(self.count).write(sink x) }
+        unsafe { self.items.write(self.count, sink x) }
         self.count += 1
     }
 
@@ -79,7 +80,7 @@ impl<T> Vec<T> {
             return Option.None
         }
         self.count -= 1
-        unsafe { return Option.Some(self.ptr.add(self.count).take()) }
+        unsafe { return Option.Some(self.items.take(self.count)) }
     }
 
     // Puts `x` at index `i`, moving the elements from there on up by one.
@@ -89,9 +90,8 @@ impl<T> Vec<T> {
         }
         self.reserve(1)
         unsafe {
-            let at = self.ptr.add(i)
-            at.add(1).copy_from(at, self.count - i)
-            at.write(sink x)
+            self.items.shift(i, i + 1, self.count - i)
+            self.items.write(i, sink x)
         }
         self.count += 1
     }
@@ -103,9 +103,8 @@ impl<T> Vec<T> {
         }
         self.count -= 1
         unsafe {
-            let at = self.ptr.add(i)
-            let x = at.take()
-            at.copy_from(at.add(1), self.count - i)
+            let x = self.items.take(i)
+            self.items.shift(i + 1, i, self.count - i)
             return x
         }
     }
@@ -115,10 +114,10 @@ impl<T> Vec<T> {
             panic("Vec.swap: index out of bounds")
         }
         unsafe {
-            let a = self.ptr.add(i).take()
-            let b = self.ptr.add(j).take()
-            self.ptr.add(i).write(sink b)
-            self.ptr.add(j).write(sink a)
+            let a = self.items.take(i)
+            let b = self.items.take(j)
+            self.items.write(i, sink b)
+            self.items.write(j, sink a)
         }
     }
 
@@ -126,7 +125,7 @@ impl<T> Vec<T> {
     pub fn truncate(inout self, n: usize) {
         while self.count > n {
             self.count -= 1
-            unsafe { self.ptr.add(self.count).drop_in_place() }
+            unsafe { self.items.drop_at(self.count) }
         }
     }
 
@@ -138,17 +137,17 @@ impl<T> Vec<T> {
         if i >= self.count {
             panic("index out of bounds")
         }
-        unsafe { return self.ptr.add(i) }
+        unsafe { return self.items[i] }
     }
 
     // All elements, as a view to pass to a function (writable when the vector is mutable).
     pub borrow as_slice(inout self) -> Slice<T> {
-        unsafe { return self.ptr.as_slice(self.count) }
+        unsafe { return self.items.view(self.count) }
     }
 
     // The first element's address. Null or dangling if there is no capacity, and invalid once the vector grows.
     pub unsafe fn as_ptr(self) -> Ptr<T> {
-        return self.ptr
+        return self.items.as_ptr()
     }
 
     // Declares that the first `n` elements exist. They must be initialized and fit in the capacity.
