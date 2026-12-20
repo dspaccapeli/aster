@@ -1,6 +1,7 @@
 package parser_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,15 @@ func parse(src string) (*ast.File, string) {
 	toks := lexer.Scan(f, diags)
 	file := parser.Parse(f.ID, toks, diags)
 	return file, diags.Format(fs)
+}
+
+func sourceFixture(t *testing.T, name string) string {
+	t.Helper()
+	src, err := os.ReadFile("testdata/" + name + ".aster")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(src)
 }
 
 func mustParse(t *testing.T, src string) *ast.File {
@@ -168,22 +178,9 @@ func TestCallWithTrailingComma(t *testing.T) {
 
 func TestStructLiteralsAndBlockAmbiguity(t *testing.T) {
 	// In statement position after `if`/`while`, `x {` starts the block, not a struct literal.
-	mustParse(t, `
-fn f(n: i32, flag: bool) {
-    while n < 10 { }
-    if flag { }
-    if n == 0 { } else { }
-    for i in 0..n { }
-}
-`)
+	mustParse(t, sourceFixture(t, "block_ambiguity"))
 	// Inside parentheses or call arguments struct literals are allowed again.
-	mustParse(t, `
-fn f() {
-    let p = Point { x: 1, y: 2 }
-    let q = make(Point { x: 1, y: 2 })
-    let r = geometry.Vec2 { x: 3, y: 4 }
-}
-`)
+	mustParse(t, sourceFixture(t, "struct_literals"))
 	f, id := exprOf(t, "geometry.Vec2 { x: 1, y: 2 }")
 	e := f.Exprs[id]
 	if e.Kind != ast.ExprStructLit || e.Pkg != "geometry" || e.Text != "Vec2" || len(e.Fields) != 2 {
@@ -192,43 +189,7 @@ fn f() {
 }
 
 func TestDeclarations(t *testing.T) {
-	f := mustParse(t, `
-import "std/io"
-import "geometry"
-
-@copy
-@derive(Eq, Clone, Debug)
-pub struct P {
-    pub x: i32,
-    y: i32,
-}
-
-enum E {
-    A,
-    B(i32),
-    C(P),
-}
-
-trait Shape {
-    fn area(self) -> i32
-    fn grow(inout self, by: i32)
-}
-
-impl Shape for P {
-    fn area(self) -> i32 { return self.x * self.y }
-    fn grow(inout self, by: i32) { self.x += by }
-}
-
-impl P {
-    pub fn new(x: i32, y: i32) -> P { return P { x: x, y: y } }
-}
-
-extern "C" fn puts(s: str) -> i32
-
-pub fn max<T: Ord>(sink a: T, sink b: T) -> T { return a }
-
-fn main() -> i32 { return 0 }
-`)
+	f := mustParse(t, sourceFixture(t, "declarations"))
 	if len(f.Imports) != 2 || f.Imports[0].Path != "std/io" || f.Imports[0].Alias != "io" || f.Imports[1].Alias != "geometry" {
 		t.Fatalf("imports parsed wrong: %+v", f.Imports)
 	}
@@ -283,26 +244,7 @@ fn main() -> i32 { return 0 }
 }
 
 func TestStatements(t *testing.T) {
-	f := mustParse(t, `
-fn f(xs: Slice<i32>, e: E) -> i32 {
-    let a: i32 = 1
-    var b = 2
-    b += a
-    b -= 1
-    b *= 2
-    b /= 2
-    for i in 0..xs.len() {
-        if xs[i] == 0 { continue } else if xs[i] < 0 { break }
-    }
-    match e {
-        E.A => { return 1 }
-        E.B(v) => return v,
-        _ => { }
-    }
-    let x = 1; let y = 2
-    return a + b
-}
-`)
+	f := mustParse(t, sourceFixture(t, "statements"))
 	body := f.Stmts[f.Decls[f.Top[0]].Body]
 	var kinds []ast.StmtKind
 	for _, id := range body.Stmts {
@@ -332,24 +274,7 @@ fn f(xs: Slice<i32>, e: E) -> i32 {
 }
 
 func TestMatchPatterns(t *testing.T) {
-	f := mustParse(t, `
-fn f(e: E, n: i32, b: bool) {
-    match e {
-        E.A => { }
-        E.B(v) => { }
-        Plain => { }
-        _ => { }
-    }
-    match n {
-        0 => { }
-        _ => { }
-    }
-    match b {
-        true => { }
-        false => { }
-    }
-}
-`)
+	f := mustParse(t, sourceFixture(t, "match_patterns"))
 	body := f.Stmts[f.Decls[f.Top[0]].Body]
 	m0 := f.Stmts[body.Stmts[0]]
 	got := []struct {
@@ -396,9 +321,7 @@ fn f(e: E) {
 }
 
 func TestFunctionTypes(t *testing.T) {
-	f := mustParse(t, `
-fn apply(f: fn(i32, i32) -> i32, g: fn(), x: Option<Slice<i32>>) -> fn(sink Job) -> i32 { return f }
-`)
+	f := mustParse(t, sourceFixture(t, "function_types"))
 	d := f.Decls[f.Top[0]]
 	fnTy := f.Types[f.Decls[f.Top[0]].Params[0].Type]
 	if fnTy.Kind != ast.TypeFn || len(fnTy.Args) != 2 || fnTy.ReturnType == ast.NoType {
@@ -418,7 +341,7 @@ fn apply(f: fn(i32, i32) -> i32, g: fn(), x: Option<Slice<i32>>) -> fn(sink Job)
 }
 
 func TestSpansCoverTheirSource(t *testing.T) {
-	src := "fn f() {\n    let total = alpha.beta(1, 2) + 3\n}\n"
+	src := sourceFixture(t, "spans")
 	f := mustParse(t, src)
 	body := f.Stmts[f.Decls[f.Top[0]].Body]
 	let := f.Stmts[body.Stmts[0]]
@@ -579,7 +502,7 @@ func TestClosureExpressions(t *testing.T) {
 }
 
 func TestClosureTypes(t *testing.T) {
-	file := mustParse(t, "fn f(a: borrow fn(i32, inout Buf) -> bool, b: borrow fn(), c: fn(i32) -> i32) {}\n")
+	file := mustParse(t, sourceFixture(t, "closure_types"))
 	params := file.Decls[file.Top[0]].Params
 	kindOf := func(i int) ast.TypeKind { return file.Types[params[i].Type].Kind }
 	if kindOf(0) != ast.TypeClosure || kindOf(1) != ast.TypeClosure || kindOf(2) != ast.TypeFn {
@@ -593,7 +516,7 @@ func TestClosureTypes(t *testing.T) {
 		t.Fatalf("borrow fn() should have no return type")
 	}
 	// A type that is merely called Fn but has no parameter list is an ordinary named type.
-	other := mustParse(t, "fn g(x: Fn) {}\n")
+	other := mustParse(t, sourceFixture(t, "named_fn_type"))
 	if got := other.Types[other.Decls[other.Top[0]].Params[0].Type]; got.Kind != ast.TypeNamed || got.Name != "Fn" {
 		t.Fatalf("bare Fn parsed as %+v", got)
 	}

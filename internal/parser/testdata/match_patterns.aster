@@ -1,0 +1,16 @@
+fn f(e: E, n: i32, b: bool) {
+    match e {
+        E.A => { }
+        E.B(v) => { }
+        Plain => { }
+        _ => { }
+    }
+    match n {
+        0 => { }
+        _ => { }
+    }
+    match b {
+        true => { }
+        false => { }
+    }
+}

@@ -1,0 +1,35 @@
+import "std/io"
+import "geometry"
+
+@copy
+@derive(Eq, Clone, Debug)
+pub struct P {
+    pub x: i32,
+    y: i32,
+}
+
+enum E {
+    A,
+    B(i32),
+    C(P),
+}
+
+trait Shape {
+    fn area(self) -> i32
+    fn grow(inout self, by: i32)
+}
+
+impl Shape for P {
+    fn area(self) -> i32 { return self.x * self.y }
+    fn grow(inout self, by: i32) { self.x += by }
+}
+
+impl P {
+    pub fn new(x: i32, y: i32) -> P { return P { x: x, y: y } }
+}
+
+extern "C" fn puts(s: str) -> i32
+
+pub fn max<T: Ord>(sink a: T, sink b: T) -> T { return a }
+
+fn main() -> i32 { return 0 }

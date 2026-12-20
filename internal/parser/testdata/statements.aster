@@ -1,0 +1,18 @@
+fn f(xs: Slice<i32>, e: E) -> i32 {
+    let a: i32 = 1
+    var b = 2
+    b += a
+    b -= 1
+    b *= 2
+    b /= 2
+    for i in 0..xs.len() {
+        if xs[i] == 0 { continue } else if xs[i] < 0 { break }
+    }
+    match e {
+        E.A => { return 1 }
+        E.B(v) => return v,
+        _ => { }
+    }
+    let x = 1; let y = 2
+    return a + b
+}
