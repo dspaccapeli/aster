@@ -1,0 +1,6 @@
+fn f(n: i32, flag: bool) {
+    while n < 10 { }
+    if flag { }
+    if n == 0 { } else { }
+    for i in 0..n { }
+}
