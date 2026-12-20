@@ -3,7 +3,10 @@
 //
 // Usage (from the repository root):
 //
-//	go run ./bench/runtimebench [-runs 5] [kernel ...]
+//	go run ./bench/runtimebench [-runs 5] [-dev] [kernel ...]
+//
+// With -dev, Aster's dev build (`aster build` without --release) is measured as well, to show what the dev profile
+// costs at run time.
 //
 // Each kernel lives in bench/testdata/kernels/<name>/ as main.aster, main.c, main.go and main.rs. Languages
 // whose toolchain is not installed, or that a kernel has no source for, are skipped. For each it reports the build
@@ -42,6 +45,7 @@ type result struct {
 
 func main() {
 	runs := flag.Int("runs", 5, "timed runs per binary; the best one is reported")
+	dev := flag.Bool("dev", false, "also measure Aster's dev build")
 	flag.Parse()
 
 	kernelsRoot := filepath.Join("bench", "testdata", "kernels")
@@ -65,7 +69,7 @@ func main() {
 	}
 	defer os.RemoveAll(tmp)
 
-	impls := implementations()
+	impls := implementations(*dev)
 	failed := false
 	for _, name := range names {
 		dir := filepath.Join(kernelsRoot, name)
@@ -118,20 +122,28 @@ func main() {
 
 var errSkip = fmt.Errorf("skip")
 
-func implementations() []impl {
-	return []impl{
-		{"aster", "main.aster", func(dir, out string) error {
-			abs, err := filepath.Abs(dir)
-			if err != nil {
-				return err
-			}
-			_, err = driver.BuildFile(filepath.Join(abs, "main.aster"), driver.Options{
-				Release:  true,
-				Output:   out,
-				CacheDir: out + ".cache",
-			})
+// asterImpl builds a kernel from scratch, std included, in the release or dev profile.
+func asterImpl(lang string, release bool) impl {
+	return impl{lang, "main.aster", func(dir, out string) error {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
 			return err
-		}},
+		}
+		_, err = driver.BuildFile(filepath.Join(abs, "main.aster"), driver.Options{
+			Release:  release,
+			Output:   out,
+			CacheDir: out + ".cache",
+		})
+		return err
+	}}
+}
+
+func implementations(dev bool) []impl {
+	impls := []impl{asterImpl("aster", true)}
+	if dev {
+		impls = append(impls, asterImpl("a-dev", false))
+	}
+	return append(impls, []impl{
 		{"c", "main.c", func(dir, out string) error {
 			cc := os.Getenv("CC")
 			if cc == "" {
@@ -154,7 +166,7 @@ func implementations() []impl {
 			}
 			return run("rustc", "-O", filepath.Join(dir, "main.rs"), "-o", out)
 		}},
-	}
+	}...)
 }
 
 func run(name string, args ...string) error {

@@ -103,10 +103,10 @@ func benchColdBuild(b *testing.B, release bool) {
 // BenchmarkColdBuildDev measures a from-scratch dev build (clang -O0) of the synthetic project.
 func BenchmarkColdBuildDev(b *testing.B) { benchColdBuild(b, false) }
 
-// BenchmarkColdBuildRelease measures a from-scratch `--release` build (-O2 -flto).
+// BenchmarkColdBuildRelease measures a from-scratch `--release` build (-O2, ThinLTO).
 func BenchmarkColdBuildRelease(b *testing.B) { benchColdBuild(b, true) }
 
-// BenchmarkNoopRebuild measures a rebuild with nothing changed (all packages cached; link only).
+// BenchmarkNoopRebuild measures a rebuild with nothing changed (all packages cached, nothing linked).
 func BenchmarkNoopRebuild(b *testing.B) {
 	root := b.TempDir()
 	writeBenchProject(b, root, benchPkgs, benchFns)

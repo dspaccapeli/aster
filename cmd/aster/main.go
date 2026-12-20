@@ -18,14 +18,71 @@ const version = "aster v0.0.3"
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  aster build  <file.aster|pkg-dir> [-o <output>] [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
-	fmt.Fprintln(w, "  aster run    <file.aster|pkg-dir> [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined] [-- args...]")
+	fmt.Fprintln(w, "  aster build  <file.aster|pkg-dir> [-o <output>] [--release] [--timings] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster run    <file.aster|pkg-dir> [--release] [--timings] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  <file.aster|pkg-dir>")
 	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
 	fmt.Fprintln(w, "  aster vendor [project-dir]")
 	fmt.Fprintln(w, "  aster lsp")
 	fmt.Fprintln(w, "  aster --help | --version")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "Build profiles (build, run and test):")
+	fmt.Fprintln(w, "  dev (default)  fast to build. Your packages: -O0 -g. std and dependencies, built once per machine")
+	fmt.Fprintln(w, "                 and cached: -O2. Only what changed is recompiled; an unchanged program is not relinked.")
+	fmt.Fprintln(w, "  --release      fast to run. -O2 everywhere plus link-time optimization across packages: ThinLTO with a")
+	fmt.Fprintln(w, "                 cache (clang with lld, or Apple's linker), full LTO without lld, gcc's LTO with gcc.")
+	fmt.Fprintln(w, "  --timings      print where the build's time went: Aster to C, C to objects, and linking.")
+}
+
+// extractTimings takes --timings out of the arguments of build and run, up to any "--".
+func extractTimings(cmd string, args []string) ([]string, bool, error) {
+	var rest []string
+	timings := false
+	for i, arg := range args {
+		if arg == "--" {
+			rest = append(rest, args[i:]...)
+			break
+		}
+		if arg == "--timings" {
+			if cmd != "build" && cmd != "run" {
+				return nil, false, fmt.Errorf("flag \"--timings\" is only valid for \"build\" and \"run\"")
+			}
+			timings = true
+			continue
+		}
+		rest = append(rest, arg)
+	}
+	return rest, timings, nil
+}
+
+// reportBuild prints the line that says what a build made and how, and with timings where its time went.
+func reportBuild(w io.Writer, rep *driver.BuildReport, timings bool) {
+	ms := func(d time.Duration) string { return fmt.Sprintf("%7.1f ms", float64(d.Microseconds())/1000) }
+	fmt.Fprintf(w, "built %s in %s (%s)\n", rep.OutputBin, strings.TrimSpace(ms(rep.Total)), rep.Profile)
+	if !timings {
+		return
+	}
+	n := len(rep.Recompiled) + len(rep.Cached)
+	fmt.Fprintf(w, "  Aster -> C     %s   %d of %d packages checked and emitted as C, %d cached\n", ms(rep.FrontEnd), len(rep.Recompiled), n, len(rep.Cached))
+	if rep.CJobs == 0 {
+		fmt.Fprintf(w, "  C -> objects   %s   nothing to compile\n", ms(0))
+	} else {
+		runs := "1 compiler run"
+		if rep.CJobs > 1 {
+			runs = fmt.Sprintf("%d compiler runs in parallel, %s summed", rep.CJobs, strings.TrimSpace(ms(rep.CCompileSum)))
+		}
+		fmt.Fprintf(w, "  C -> objects   %s   %s\n", ms(rep.CCompile), runs)
+	}
+	switch {
+	case !rep.Linked:
+		fmt.Fprintf(w, "  link           %s   skipped: up to date\n", ms(rep.Link))
+	case strings.HasPrefix(rep.Profile, "release"):
+		fmt.Fprintf(w, "  link           %s   includes link-time optimization and code generation\n", ms(rep.Link))
+	default:
+		fmt.Fprintf(w, "  link           %s\n", ms(rep.Link))
+	}
+	fmt.Fprintf(w, "  total          %s\n", ms(rep.Total))
 }
 
 // flagValue reads the flag `name` at args[*i], written as `name=value` or `name value`, and moves *i to its last
@@ -150,7 +207,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	target, opts, err := parseArgs(cmd, args[1:])
+	cmdArgs, timings, err := extractTimings(cmd, args[1:])
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 2
+	}
+	target, opts, err := parseArgs(cmd, cmdArgs)
 	if err == errShowHelp {
 		usage(stdout)
 		return 0
@@ -175,19 +237,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	code := 0
+	var rep *driver.BuildReport
 	switch {
 	case cmd == "check" && isDir:
 		err = driver.CheckProject(rootDir, entryPkg, opts)
 	case cmd == "check":
 		err = driver.CheckFile(target, opts)
 	case cmd == "build" && isDir:
-		_, err = driver.BuildProject(rootDir, entryPkg, opts)
+		rep, err = driver.BuildProject(rootDir, entryPkg, opts)
 	case cmd == "build":
-		_, err = driver.BuildFile(target, opts)
+		rep, err = driver.BuildFileReport(target, opts)
 	case isDir:
-		return runDir(rootDir, entryPkg, opts, stderr)
+		return runDir(rootDir, entryPkg, opts, timings, stderr)
 	default:
-		code, err = driver.RunFile(target, opts)
+		code, err = runFile(target, opts, timings, stderr)
+	}
+	if rep != nil {
+		reportBuild(stderr, rep, timings)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, strings.TrimRight(err.Error(), "\n"))
@@ -196,21 +262,42 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return code
 }
 
-func runDir(rootDir, entryPkg string, opts driver.Options, stderr io.Writer) int {
+// runFile builds a file to the build cache and runs it, printing where the build's time went first if timings is set.
+func runFile(target string, opts driver.Options, timings bool, stderr io.Writer) (int, error) {
+	if !timings {
+		return driver.RunFile(target, opts)
+	}
 	tmpDir, err := os.MkdirTemp("", "aster-run-*")
 	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return 1
+		return 1, err
 	}
 	defer os.RemoveAll(tmpDir)
-
 	opts.Output = filepath.Join(tmpDir, "app")
+	opts.CacheOutput = true
+	rep, err := driver.BuildFileReport(target, opts)
+	if err != nil {
+		return 1, err
+	}
+	reportBuild(stderr, rep, true)
+	return runBinary(rep.OutputBin, opts.Args, stderr), nil
+}
+
+func runDir(rootDir, entryPkg string, opts driver.Options, timings bool, stderr io.Writer) int {
+	// The program goes in the build cache, so running it again unchanged does not link it again.
+	opts.CacheOutput = true
 	rep, err := driver.BuildProject(rootDir, entryPkg, opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 		return 1
 	}
-	c := exec.Command(rep.OutputBin, opts.Args...)
+	if timings {
+		reportBuild(stderr, rep, true)
+	}
+	return runBinary(rep.OutputBin, opts.Args, stderr)
+}
+
+func runBinary(bin string, args []string, stderr io.Writer) int {
+	c := exec.Command(bin, args...)
 	c.Stdout = os.Stdout
 	c.Stderr = os.Stderr
 	c.Stdin = os.Stdin

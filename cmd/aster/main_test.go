@@ -100,3 +100,17 @@ func TestCLITestHelpAndFlags(t *testing.T) {
 		t.Fatalf("test --timeout=bad: expected exit 2, got %d", code)
 	}
 }
+
+// --timings belongs to build and run, and is left alone after "--", where it is the program's argument.
+func TestExtractTimings(t *testing.T) {
+	rest, on, err := extractTimings("run", []string{"--timings", "a.aster", "--", "--timings"})
+	if err != nil || !on || strings.Join(rest, " ") != "a.aster -- --timings" {
+		t.Fatalf("run: rest %q, timings %v, err %v", rest, on, err)
+	}
+	if _, on, _ := extractTimings("build", []string{"a.aster"}); on {
+		t.Fatal("timings on without the flag")
+	}
+	if _, _, err := extractTimings("check", []string{"--timings", "a.aster"}); err == nil {
+		t.Fatal("check accepted --timings")
+	}
+}
