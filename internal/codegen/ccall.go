@@ -34,7 +34,7 @@ func (e *Emitter) emitCCalls(libs []pkg.CLibrary, localHeaders []string) {
 	}
 	e.sb.WriteString("\n#line 1 \"<C headers>\"\n")
 	e.lastLine, e.lastFile = 0, ""
-	// In C11, f() accepts arbitrary arguments. Diagnose it at the declaration, before the wrappers.
+	// Diagnose old-style declarations in regular headers, including those used by macros.
 	e.line(`#pragma GCC diagnostic error "-Wstrict-prototypes"`)
 	for _, h := range []string{"ctype", "errno", "fenv", "inttypes", "locale", "math", "signal", "wchar", "wctype"} {
 		e.line("#include <%s.h>", h) // runtime.h includes the rest of the standard ones
@@ -59,7 +59,7 @@ func (e *Emitter) emitCCalls(libs []pkg.CLibrary, localHeaders []string) {
 	for _, h := range localHeaders {
 		e.line(`#include "%s"`, h)
 	}
-	e.sb.WriteString(cCallDiagnostics)
+	e.sb.WriteString(cCallChecks)
 
 	for _, did := range e.file.Top {
 		sig := e.checked.DeclSigs[did]
@@ -79,10 +79,10 @@ func headerGuesses(lib string) []string {
 	return out
 }
 
-// cCallDiagnostics makes what C would only warn about, or not mention, an error where a declaration does not fit the
+// cCallChecks makes what C would only warn about, or not mention, an error where a declaration does not fit the
 // header: a conversion that can lose part of a value, a pointer to something else, and a function no header declares.
 // Signedness and const are let through: C's char* is a Ptr<u8> or a str, and an enum or a flag may be either sign.
-const cCallDiagnostics = `#pragma GCC diagnostic error "-Wconversion"
+const cCallChecks = `#pragma GCC diagnostic error "-Wconversion"
 #pragma GCC diagnostic error "-Wint-conversion"
 #pragma GCC diagnostic error "-Wincompatible-pointer-types"
 #pragma GCC diagnostic error "-Wimplicit-function-declaration"
@@ -94,10 +94,16 @@ const cCallDiagnostics = `#pragma GCC diagnostic error "-Wconversion"
 #else
 #pragma GCC diagnostic ignored "-Wdiscarded-qualifiers"
 #endif
+#define ASTER_C_UNPROTOTYPED(f, R) ( \
+    __builtin_types_compatible_p(__typeof__(*(f)), R (void)) && \
+    __builtin_types_compatible_p(__typeof__(*(f)), R (int)))
+#define ASTER_C_REQUIRE_PROTOTYPE(f, R) _Static_assert(!( \
+    ASTER_C_UNPROTOTYPED(f, R) || ASTER_C_UNPROTOTYPED(f, const R) || \
+    ASTER_C_UNPROTOTYPED(f, volatile R) || ASTER_C_UNPROTOTYPED(f, const volatile R)), \
+    "C function " #f " needs a prototype")
 `
 
-// emitCCall emits the function that calls the C function sig declares, on one line, so that a C compiler error names the
-// line of the declaration.
+// emitCCall emits the wrapper and maps its checks and call to the Aster declaration.
 func (e *Emitter) emitCCall(sig *types.FnSig) {
 	var params, args []string
 	for i, p := range sig.Params {
@@ -127,9 +133,21 @@ func (e *Emitter) emitCCall(sig *types.FnSig) {
 	default:
 		body = "return " + call + ";"
 	}
-	e.emitLineDirective(sig.Span)
 	e.lastLine = 0
-	e.line("%s %s(%s) { %s }", ret, e.fnCSymbol(sig), strings.Join(params, ", "), body)
+	e.emitLineDirective(sig.Span)
+	e.line("%s %s(%s) {", ret, e.fnCSymbol(sig), strings.Join(params, ", "))
+	// In C11 an unprototyped function type is compatible with both R(void) and R(int).
+	// A real prototype cannot match both. The check works even when system headers suppress warnings.
+	// A call may drop return qualifiers, so the assertion also checks qualified result types.
+	// Macros may have no function type to test, but the C compiler still checks their expansion.
+	e.line("#ifndef %s", sig.Name)
+	e.lastLine = 0
+	e.emitLineDirective(sig.Span)
+	e.line("typedef __typeof__(%s) AsterCResult; ASTER_C_REQUIRE_PROTOTYPE(%s, AsterCResult);", call, sig.Name)
+	e.line("#endif")
+	e.lastLine = 0
+	e.emitLineDirective(sig.Span)
+	e.line("%s }", body)
 }
 
 // convertCStruct constructs a value by copying fields by name. C owns the layout and ABI of both values.

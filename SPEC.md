@@ -624,8 +624,9 @@ allow_unsafe = ["@aster/task"]
 extern "C" fn sqlite3_open(path: str, out: Ptr<rawptr>) -> i32
 ```
 
-An `extern "C"` function needs a C prototype. Use `f(void)` for a function with no arguments. In C11, `f()` leaves the
-arguments unspecified.
+An ordinary `extern "C"` function needs a C prototype. Use `f(void)` for a function with no arguments. In C11, `f()`
+leaves the arguments unspecified. Aster checks the function's type in the generated wrapper, including declarations
+from system headers where the C compiler may suppress warnings.
 
 For each library named by a string, Aster looks for `name.h` and `name/name.h`, also trying the shorter name after
 removing a leading `lib`. To override one library, use an inline table in `aster.pkg` before `[deps]`.
@@ -653,8 +654,9 @@ so the compiler checks the definition too. Keep private headers in a subdirector
   parameters and return types, including parameter counts, parameter types and result types. If the C signature uses
   types Aster cannot express, such as a callback taking `const void*`, use a companion C adapter.
 - A variadic function or a macro can be declared with the arguments it is called with. C applies its usual variadic
-  argument promotions, and the prototype checks the fixed arguments. Use a fixed-signature C adapter when the types of
-  arguments passed through `...` depend on a format string or another value.
+  argument promotions, and the prototype checks the fixed arguments. Macro expansions are checked as C expressions
+  and may have no function prototype to inspect. Use a fixed-signature C adapter when the types of arguments passed
+  through `...` depend on a format string or another value.
 - `str` is passed as a `const char*`. Nonempty, non-generic `@copy` structs with primitive fields (numbers, `bool` and
   `rawptr`) can be passed and returned by value. The C wrapper copies fields by name between the Aster struct and a C
   type of the same name. The C compiler handles field order, padding and alignment, and diagnoses missing fields and
@@ -671,7 +673,8 @@ so the compiler checks the definition too. Keep private headers in a subdirector
   do not read C headers.
 - The `aster_` prefix is reserved for native Aster C backends (§8). Extern declarations using this prefix call the
   native ABI directly, with Aster-specific types and parameter modes, and bypass foreign header checks. Use other
-  names for ordinary C functions. Calls to native backends still require `unsafe`.
+  names for ordinary C functions. Public native externs export their native signature to importing packages. Calls
+  to native backends still require `unsafe`, including imported calls.
 
 ---
 

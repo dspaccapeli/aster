@@ -50,7 +50,7 @@ pthread) [ "$1" = --modversion ] || exit 1; echo 100; exit 0 ;; # broken depende
 *) exit 1 ;;
 esac
 case "$1" in
---cflags) echo '-I`+escaped+`' ;;
+--cflags) printf '%s %s\n' "${ASTER_TEST_INCLUDE_FLAG:--I}" '`+escaped+`' ;;
 --libs) echo '-L`+escaped+` -lgreet' ;;
 --modversion) echo 1.10 ;;
 *) exit 1 ;;
@@ -120,6 +120,53 @@ func buildAndRunLinked(t *testing.T, root string) string {
 }
 
 const greetManifest = `link = [{ name = "greet-1", headers = ["greet.h"] }]`
+
+func TestSystemHeaderRequiresPrototype(t *testing.T) {
+	installCLib(t)
+	t.Setenv("ASTER_TEST_INCLUDE_FLAG", "-isystem")
+	header := filepath.Join(filepath.Dir(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0]), "greet.h")
+	for _, cc := range []string{"", "gcc"} {
+		name := cc
+		if name == "" {
+			name = "default"
+		} else if _, err := exec.LookPath(cc); err != nil {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range []struct {
+				name, header, decl, wantErr string
+			}{
+				{"missing prototype", "int greet_add();", `extern "C" fn greet_add(x: i32) -> i32`, "prototype"},
+				{"missing prototype with zero arguments", "int greet_add();", `extern "C" fn greet_add() -> i32`, "prototype"},
+				{"missing prototype with qualified result", "const int greet_add();", `extern "C" fn greet_add(x: i32) -> i32`, "prototype"},
+				{"missing prototype with attribute", "int greet_add() __attribute__((noreturn));", `extern "C" fn greet_add(x: i32) -> i32`, "prototype"},
+				{"wrong argument count", "int greet_add(int a, int b);", `extern "C" fn greet_add(x: i32) -> i32`, "too few arguments"},
+				{"valid prototype", "int greet_add(int a, int b);", `extern "C" fn greet_add(a: i32, b: i32) -> i32`, ""},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					if err := os.WriteFile(header, []byte(tc.header+"\n"), 0644); err != nil {
+						t.Fatal(err)
+					}
+					root := writeProject(t, map[string]string{
+						"aster.pkg":      greetManifest,
+						"app/main.aster": tc.decl + "\nfn main() -> i32 { return 0 }\n",
+					})
+					opts := packageOptions(t)
+					opts.CC = cc
+					opts.Output = filepath.Join(root, "program")
+					_, err := driver.BuildProject(root, "app", opts)
+					if tc.wantErr == "" {
+						if err != nil {
+							t.Fatal(err)
+						}
+					} else if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "main.aster:1:") {
+						t.Fatalf("want %q at the extern declaration, got %v", tc.wantErr, err)
+					}
+				})
+			}
+		})
+	}
+}
 
 const greetMain = `import "std/io"
 extern "C" fn greet_add(a: i32, b: i32) -> i32

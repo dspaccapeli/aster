@@ -218,6 +218,21 @@ func TestImportedExternIsUnsafe(t *testing.T) {
 	}
 }
 
+func TestPublicNativeExtern(t *testing.T) {
+	root := writeProject(t, map[string]string{
+		"low/low.aster":  "pub extern \"C\" fn aster_native_probe(inout x: i32)\npub extern \"C\" fn aster_alloc(size: usize) -> rawptr\npub extern \"C\" fn aster_free(p: rawptr)\n",
+		"low/probe.c":    "#include \"runtime.h\"\nvoid aster_native_probe(int32_t* x) { *x += 1; }\n",
+		"app/main.aster": "import \"low\"\nfn main() -> i32 { var x = 41; unsafe { low.aster_native_probe(inout x); let p = low.aster_alloc(1); low.aster_free(p) }; return x - 42 }\n",
+	})
+	buildAndRunLinked(t, root)
+	if err := os.WriteFile(filepath.Join(root, "app/main.aster"), []byte("import \"low\"\nfn main() -> i32 { var x = 41; low.aster_native_probe(inout x); return x - 42 }\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := driver.CheckProject(root, "app", packageOptions(t)); err == nil || !strings.Contains(err.Error(), "is unsafe") {
+		t.Fatalf("want an unsafe error, got %v", err)
+	}
+}
+
 // Upgrading an installed library changes nothing in the project, but its calls are checked again.
 func TestChangedInstalledHeaderIsChecked(t *testing.T) {
 	installCLib(t)

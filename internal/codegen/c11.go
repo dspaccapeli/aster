@@ -119,7 +119,7 @@ func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, d
 		d := h.file.Decls[did]
 		switch d.Kind {
 		case ast.DeclExternFn:
-			if d.Pub && isForeign(h.checked.DeclSigs[did]) {
+			if d.Pub && !isRuntimeHeaderInline(d.Name) {
 				h.emitFnProto(h.checked.DeclSigs[did], true)
 				h.sb.WriteString(";\n")
 			}
