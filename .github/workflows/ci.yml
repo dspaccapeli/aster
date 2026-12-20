@@ -70,9 +70,10 @@ jobs:
         with:
           node-version: 22
 
-      # Keep in step with devDependencies in editors/tree-sitter/package.json.
       - name: Install tree-sitter-cli
-        run: npm install -g tree-sitter-cli@0.24.7
+        run: |
+          cli_version=$(node -p "require('./editors/tree-sitter/package.json').devDependencies['tree-sitter-cli']")
+          npm install -g "tree-sitter-cli@$cli_version"
 
       - name: Generate, parse all .aster files, check highlights
         run: editors/tree-sitter/check.sh

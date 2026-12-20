@@ -23,7 +23,8 @@ tree-sitter parse ../../examples/hello.aster
 To run the same check as CI, from the repository root:
 
 ```sh
-npm install -g tree-sitter-cli@0.24.7
+cli_version=$(node -p "require('./editors/tree-sitter/package.json').devDependencies['tree-sitter-cli']")
+npm install -g "tree-sitter-cli@$cli_version"
 editors/tree-sitter/check.sh
 ```
 
