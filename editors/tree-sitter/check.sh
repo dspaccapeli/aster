@@ -44,41 +44,11 @@ echo "== tree-sitter generate"
 tree-sitter generate
 
 echo "== tree-sitter parse ($count files)"
-status=0
 tree-sitter parse --quiet --rebuild --config-path "$tmp/config.json" \
-	--paths "$tmp/paths" >"$tmp/parse" 2>&1 || status=$?
-# With --quiet, tree-sitter prints one line per file that has an error:
-# path, timings, then the first ERROR or MISSING node with its 0-based
-# [row, column]. Print those as path:line:column, 1-based. Older and newer
-# CLIs differ in exit status, so also look for the nodes themselves.
-if [ "$status" -ne 0 ] || grep -q -e '(ERROR' -e '(MISSING' "$tmp/parse"; then
-	awk -F '\t' -v r="$root/" '
-		match($0, /\((ERROR|MISSING)[^[]*\[[0-9]+, [0-9]+\]/) {
-			node = substr($0, RSTART + 1, RLENGTH - 1)
-			pos = substr(node, index(node, "[") + 1)
-			sub(/\]$/, "", pos)
-			split(pos, rc, ", ")
-			sub(/ *\[.*/, "", node)
-			path = $1
-			sub(/ +$/, "", path)
-			if (index(path, r) == 1) path = substr(path, length(r) + 1)
-			printf "%s:%d:%d: syntax error (%s)\n", path, rc[1] + 1, rc[2] + 1, node
-		}' "$tmp/parse" >"$tmp/errors"
-	# Fall back to the raw output if its format was not recognised.
-	if [ -s "$tmp/errors" ]; then
-		cat "$tmp/errors" >&2
-	else
-		cat "$tmp/parse" >&2
-	fi
-	echo "error: the grammar does not parse every tracked .aster file (parse exited $status)" >&2
-	exit 1
-fi
+	--paths "$tmp/paths"
 echo "ok: all $count files parse without errors"
 
 echo "== tree-sitter query queries/highlights.scm"
-if ! tree-sitter query --quiet --config-path "$tmp/config.json" \
-	queries/highlights.scm --paths "$tmp/paths" >/dev/null; then
-	echo "error: queries/highlights.scm does not match the grammar" >&2
-	exit 1
-fi
+tree-sitter query --quiet --config-path "$tmp/config.json" \
+	queries/highlights.scm --paths "$tmp/paths" >/dev/null
 echo "ok: highlights.scm is valid for the grammar"

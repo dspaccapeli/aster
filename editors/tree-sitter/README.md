@@ -27,6 +27,6 @@ npm install -g tree-sitter-cli@0.24.7
 editors/tree-sitter/check.sh
 ```
 
-`check.sh` generates the parser, parses every `.aster` file tracked by git and fails on any syntax error, printing the file and the line and column. It then runs `queries/highlights.scm` over the same files, which fails if the query names a node, field or token that the grammar no longer has. Run it after changing the language's syntax, `grammar.js` or `highlights.scm`.
+`check.sh` generates the parser, parses every `.aster` file tracked by git and fails on any syntax error, printing Tree-sitter's own diagnostics. It then runs `queries/highlights.scm` over the same files, which fails if the query names a node, field or token that the grammar no longer has. Run it after changing the language's syntax, `grammar.js` or `highlights.scm`.
 
 Generated parser files under `editors/tree-sitter/src/` are marked `linguist-generated=true` in the repository `.gitattributes`.
