@@ -34,7 +34,11 @@ func CheckFile(srcPath string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	if _, err := os.Stat(filepath.Join(stdDirFor(opts, srcPath), "core")); err != nil && len(pkg.ScanImports(srcPath, src)) == 0 {
+	stdDir, err := stdDirFor(opts, srcPath)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(stdDir, "core")); err != nil && len(pkg.ScanImports(srcPath, src)) == 0 {
 		if _, diagText, err := CheckSource(srcPath, src); err != nil {
 			return withSiblingHint(srcPath, errors.New(diagText))
 		}
@@ -68,16 +72,8 @@ func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest) error {
 }
 
 func resolveGlobalCacheDir(opts Options) string {
-	if opts.GlobalCacheDir != "" {
-		return opts.GlobalCacheDir
-	}
-	if opts.CacheDir != "" {
-		return opts.CacheDir
-	}
-	if dir, err := pkg.GlobalCacheDir(); err == nil {
-		return dir
-	}
-	return ""
+	dir, _ := sharedCacheDir(opts)
+	return dir
 }
 
 func loadManifestAndLock(startDir string) (*pkg.Manifest, *pkg.Lockfile, error) {
@@ -97,9 +93,13 @@ func loadManifestAndLock(startDir string) (*pkg.Manifest, *pkg.Lockfile, error) 
 }
 
 func discoverProject(rootDir, entryPkg string, opts Options) ([]*pkg.Package, *pkg.Manifest, string, error) {
+	stdDir, err := stdDirFor(opts, rootDir)
+	if err != nil {
+		return nil, nil, "", err
+	}
 	return discover(filepath.Join(rootDir, filepath.FromSlash(entryPkg)), opts, pkg.DiscoverOptions{
 		RootDir:  rootDir,
-		StdDir:   stdDirFor(opts, rootDir),
+		StdDir:   stdDir,
 		EntryPkg: entryPkg,
 	})
 }
@@ -113,9 +113,13 @@ func discoverFile(srcPath string, opts Options) ([]*pkg.Package, *pkg.Manifest, 
 		return nil, nil, "", err
 	}
 	dir := filepath.Dir(abs)
+	stdDir, err := stdDirFor(opts, dir)
+	if err != nil {
+		return nil, nil, "", err
+	}
 	return discover(dir, opts, pkg.DiscoverOptions{
 		RootDir:   filepath.Dir(dir),
-		StdDir:    stdDirFor(opts, dir),
+		StdDir:    stdDir,
 		EntryPkg:  filepath.Base(dir),
 		EntryFile: srcPath,
 	})
@@ -135,11 +139,12 @@ func discover(entryDir string, opts Options, dopts pkg.DiscoverOptions) ([]*pkg.
 	return pkgs, manifest, dopts.EntryPkg, err
 }
 
-func stdDirFor(opts Options, from string) string {
+// stdDirFor is the std a build uses: the one opts name, or else the one findStdDir finds.
+func stdDirFor(opts Options, from string) (string, error) {
 	if opts.StdDir != "" {
-		return opts.StdDir
+		return opts.StdDir, nil
 	}
-	return findStdDir(from)
+	return findStdDir(from, opts)
 }
 
 // packageSource is the text of a package's files.

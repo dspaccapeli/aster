@@ -17,7 +17,7 @@
 Systems languages usually force a painful trade-off: manual memory safety (C/Zig), a garbage collector (Go), or lifetime annotations and slow builds (Rust). Aster explores a different point in the design space:
 
 - **No GC, no `'a` lifetimes.** References cannot be stored in structs or returned from functions. Ownership and aliasing are checked locally using three parameter modes (`let`, `inout`, `sink`) with deterministic `Drop` — giving you native speed and memory safety without fighting a lifetime solver.
-- **Fast builds that scale to large codebases.** Generics are compiled *once* per package (Swift-style witness tables, not per-type monomorphization), packages compile separately in parallel to C11, and `std/` + locked dependencies are cached machine-wide (`~/.cache/aster/`).
+- **Fast builds that scale to large codebases.** Generics are compiled *once* per package (Swift-style witness tables, not per-type monomorphization), packages compile separately in parallel to C11, and `std/` + locked dependencies are cached machine-wide (`~/.cache/aster/` on Linux, `~/Library/Caches/aster/` on macOS).
 - **Ergonomic, uncolored concurrency.** No `async`/`await` function coloring. Use 1:1 OS threads (`std/thread`) or opt into Go-style work-stealing stackful tasks (`@aster/task`) and non-blocking TCP (`@aster/net`) over the exact same `std/sync` channels, `Mutex`, and `select`.
 - **Zero-registry, auditable packages (`allow_unsafe`).** Declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts. Any external dependency using `unsafe`, `extern "C"`, companion `.c` files, or `link` fails to build unless explicitly listed in your root `aster.pkg`. Use `link = ["sqlite3"]` to link SQLite. The build checks [foreign C calls](SPEC.md#72-calling-c) against their headers.
 
@@ -83,7 +83,10 @@ go build -o aster ./cmd/aster
 ./aster fetch                                  # fetch & SHA-256 pin deps from aster.pkg
 ./aster vendor                                 # vendor locked deps for offline builds
 ./aster lsp                                    # start the language server (JSON-RPC 2.0 over stdio)
+./aster env                                    # print the version and where std, the runtime, the cache and the C compiler are
 ```
+
+The binary carries `std/` and `runtime/`, so it also works copied anywhere on its own: when it finds no checkout around it, it unpacks them into the cache on first use (`$ASTER_CACHE_DIR`, or else `~/.cache/aster/` on Linux and `~/Library/Caches/aster/` on macOS). Inside a checkout, the checkout's `std/` and `runtime/` are used, so edits to them take effect without rebuilding the compiler.
 
 ### Calling installed C libraries
 

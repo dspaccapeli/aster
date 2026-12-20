@@ -102,7 +102,11 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 	}
 
 	dir := filepath.Dir(absPath)
-	stdDir := stdDirFor(opts, dir)
+	stdDir, stdErr := stdDirFor(opts, dir)
+	if stdErr != nil {
+		diags.Add(diag.Span{File: f.ID}, "%v", stdErr)
+		return &AnalysisResult{FileSet: fs, Diags: diags, AST: astFile}
+	}
 	entryPkg := filepath.Base(dir)
 	if absStd, err := filepath.Abs(stdDir); err == nil {
 		if rel, err := filepath.Rel(absStd, dir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {

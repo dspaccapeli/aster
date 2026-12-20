@@ -615,8 +615,12 @@ allow_unsafe = ["@aster/task"]
 - `link = ["openssl >= 3.0, < 4"]` limits the version. Either bound may be omitted. The build fails if `pkg-config` cannot
   resolve the library within those bounds. `aster.lock` does not pin installed libraries.
 - A `link` entry can also specify the headers for one library (§7.2).
-- `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/`
-  (`$ASTER_CACHE_DIR` overrides it).
+- `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/` on Linux and
+  `~/Library/Caches/aster/` on macOS (`$ASTER_CACHE_DIR` overrides it).
+- The compiler looks for `std/` and the runtime in `$ASTER_HOME`, the working directory and its parents, the source
+  file's directory and its parents, and beside its own binary or in the folder above it. Failing those, it uses the
+  copy embedded in its binary, unpacked into `<cache>/toolchain/<hash>/` on first use.
+  Aster restores this copy if it is missing or its contents have changed.
 
 ### 7.2 Calling C
 
