@@ -2,15 +2,32 @@
 # Installs the aster toolchain from a GitHub release.
 #
 #   curl -fsSL https://dspaccapeli.github.io/aster/install.sh | sh
+#   curl -fsSL https://dspaccapeli.github.io/aster/install.sh | sh -s v0.0.5    # a given release
 #
-# ASTER_VERSION  release tag to install, such as v0.0.5 (default: the latest release)
-# ASTER_INSTALL  install root; the binary goes in $ASTER_INSTALL/bin (default: ~/.aster)
+# The binary goes in $ASTER_HOME/bin (default: ~/.aster/bin). ASTER_HOME is the toolchain's home, the same variable the
+# compiler reads to find std/ and runtime/; an installed binary carries those inside, so it runs without ASTER_HOME set.
 #
 # Everything runs inside main, called on the last line, so a download cut short runs nothing.
 
 main() {
 	set -eu
 	repo="dspaccapeli/aster"
+
+	version=""
+	case $# in
+	0) ;;
+	1)
+		case "$1" in
+		-h | --help)
+			echo "usage: install.sh [version]    (such as v0.0.5; default: the latest release)"
+			exit 0
+			;;
+		-*) die "unknown option $1; usage: install.sh [version]" ;;
+		*) version="$1" ;;
+		esac
+		;;
+	*) die "too many arguments; usage: install.sh [version]" ;;
+	esac
 
 	case "$(uname -s)" in
 	Darwin) os=darwin ;;
@@ -28,14 +45,19 @@ main() {
 	fi
 
 	asset="aster-$os-$arch.tar.gz"
-	version="${ASTER_VERSION:-}"
 	if [ -n "$version" ]; then
 		case "$version" in v*) ;; *) version="v$version" ;; esac
 		base="https://github.com/$repo/releases/download/$version"
 	else
 		base="https://github.com/$repo/releases/latest/download"
 	fi
-	root="${ASTER_INSTALL:-$HOME/.aster}"
+	if [ -n "${ASTER_HOME:-}" ]; then
+		root="$ASTER_HOME"
+	elif [ -n "${HOME:-}" ]; then
+		root="$HOME/.aster"
+	else
+		die "neither HOME nor ASTER_HOME is set, so there is nowhere to install; set ASTER_HOME to the install folder"
+	fi
 	bin="$root/bin"
 
 	tmp="$(mktemp -d 2>/dev/null || mktemp -d -t aster)"
@@ -108,7 +130,12 @@ download() {
 	if have curl; then
 		curl --proto '=https' --tlsv1.2 -fsSL "$1" -o "$2" || die "could not download $1"
 	elif have wget; then
-		wget -q --https-only -O "$2" "$1" || die "could not download $1"
+		# BusyBox wget (Alpine) has no --https-only. The URLs are https either way; the flag refuses http redirects.
+		if wget --help 2>&1 | grep -q -- --https-only; then
+			wget -q --https-only -O "$2" "$1" || die "could not download $1"
+		else
+			wget -q -O "$2" "$1" || die "could not download $1"
+		fi
 	else
 		die "neither curl nor wget was found; install one and try again"
 	fi

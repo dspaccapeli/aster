@@ -61,14 +61,14 @@ jobs:
           mkdir smoke && tar -xzf dist/aster-linux-amd64.tar.gz -C smoke
           smoke/aster --version
 
-      - name: Publish the GitHub release
+      - name: Publish the GitHub release, not yet marked latest
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --verify-tag --latest --title "Aster $TAG" --generate-notes
+            gh release create "$TAG" dist/* --verify-tag --latest=false --title "Aster $TAG" --generate-notes
           fi
 
   install:
@@ -77,23 +77,106 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
+      - name: Install clang and gcc
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang gcc
+
       - name: Install with install.sh from the release
         run: |
-          curl -fsSL "https://github.com/${{ github.repository }}/releases/download/$TAG/install.sh" | ASTER_VERSION="$TAG" sh
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh" | sh -s "$TAG"
           echo "$HOME/.aster/bin" >> "$GITHUB_PATH"
 
       - name: Re-running upgrades in place
-        run: curl -fsSL "https://github.com/${{ github.repository }}/releases/download/$TAG/install.sh" | ASTER_VERSION="$TAG" sh
+        run: curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh" | sh -s "$TAG"
 
       - name: init, run and test in an empty folder
         run: |
           [ "$(aster --version)" = "aster $TAG" ]
-          work=$(mktemp -d)
-          cd "$work"
+          cd "$(mktemp -d)"
           aster init hello
           cd hello
           aster run
           aster test
+          if [ "$RUNNER_OS" = Linux ]; then
+            CC=gcc aster run
+            CC=gcc aster test
+          fi
+
+  install-container:
+    name: Install from release (${{ matrix.name }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debian, gcc only
+            image: debian:stable-slim
+          - name: Alpine, BusyBox wget
+            image: alpine:latest
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    steps:
+      - name: Debian, gcc only - the installer says to set CC=gcc, then init, run and test
+        if: startsWith(matrix.image, 'debian')
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends curl ca-certificates gcc libc6-dev
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh" | sh -s "$TAG" > out.txt 2>&1
+          cat out.txt
+          grep -q 'export CC=gcc' out.txt
+          export PATH="$HOME/.aster/bin:$PATH" CC=gcc
+          [ "$(aster --version)" = "aster $TAG" ]
+          cd "$(mktemp -d)"
+          aster init hello
+          cd hello
+          aster run
+          aster test
+
+      - name: Alpine - install with BusyBox wget and no curl
+        if: startsWith(matrix.image, 'alpine')
+        run: |
+          if command -v curl; then echo 'curl is installed, so this does not test wget'; exit 1; fi
+          wget -qO- "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh" | sh -s "$TAG"
+          [ "$("$HOME/.aster/bin/aster" --version)" = "aster $TAG" ]
+
+  latest:
+    name: Mark as latest and install it like a user
+    needs: [install, install-container]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Mark the release as latest
+        id: mark
+        run: |
+          # Re-running an older tag must not take "latest" from a newer release.
+          newest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+            --json tagName --jq '.[].tagName' | sort -V | tail -n 1)
+          if [ "$newest" != "$TAG" ]; then
+            echo "$newest is newer than $TAG; leaving it as latest"
+            echo "promoted=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --latest
+          echo "promoted=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install through releases/latest, as the documented one-liner does
+        if: steps.mark.outputs.promoted == 'true'
+        run: |
+          for attempt in 1 2 3 4 5; do
+            curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh" | sh
+            got=$("$HOME/.aster/bin/aster" --version)
+            if [ "$got" = "aster $TAG" ]; then
+              exit 0
+            fi
+            echo "releases/latest served $got, not $TAG (attempt $attempt)"
+            sleep 10
+          done
+          exit 1

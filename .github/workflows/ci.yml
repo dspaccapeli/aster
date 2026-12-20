@@ -80,7 +80,7 @@ jobs:
         run: editors/tree-sitter/check.sh
 
   shellcheck:
-    name: Shellcheck install.sh
+    name: Install script (POSIX sh)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

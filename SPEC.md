@@ -684,6 +684,7 @@ allow_unsafe = ["@aster/task"]
 - A `link` entry can also specify the headers for one library (§7.2).
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/` on Linux and
   `~/Library/Caches/aster/` on macOS (`$ASTER_CACHE_DIR` overrides it).
+- `$ASTER_HOME` is the toolchain's home. `install.sh` puts the binary in `$ASTER_HOME/bin` (default `~/.aster/bin`).
 - The compiler looks for `std/` and the runtime in `$ASTER_HOME`, the working directory and its parents, the source
   file's directory and its parents, and beside its own binary or in the folder above it. Failing those, it uses the
   copy embedded in its binary, unpacked into `<cache>/toolchain/<hash>/` on first use.
