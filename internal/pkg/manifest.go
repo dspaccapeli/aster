@@ -24,7 +24,6 @@ type Manifest struct {
 	Deps        map[string]DepSpec // "@org/pkg" -> source spec
 	AllowUnsafe []string           // "@org/pkg" entries allowed to use unsafe / extern "C" / *.c / link
 	Link        []CLibrary         // installed C libraries this project's packages call
-	Headers     []string           // C headers that declare the functions they call
 }
 
 // CLibrary is an entry of `link`: an installed C library, by its pkg-config or -l name.
@@ -336,12 +335,6 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 					return nil, fmt.Errorf("aster.pkg:%d: link: %w", lineNo, err)
 				}
 				m.Link = append(m.Link, items...)
-			case "headers":
-				items, err := parseArray(rawVal, parseHeader)
-				if err != nil {
-					return nil, fmt.Errorf("aster.pkg:%d: headers: %w", lineNo, err)
-				}
-				m.Headers = append(m.Headers, items...)
 			default:
 				return nil, fmt.Errorf("aster.pkg:%d: unknown key %q", lineNo, rawKey)
 			}

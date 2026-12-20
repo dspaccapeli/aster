@@ -10,6 +10,7 @@ import (
 	"aster-lang/internal/borrow"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
+	"aster-lang/internal/pkg"
 	"aster-lang/internal/types"
 )
 
@@ -80,34 +81,34 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 	}
 	e := newEmitter(pkgName, fs, checked, drops)
 	e.emitFile()
-	e.emitCCalls(nil)
+	e.emitCCalls(nil, nil)
 	return e.sb.String()
 }
 
-// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package. cHeaders declare the C
-// library functions it calls.
-func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, cHeaders []CHeader, isMainPkg bool) (string, string) {
-	return emitPackage(pkgName, fs, checked, drops, depHeaders, cHeaders, isMainPkg, false)
+// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package.
+func EmitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
+	return emitPackage(p, fs, checked, drops, isMainPkg, false)
 }
 
 // EmitTestPackage generates a package header and implementation with a test-runner main() that
 // dispatches every @test function via --list, --run <name>, or sequentially when invoked with no args.
-func EmitTestPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, cHeaders []CHeader) (string, string) {
-	return emitPackage(pkgName, fs, checked, drops, depHeaders, cHeaders, false, true)
+func EmitTestPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
+	return emitPackage(p, fs, checked, drops, false, true)
 }
 
-func emitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, cHeaders []CHeader, isMainPkg, isTestPkg bool) (string, string) {
+func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
+	pkgName := p.ImportPath
 	// 1. Header (pkg.h)
 	h := newEmitter(pkgName, fs, checked, drops)
 	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
 	h.line("#ifndef %s", guard)
 	h.line("#define %s", guard)
 	h.line("#include \"runtime.h\"")
-	for _, dh := range depHeaders {
-		h.line("#include %q", dh)
+	for _, dep := range p.Imports {
+		h.line("#include %q", SanitizePkgName(dep)+".h")
 	}
 	h.sb.WriteByte('\n')
 	h.emitTypes()
@@ -304,7 +305,7 @@ func emitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 			c.line("}")
 		}
 	}
-	c.emitCCalls(cHeaders)
+	c.emitCCalls(p.Link, p.HFiles)
 	return h.sb.String(), c.sb.String()
 }
 

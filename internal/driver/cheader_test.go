@@ -92,9 +92,9 @@ func TestExternRequiresPrototype(t *testing.T) {
 
 func TestCompanionTracksPrivateHeadersWithoutLink(t *testing.T) {
 	root := writeProject(t, map[string]string{
-		"app/private/value.h": "#define VALUE 11\n",
+		"app/private/value.h": "#ifndef API_IMPL\n#error private header\n#endif\n#define VALUE 11\n",
 		"app/api.h":           "int number(void);\n",
-		"app/api.c":           "#include \"private/value.h\"\nint number(void) { return VALUE; }\n",
+		"app/api.c":           "#define API_IMPL\n#include \"private/value.h\"\nint number(void) { return VALUE; }\n",
 		"app/main.aster":      "extern \"C\" fn number() -> i32\nfn main() -> i32 { unsafe { return number() } }\n",
 	})
 	opts := packageOptions(t)
@@ -189,31 +189,11 @@ func TestImportedExternIsUnsafe(t *testing.T) {
 	}
 }
 
-// A vendored library can have headers that do not go together. aster.pkg says which one to use.
-func TestHeadersSelectsAmongOwn(t *testing.T) {
-	files := map[string]string{
-		"app/lib.h":          "int answer(void);\n",
-		"app/lib_internal.h": "#error not for callers\n",
-		"app/lib.c":          "#include \"lib.h\"\nint answer(void) { return 42; }\n",
-		"app/main.aster": `import "std/io"
-extern "C" fn answer() -> i32
-fn main() -> i32 {
-    unsafe { io.println(answer()) }
-    return 0
-}
-`,
-		"aster.pkg": "headers = [\"lib.h\"]\n",
-	}
-	if out := buildAndRunLinked(t, writeProject(t, files)); out != "42\n" {
-		t.Fatalf("got %q, want 42", out)
-	}
-}
-
 // Upgrading an installed library changes nothing in the project, but its calls are checked again.
 func TestChangedInstalledHeaderIsChecked(t *testing.T) {
 	installCLib(t)
 	root := writeProject(t, map[string]string{
-		"aster.pkg":      "link = [\"greet-1\"]\nheaders = [\"greet.h\"]\n",
+		"aster.pkg":      greetManifest,
 		"app/main.aster": "extern \"C\" fn greet_add(a: i32, b: i32) -> i32\nfn main() -> i32 { unsafe { return greet_add(1, -1) } }\n",
 	})
 	opts := packageOptions(t)

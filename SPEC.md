@@ -641,18 +641,20 @@ Here Aster still discovers `sqlite3.h` automatically. The table requires a `name
 as a string entry and a nonempty `headers` list. Aster includes those installed headers in order and skips guessing for
 that library. Paths are relative to the C compiler's include directories.
 
-Aster also includes standard headers and the package's own `.h` files. A nonempty **top-level** `headers` list disables
-automatic discovery for all libraries. Inline headers still apply. If the top-level list names any local headers,
-Aster includes only those local headers.
+When generating C wrappers, Aster also includes standard C headers and every `.h` file directly in the package directory.
+For companion C code, declare the function in a header beside the `.c` file and include that header in the `.c` file
+so the compiler checks the definition too. Keep private headers in a subdirectory.
 
-- A call goes through a generated C function that takes the Aster types and calls the C function with its header included. So
-  the C compiler converts arguments and results, and rejects a wrong number of them, a conversion that can lose part of a value,
-  a number for a pointer, and a pointer to another type. Signedness and `const` are not compared.
-- A variadic function or a macro can be declared with the arguments it is called with.
+- Aster generates a C wrapper that takes the Aster types and calls the function declared in the header. Clang and GCC
+  reject wrong argument counts, many narrowing conversions and incompatible pointer types. The build does not verify
+  that a linked binary matches its headers. Calls still require `unsafe`.
+- A variadic function or a macro can be declared with the arguments it is called with. The prototype does not check
+  arguments passed through `...`.
 - `str` is passed as a `const char*`. For a struct, Aster checks the size of the C type of the same name and each declared
   field's offset, size and category (integer, floating point, pointer or record). It does not check the target type of a
   pointer field. An empty struct can represent an opaque handle behind a pointer. `Slice`, enums and generic types cannot be passed.
-- What a `rawptr`, a function pointer, or a pointer to a pointer or 64-bit integer points to is not compared.
+- The checks do not cover signedness, `const`, callback signatures or the target types of `rawptr`, pointers to
+  pointers and pointers to 64-bit integers or `isize`/`usize`.
 - A package rebuilds when a header included by its wrappers or companion C files changes. Programs that link installed
   libraries relink on every build. `aster check` and the language server do not read C headers.
 - Functions whose names start with `aster_` belong to Aster's runtime ABI (§8) and are not checked.

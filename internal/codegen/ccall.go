@@ -5,17 +5,9 @@ import (
 	"strings"
 
 	"aster-lang/internal/ast"
+	"aster-lang/internal/pkg"
 	"aster-lang/internal/types"
 )
-
-// CHeader is a C header that declares functions a package calls.
-type CHeader struct {
-	Name     string // as written between < > for an installed header, or the path of one of the package's own
-	Own      bool
-	Optional bool // a top-level header may belong to another package in the project
-	// Guesses, in place of a Name, are what the header of a linked library may be called. The first that exists is used.
-	Guesses []string
-}
 
 // isForeign reports whether sig is an `extern "C"` function of some C library, rather than one written for Aster.
 func isForeign(sig *types.FnSig) bool {
@@ -36,7 +28,7 @@ func CallsC(checked *types.CheckedFile) bool {
 // the declared types and calls the C function as its header declares it, so the C compiler checks one against the
 // other, and converts arguments and results as C does. The headers come after all other code, which their macros
 // therefore cannot change.
-func (e *Emitter) emitCCalls(headers []CHeader) {
+func (e *Emitter) emitCCalls(libs []pkg.CLibrary, localHeaders []string) {
 	if !CallsC(e.checked) {
 		return
 	}
@@ -47,38 +39,25 @@ func (e *Emitter) emitCCalls(headers []CHeader) {
 	for _, h := range []string{"ctype", "errno", "fenv", "inttypes", "locale", "math", "signal", "wchar", "wctype"} {
 		e.line("#include <%s.h>", h) // runtime.h includes the rest of the standard ones
 	}
-	for _, h := range headers {
-		if h.Own {
-			e.line(`#include "%s"`, h.Name)
-			continue
-		}
-		if len(h.Guesses) > 0 {
-			e.line("#ifdef __has_include")
-			for i, g := range h.Guesses {
-				directive := "#elif"
-				if i == 0 {
-					directive = "#if"
-				}
-				e.line("%s __has_include(<%s>)", directive, g)
-				e.line("#include <%s>", g)
+	for _, lib := range libs {
+		if len(lib.Headers) > 0 {
+			for _, h := range lib.Headers {
+				e.line("#include <%s>", h)
 			}
-			e.line("#endif")
-			e.line("#endif")
-			continue
-		}
-		if !h.Optional {
-			e.line("#include <%s>", h.Name)
 			continue
 		}
 		e.line("#ifdef __has_include")
-		e.line("#if __has_include(<%s>)", h.Name)
-		e.line("#include <%s>", h.Name)
-		e.line("#else")
-		e.line("#warning C header %s, named in aster.pkg, was not found", h.Name)
+		directive := "#if"
+		for _, h := range headerGuesses(lib.Name) {
+			e.line("%s __has_include(<%s>)", directive, h)
+			e.line("#include <%s>", h)
+			directive = "#elif"
+		}
 		e.line("#endif")
-		e.line("#else")
-		e.line("#include <%s>", h.Name)
 		e.line("#endif")
+	}
+	for _, h := range localHeaders {
+		e.line(`#include "%s"`, h)
 	}
 	e.sb.WriteString(cCallDiagnostics)
 
@@ -94,6 +73,15 @@ func (e *Emitter) emitCCalls(headers []CHeader) {
 		e.emitCLayoutCheck(sig, sig.Return, checkedStructs)
 		e.emitCCall(sig)
 	}
+}
+
+// headerGuesses lists common names such as sqlite3.h for sqlite3 and curl/curl.h for libcurl.
+func headerGuesses(lib string) []string {
+	out := []string{lib + ".h", lib + "/" + lib + ".h"}
+	if short := strings.TrimPrefix(lib, "lib"); short != lib && short != "" {
+		out = append(out, short+".h", short+"/"+short+".h")
+	}
+	return out
 }
 
 // cCallDiagnostics makes what C would only warn about, or not mention, an error where a declaration does not fit the

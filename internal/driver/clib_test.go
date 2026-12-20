@@ -119,6 +119,8 @@ func buildAndRunLinked(t *testing.T, root string) string {
 	return string(out)
 }
 
+const greetManifest = `link = [{ name = "greet-1", headers = ["greet.h"] }]`
+
 const greetMain = `import "std/io"
 extern "C" fn greet_add(a: i32, b: i32) -> i32
 extern "C" fn greet_base() -> i32
@@ -134,7 +136,7 @@ const greetShim = "#include <greet.h>\nint greet_base(void) { return GREET_BASE;
 func TestLinkThroughPkgConfig(t *testing.T) {
 	installCLib(t)
 	root := writeProject(t, map[string]string{
-		"aster.pkg":      "name = \"app\"\nlink = [\"greet-1\"]\nheaders = [\"greet.h\"]\n",
+		"aster.pkg":      greetManifest,
 		"app/main.aster": greetMain,
 		"app/shim.c":     greetShim,
 		"app/shim.h":     "int greet_base(void);\n",
@@ -183,7 +185,7 @@ func TestLinkFromDependencyNeedsAllowUnsafe(t *testing.T) {
 	project := func(allow string) string {
 		return writeProject(t, map[string]string{
 			"aster.pkg":            allow + "[deps]\n\"@acme/greet\" = { path = \"deps/greet\" }\n",
-			"deps/greet/aster.pkg": `link = [{ name = "greet-1", headers = ["greet.h"] }]`,
+			"deps/greet/aster.pkg": greetManifest,
 			"deps/greet/greet.aster": `extern "C" fn greet_add(a: i32, b: i32) -> i32
 pub fn add(a: i32, b: i32) -> i32 { unsafe { return greet_add(a, b) } }
 `,
@@ -220,7 +222,7 @@ func TestMissingLinkHintAndRebuild(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "name the library in aster.pkg") {
 		t.Fatalf("want a hint about link, got %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "aster.pkg"), []byte("name = \"app\"\nlink = [\"greet-1\"]\nheaders = [\"greet.h\"]\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "aster.pkg"), []byte(greetManifest), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := driver.BuildProject(root, "app", opts); err != nil {
@@ -245,7 +247,7 @@ func TestLinkVersionLimits(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{
-				"aster.pkg":      "name = \"app\"\nlink = [\"" + tc.link + "\"]\nheaders = [\"greet.h\"]\n",
+				"aster.pkg":      strings.Replace(greetManifest, "greet-1", tc.link, 1),
 				"app/main.aster": greetMain,
 				"app/shim.c":     greetShim,
 				"app/shim.h":     "int greet_base(void);\n",
@@ -270,7 +272,7 @@ func TestLinkVersionLimits(t *testing.T) {
 func TestUpgradedLibraryIsLinkedAgain(t *testing.T) {
 	upgrade := installCLib(t)
 	root := writeProject(t, map[string]string{
-		"aster.pkg":      "name = \"app\"\nlink = [\"greet-1\"]\nheaders = [\"greet.h\"]\n",
+		"aster.pkg":      greetManifest,
 		"app/main.aster": greetMain,
 		"app/shim.c":     greetShim,
 		"app/shim.h":     "int greet_base(void);\n",

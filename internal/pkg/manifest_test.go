@@ -24,7 +24,6 @@ link = [
     ]
     },
 ]
-headers = ["sqlite3.h", "gtk/gtk.h"]
 
 [deps]
 "@aster/task" = { git = "https://example.com/task.git", tag = "v0.1.0" }
@@ -49,9 +48,6 @@ headers = ["sqlite3.h", "gtk/gtk.h"]
 	}
 	if !reflect.DeepEqual(m.Link, want) {
 		t.Fatalf("Link = %#v", m.Link)
-	}
-	if len(m.Headers) != 2 || m.Headers[0] != "sqlite3.h" || m.Headers[1] != "gtk/gtk.h" {
-		t.Fatalf("Headers = %v", m.Headers)
 	}
 	if got := m.Deps["@aster/task"]; got.Git != "https://example.com/task.git" || got.Tag != "v0.1.0" {
 		t.Fatalf("@aster/task = %+v", got)
@@ -86,9 +82,9 @@ func TestParseManifestErrors(t *testing.T) {
 		{"link with another operator", "link = [\"z = 2\"]\n", "invalid C library"},
 		{"link with two minimums", "link = [\"z >= 1, >= 2\"]\n", "invalid C library"},
 		{"link with a trailing comma", "link = [\"z >= 1,\"]\n", "invalid C library"},
-		{"absolute header", "headers = [\"/etc/x.h\"]\n", "invalid C header"},
-		{"header outside", "headers = [\"../x.h\"]\n", "invalid C header"},
-		{"header with more C", "headers = [\"x.h>\"]\n", "invalid C header"},
+		{"top-level headers", `headers = ["x.h"]`, "unknown key"},
+		{"absolute header", `link = [{ name = "x", headers = ["/etc/x.h"] }]`, "invalid C header"},
+		{"header with more C", `link = [{ name = "x", headers = ["x.h>"] }]`, "invalid C header"},
 		{"empty link name", "link = [\"\"]\n", "invalid C library"},
 		{"missing library name", `link = [{ headers = ["x.h"] }]`, "name"},
 		{"missing headers", `link = [{ name = "x" }]`, "headers"},

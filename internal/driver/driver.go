@@ -411,9 +411,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err != nil {
 			return nil, err
 		}
-		if len(p.Link) > 0 || len(p.Headers) > 0 {
+		if len(p.Link) > 0 {
 			// aster.pkg is not among the package's files, but its objects depend on what it says about C libraries.
-			src.hash = pkg.HashBytes([]byte(fmt.Sprintf("%s %q %q %q", src.hash, p.Link, p.Headers, libCflags)))
+			src.hash = pkg.HashBytes([]byte(fmt.Sprintf("%s %q %q", src.hash, p.Link, libCflags)))
 		}
 
 		// Types reach a package through its imports' signatures too, so it depends on the interfaces of
@@ -469,10 +469,6 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
 		}
-		var depHeaders []string
-		for _, dep := range p.Imports {
-			depHeaders = append(depHeaders, codegen.SanitizePkgName(dep)+".h")
-		}
 		ifaceBytes, err := pkg.EncodeInterface(cp.iface)
 		if err != nil {
 			return nil, err
@@ -480,9 +476,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 
 		var headerC, sourceC string
 		if isMain && opts.TestMode {
-			headerC, sourceC = codegen.EmitTestPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders, cHeaders(p))
+			headerC, sourceC = codegen.EmitTestPackage(p, src.fs, cp.checked, cp.drops)
 		} else {
-			headerC, sourceC = codegen.EmitPackage(p.ImportPath, src.fs, cp.checked, cp.drops, depHeaders, cHeaders(p), isMain)
+			headerC, sourceC = codegen.EmitPackage(p, src.fs, cp.checked, cp.drops, isMain)
 		}
 		// Hash both the .iface and the emitted .h: editing a private struct embedded in a pub struct
 		// changes the C layout in .h without changing .iface, and dependents must recompile.

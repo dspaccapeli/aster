@@ -7,56 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"aster-lang/internal/codegen"
 	"aster-lang/internal/pkg"
 )
-
-// Each library can supply its own headers. The top-level list suppresses all guesses
-// and can also select which local headers to expose.
-func cHeaders(p *pkg.Package) []codegen.CHeader {
-	var out []codegen.CHeader
-	named := false
-	for _, h := range p.Headers {
-		own := filepath.Join(p.Dir, filepath.FromSlash(h))
-		if fileExists(own) {
-			named = true
-			out = append(out, ownHeader(own))
-		} else {
-			out = append(out, codegen.CHeader{Name: h, Optional: true})
-		}
-	}
-	for _, lib := range p.Link {
-		if len(lib.Headers) == 0 && len(p.Headers) == 0 {
-			out = append(out, codegen.CHeader{Guesses: headerGuesses(lib.Name)})
-		}
-		for _, h := range lib.Headers {
-			out = append(out, codegen.CHeader{Name: h})
-		}
-	}
-	if !named {
-		for _, h := range p.HFiles {
-			out = append(out, ownHeader(h))
-		}
-	}
-	return out
-}
-
-// headerGuesses lists common names such as sqlite3.h for sqlite3 and curl/curl.h for libcurl.
-func headerGuesses(lib string) []string {
-	out := []string{lib + ".h", lib + "/" + lib + ".h"}
-	if short := strings.TrimPrefix(lib, "lib"); short != lib && short != "" {
-		out = append(out, short+".h", short+"/"+short+".h")
-	}
-	return out
-}
-
-// ownHeader names a header by its whole path: the headers Aster generates have the same names as some packages' own.
-func ownHeader(path string) codegen.CHeader {
-	if abs, err := filepath.Abs(path); err == nil {
-		path = abs
-	}
-	return codegen.CHeader{Name: path, Own: true}
-}
 
 // headerStamps reads the files that a C compiler listed in depFile as included, and returns the stamp of each. Headers
 // of C libraries are outside the project and can change without it, when a library is upgraded.

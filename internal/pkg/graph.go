@@ -18,7 +18,7 @@ type Package struct {
 	Dir        string
 	Files      []string
 	CFiles     []string // companion .c files compiled and linked with this package
-	HFiles     []string // companion .h files hashed into this package's cache key
+	HFiles     []string // absolute paths so generated C can include local headers from the build cache
 	Imports    []string // what it imports, the prelude included
 	// ImplicitPrelude says that the prelude is among Imports only because every package depends on it: the source
 	// does not import it, so it has no alias there.
@@ -32,8 +32,6 @@ type Package struct {
 	// Link lists the installed C libraries named by `link` in the aster.pkg of the project or dependency this package
 	// belongs to.
 	Link []CLibrary
-	// Headers lists the C headers named by `headers` there.
-	Headers []string
 }
 
 // Prelude is the package whose Option and Result every package sees without importing it.
@@ -278,7 +276,11 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				case strings.HasSuffix(name, ".c"):
 					cFiles = append(cFiles, filepath.Join(res.dir, name))
 				case strings.HasSuffix(name, ".h"):
-					hFiles = append(hFiles, filepath.Join(res.dir, name))
+					header, err := filepath.Abs(filepath.Join(res.dir, name))
+					if err != nil {
+						return err
+					}
+					hFiles = append(hFiles, header)
 				}
 			}
 			sort.Strings(files)
@@ -330,7 +332,6 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			DepName:         res.depName,
 			Immutable:       res.immutable,
 			Link:            manifest.Link,
-			Headers:         manifest.Headers,
 		}
 		pkgs[impPath] = p
 		state[impPath] = 1
