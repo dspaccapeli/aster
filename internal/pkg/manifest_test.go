@@ -3,6 +3,7 @@ package pkg
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -15,7 +16,14 @@ allow_unsafe = [
     "@aster/task",
     "@aster/net",
 ]
-link = ["sqlite3 >= 3.40", "gtk+-3.0", "openssl >= 3.0, < 4"]
+link = [
+    "sqlite3 >= 3.40",
+    "gtk+-3.0",
+    { name = "openssl >= 3.0, < 4", headers = [
+        "openssl/crypto.h", "openssl/ssl.h", # both are required
+    ]
+    },
+]
 headers = ["sqlite3.h", "gtk/gtk.h"]
 
 [deps]
@@ -34,8 +42,13 @@ headers = ["sqlite3.h", "gtk/gtk.h"]
 	if len(m.AllowUnsafe) != 2 || m.AllowUnsafe[0] != "@aster/task" || m.AllowUnsafe[1] != "@aster/net" {
 		t.Fatalf("AllowUnsafe = %v", m.AllowUnsafe)
 	}
-	if len(m.Link) != 3 || m.Link[0] != (CLibrary{Name: "sqlite3", MinVersion: "3.40"}) || m.Link[1] != (CLibrary{Name: "gtk+-3.0"}) || m.Link[2] != (CLibrary{"openssl", "3.0", "4"}) {
-		t.Fatalf("Link = %v", m.Link)
+	want := []CLibrary{
+		{Name: "sqlite3", MinVersion: "3.40"},
+		{Name: "gtk+-3.0"},
+		{Name: "openssl", MinVersion: "3.0", BelowVersion: "4", Headers: []string{"openssl/crypto.h", "openssl/ssl.h"}},
+	}
+	if !reflect.DeepEqual(m.Link, want) {
+		t.Fatalf("Link = %#v", m.Link)
 	}
 	if len(m.Headers) != 2 || m.Headers[0] != "sqlite3.h" || m.Headers[1] != "gtk/gtk.h" {
 		t.Fatalf("Headers = %v", m.Headers)
@@ -77,6 +90,15 @@ func TestParseManifestErrors(t *testing.T) {
 		{"header outside", "headers = [\"../x.h\"]\n", "invalid C header"},
 		{"header with more C", "headers = [\"x.h>\"]\n", "invalid C header"},
 		{"empty link name", "link = [\"\"]\n", "invalid C library"},
+		{"missing library name", `link = [{ headers = ["x.h"] }]`, "name"},
+		{"missing headers", `link = [{ name = "x" }]`, "headers"},
+		{"unterminated link array", `link = [{ name = "x", headers = ["x.h"] }`, "unterminated array"},
+		{"unsafe library name", `link = [{ name = "-lx", headers = ["x.h"] }]`, "invalid C library"},
+		{"unsafe library header", `link = [{ name = "x", headers = ["../x.h"] }]`, "invalid C header"},
+		{"empty override", `link = [{ name = "x", headers = [] }]`, "headers"},
+		{"invalid header list", `link = [{ name = "x", headers = "x.h" }]`, "array"},
+		{"unknown link field", `link = [{ name = "x", header = ["x.h"] }]`, "unknown"},
+		{"duplicate link field", `link = [{ name = "x", name = "y", headers = ["x.h"] }]`, "duplicate"},
 		{"bad allow_unsafe", "allow_unsafe = [\"std/io\"]\n", "must start with '@'"},
 	}
 	for _, tc := range cases {

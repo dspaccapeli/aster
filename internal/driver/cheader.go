@@ -11,8 +11,8 @@ import (
 	"aster-lang/internal/pkg"
 )
 
-// Explicit headers replace library guesses. Naming a package's own header also selects
-// which of its local headers to expose, since some may be private to companion C files.
+// Each library can supply its own headers. The top-level list suppresses all guesses
+// and can also select which local headers to expose.
 func cHeaders(p *pkg.Package) []codegen.CHeader {
 	var out []codegen.CHeader
 	named := false
@@ -22,12 +22,15 @@ func cHeaders(p *pkg.Package) []codegen.CHeader {
 			named = true
 			out = append(out, ownHeader(own))
 		} else {
-			out = append(out, codegen.CHeader{Name: h})
+			out = append(out, codegen.CHeader{Name: h, Optional: true})
 		}
 	}
-	if len(p.Headers) == 0 {
-		for _, lib := range p.Link {
+	for _, lib := range p.Link {
+		if len(lib.Headers) == 0 && len(p.Headers) == 0 {
 			out = append(out, codegen.CHeader{Guesses: headerGuesses(lib.Name)})
+		}
+		for _, h := range lib.Headers {
+			out = append(out, codegen.CHeader{Name: h})
 		}
 	}
 	if !named {
@@ -91,6 +94,6 @@ func withHeaderHint(err error) error {
 	if !slices.ContainsFunc(undeclared, func(s string) bool { return strings.Contains(err.Error(), s) }) {
 		return err
 	}
-	return fmt.Errorf("%s\nnote: a C header must declare every extern \"C\" function. If a linked library's header is not named after it, name it in %s: headers = [\"openssl/ssl.h\"]. For the package's own .c files, put a .h file next to them",
+	return fmt.Errorf("%s\nnote: a C header must declare every extern \"C\" function. Set the library's headers in %s: link = [{ name = \"openssl\", headers = [\"openssl/ssl.h\"] }]. For the package's own .c files, put a .h file next to them",
 		strings.TrimRight(err.Error(), "\n"), pkg.ManifestFile)
 }

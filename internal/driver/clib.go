@@ -16,19 +16,20 @@ type cLib struct {
 }
 
 // Cache by the full requirement. Two dependencies can constrain the same library differently.
-type cLibs map[pkg.CLibrary]cLib
+type cLibs map[string]cLib
 
 func (c cLibs) cflags(p *pkg.Package) ([]string, error) {
 	var out []string
 	for _, req := range p.Link {
-		lib, ok := c[req]
+		key := req.Requirement()
+		lib, ok := c[key]
 		if !ok {
 			var err error
-			lib, err = resolveCLib(req)
+			lib, err = resolveCLib(req.Name, key)
 			if err != nil {
 				return nil, fmt.Errorf("package %q: %w", p.ImportPath, err)
 			}
-			c[req] = lib
+			c[key] = lib
 		}
 		out = append(out, lib.cflags...)
 	}
@@ -37,8 +38,8 @@ func (c cLibs) cflags(p *pkg.Package) ([]string, error) {
 
 // Ask pkg-config for flags subject to both bounds. It expects the name before each comparison,
 // e.g. "openssl >= 3, openssl < 4". Only an unknown, unconstrained library can fall back to -l.
-func resolveCLib(req pkg.CLibrary) (cLib, error) {
-	query := strings.Replace(req.String(), ", ", ", "+req.Name+" ", 1)
+func resolveCLib(name, req string) (cLib, error) {
+	query := strings.Replace(req, ", ", ", "+name+" ", 1)
 	cflags, err := pkgConfig("--cflags", query)
 	if err == nil {
 		ldflags, err := pkgConfig("--libs", query)
@@ -47,29 +48,29 @@ func resolveCLib(req pkg.CLibrary) (cLib, error) {
 		}
 		return cLib{cflags: cflags, ldflags: ldflags}, nil
 	}
-	if found, err := pkgConfig("--modversion", req.Name); err == nil && len(found) > 0 {
+	if found, err := pkgConfig("--modversion", name); err == nil && len(found) > 0 {
 		return cLib{}, fmt.Errorf("C library %s is needed, found %s: pkg-config could not resolve its flags", req, found[0])
 	}
-	if req.MinVersion == "" && req.BelowVersion == "" {
-		return cLib{ldflags: []string{"-l" + req.Name}}, nil
+	if req == name {
+		return cLib{ldflags: []string{"-l" + name}}, nil
 	}
 	if errors.Is(err, exec.ErrNotFound) {
 		return cLib{}, fmt.Errorf("C library %s is needed, but pkg-config is not installed", req)
 	}
-	return cLib{}, fmt.Errorf("C library %s is needed, but pkg-config does not know %s", req, req.Name)
+	return cLib{}, fmt.Errorf("C library %s is needed, but pkg-config does not know %s", req, name)
 }
 
 // linkFlags returns the flags for every library that pkgs, listed dependencies first, link. A library follows
 // whatever uses it, since a linker may search a static library only for what it already knows is missing: so those of
 // dependents come first, and one named several times goes where it is named last.
 func (c cLibs) linkFlags(pkgs []*pkg.Package) []string {
-	var order []pkg.CLibrary // in reverse
+	var order []string // in reverse
 	seen := make(map[string]bool)
 	for _, p := range pkgs {
 		for _, lib := range slices.Backward(p.Link) {
 			if !seen[lib.Name] {
 				seen[lib.Name] = true
-				order = append(order, lib)
+				order = append(order, lib.Requirement())
 			}
 		}
 	}

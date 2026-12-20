@@ -10,8 +10,9 @@ import (
 
 // CHeader is a C header that declares functions a package calls.
 type CHeader struct {
-	Name string // as written between < > for an installed header, or the path of one of the package's own
-	Own  bool
+	Name     string // as written between < > for an installed header, or the path of one of the package's own
+	Own      bool
+	Optional bool // a top-level header may belong to another package in the project
 	// Guesses, in place of a Name, are what the header of a linked library may be called. The first that exists is used.
 	Guesses []string
 }
@@ -65,8 +66,10 @@ func (e *Emitter) emitCCalls(headers []CHeader) {
 			e.line("#endif")
 			continue
 		}
-		// Another package of the project may be the one that has this header. If it is missing here, and needed, the
-		// functions it declares are reported, and this warning with them.
+		if !h.Optional {
+			e.line("#include <%s>", h.Name)
+			continue
+		}
 		e.line("#ifdef __has_include")
 		e.line("#if __has_include(<%s>)", h.Name)
 		e.line("#include <%s>", h.Name)

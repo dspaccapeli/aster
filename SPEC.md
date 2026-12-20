@@ -614,7 +614,7 @@ allow_unsafe = ["@aster/task"]
   for unversioned libraries. A dependency names its libraries in its own `aster.pkg`. Programs that import it link them too.
 - `link = ["openssl >= 3.0, < 4"]` limits the version. Either bound may be omitted. The build fails if `pkg-config` cannot
   resolve the library within those bounds. `aster.lock` does not pin installed libraries.
-- `headers = ["sqlite3.h", "openssl/ssl.h"]` lists the library headers to include instead of guessing their names (§7.2).
+- A `link` entry can also specify the headers for one library (§7.2).
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/`
   (`$ASTER_CACHE_DIR` overrides it).
 
@@ -625,9 +625,25 @@ extern "C" fn sqlite3_open(path: str, out: Ptr<rawptr>) -> i32
 ```
 
 An `extern "C"` function needs a C prototype. Use `f(void)` for a function with no arguments. In C11, `f()` leaves the
-arguments unspecified. Aster includes standard C headers and the package's own `.h` files. If `headers` names any local
-headers, Aster includes only those local headers. Without an explicit list, Aster also looks for `name.h` and
-`name/name.h` for each linked library `name` or `libname`.
+arguments unspecified.
+
+For each library named by a string, Aster looks for `name.h` and `name/name.h`, also trying the shorter name after
+removing a leading `lib`. To override one library, use an inline table in `aster.pkg` before `[deps]`.
+
+```toml
+link = [
+    "sqlite3",
+    { name = "openssl >= 3.0", headers = ["openssl/crypto.h", "openssl/ssl.h"] },
+]
+```
+
+Here Aster still discovers `sqlite3.h` automatically. The table requires a `name` with the same optional version bounds
+as a string entry and a nonempty `headers` list. Aster includes those installed headers in order and skips guessing for
+that library. Paths are relative to the C compiler's include directories.
+
+Aster also includes standard headers and the package's own `.h` files. A nonempty **top-level** `headers` list disables
+automatic discovery for all libraries. Inline headers still apply. If the top-level list names any local headers,
+Aster includes only those local headers.
 
 - A call goes through a generated C function that takes the Aster types and calls the C function with its header included. So
   the C compiler converts arguments and results, and rejects a wrong number of them, a conversion that can lose part of a value,

@@ -85,6 +85,19 @@ go build -o aster ./cmd/aster
 ./aster lsp                                    # start the language server (JSON-RPC 2.0 over stdio)
 ```
 
+### Calling installed C libraries
+
+List libraries in `aster.pkg` before `[deps]`. This example finds `sqlite3.h` automatically and uses the specified header for OpenSSL.
+
+```toml
+link = [
+    "sqlite3",
+    { name = "openssl", headers = ["openssl/crypto.h"] },
+]
+```
+
+Each override applies only to its library. See [Calling C](SPEC.md#72-calling-c) for version bounds, header selection and checks.
+
 ### Dev and release builds
 
 `build`, `run` and `test` build in one of two profiles, and `build` prints which one it used:

@@ -27,6 +27,7 @@ func installCLib(t *testing.T) (upgrade func(body string)) {
 	}
 	write("greet.h", "#define GREET_BASE 40\nint greet_add(int a, int b);\n", 0644)
 	write("greet-1.h", "#error explicit headers should disable guessing\n", 0644)
+	write("other.h", "#define greet_base() 40\n", 0644)
 	install := func(body string) {
 		t.Helper()
 		src := write("greet.c", "int greet_add(int a, int b) { "+body+" }\n", 0644)
@@ -43,6 +44,7 @@ func installCLib(t *testing.T) (upgrade func(body string)) {
 	write("bin/pkg-config", `#!/bin/sh
 if [ -n "$ASTER_TEST_PKG_CONFIG_LOG" ]; then echo "$*" >> "$ASTER_TEST_PKG_CONFIG_LOG"; fi
 case "$2" in
+other) exit 0 ;; # header-only library in the same include directory
 greet-1 | libgreet | "greet-1 >= 1.9" | "greet-1 < 2" | "greet-1 >= 1.9, greet-1 < 2") ;;
 pthread) [ "$1" = --modversion ] || exit 1; echo 100; exit 0 ;; # broken dependencies
 *) exit 1 ;;
@@ -64,7 +66,7 @@ func TestLinkResolvesOncePerBuild(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "queries")
 	t.Setenv("ASTER_TEST_PKG_CONFIG_LOG", log)
 	root := writeProject(t, map[string]string{
-		"aster.pkg":       "link = [\"greet-1 >= 1.9, < 2\"]\nheaders = [\"greet.h\"]\n",
+		"aster.pkg":       `link = [{ name = "greet-1 >= 1.9, < 2", headers = ["greet.h"] }]`,
 		"greet/lib.aster": "pub extern \"C\" fn greet_add(a: i32, b: i32) -> i32\n",
 		"app/main.aster":  "import \"greet\"\nfn main() -> i32 { unsafe { return greet.greet_add(1, -1) } }\n",
 	})
@@ -76,6 +78,29 @@ func TestLinkResolvesOncePerBuild(t *testing.T) {
 	const req = "greet-1 >= 1.9, greet-1 < 2\n"
 	if string(queries) != "--cflags "+req+"--libs "+req {
 		t.Fatalf("want one lookup with both version bounds for each flag set, got %s", queries)
+	}
+}
+
+// other.h must be discovered, while including the guessed greet-1.h would fail.
+func TestLinkHeaderOverrideIsPerLibrary(t *testing.T) {
+	installCLib(t)
+	const manifest = `link = ["other", { name = "greet-1", headers = ["greet.h"] }]`
+	root := writeProject(t, map[string]string{"aster.pkg": manifest, "app/main.aster": greetMain})
+	opts := packageOptions(t)
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(opts.Output).CombinedOutput(); err != nil || string(out) != "42\n" {
+		t.Fatalf("got %q, %v, want 42", out, err)
+	}
+	// Adding a second required header must invalidate the cached object.
+	changed := strings.Replace(manifest, `"greet.h"`, `"greet.h", "missing-greet.h"`, 1)
+	if err := os.WriteFile(filepath.Join(root, "aster.pkg"), []byte(changed), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), "missing-greet.h") {
+		t.Fatalf("want the changed override to be read, got %v", err)
 	}
 }
 
@@ -158,7 +183,7 @@ func TestLinkFromDependencyNeedsAllowUnsafe(t *testing.T) {
 	project := func(allow string) string {
 		return writeProject(t, map[string]string{
 			"aster.pkg":            allow + "[deps]\n\"@acme/greet\" = { path = \"deps/greet\" }\n",
-			"deps/greet/aster.pkg": "name = \"@acme/greet\"\nlink = [\"greet-1\"]\nheaders = [\"greet.h\"]\n",
+			"deps/greet/aster.pkg": `link = [{ name = "greet-1", headers = ["greet.h"] }]`,
 			"deps/greet/greet.aster": `extern "C" fn greet_add(a: i32, b: i32) -> i32
 pub fn add(a: i32, b: i32) -> i32 { unsafe { return greet_add(a, b) } }
 `,
