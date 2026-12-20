@@ -7,6 +7,11 @@
 # The binary goes in $ASTER_HOME/bin (default: ~/.aster/bin). ASTER_HOME is the toolchain's home, the same variable the
 # compiler reads to find std/ and runtime/; an installed binary carries those inside, so it runs without ASTER_HOME set.
 #
+# The download is checked against the release's SHA256SUMS. Every release file also carries a signed build provenance
+# attestation; to check that a file was built from this repository by its release workflow, run (needs the gh CLI):
+#
+#   gh attestation verify aster-<os>-<arch>.tar.gz --repo dspaccapeli/aster
+#
 # Everything runs inside main, called on the last line, so a download cut short runs nothing.
 
 main() {
