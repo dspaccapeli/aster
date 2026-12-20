@@ -235,28 +235,41 @@ func TestPublicNativeExtern(t *testing.T) {
 
 // Upgrading an installed library changes nothing in the project, but its calls are checked again.
 func TestChangedInstalledHeaderIsChecked(t *testing.T) {
-	installCLib(t)
-	root := writeProject(t, map[string]string{
-		"aster.pkg":      greetManifest,
-		"app/main.aster": "extern \"C\" fn greet_add(a: i32, b: i32) -> i32\nfn main() -> i32 { unsafe { return greet_add(1, -1) } }\n",
-	})
-	opts := packageOptions(t)
-	opts.GlobalCacheDir = t.TempDir()
-	opts.Output = filepath.Join(t.TempDir(), "app")
-	for _, wantRebuilt := range []int{1, 0} {
-		rep, err := driver.BuildProject(root, "app", opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n := len(rep.Recompiled); (n > 0) != (wantRebuilt > 0) {
-			t.Fatalf("recompiled %v", rep.Recompiled)
-		}
-	}
-	header := strings.TrimSuffix(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0], "bin") + "greet.h"
-	if err := os.WriteFile(header, []byte("int greet_add(int a, int b, int c);\n"), 0644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), "too few arguments") {
-		t.Fatalf("want the changed header to be noticed, got %v", err)
+	for _, tc := range []struct {
+		name, flags string
+		uncached    bool
+	}{
+		{"ordinary flags", "-MMD -MF ", false},
+		{"forwarded flags", "-Wp,-MMD,", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installCLib(t)
+			// Library flags must not suppress tracking of the installed system header.
+			t.Setenv("ASTER_TEST_INCLUDE_FLAG", "-isystem")
+			t.Setenv("ASTER_TEST_CFLAGS", tc.flags+strings.ReplaceAll(filepath.Join(t.TempDir(), "other.d"), " ", `\ `))
+			root := writeProject(t, map[string]string{
+				"aster.pkg":      greetManifest,
+				"app/main.aster": "extern \"C\" fn greet_add(a: i32, b: i32) -> i32\nfn main() -> i32 { unsafe { return greet_add(1, -1) } }\n",
+			})
+			opts := packageOptions(t)
+			opts.GlobalCacheDir = t.TempDir()
+			opts.Output = filepath.Join(t.TempDir(), "app")
+			for _, wantRebuilt := range []bool{true, tc.uncached} {
+				rep, err := driver.BuildProject(root, "app", opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (len(rep.Recompiled) > 0) != wantRebuilt {
+					t.Fatalf("want rebuilt=%v, got %v", wantRebuilt, rep.Recompiled)
+				}
+			}
+			header := filepath.Join(filepath.Dir(filepath.SplitList(os.Getenv("PATH"))[0]), "greet.h")
+			if err := os.WriteFile(header, []byte("int greet_add(int a, int b, int c);\n"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), "too few arguments") {
+				t.Fatalf("want the changed header to be noticed, got %v", err)
+			}
+		})
 	}
 }

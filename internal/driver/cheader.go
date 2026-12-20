@@ -9,20 +9,67 @@ import (
 	"aster-lang/internal/pkg"
 )
 
-// cInputStamps records files read by the C compiler, including headers and included C sources.
+// dependencyOption returns the number of separate arguments a make dependency option takes, or -1 for other flags.
+func dependencyOption(flag string) int {
+	switch flag {
+	case "-M", "-MM", "-MD", "-MMD", "-MG", "-MP":
+		return 0
+	case "-MF", "-MT", "-MQ":
+		return 1
+	}
+	if strings.HasPrefix(flag, "-MF") || strings.HasPrefix(flag, "-MT") || strings.HasPrefix(flag, "-MQ") {
+		return 0
+	}
+	return -1
+}
+
+// cDependencyFlags owns ordinary dependency output flags. Forwarded preprocessor dependency options are
+// preserved, but make the dependency data unreliable for caching.
+func cDependencyFlags(flags []string, depFile string) ([]string, bool) {
+	out := make([]string, 0, len(flags)+3)
+	reliable := true
+	for i := 0; i < len(flags); i++ {
+		flag := flags[i]
+		if flag == "-Xpreprocessor" && i+1 < len(flags) {
+			i++
+			reliable = reliable && dependencyOption(flags[i]) < 0
+			out = append(out, flag, flags[i])
+			continue
+		}
+		if args, ok := strings.CutPrefix(flag, "-Wp,"); ok {
+			for arg := range strings.SplitSeq(args, ",") {
+				reliable = reliable && dependencyOption(arg) < 0
+			}
+		}
+		if n := dependencyOption(flag); n >= 0 {
+			i += n
+			continue
+		}
+		out = append(out, flag)
+	}
+	return append(out, "-MD", "-MF", depFile), reliable
+}
+
+// cInputStamps records files read by the C compiler, or returns nil if the dependency data is incomplete.
 func cInputStamps(depFiles []string) map[string]string {
 	stamps := make(map[string]string)
 	for _, depFile := range depFiles {
 		data, err := os.ReadFile(depFile)
 		if err != nil {
-			continue
+			return nil
 		}
 		// A make rule: "main.o: main.c a.h \" and more files on the next lines.
-		_, files, _ := strings.Cut(strings.ReplaceAll(string(data), "\\\n", " "), ": ")
-		for _, f := range splitFlags(strings.ReplaceAll(files, "$$", "$")) {
-			if stamp, ok := fileStamp(f); ok {
-				stamps[f] = stamp
+		_, files, ok := strings.Cut(strings.ReplaceAll(string(data), "\\\n", " "), ": ")
+		inputs := splitFlags(strings.ReplaceAll(files, "$$", "$"))
+		if !ok || len(inputs) == 0 {
+			return nil
+		}
+		for _, f := range inputs {
+			stamp, ok := fileStamp(f)
+			if !ok {
+				return nil
 			}
+			stamps[f] = stamp
 		}
 	}
 	return stamps

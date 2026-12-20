@@ -525,12 +525,14 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			UsesUnsafe:     cp.usesUnsafe,
 			UnsafeReason:   cp.unsafeReason,
 		}
-		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles)}
+		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles), reliableDeps: true}
 		// Track transitive includes for both wrappers and companion C, even without link.
 		depFlags := func(obj string) []string {
 			depFile := obj + ".d"
 			pending.depFiles = append(pending.depFiles, depFile)
-			return append([]string{"-MD", "-MF", depFile}, libCflags...)
+			flags, reliable := cDependencyFlags(libCflags, depFile)
+			pending.reliableDeps = pending.reliableDeps && reliable
+			return flags
 		}
 		var cflags []string
 		if codegen.CallsC(cp.checked) {
@@ -541,6 +543,12 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		for i, cf := range p.CFiles {
 			flags := append([]string{"-I", p.Dir, "-I", runtimeDir}, depFlags(cObjPaths[i])...)
 			jobs = append(jobs, compileJob{cFile: cf, incDirs: incDirs, cflags: flags, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
+		}
+		// If the compiler produces no dependency file, an old one must not vouch for the new object.
+		for _, depFile := range pending.depFiles {
+			if err := os.Remove(depFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
 		}
 
 		ifaces[p.ImportPath] = cp.iface
@@ -596,12 +604,24 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			if pkgFailed[idx] {
 				continue
 			}
-			if len(m.depFiles) > 0 {
+			if len(m.depFiles) > 0 && m.reliableDeps {
 				m.meta.CInputs = cInputStamps(m.depFiles)
 			}
+			cacheable := len(m.depFiles) == 0 || m.meta.CInputs != nil
 			identity := m.meta.identity()
 			for i := m.firstObj; i < m.endObj; i++ {
 				objFiles[i].identity = identity
+				if !cacheable {
+					// The link cache can still identify an uncached object by its contents.
+					data, err := os.ReadFile(objFiles[i].path)
+					if err != nil {
+						return nil, err
+					}
+					objFiles[i].identity = pkg.HashBytes(data)
+				}
+			}
+			if !cacheable {
+				continue
 			}
 			metaBytes, err := json.MarshalIndent(m.meta, "", "  ")
 			if err != nil {
@@ -654,7 +674,8 @@ type compileJob struct {
 type pendingMeta struct {
 	metaPath         string
 	meta             pkgMeta
-	depFiles         []string // where the C compiler lists the headers that the package's calls to C libraries read
+	depFiles         []string // where the C compiler lists the inputs of the package's C compilation
+	reliableDeps     bool     // false when a library directly forwards dependency options to the preprocessor
 	firstObj, endObj int      // the package's range of objects to link
 }
 

@@ -651,11 +651,14 @@ so the compiler checks the definition too. Keep private headers in a subdirector
   reject wrong argument counts, many narrowing conversions and incompatible pointer types. The build does not verify
   that a linked binary matches its headers. Calls still require `unsafe`.
 - Function pointers (`fn(...)`) keep their native signatures. The C compiler checks compatibility with typed callback
-  parameters and return types, including parameter counts, parameter types and result types. If the C signature uses
-  types Aster cannot express, such as a callback taking `const void*`, use a companion C adapter.
+  parameters and return types, including parameter counts, parameter types and result types. An old-style C function
+  pointer such as `int (*)()` can match multiple signatures, and system headers can suppress the missing-prototype
+  warning. This applies to callbacks passed in or returned. Use fully prototyped callback types or a companion C
+  adapter, including when a C signature uses types Aster cannot express, such as a callback taking `const void*`.
 - A variadic function or a macro can be declared with the arguments it is called with. C applies its usual variadic
-  argument promotions, and the prototype checks the fixed arguments. Macro expansions are checked as C expressions
-  and may have no function prototype to inspect. Use a fixed-signature C adapter when the types of arguments passed
+  argument promotions, and the prototype checks the fixed arguments. Macro expansions are checked as C expressions.
+  A macro alias can hide an unprototyped function, and system-header macros can suppress conversion diagnostics.
+  Use a fully prototyped C adapter when a macro requires stronger checks or when the types of arguments passed
   through `...` depend on a format string or another value.
 - `str` is passed as a `const char*`. Nonempty, non-generic `@copy` structs with primitive fields (numbers, `bool` and
   `rawptr`) can be passed and returned by value. The C wrapper copies fields by name between the Aster struct and a C
@@ -667,10 +670,17 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 - With ordinary pointer and integer conversions the checks permit differences in signedness and `const`. They also
   leave the target types of `rawptr`, pointers to pointers and pointers to 64-bit integers or `isize`/`usize` unchecked.
   Function pointers passed through those unchecked pointer types can bypass signature validation.
-- A package rebuilds when a file included by its wrappers or companion C files changes. Generated Aster headers retain
-  their timestamps when their contents stay the same, so changing a dependency's implementation alone does not force
-  recompilation. Programs that link installed libraries relink on every build. `aster check` and the language server
-  do not read C headers.
+- A package rebuilds when a file included by its wrappers or companion C files changes. Aster controls the compiler's
+  ordinary make dependency flags. If dependency data is missing or unreliable, including when a library directly
+  forwards dependency flags to the preprocessor, the affected compilation is reusable only within the current build.
+  Generated Aster headers retain their timestamps when their contents stay the same,
+  so changing a dependency's implementation alone does not force recompilation. Programs that link installed libraries
+  relink on every build. `aster check` and the language server do not read C headers.
+- Dependency tracking records the files actually included. If an installed header is added or an include search
+  directory changes so an existing include would resolve to a different file, do a clean build. Clear the project's
+  `.aster-cache/` and the shared Aster cache's `build/` directory for affected locked dependencies. The shared cache
+  is `$ASTER_CACHE_DIR` or the platform's user cache directory under `aster/`. Locked dependency sources in its
+  `src/` directory can remain.
 - The `aster_` prefix is reserved for native Aster C backends (§8). Extern declarations using this prefix call the
   native ABI directly, with Aster-specific types and parameter modes, and bypass foreign header checks. Use other
   names for ordinary C functions. Public native externs export their native signature to importing packages. Calls

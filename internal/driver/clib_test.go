@@ -50,7 +50,7 @@ pthread) [ "$1" = --modversion ] || exit 1; echo 100; exit 0 ;; # broken depende
 *) exit 1 ;;
 esac
 case "$1" in
---cflags) printf '%s %s\n' "${ASTER_TEST_INCLUDE_FLAG:--I}" '`+escaped+`' ;;
+--cflags) printf '%s %s %s\n' "${ASTER_TEST_INCLUDE_FLAG:--I}" '`+escaped+`' "${ASTER_TEST_CFLAGS:-}" ;;
 --libs) echo '-L`+escaped+` -lgreet' ;;
 --modversion) echo 1.10 ;;
 *) exit 1 ;;
