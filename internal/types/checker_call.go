@@ -287,7 +287,12 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		c.checked.PkgFnCalls[eid] = sig
 	}
 	if !ok {
-		c.diags.Add(callee.Span, "undefined function %q", callee.Text)
+		switch callee.Text {
+		case "println", "print", "eprintln", "eprint":
+			c.diags.Add(callee.Span, "undefined function %q; did you mean io.%s? Add: import \"std/io\"", callee.Text, callee.Text)
+		default:
+			c.diags.Add(callee.Span, "undefined function %q", callee.Text)
+		}
 		for _, a := range e.Args {
 			c.checkExpr(a, nil)
 		}

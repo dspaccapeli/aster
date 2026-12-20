@@ -18,15 +18,18 @@ const version = "aster v0.0.4"
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  aster build  <file.aster|pkg-dir> [-o <output>] [--release] [--timings] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
-	fmt.Fprintln(w, "  aster run    <file.aster|pkg-dir> [--release] [--timings] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined] [-- args...]")
-	fmt.Fprintln(w, "  aster check  <file.aster|pkg-dir>")
+	fmt.Fprintln(w, "  aster init   [name]")
+	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release] [--timings] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release] [--timings] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined] [-- args...]")
+	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir]")
 	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
 	fmt.Fprintln(w, "  aster vendor [project-dir]")
 	fmt.Fprintln(w, "  aster lsp")
 	fmt.Fprintln(w, "  aster env")
 	fmt.Fprintln(w, "  aster --help | --version")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "Build, run, check and test default to the current directory.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Build profiles (build, run and test):")
 	fmt.Fprintln(w, "  dev (default)  fast to build. Your packages: -O0 -g. std and dependencies, built once per machine")
@@ -174,7 +177,7 @@ func parseArgs(cmd string, args []string) (string, driver.Options, error) {
 	}
 
 	if target == "" {
-		return "", opts, fmt.Errorf("%s requires a <file.aster|pkg-dir> target", cmd)
+		target = "."
 	}
 	return target, opts, nil
 }
@@ -196,6 +199,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, version)
 		return 0
 	case "check", "build", "run":
+	case "init":
+		return runInitCmd(args[1:], stdout, stderr)
 	case "test":
 		return runTestCmd(args[1:], stdout, stderr)
 	case "fetch", "vendor":

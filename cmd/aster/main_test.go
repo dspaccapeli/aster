@@ -43,6 +43,17 @@ func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
 	if rTarget != "examples/hello.aster" || len(rOpts.Args) != 2 || rOpts.Args[0] != "--flag" || rOpts.Args[1] != "arg1" {
 		t.Fatalf("unexpected run args: target=%q args=%v", rTarget, rOpts.Args)
 	}
+	for _, cmd := range []string{"build", "run", "check"} {
+		if target, _, err := parseArgs(cmd, nil); err != nil || target != "." {
+			t.Fatalf("%s: target=%q, err=%v", cmd, target, err)
+		}
+	}
+	if target, opts, err := parseArgs("build", []string{"--release"}); err != nil || target != "." || !opts.Release {
+		t.Fatalf("build --release: target=%q opts=%+v err=%v", target, opts, err)
+	}
+	if target, opts, err := parseArgs("run", []string{"--", "--flag", "arg1"}); err != nil || target != "." || strings.Join(opts.Args, " ") != "--flag arg1" {
+		t.Fatalf("run -- args: target=%q args=%v err=%v", target, opts.Args, err)
+	}
 
 	rejects := []struct {
 		cmd  string
@@ -53,7 +64,7 @@ func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
 		{"check", []string{"-o", "out", "app"}, "only valid for \"build\""},
 		{"run", []string{"-o", "out", "app"}, "only valid for \"build\""},
 		{"build", []string{"--sanitizer=bogus", "app"}, "unknown sanitizer"},
-		{"build", []string{"--release"}, "requires a"},
+		{"build", []string{"-o"}, "requires a"},
 		{"build", []string{"a", "b"}, "unexpected extra argument"},
 	}
 	for _, tc := range rejects {
