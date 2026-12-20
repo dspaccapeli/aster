@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"sync"
+	"syscall"
 
 	aster "aster-lang"
 	"aster-lang/internal/pkg"
@@ -22,14 +23,19 @@ import (
 // do not depend on where std is: packages are keyed by their sources and the build by the runtime's contents (see
 // toolchainKey).
 
-// embeddedFS is what is unpacked. Tests replace it.
-var embeddedFS fs.FS = aster.Toolchain
+// Only the embedded copy is immutable. The cache can be cleared or damaged while the language server runs.
+var toolchainHash = sync.OnceValues(func() (string, error) {
+	return embeddedHash(aster.Toolchain)
+})
 
-// embeddedFiles lists the embedded files, sorted by path.
+// embeddedFiles lists the files in the embedded or unpacked toolchain, sorted by path.
 func embeddedFiles(fsys fs.FS) ([]string, error) {
 	var files []string
 	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
+			if !d.Type().IsRegular() {
+				return fmt.Errorf("unexpected file type in toolchain: %s", path)
+			}
 			files = append(files, path)
 		}
 		return err
@@ -72,14 +78,7 @@ func sharedCacheDir(opts Options) (string, error) {
 	return dir, nil
 }
 
-var (
-	unpackMu sync.Mutex
-	unpacked = map[string]string{} // cache directory -> its unpacked toolchain
-)
-
-// embeddedToolchainDir returns the folder holding the unpacked std/ and runtime/ in the cache of opts, unpacking them
-// the first time a process asks for that cache. A failure is not remembered, so a long-running language server can
-// succeed once the cache is fixed.
+// embeddedToolchainDir reuses the cached std/ and runtime/ while they match the binary.
 func embeddedToolchainDir(opts Options) (string, error) {
 	base, err := sharedCacheDir(opts)
 	if err != nil {
@@ -88,33 +87,23 @@ func embeddedToolchainDir(opts Options) (string, error) {
 	if abs, err := filepath.Abs(base); err == nil {
 		base = abs
 	}
-	unpackMu.Lock()
-	defer unpackMu.Unlock()
-	if dir, ok := unpacked[base]; ok {
-		return dir, nil
-	}
-	dir, err := unpackToolchain(embeddedFS, filepath.Join(base, "toolchain"))
-	if err != nil {
-		return "", err
-	}
-	unpacked[base] = dir
-	return dir, nil
+	return unpackToolchain(filepath.Join(base, "toolchain"))
 }
 
-// unpackToolchain writes the files of fsys to parent/<hash> unless they are there already, and returns that folder.
+// unpackToolchain writes the embedded files to parent/<hash> unless they are there already, and returns that folder.
 // Other processes may unpack at the same time: each writes a temporary folder beside the target and renames it into
 // place, and one that finds the target already there uses it and deletes its own.
-func unpackToolchain(fsys fs.FS, parent string) (string, error) {
-	hash, err := embeddedHash(fsys)
-	if err != nil {
-		return "", fmt.Errorf("read the embedded standard library: %w", err)
-	}
-	files, err := embeddedFiles(fsys)
+func unpackToolchain(parent string) (string, error) {
+	hash, err := toolchainHash()
 	if err != nil {
 		return "", fmt.Errorf("read the embedded standard library: %w", err)
 	}
 	target := filepath.Join(parent, hash)
-	if complete(target, files) {
+	complete := func() bool {
+		got, err := embeddedHash(os.DirFS(target))
+		return err == nil && got == hash
+	}
+	if complete() {
 		return target, nil
 	}
 	cannot := func(err error) error {
@@ -124,18 +113,24 @@ func unpackToolchain(fsys fs.FS, parent string) (string, error) {
 	if err := os.MkdirAll(parent, 0755); err != nil {
 		return "", cannot(err)
 	}
-	if _, err := os.Lstat(target); err == nil && !complete(target, files) {
-		// Something is there, but not all of it, as when a file was deleted by hand: move it aside, which other
-		// processes cannot see half done, then unpack again.
-		old, err := os.MkdirTemp(parent, ".old-"+hash+"-*")
-		if err != nil {
-			return "", cannot(err)
+	// Serialize repair across processes so a second repair cannot move aside a freshly restored copy.
+	// Lock the directory itself, without leaving a lock file in the cache (Linux and macOS).
+	lock, err := os.Open(parent)
+	if err != nil {
+		return "", cannot(err)
+	}
+	defer lock.Close()
+	for {
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
+		if !errors.Is(err, syscall.EINTR) {
+			break
 		}
-		if err := os.Rename(target, filepath.Join(old, "x")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			os.RemoveAll(old)
-			return "", cannot(err)
-		}
-		os.RemoveAll(old)
+	}
+	if err != nil {
+		return "", cannot(err)
+	}
+	if complete() {
+		return target, nil
 	}
 
 	tmp, err := os.MkdirTemp(parent, ".tmp-"+hash+"-*")
@@ -146,37 +141,28 @@ func unpackToolchain(fsys fs.FS, parent string) (string, error) {
 	if err := os.Chmod(tmp, 0755); err != nil {
 		return "", cannot(err)
 	}
-	for _, path := range files {
-		data, err := fs.ReadFile(fsys, path)
+	if err := os.CopyFS(tmp, aster.Toolchain); err != nil {
+		return "", cannot(err)
+	}
+	// Only move a damaged copy aside once its replacement is ready.
+	if _, err := os.Lstat(target); err == nil {
+		old, err := os.MkdirTemp(parent, ".old-"+hash+"-*")
 		if err != nil {
-			return "", fmt.Errorf("read the embedded standard library: %w", err)
-		}
-		dst := filepath.Join(tmp, filepath.FromSlash(path))
-		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
 			return "", cannot(err)
 		}
-		if err := os.WriteFile(dst, data, 0644); err != nil {
+		defer os.RemoveAll(old)
+		if err := os.Rename(target, filepath.Join(old, "x")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return "", cannot(err)
 		}
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		// Another process got there first.
-		if complete(target, files) {
+		if complete() {
 			return target, nil
 		}
 		return "", cannot(err)
 	}
 	return target, nil
-}
-
-// complete reports whether every one of files is in dir.
-func complete(dir string, files []string) bool {
-	for _, path := range files {
-		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(path))); err != nil {
-			return false
-		}
-	}
-	return true
 }
 
 // Environment is where the toolchain is, as `aster env` prints it.

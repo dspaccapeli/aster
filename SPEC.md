@@ -620,6 +620,7 @@ allow_unsafe = ["@aster/task"]
 - The compiler looks for `std/` and the runtime in `$ASTER_HOME`, the working directory and its parents, the source
   file's directory and its parents, and beside its own binary or in the folder above it. Failing those, it uses the
   copy embedded in its binary, unpacked into `<cache>/toolchain/<hash>/` on first use.
+  Aster restores this copy if it is missing or its contents have changed.
 
 ### 7.2 Calling C
 

@@ -34,7 +34,7 @@ var compilerHash = sync.OnceValues(func() (string, error) {
 
 // toolchainKey identifies everything besides a package's source and dependencies that its cached object
 // file depends on: this compiler, the C compiler and its flags, and the runtime header.
-func toolchainKey(cfg CCConfig, runtimeDir string) (string, error) {
+func toolchainKey(cfg CCConfig, runtimeDir string, sources []string) (string, error) {
 	self, err := compilerHash()
 	if err != nil {
 		return "", fmt.Errorf("identify the compiler for the build cache: %w", err)
@@ -43,7 +43,7 @@ func toolchainKey(cfg CCConfig, runtimeDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read the runtime header: %w", err)
 	}
-	for _, src := range runtimeSources(runtimeDir) {
+	for _, src := range sources {
 		b, err := os.ReadFile(src)
 		if err != nil {
 			return "", fmt.Errorf("read the runtime: %w", err)
@@ -66,7 +66,16 @@ func toolchainKey(cfg CCConfig, runtimeDir string) (string, error) {
 
 // runtimeSources lists the runtime's C files: state that must exist once per program, such as the Parker hook,
 // lives there rather than in runtime.h, which every package's C file includes.
-func runtimeSources(runtimeDir string) []string {
-	srcs, _ := filepath.Glob(filepath.Join(runtimeDir, "*.c"))
-	return srcs
+func runtimeSources(runtimeDir string) ([]string, error) {
+	entries, err := os.ReadDir(runtimeDir)
+	if err != nil {
+		return nil, err
+	}
+	var sources []string
+	for _, entry := range entries {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".c" {
+			sources = append(sources, filepath.Join(runtimeDir, entry.Name()))
+		}
+	}
+	return sources, nil
 }

@@ -86,7 +86,7 @@ go build -o aster ./cmd/aster
 ./aster env                                    # print the version and where std, the runtime, the cache and the C compiler are
 ```
 
-The binary includes `std/` and `runtime/`, so you can copy it anywhere. Outside a checkout, Aster unpacks them on first use into `$ASTER_CACHE_DIR` (by default `~/.cache/aster/` on Linux or `~/Library/Caches/aster/` on macOS). Inside a checkout, edits to `std/` and `runtime/` take effect without rebuilding the compiler.
+The binary carries `std/` and `runtime/`, so it also works copied anywhere on its own: when it finds no checkout around it, it unpacks them into the cache on first use (`$ASTER_CACHE_DIR`, or else `~/.cache/aster/` on Linux and `~/Library/Caches/aster/` on macOS). Inside a checkout, the checkout's `std/` and `runtime/` are used, so edits to them take effect without rebuilding the compiler.
 
 ### Calling installed C libraries
 

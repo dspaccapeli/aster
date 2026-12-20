@@ -193,9 +193,13 @@ func BuildFileReport(srcPath string, opts Options) (*BuildReport, error) {
 	ccCfg := ResolveCC(opts.CC)
 	ccCfg.Release = opts.Release
 	ccCfg.Sanitizer = opts.Sanitizer
+	sources, err := runtimeSources(runtimeDir)
+	if err != nil {
+		return nil, err
+	}
 	// One compiler run compiles and links, so its time counts as compiling.
 	ccStart := time.Now()
-	if err := CompileC(ccCfg, append([]string{cFile}, runtimeSources(runtimeDir)...), runtimeDir, outBin); err != nil {
+	if err := CompileC(ccCfg, append([]string{cFile}, sources...), runtimeDir, outBin); err != nil {
 		return nil, err
 	}
 	cc := time.Since(ccStart)
@@ -357,7 +361,11 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	ccCfg.Release = opts.Release
 	ccCfg.Sanitizer = opts.Sanitizer
 
-	toolchain, err := toolchainKey(ccCfg, runtimeDir)
+	sources, err := runtimeSources(runtimeDir)
+	if err != nil {
+		return nil, err
+	}
+	toolchain, err := toolchainKey(ccCfg, runtimeDir, sources)
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +593,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		report.Recompiled = append(report.Recompiled, p.ImportPath)
 	}
 
-	for _, src := range runtimeSources(runtimeDir) {
+	for _, src := range sources {
 		stem := strings.TrimSuffix(filepath.Base(src), ".c")
 		obj := filepath.Join(globDir, "runtime_"+stem+".o")
 		keyPath := obj + ".key"

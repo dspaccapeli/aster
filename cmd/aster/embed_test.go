@@ -76,9 +76,11 @@ func needCC(t *testing.T) {
 }
 
 const vecProgram = `import "std/io"
+import "std/time"
 import "std/vec"
 
 fn main() -> i32 {
+    time.sleep(time.Duration.zero())
     var v = vec.Vec<i32>.new()
     for i in 0..5 { v.push(i * i) }
     var sum = 0
@@ -103,7 +105,8 @@ func writeFile(t *testing.T, path, text string) {
 func TestStandaloneBinaryRunsStdProgram(t *testing.T) {
 	needCC(t)
 	bin := standaloneAster(t)
-	cache := filepath.Join(t.TempDir(), "new-cache")
+	// Brackets in the cache path are literal. std/time needs symbols from runtime/core.c.
+	cache := filepath.Join(t.TempDir(), "cache[1]")
 	work := t.TempDir()
 	writeFile(t, filepath.Join(work, "main.aster"), vecProgram)
 

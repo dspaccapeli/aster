@@ -2,6 +2,7 @@ package driver
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -87,9 +88,26 @@ func TestEmbeddedHashFollowsContents(t *testing.T) {
 }
 
 // Processes that unpack at the same time all get a complete copy, and leave nothing else behind. Goroutines stand in
-// for processes: unpackToolchain shares no state between calls.
+// for processes. Both the initial unpack and concurrent repair must be safe.
 func TestUnpackToolchainConcurrently(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "cache", "toolchain")
+	testConcurrentUnpack(t, parent)
+	hash, err := toolchainHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(filepath.Join(parent, hash, "std", "io", "io.aster"), 0); err != nil {
+		t.Fatal(err)
+	}
+	testConcurrentUnpack(t, parent)
+}
+
+func testConcurrentUnpack(t *testing.T, parent string) {
+	t.Helper()
+	want, err := toolchainHash()
+	if err != nil {
+		t.Fatal(err)
+	}
 	const n = 16
 	dirs := make([]string, n)
 	errs := make([]error, n)
@@ -98,7 +116,13 @@ func TestUnpackToolchainConcurrently(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			dirs[i], errs[i] = unpackToolchain(aster.Toolchain, parent)
+			dirs[i], errs[i] = unpackToolchain(parent)
+			if errs[i] == nil {
+				got, err := embeddedHash(os.DirFS(dirs[i]))
+				if got != want || err != nil {
+					errs[i] = fmt.Errorf("unpacked toolchain hash %q, want %q (%v)", got, want, err)
+				}
+			}
 		}()
 	}
 	wg.Wait()
@@ -143,30 +167,7 @@ func checkUnpacked(t *testing.T, dir string) {
 	}
 }
 
-// A copy that lost a file is unpacked again.
-func TestUnpackToolchainRepairsIncompleteCopy(t *testing.T) {
-	parent := t.TempDir()
-	dir, err := unpackToolchain(aster.Toolchain, parent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(dir, "std", "io", "io.aster")); err != nil {
-		t.Fatal(err)
-	}
-	again, err := unpackToolchain(aster.Toolchain, parent)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again != dir {
-		t.Fatalf("got %s, then %s", dir, again)
-	}
-	checkUnpacked(t, dir)
-	if entries, _ := os.ReadDir(parent); len(entries) != 1 {
-		t.Fatalf("want only the unpacked toolchain in %s, found %d entries", parent, len(entries))
-	}
-}
-
-// With no std on disk the lookup unpacks the embedded copy into the cache, once per process.
+// A long-running language server must recover when the cache is damaged or cleared between lookups.
 func TestFindToolchainSubdirFallsBackToEmbedded(t *testing.T) {
 	t.Setenv("ASTER_HOME", "")
 	work := t.TempDir()
@@ -184,6 +185,10 @@ func TestFindToolchainSubdirFallsBackToEmbedded(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.Stat(want)
+	if err != nil {
+		t.Fatal(err)
+	}
 	runtimeDir, err := findRuntimeDir(src, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -193,15 +198,31 @@ func TestFindToolchainSubdirFallsBackToEmbedded(t *testing.T) {
 	}
 	checkUnpacked(t, want)
 
-	// The process does not look at the cache again.
-	if err := os.RemoveAll(want); err != nil {
-		t.Fatal(err)
+	if after, err := os.Stat(want); err != nil || !os.SameFile(before, after) {
+		t.Fatal("a healthy toolchain was replaced")
 	}
-	if again, err := findStdDir(src, opts); err != nil || again != stdDir {
-		t.Fatalf("second lookup: %s, %v", again, err)
-	}
-	if fileExists(want) {
-		t.Fatal("the toolchain was unpacked twice in one process")
+
+	ioFile := filepath.Join(stdDir, "io", "io.aster")
+	for _, tc := range []struct {
+		name   string
+		damage func() error
+	}{
+		{"missing file", func() error { return os.Remove(ioFile) }},
+		{"truncated file", func() error { return os.Truncate(ioFile, 0) }},
+		{"cleared cache", func() error { return os.RemoveAll(cache) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.damage(); err != nil {
+				t.Fatal(err)
+			}
+			if again, err := findStdDir(src, opts); err != nil || again != stdDir {
+				t.Fatalf("lookup after %s: %s, %v", tc.name, again, err)
+			}
+			checkUnpacked(t, want)
+			if entries, err := os.ReadDir(filepath.Dir(want)); err != nil || len(entries) != 1 {
+				t.Fatalf("want only the repaired toolchain, got %v, %v", entries, err)
+			}
+		})
 	}
 }
 
