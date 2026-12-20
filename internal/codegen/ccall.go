@@ -11,7 +11,7 @@ import (
 
 // isForeign reports whether sig is an `extern "C"` function of some C library, rather than one written for Aster.
 func isForeign(sig *types.FnSig) bool {
-	return sig != nil && sig.IsExtern && !isRuntimeExtern(sig)
+	return sig != nil && sig.IsExtern && !types.IsRuntimeSymbol(sig.Name)
 }
 
 // CallsC reports whether a package declares functions of C libraries, whose headers its C file therefore includes.
@@ -94,6 +94,7 @@ const cCallDiagnostics = `#pragma GCC diagnostic error "-Wconversion"
 #pragma GCC diagnostic ignored "-Wsign-conversion"
 #pragma GCC diagnostic ignored "-Wpointer-sign"
 #ifdef __clang__
+#pragma GCC diagnostic error "-Wincompatible-function-pointer-types"
 #pragma GCC diagnostic ignored "-Wincompatible-pointer-types-discards-qualifiers"
 #else
 #pragma GCC diagnostic ignored "-Wdiscarded-qualifiers"
@@ -148,12 +149,9 @@ func isCStruct(t *types.Type) bool {
 
 // passAsVoidPtr reports whether the C compiler would reject a correct pointer of type t, so that it is passed unchecked.
 // C has several 64-bit integer types, and treats pointers to them as different though which one int64_t is varies by
-// platform. Aster cannot name the C types behind pointers to pointers, nor const in a callback's parameters.
+// platform. Aster cannot name the C types behind pointers to pointers.
 func passAsVoidPtr(t *types.Type) bool {
-	if t == nil || t.Kind == types.KindFn {
-		return t != nil
-	}
-	if t.Kind != types.KindPtr {
+	if t == nil || t.Kind != types.KindPtr {
 		return false
 	}
 	switch t.Elem.Kind {

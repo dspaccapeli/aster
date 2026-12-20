@@ -22,6 +22,9 @@ void image_seek(Image *image, long long offset);
 void image_size(Image *image, int *width, long long *bytes);
 Point point_add(Point a, Point b);
 double box_area(const Box *box);
+void set_callback(int (*cb)(int));
+int (*get_callback(void))(int);
+void variadic(int count, ...);
 `
 
 // An extern "C" declaration that does not fit the header is an error at its own line.
@@ -51,6 +54,15 @@ func TestExternIsCheckedAgainstHeader(t *testing.T) {
 		{"pointer for integer field", "@copy struct Buffer { data: rawptr, size: rawptr }\n" + `extern "C" fn inspect(buf: Buffer)`, "field size of struct Buffer"},
 		{"nested struct behind a pointer", "@copy struct P { x: f64, y: f64 }\n@copy struct Box { min: P, max: P, tag: i32 }\n" + `extern "C" fn box_area(box: Ptr<Box>) -> f64`, ""},
 		{"nested struct that differs", "@copy struct P { x: f64, y: i64 }\n@copy struct Box { min: P, max: P, tag: i32 }\n" + `extern "C" fn box_area(box: Ptr<Box>) -> f64`, "field min.y of struct Box"},
+		{"callback", `extern "C" fn set_callback(cb: fn(i32) -> i32)`, ""},
+		{"callback parameter type", `extern "C" fn set_callback(cb: fn(f64) -> i32)`, "incompatible"},
+		{"callback parameter count", `extern "C" fn set_callback(cb: fn() -> i32)`, "incompatible"},
+		{"callback result type", `extern "C" fn set_callback(cb: fn(i32) -> i64)`, "incompatible"},
+		{"returned callback", `extern "C" fn get_callback() -> fn(i32) -> i32`, ""},
+		{"returned callback mismatch", `extern "C" fn get_callback() -> fn(f64) -> i32`, "incompatible"},
+		{"callback with const parameters", `extern "C" fn qsort(base: rawptr, n: usize, size: usize, cmp: fn(rawptr, rawptr) -> i32)`, "incompatible"},
+		{"variadic fixed argument missing", `extern "C" fn variadic()`, "too few arguments"},
+		{"variadic fixed argument mismatch", `extern "C" fn variadic(count: rawptr, value: i32)`, "pointer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -144,12 +156,17 @@ pub fn scaled(a: Point, k: f64) -> Point {
 }
 pub fn twice(n: i32) -> i32 { unsafe { return TWICE(n) } }
 `,
+		"app/callback.h": `static inline int twice(int n) { return n * 2; }
+static inline int apply(int (*callback)(int), int n) { return callback(n); }
+static inline int (*get_callback(void))(int) { return twice; }
+`,
 		"app/main.aster": `import "geo"
 import "std/io"
 extern "C" fn getenv(name: str) -> Ptr<u8>
 extern "C" fn snprintf(buf: Ptr<u8>, size: usize, format: str, a: i32, b: f64) -> i32
-extern "C" fn qsort(base: Ptr<i32>, n: usize, size: usize, cmp: fn(rawptr, rawptr) -> i32)
-fn equal(a: rawptr, b: rawptr) -> i32 { return 0 }
+extern "C" fn apply(callback: fn(i32) -> i32, n: i32) -> i32
+extern "C" fn get_callback() -> fn(i32) -> i32
+fn add_one(n: i32) -> i32 { return n + 1 }
 fn main() -> i32 {
     let p = geo.scaled(geo.add(geo.Point { x: 1.0, y: 2.0 }, geo.Point { x: 3.0, y: 4.0 }), 10.0)
     io.println(p.x)
@@ -161,18 +178,16 @@ fn main() -> i32 {
         let buf: Ptr<u8> = ptr_alloc(16)
         let n = snprintf(buf, 16, "%d %.1f", 42, 1.5)
         io.println(buf.as_str(n as usize))
-        let xs: Ptr<i32> = ptr_alloc(1)
-        xs.write(7)
-        qsort(xs, 1, 4, equal)
-        io.println(xs.read())
-        xs.free()
+        io.println(apply(add_one, 6))
+        let callback = get_callback()
+        io.println(callback(21))
         buf.free()
     }
     return 0
 }
 `,
 	})
-	if out, want := buildAndRunLinked(t, root), "40\n60\n42\n-5\ntrue\n42 1.5\n7\n"; out != want {
+	if out, want := buildAndRunLinked(t, root), "40\n60\n42\n-5\ntrue\n42 1.5\n7\n42\n"; out != want {
 		t.Fatalf("got %q, want %q", out, want)
 	}
 }

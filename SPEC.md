@@ -648,16 +648,23 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 - Aster generates a C wrapper that takes the Aster types and calls the function declared in the header. Clang and GCC
   reject wrong argument counts, many narrowing conversions and incompatible pointer types. The build does not verify
   that a linked binary matches its headers. Calls still require `unsafe`.
-- A variadic function or a macro can be declared with the arguments it is called with. The prototype does not check
-  arguments passed through `...`.
+- Function pointers (`fn(...)`) keep their native signatures. The C compiler checks compatibility with typed callback
+  parameters and return types, including parameter counts, parameter types and result types. If the C signature uses
+  types Aster cannot express, such as a callback taking `const void*`, use a companion C adapter.
+- A variadic function or a macro can be declared with the arguments it is called with. C applies its usual variadic
+  argument promotions, and the prototype checks the fixed arguments. Use a fixed-signature C adapter when the types of
+  arguments passed through `...` depend on a format string or another value.
 - `str` is passed as a `const char*`. For a struct, Aster checks the size of the C type of the same name and each declared
   field's offset, size and category (integer, floating point, pointer or record). It does not check the target type of a
   pointer field. An empty struct can represent an opaque handle behind a pointer. `Slice`, enums and generic types cannot be passed.
-- The checks do not cover signedness, `const`, callback signatures or the target types of `rawptr`, pointers to
-  pointers and pointers to 64-bit integers or `isize`/`usize`.
+- With ordinary pointer and integer conversions the checks permit differences in signedness and `const`. They also
+  leave the target types of `rawptr`, pointers to pointers and pointers to 64-bit integers or `isize`/`usize` unchecked.
+  Function pointers passed through those unchecked pointer types can bypass signature validation.
 - A package rebuilds when a header included by its wrappers or companion C files changes. Programs that link installed
   libraries relink on every build. `aster check` and the language server do not read C headers.
-- Functions whose names start with `aster_` belong to Aster's runtime ABI (§8) and are not checked.
+- The `aster_` prefix is reserved for native Aster C backends (§8). Extern declarations using this prefix call the
+  native ABI directly, with Aster-specific types and parameter modes, and bypass foreign header checks. Use other
+  names for ordinary C functions. Calls to native backends still require `unsafe`.
 
 ---
 

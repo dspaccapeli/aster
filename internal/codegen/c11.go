@@ -119,7 +119,7 @@ func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, d
 		d := h.file.Decls[did]
 		switch d.Kind {
 		case ast.DeclExternFn:
-			if d.Pub && !strings.HasPrefix(d.Name, "aster_") {
+			if d.Pub && isForeign(h.checked.DeclSigs[did]) {
 				h.emitFnProto(h.checked.DeclSigs[did], true)
 				h.sb.WriteString(";\n")
 			}
@@ -390,13 +390,6 @@ func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
 // the caller's. A str is passed as a value, like a number: the caller keeps the text counted for the call.
 func passByValue(t *types.Type) bool {
 	return t.IsCopy || t.Kind == types.KindStr
-}
-
-// isRuntimeExtern reports whether sig is an `extern "C"` function using Aster's native C ABI
-// (names starting with `aster_`). Such functions receive Aster-native types (e.g. `str` as
-// AsterStr with its length, `inout` as pointer) instead of the foreign C-ABI lowering.
-func isRuntimeExtern(sig *types.FnSig) bool {
-	return sig != nil && sig.IsExtern && strings.HasPrefix(sig.Name, "aster_")
 }
 
 // isRuntimeHeaderInline reports whether name is a core `static inline` helper already defined in
@@ -877,7 +870,7 @@ func (e *Emitter) fnProtoString(sig *types.FnSig, name string, isExtern bool) st
 	var sb strings.Builder
 	// Foreign C functions (`extern "C"` without `aster_` prefix) use the C ABI (e.g. `str` -> `const char*`);
 	// Aster runtime/stdlib externs (`aster_*`) receive Aster-native C types (e.g. `AsterStr`, `inout` as pointer).
-	cABI := isExtern && !isRuntimeExtern(sig)
+	cABI := isExtern && isForeign(sig)
 	retC := e.cType(sig.Return, cABI)
 	returnsGeneric := !isExtern && opaque(sig.Return)
 	if returnsGeneric {

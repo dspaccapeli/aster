@@ -116,13 +116,15 @@ fn main() -> i32 {
 // companion .c/.h files, and editing a package's .c file rebuilds only that package.
 func TestPackageCompanionCFileAndIncrementalCache(t *testing.T) {
 	root := writeProject(t, map[string]string{
-		"cwrap/cwrap.aster": `extern "C" fn aster_cwrap_native_add(a: i32, b: i32) -> i32
+		"cwrap/cwrap.aster": `extern "C" fn aster_cwrap_native_add(inout a: i32, b: i32)
 pub fn add(a: i32, b: i32) -> i32 {
-    unsafe { return aster_cwrap_native_add(a, b) }
+    var result = a
+    unsafe { aster_cwrap_native_add(inout result, b) }
+    return result
 }
 `,
 		"cwrap/cwrap.c": `#include "runtime.h"
-int32_t aster_cwrap_native_add(int32_t a, int32_t b) { return a + b; }
+void aster_cwrap_native_add(int32_t* a, int32_t b) { *a += b; }
 `,
 		"app/main.aster": `import "cwrap"
 import "std/io"
@@ -158,7 +160,7 @@ fn main() -> i32 {
 
 	// Editing cwrap/cwrap.c must recompile ONLY cwrap (not app or std/*).
 	if err := os.WriteFile(filepath.Join(root, "cwrap", "cwrap.c"), []byte(`#include "runtime.h"
-int32_t aster_cwrap_native_add(int32_t a, int32_t b) { return a + b + 100; }
+void aster_cwrap_native_add(int32_t* a, int32_t b) { *a += b + 100; }
 `), 0644); err != nil {
 		t.Fatal(err)
 	}

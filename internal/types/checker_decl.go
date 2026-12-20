@@ -158,7 +158,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	tparams := c.declareTypeParams(d.TypeParams)
-	foreign := d.Kind == ast.DeclExternFn && !strings.HasPrefix(d.Name, "aster_")
+	foreign := d.Kind == ast.DeclExternFn && !IsRuntimeSymbol(d.Name)
 	if foreign && len(tparams) > 0 {
 		c.diags.Add(d.Span, "extern \"C\" function %q cannot be generic", d.Name)
 	}
