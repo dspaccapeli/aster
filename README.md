@@ -65,7 +65,7 @@ fn main() -> i32 {
 }
 ```
 
-More runnable programs in [examples/](examples): `hello.aster`, `pipeline` (enums, `match`, `?`, `Drop`), `generics_traits`, `closures` (scoped & owned closures), and `parallel_workers` (multi-package, OS threads). Official external packages: [`@aster/task`](https://github.com/dspaccapeli/aster-task) and [`@aster/net`](https://github.com/dspaccapeli/aster-net).
+More runnable programs in [examples/](examples): `hello.aster`, `c_interop` (calling C), `pipeline` (enums, `match`, `?`, `Drop`), `generics_traits`, `closures` (scoped & owned closures), and `parallel_workers` (multi-package, OS threads). Official external packages: [`@aster/task`](https://github.com/dspaccapeli/aster-task) and [`@aster/net`](https://github.com/dspaccapeli/aster-net).
 
 ---
 
@@ -75,6 +75,9 @@ Requirements: Go (see [go.mod](go.mod)) and a C11 compiler on `PATH` (`clang` by
 
 ```sh
 go build -o aster ./cmd/aster
+
+./aster init hello                             # create a project with an example test
+(cd hello && ../aster run && ../aster test)    # run and test the project
 
 ./aster run    examples/hello.aster            # build (cached) and run
 ./aster run    examples/pipeline               # run a package directory

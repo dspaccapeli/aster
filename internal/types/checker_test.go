@@ -1,6 +1,7 @@
 package types_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -19,6 +20,24 @@ func checkTypes(src string) string {
 	file := parser.Parse(f.ID, toks, diags)
 	types.Check(file, diags)
 	return diags.Format(fs)
+}
+
+func TestUndefinedPrintFunctionHint(t *testing.T) {
+	for _, name := range []string{"println", "print", "eprintln", "eprint", "unknown"} {
+		t.Run(name, func(t *testing.T) {
+			got := checkTypes(fmt.Sprintf(`fn main() { %s("hi") }`, name))
+			if !strings.Contains(got, fmt.Sprintf("undefined function %q", name)) {
+				t.Fatalf("missing undefined function diagnostic:\n%s", got)
+			}
+			if name == "unknown" {
+				if strings.Contains(got, "did you mean") {
+					t.Fatalf("unexpected hint:\n%s", got)
+				}
+			} else if !strings.Contains(got, fmt.Sprintf("did you mean io.%s? Add: import \"std/io\"", name)) {
+				t.Fatalf("missing std/io hint:\n%s", got)
+			}
+		})
+	}
 }
 
 func TestHardeningBTypeSoundnessRejections(t *testing.T) {

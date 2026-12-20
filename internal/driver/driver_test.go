@@ -43,26 +43,29 @@ func buildAndRun(t *testing.T, src string) (int, string) {
 }
 
 func TestExampleHello(t *testing.T) {
-	rtDir, _ := filepath.Abs("../../runtime")
-	helloPath, _ := filepath.Abs("../../examples/hello.aster")
-	tmpDir := t.TempDir()
-	binPath := filepath.Join(tmpDir, "hello")
-
-	if _, err := driver.BuildFile(helloPath, driver.Options{
-		RuntimeDir: rtDir,
-		Output:     binPath,
-	}); err != nil {
-		t.Fatalf("BuildFile(hello.aster) failed:\n%v", err)
-	}
-
-	cmd := exec.Command(binPath)
-	out, err := cmd.CombinedOutput()
-	exitErr, ok := err.(*exec.ExitError)
-	if !ok || exitErr.ExitCode() != 42 {
-		t.Fatalf("expected exit code 42, got err=%v output=%q", err, string(out))
-	}
-	if strings.TrimSpace(string(out)) != "Hello from Aster!" {
-		t.Fatalf("unexpected stdout: %q", string(out))
+	for _, tc := range []struct {
+		file string
+		code int
+	}{
+		{"hello.aster", 0},
+		{"c_interop/hello.aster", 42},
+	} {
+		t.Run(tc.file, func(t *testing.T) {
+			rtDir, _ := filepath.Abs("../../runtime")
+			helloPath, _ := filepath.Abs(filepath.Join("../../examples", tc.file))
+			binPath := filepath.Join(t.TempDir(), "hello")
+			if _, err := driver.BuildFile(helloPath, driver.Options{RuntimeDir: rtDir, Output: binPath}); err != nil {
+				t.Fatalf("BuildFile(%s) failed:\n%v", tc.file, err)
+			}
+			cmd := exec.Command(binPath)
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.code {
+				t.Fatalf("expected exit code %d, got err=%v output=%q", tc.code, err, out)
+			}
+			if strings.TrimSpace(string(out)) != "Hello from Aster!" {
+				t.Fatalf("unexpected stdout: %q", out)
+			}
+		})
 	}
 }
 
