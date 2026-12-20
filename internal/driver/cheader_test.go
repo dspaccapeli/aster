@@ -1,0 +1,200 @@
+package driver_test
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"aster-lang/internal/driver"
+)
+
+const imageH = `#include <stdint.h>
+typedef struct Image Image;
+typedef struct { double x, y; } Point;
+typedef struct { Point min; Point max; int32_t tag; } Box;
+Image *image_open(const char *path);
+int image_resize(Image *image, int width, int height);
+long long image_bytes(Image *image);
+void image_seek(Image *image, long long offset);
+void image_size(Image *image, int *width, long long *bytes);
+Point point_add(Point a, Point b);
+double box_area(const Box *box);
+`
+
+// An extern "C" declaration that does not fit the header is an error at its own line.
+func TestExternIsCheckedAgainstHeader(t *testing.T) {
+	cases := []struct{ name, decl, wantErr string }{
+		{"correct", `extern "C" fn image_resize(image: rawptr, width: i32, height: i32) -> i32`, ""},
+		{"result ignored", `extern "C" fn image_resize(image: rawptr, width: i32, height: i32)`, ""},
+		{"wider argument is converted", `extern "C" fn image_seek(image: rawptr, offset: i32)`, ""},
+		{"pointers to numbers", `extern "C" fn image_size(image: rawptr, width: Ptr<i32>, bytes: Ptr<i64>)`, ""},
+		{"handle", "struct Image {}\n" + `extern "C" fn image_bytes(image: Ptr<Image>) -> i64`, ""},
+		{"missing parameter", `extern "C" fn image_resize(image: rawptr, width: i32) -> i32`, "too few arguments"},
+		{"extra parameter", `extern "C" fn image_resize(image: rawptr, a: i32, b: i32, c: i32) -> i32`, "too many arguments"},
+		{"number for a pointer", `extern "C" fn image_bytes(image: i64) -> i64`, "pointer"},
+		{"argument loses bits", `extern "C" fn image_resize(image: rawptr, width: i64, height: i32) -> i32`, "conversion"},
+		{"argument loses a fraction", `extern "C" fn image_resize(image: rawptr, width: f64, height: i32) -> i32`, "conversion"},
+		{"result loses bits", `extern "C" fn image_bytes(image: rawptr) -> i32`, "conversion"},
+		{"no result", `extern "C" fn image_seek(image: rawptr, offset: i64) -> i32`, "void"},
+		{"number result for a pointer", `extern "C" fn image_open(path: str) -> i64`, "pointer"},
+		{"pointer to another type", `extern "C" fn image_size(image: rawptr, width: Ptr<f64>, bytes: Ptr<i64>)`, "pointer"},
+		{"unknown function", `extern "C" fn image_resise(image: rawptr) -> i32`, "a C header must declare"},
+		{"struct", "@copy struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, ""},
+		{"struct with fields swapped", "@copy struct Point { y: f64, x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "field y of struct Point"},
+		{"struct with another field type", "@copy struct Point { x: i64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "field x of struct Point"},
+		{"struct missing a field", "@copy struct Point { x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "struct Point has another size"},
+		{"nested struct behind a pointer", "@copy struct P { x: f64, y: f64 }\n@copy struct Box { min: P, max: P, tag: i32 }\n" + `extern "C" fn box_area(box: Ptr<Box>) -> f64`, ""},
+		{"nested struct that differs", "@copy struct P { x: f64, y: i64 }\n@copy struct Box { min: P, max: P, tag: i32 }\n" + `extern "C" fn box_area(box: Ptr<Box>) -> f64`, "field min.y of struct Box"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := writeProject(t, map[string]string{
+				"app/image.h":    imageH,
+				"app/main.aster": "// first line\n" + tc.decl + "\nfn main() -> i32 { return 0 }\n",
+			})
+			opts := packageOptions(t)
+			opts.Output = filepath.Join(t.TempDir(), "app")
+			_, err := driver.BuildProject(root, "app", opts)
+			if tc.wantErr == "" {
+				// The functions themselves are not defined, but nothing calls them in a way that the check rejects.
+				if err != nil && !strings.Contains(err.Error(), "linking failed") {
+					t.Fatalf("want no header error, got %v", err)
+				}
+				return
+			}
+			line := 2 + strings.Count(tc.decl, "\n")
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) || !strings.Contains(err.Error(), "main.aster:"+string(rune('0'+line))+":") {
+				t.Fatalf("want an error at line %d containing %q, got %v", line, tc.wantErr, err)
+			}
+		})
+	}
+}
+
+// Calls convert as C does, whatever the function: standard ones, variadic ones, macros, callbacks and structs by value.
+func TestCallsThroughHeader(t *testing.T) {
+	root := writeProject(t, map[string]string{
+		"geo/geo.h": `typedef struct { double x, y; } Point;
+Point point_add(Point a, Point b);
+void point_scale(Point *p, double k);
+long long wide(long long n);
+#define TWICE(n) ((n) * 2)
+#define main not_main
+#define v_a broken(
+`,
+		"geo/geo.c": `#include "geo.h"
+Point point_add(Point a, Point b) { Point r = { a.x + b.x, a.y + b.y }; return r; }
+void point_scale(Point *p, double k) { p->x *= k; p->y *= k; }
+long long wide(long long n) { return n; }
+`,
+		"geo/geo.aster": `@copy pub struct Point { pub x: f64, pub y: f64 }
+extern "C" fn point_add(a: Point, b: Point) -> Point
+extern "C" fn point_scale(p: Ptr<Point>, k: f64)
+extern "C" fn TWICE(n: i32) -> i32
+pub extern "C" fn wide(n: i32) -> i64
+pub fn add(a: Point, b: Point) -> Point { unsafe { return point_add(a, b) } }
+pub fn scaled(a: Point, k: f64) -> Point {
+    unsafe {
+        let p: Ptr<Point> = ptr_alloc(1)
+        p.write(a)
+        point_scale(p, k)
+        let r = p.read()
+        p.free()
+        return r
+    }
+}
+pub fn twice(n: i32) -> i32 { unsafe { return TWICE(n) } }
+`,
+		"app/main.aster": `import "geo"
+import "std/io"
+extern "C" fn getenv(name: str) -> Ptr<u8>
+extern "C" fn snprintf(buf: Ptr<u8>, size: usize, format: str, a: i32, b: f64) -> i32
+extern "C" fn qsort(base: Ptr<i32>, n: usize, size: usize, cmp: fn(rawptr, rawptr) -> i32)
+fn equal(a: rawptr, b: rawptr) -> i32 { return 0 }
+fn main() -> i32 {
+    let p = geo.scaled(geo.add(geo.Point { x: 1.0, y: 2.0 }, geo.Point { x: 3.0, y: 4.0 }), 10.0)
+    io.println(p.x)
+    io.println(p.y)
+    io.println(geo.twice(21))
+    unsafe {
+        io.println(geo.wide(-5))
+        io.println(getenv("ASTER_SURELY_NOT_SET").is_null())
+        let buf: Ptr<u8> = ptr_alloc(16)
+        let n = snprintf(buf, 16, "%d %.1f", 42, 1.5)
+        io.println(buf.as_str(n as usize))
+        let xs: Ptr<i32> = ptr_alloc(1)
+        xs.write(7)
+        qsort(xs, 1, 4, equal)
+        io.println(xs.read())
+        xs.free()
+        buf.free()
+    }
+    return 0
+}
+`,
+	})
+	if out, want := buildAndRunLinked(t, root), "40\n60\n42\n-5\ntrue\n42 1.5\n7\n"; out != want {
+		t.Fatalf("got %q, want %q", out, want)
+	}
+}
+
+// A package's pub extern function needs unsafe in the packages that import it too.
+func TestImportedExternIsUnsafe(t *testing.T) {
+	root := writeProject(t, map[string]string{
+		"low/low.aster":  "pub extern \"C\" fn abs(x: i32) -> i32\n",
+		"app/main.aster": "import \"low\"\nfn main() -> i32 { return low.abs(0) }\n",
+	})
+	err := driver.CheckProject(root, "app", packageOptions(t))
+	if err == nil || !strings.Contains(err.Error(), `call to extern function "abs" is unsafe`) {
+		t.Fatalf("want an error about unsafe, got %v", err)
+	}
+}
+
+// A vendored library can have headers that do not go together. aster.pkg says which one to use.
+func TestHeadersSelectsAmongOwn(t *testing.T) {
+	files := map[string]string{
+		"app/lib.h":          "int answer(void);\n",
+		"app/lib_internal.h": "#error not for callers\n",
+		"app/lib.c":          "#include \"lib.h\"\nint answer(void) { return 42; }\n",
+		"app/main.aster": `import "std/io"
+extern "C" fn answer() -> i32
+fn main() -> i32 {
+    unsafe { io.println(answer()) }
+    return 0
+}
+`,
+		"aster.pkg": "headers = [\"lib.h\"]\n",
+	}
+	if out := buildAndRunLinked(t, writeProject(t, files)); out != "42\n" {
+		t.Fatalf("got %q, want 42", out)
+	}
+}
+
+// Upgrading an installed library changes nothing in the project, but its calls are checked again.
+func TestChangedInstalledHeaderIsChecked(t *testing.T) {
+	installCLib(t)
+	root := writeProject(t, map[string]string{
+		"aster.pkg":      "link = [\"greet-1\"]\nheaders = [\"greet.h\"]\n",
+		"app/main.aster": "extern \"C\" fn greet_add(a: i32, b: i32) -> i32\nfn main() -> i32 { unsafe { return greet_add(1, -1) } }\n",
+	})
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = t.TempDir()
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	for _, wantRebuilt := range []int{1, 0} {
+		rep, err := driver.BuildProject(root, "app", opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(rep.Recompiled); (n > 0) != (wantRebuilt > 0) {
+			t.Fatalf("recompiled %v", rep.Recompiled)
+		}
+	}
+	header := strings.TrimSuffix(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0], "bin") + "greet.h"
+	if err := os.WriteFile(header, []byte("int greet_add(int a, int b, int c);\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), "too few arguments") {
+		t.Fatalf("want the changed header to be noticed, got %v", err)
+	}
+}

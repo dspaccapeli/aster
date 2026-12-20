@@ -32,6 +32,8 @@ type Package struct {
 	// Link lists the installed C libraries named by `link` in the aster.pkg of the project or dependency this package
 	// belongs to.
 	Link []CLibrary
+	// Headers lists the C headers named by `headers` there.
+	Headers []string
 }
 
 // Prelude is the package whose Option and Result every package sees without importing it.
@@ -186,21 +188,21 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		}
 	}
 
-	linkOf := func(res resolved) ([]CLibrary, error) {
+	manifestOf := func(res resolved) (*Manifest, error) {
 		if res.depRoot == "" {
 			if res.immutable || opts.Manifest == nil {
-				return nil, nil // std/*, or no project
+				return &Manifest{}, nil // std/*, or no project
 			}
-			return opts.Manifest.Link, nil
+			return opts.Manifest, nil
 		}
 		m, err := LoadManifest(res.depRoot)
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, nil
+			return &Manifest{}, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("dependency %q: %w", res.depName, err)
 		}
-		return m.Link, nil
+		return m, nil
 	}
 
 	resolveDir := func(impPath string) (resolved, error) {
@@ -315,7 +317,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		}
 		sort.Strings(imports)
 
-		link, err := linkOf(res)
+		manifest, err := manifestOf(res)
 		if err != nil {
 			return err
 		}
@@ -329,7 +331,8 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			ImplicitPrelude: implicit,
 			DepName:         res.depName,
 			Immutable:       res.immutable,
-			Link:            link,
+			Link:            manifest.Link,
+			Headers:         manifest.Headers,
 		}
 		pkgs[impPath] = p
 		state[impPath] = 1

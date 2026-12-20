@@ -84,9 +84,10 @@ const greetShim = "#include <greet.h>\nint greet_base(void) { return GREET_BASE;
 func TestLinkThroughPkgConfig(t *testing.T) {
 	installCLib(t)
 	root := writeProject(t, map[string]string{
-		"aster.pkg":      "name = \"app\"\nlink = [\"greet-1\"]\n",
+		"aster.pkg":      "name = \"app\"\nlink = [\"greet-1\"]\nheaders = [\"greet.h\"]\n",
 		"app/main.aster": greetMain,
 		"app/shim.c":     greetShim,
+		"app/shim.h":     "int greet_base(void);\n",
 	})
 	if out := buildAndRunLinked(t, root); out != "42\n" {
 		t.Fatalf("got %q, want 42", out)
@@ -118,7 +119,7 @@ func TestLinkFromDependencyNeedsAllowUnsafe(t *testing.T) {
 	project := func(allow string) string {
 		return writeProject(t, map[string]string{
 			"aster.pkg":            allow + "[deps]\n\"@acme/greet\" = { path = \"deps/greet\" }\n",
-			"deps/greet/aster.pkg": "name = \"@acme/greet\"\nlink = [\"greet-1\"]\n",
+			"deps/greet/aster.pkg": "name = \"@acme/greet\"\nlink = [\"greet-1\"]\nheaders = [\"greet.h\"]\n",
 			"deps/greet/greet.aster": `extern "C" fn greet_add(a: i32, b: i32) -> i32
 pub fn add(a: i32, b: i32) -> i32 { unsafe { return greet_add(a, b) } }
 `,
@@ -145,7 +146,8 @@ func TestMissingLinkHintAndRebuild(t *testing.T) {
 	installCLib(t)
 	root := writeProject(t, map[string]string{
 		"aster.pkg":      "name = \"app\"\n",
-		"app/main.aster": strings.Replace(greetMain, "greet_add(greet_base(), 2)", "greet_add(40, 2)", 1),
+		"app/greet.h":    "int greet_add(int a, int b);\n",
+		"app/main.aster": strings.NewReplacer("greet_base()", "40", "extern \"C\" fn greet_base() -> i32\n", "").Replace(greetMain),
 	})
 	opts := packageOptions(t)
 	opts.GlobalCacheDir = t.TempDir()
@@ -154,7 +156,7 @@ func TestMissingLinkHintAndRebuild(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "name the library in aster.pkg") {
 		t.Fatalf("want a hint about link, got %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "aster.pkg"), []byte("name = \"app\"\nlink = [\"greet-1\"]\n"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "aster.pkg"), []byte("name = \"app\"\nlink = [\"greet-1\"]\nheaders = [\"greet.h\"]\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := driver.BuildProject(root, "app", opts); err != nil {
@@ -177,9 +179,10 @@ func TestLinkVersionLimits(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{
-				"aster.pkg":      "name = \"app\"\nlink = [\"" + tc.link + "\"]\n",
+				"aster.pkg":      "name = \"app\"\nlink = [\"" + tc.link + "\"]\nheaders = [\"greet.h\"]\n",
 				"app/main.aster": greetMain,
 				"app/shim.c":     greetShim,
+				"app/shim.h":     "int greet_base(void);\n",
 			})
 			if tc.wantErr == "" {
 				if out := buildAndRunLinked(t, root); out != "42\n" {
@@ -201,9 +204,10 @@ func TestLinkVersionLimits(t *testing.T) {
 func TestUpgradedLibraryIsLinkedAgain(t *testing.T) {
 	upgrade := installCLib(t)
 	root := writeProject(t, map[string]string{
-		"aster.pkg":      "name = \"app\"\nlink = [\"greet-1\"]\n",
+		"aster.pkg":      "name = \"app\"\nlink = [\"greet-1\"]\nheaders = [\"greet.h\"]\n",
 		"app/main.aster": greetMain,
 		"app/shim.c":     greetShim,
+		"app/shim.h":     "int greet_base(void);\n",
 	})
 	opts := packageOptions(t)
 	opts.GlobalCacheDir = t.TempDir()

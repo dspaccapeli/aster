@@ -614,11 +614,31 @@ allow_unsafe = ["@aster/task"]
   `pkg-config` is missing or does not know the name, it is linked as `-l<name>`. A dependency names the libraries it needs in
   its own `aster.pkg`, and a program that imports it links them too.
 - `link = ["openssl >= 3.0, < 4"]` also limits the version; either limit may be left out. The build fails if the installed
-  library is outside them, or if `pkg-config` cannot tell its version. Without `<`, a later major version is accepted, even if
-  its functions have changed, and nothing compares `extern "C"` declarations with the library's headers. `aster.lock` does not pin installed libraries: a package that needs one exact version
-  ships the C source instead.
+  library is outside them, or if `pkg-config` cannot tell its version. `aster.lock` does not pin installed libraries: a
+  package that needs one exact version ships the C source instead.
+- `headers = ["sqlite3.h", "curl/curl.h"]` names the C headers that declare the functions the project's packages call (§7.2).
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/`
   (`$ASTER_CACHE_DIR` overrides it).
+
+### 7.2 Calling C
+
+```rust
+extern "C" fn sqlite3_open(path: str, out: Ptr<rawptr>) -> i32
+```
+
+An `extern "C"` function must be declared in a C header, and the build fails if the two do not fit. The headers are those of
+standard C, the `.h` files in the package's directory, and those in `headers`. If `headers` names any of the package's own,
+only those are used.
+
+- A call goes through a generated C function that takes the Aster types and calls the C function with its header included. So
+  the C compiler converts arguments and results, and rejects a wrong number of them, a conversion that can lose part of a value,
+  a number for a pointer, and a pointer to another type. Signedness and `const` are not compared.
+- A variadic function or a macro can be declared with the arguments it is called with.
+- `str` is passed as a `const char*`. A struct stands for the C type of the same name, whose size and fields must match. A struct
+  without fields can stand for a C type known only by pointer. `Slice`, enums and generic types cannot be passed.
+- What a `rawptr`, a function pointer, or a pointer to a pointer or 64-bit integer points to is not compared.
+- A package is checked again when a header it read changes. `aster check` and the language server do not read C headers.
+- Functions whose names start with `aster_` belong to Aster's runtime ABI (§8) and are not checked.
 
 ---
 

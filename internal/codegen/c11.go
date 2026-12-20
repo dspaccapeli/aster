@@ -80,21 +80,23 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 	}
 	e := newEmitter(pkgName, fs, checked, drops)
 	e.emitFile()
+	e.emitCCalls(nil)
 	return e.sb.String()
 }
 
-// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package.
-func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, isMainPkg bool) (string, string) {
-	return emitPackage(pkgName, fs, checked, drops, depHeaders, isMainPkg, false)
+// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package. cHeaders declare the C
+// library functions it calls.
+func EmitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, cHeaders []CHeader, isMainPkg bool) (string, string) {
+	return emitPackage(pkgName, fs, checked, drops, depHeaders, cHeaders, isMainPkg, false)
 }
 
 // EmitTestPackage generates a package header and implementation with a test-runner main() that
 // dispatches every @test function via --list, --run <name>, or sequentially when invoked with no args.
-func EmitTestPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string) (string, string) {
-	return emitPackage(pkgName, fs, checked, drops, depHeaders, false, true)
+func EmitTestPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, cHeaders []CHeader) (string, string) {
+	return emitPackage(pkgName, fs, checked, drops, depHeaders, cHeaders, false, true)
 }
 
-func emitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, isMainPkg, isTestPkg bool) (string, string) {
+func emitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, depHeaders []string, cHeaders []CHeader, isMainPkg, isTestPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
@@ -302,6 +304,7 @@ func emitPackage(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, d
 			c.line("}")
 		}
 	}
+	c.emitCCalls(cHeaders)
 	return h.sb.String(), c.sb.String()
 }
 
@@ -541,7 +544,7 @@ func targetSym(pkg string, t *types.Type) string {
 }
 
 func (e *Emitter) fnCSymbol(sig *types.FnSig) string {
-	if sig.IsExtern {
+	if sig.IsExtern && !isForeign(sig) {
 		return sig.Name
 	}
 	if sig.Generic != nil {
@@ -1836,7 +1839,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		if callsGeneric(sig) {
 			return e.genericCall(sig.Generic, sig.TypeArgs, ex.Args) // a static method, such as Vec<T>.new()
 		}
-		ext := sig.IsExtern && !isRuntimeExtern(sig)
+		ext := isForeign(sig)
 		args := e.renderOrdered(ex.Args, func(i int) (string, string) {
 			return e.renderCallArg(ex.Args[i], sig.Params[i], ext), e.cParamType(sig.Params[i], ext)
 		})

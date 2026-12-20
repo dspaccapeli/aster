@@ -24,6 +24,7 @@ type Manifest struct {
 	Deps        map[string]DepSpec // "@org/pkg" -> source spec
 	AllowUnsafe []string           // "@org/pkg" entries allowed to use unsafe / extern "C" / *.c / link
 	Link        []CLibrary         // installed C libraries this project's packages call
+	Headers     []string           // C headers that declare the functions they call
 }
 
 // CLibrary is an entry of `link`: an installed C library, by its pkg-config or -l name.
@@ -153,6 +154,16 @@ func isPlainWord(s string) bool {
 		}
 	}
 	return s != ""
+}
+
+// isHeaderName reports whether s is a relative path of plain words, so that it can be written into an #include.
+func isHeaderName(s string) bool {
+	for _, part := range strings.Split(s, "/") {
+		if !isPlainWord(part) {
+			return false
+		}
+	}
+	return true
 }
 
 func isSafeSegment(s string) bool {
@@ -296,6 +307,17 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 					}
 					m.Link = append(m.Link, lib)
 				}
+			case "headers":
+				items, err := parseStringArray(rawVal)
+				if err != nil {
+					return nil, fmt.Errorf("aster.pkg:%d: headers: %w", lineNo, err)
+				}
+				for _, item := range items {
+					if !isHeaderName(item) {
+						return nil, fmt.Errorf("aster.pkg:%d: headers: invalid C header %q (expected a name as in #include <...>, such as \"curl/curl.h\")", lineNo, item)
+					}
+				}
+				m.Headers = append(m.Headers, items...)
 			default:
 				return nil, fmt.Errorf("aster.pkg:%d: unknown key %q", lineNo, rawKey)
 			}

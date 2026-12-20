@@ -265,6 +265,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				PkgPath:    iface.PkgPath,
 				Pub:        true,
 				Unsafe:     fi.Unsafe,
+				IsExtern:   fi.Extern,
 				Name:       fi.Name,
 				OwnerType:  owner,
 				TraitName:  traitName,
@@ -426,6 +427,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			Params:     params,
 			Return:     sig.Return.String(),
 			Unsafe:     sig.Unsafe,
+			Extern:     sig.IsExtern,
 			Borrow:     sig.Borrow,
 			View:       sig.View,
 		}
