@@ -66,6 +66,9 @@ func (c *Checker) registerBuiltinTraits() {
 		c.builtinTraits[tr.Name] = tr
 	}
 
+	c.checked.Traits["Sendable"] = sendableTrait
+	c.builtinTraits["Sendable"] = sendableTrait
+
 	// Register built-in Eq, Clone, Debug for all primitive types.
 	prims := []*Type{Bool, I8, I16, I32, I64, Isize, U8, U16, U32, U64, Usize, F32, F64, Str}
 	for _, pt := range prims {

@@ -72,6 +72,9 @@ Every arithmetic and bitwise operator has an assignment form: `+=` `-=` `*=` `/=
 Compiler-recognized attributes use `@name` or `@name(...)`:
 - `@copy` — marks a `struct` or `enum` as trivially copyable.
 - `@derive(Debug, Eq, Clone, Hash)` — generates standard trait implementations.
+- `@sendable` — before a closure type, says that what the closure captured may be used from another thread (§3.5, §6.3).
+- `@because("reason")` — the reason an `unsafe impl Sendable` must give (§6.3).
+- `@same_thread("reason")` — on a function that gives a closure to C, says that C runs it on the calling thread (§4.7).
 - `@test` — marks a top-level zero-parameter `void` function in a `*_test.aster` file as a test case run by `aster test`.
 
 ### 2.4 Core Grammar (EBNF)
@@ -85,7 +88,7 @@ TopDecl     = [ Attributes ] [ "pub" ]
 
 ConstDecl   = "const" Ident [ ":" Type ] "=" Expr ;       (* §3.1.1 *)
 
-Attributes  = { "@" Ident [ "(" Ident { "," Ident } ")" ] } ;
+Attributes  = { "@" Ident [ "(" ( StringLit | Ident { "," Ident } ) ")" ] } ;
 
 StructDecl  = "struct" Ident [ TypeParams ] "{" { FieldDecl } "}" ;
 FieldDecl   = [ "pub" ] Ident ":" Type [ "," ] ;
@@ -94,8 +97,8 @@ EnumDecl    = "enum" Ident [ TypeParams ] "{" { VariantDecl } "}" ;
 VariantDecl = Ident [ "(" Type ")" ] [ "," ] ;
 
 TraitDecl   = "trait" Ident "{" { FnSig } "}" ;
-ImplDecl    = "impl" [ TypeParams ] [ [ Ident "." ] Ident "for" ] Type "{" { FnDecl | BorrowDecl } "}" ;
-BorrowDecl  = [ "pub" ] "borrow" ( "[" Ident ":" Type "]" "(" [ ParamMode ] "self" ")" | Ident "(" ParamList ")" ) "->" Type Block ;   (* §4.6 *)
+ImplDecl    = [ "unsafe" ] "impl" [ TypeParams ] [ [ Ident "." ] Ident "for" ] Type "{" { FnDecl | BorrowDecl } "}" ;   (* unsafe: only for Sendable, §6.3 *)
+BorrowDecl  = [ "pub" ] [ "unsafe" ] "borrow" ( "[" Ident ":" Type "]" "(" [ ParamMode ] "self" ")" | Ident "(" ParamList ")" ) "->" Type Block ;   (* §4.6 *)
 
 FnDecl      = [ "unsafe" ] FnSig Block ;
 ExternFnDecl= "extern" StringLit FnSig ;
@@ -110,7 +113,7 @@ ParamMode   = "let" | "inout" | "sink" ;          (* default is "let" *)
 
 Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
             | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
-            | ( "borrow" | "owned" | "once" ) "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
+            | [ "@sendable" ] ( "borrow" | "owned" | "once" ) "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
             | "void" ;
 
 ClosureExpr = [ "[" [ Capture { "," Capture } ] "]" ]
@@ -265,7 +268,12 @@ For a value `p: Ptr<T>`:
 Inside a generic function, element offsets and drops go through `T`'s `AsterTypeInfo`, so one compiled function
 serves every element type. `Ptr<T>` may be stored in structs (it is not a borrowed view like `Slice<T>`).
 There is no ownership or lifetime tracking: a library type built on it must implement `Drop` itself (see the
-`IntVec` and `TagVec` examples in `tests/ptr_test.go`).
+`IntVec` and `TagVec` examples in `tests/ptr_test.go`), and is not `Sendable` (§6.3).
+
+**`core.Own<T>`** is the pointer to use for memory that one value owns, as `Vec` does. It is an ordinary type of `std/core`
+over a `Ptr<T>`. Everything that changes what it points at takes `inout self`, so a method that takes plain `self` cannot
+write through it, and a type built on it is `Sendable` if its elements are. It frees the memory when dropped, but not the
+elements, which only its holder knows.
 
 ---
 
@@ -386,6 +394,11 @@ let h = thread.spawn([sink job] || work(sink job))
   a field cannot be called (that would move part of the struct). An `owned fn` can be lent where a `borrow fn` of
   the same signature is expected; a `once fn` cannot, because the callee may call it again. A plain function can
   be used where either type is expected.
+- **Other threads.** A closure's type does not show what it captured, so it says whether the closure may be used from
+  another thread: `@sendable once fn() -> T`, and likewise for `owned fn` and `borrow fn`. Everything that such a closure
+  captures must be `Sendable` (§6.3), whether its body uses it or not. A closure written where an `@sendable` one is
+  expected needs nothing extra. An `@sendable` closure can be used where the plain type is expected, but not the reverse,
+  and not through `inout`, where a plain one could be stored in its place.
 - **Lowering.** `AsterOwnedClosure { fn, env, drop_env }`: `env` is a heap block holding the captured values, and
   `drop_env` drops them and frees it. A `once fn` body moves its captures out of `env` and frees it first.
 - **Generic code.** An owned closure may be written in a generic function or method and capture values of its type
@@ -408,6 +421,9 @@ Because references cannot be stored in variables/structs or returned from functi
   - `f(inout s, inout s.x)` — **Compile error** (prefix overlap).
   - `f(s, s)` — **OK** (both `let`).
 - A closure argument contributes one access per variable, or field of a variable, it captures (§3.5): `f(inout s, |x| s.n + x)` is an error, `f(inout s.a, |x| s.b + x)` is fine.
+- A `borrow fn` may change what it captured, so one thread at a time may run it. Passing a `borrow fn` parameter `f` on as an
+  `@sendable borrow fn`, or using it in an `@sendable` closure, counts as an `inout` access to `f`: `task.join(|| f(), || f())`
+  is an error. An `owned fn` only reads its captures, so it has no such limit.
 
 ### 4.5 Whole-Value Moves & Deterministic `Drop`
 - **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. (Reassigning or mutating the field in place is allowed; `core.swap(inout a, inout b)` replaces a field while keeping the old value.)
@@ -448,6 +464,13 @@ takes responsibility:
 - An unsafe context is an `unsafe { ... }` block or the body of an `unsafe fn` (and scoped closures written inside one; escaping `owned fn`/`once fn` closures must declare their own `unsafe` block).
   An `unsafe fn` may be `pub`, may be an inherent method (not a trait or `Drop` method), and keeps its marker across packages; callers still need an
   unsafe context. Wrapping the call in `unsafe` in a *safe* `fn` is how a library offers a checked API over an unchecked one.
+- A `borrow` accessor (§4.6) may be `unsafe` too, and then every use of it needs an unsafe context.
+- **Closures given to C.** C may run a closure on a thread of its own, and the compiler cannot see whether it does. So a
+  closure that C gets, as an `extern "C"` parameter (also behind a `Ptr` or in a struct) or through `Ptr<T>.as_raw()`, must be
+  `@sendable`, and a `T` that could be one needs a `Sendable` bound. This is what makes a function that starts threads say so
+  in its own signature. If C only runs it on the calling thread, as `qsort` does, the function that gives it to C says why:
+  `@same_thread("qsort calls cmp before it returns")`. For other data, C's use of it is the caller's responsibility.
+- `unsafe impl Sendable` is a promise about a type (§6.3).
 - `unsafe` does not switch off any other check: types, ownership, exclusivity and drops apply inside the block.
 
 ---
@@ -568,6 +591,49 @@ Generic code is checked once against its bounds and compiled once, in the packag
 
 - **Built-in derives:** `@derive(Debug, Eq, Clone, Hash)` directly synthesizes `impl` methods during type-checking.
 
+### 6.3 `Sendable`
+A type is `Sendable` if its values may be used from another thread (D16): moved to it, or read by several at once. It is a
+built-in trait with no methods, which the compiler works out:
+
+| Type | `Sendable` |
+| :--- | :--- |
+| Numbers, `bool`, `str`, plain `fn` | Yes |
+| `Ptr<T>`, `rawptr` | No |
+| A struct or enum, `@copy` or not | If everything in it is, or if its package promises it (below) |
+| `Slice<T>` | If `T` is |
+| A type parameter `T` | If it has the bound: `T: Sendable` |
+| `borrow fn`, `owned fn`, `once fn` | If written `@sendable` (§3.5) |
+
+It is required where a value gets to another thread: by `thread.spawn` and `@aster/task`'s `spawn` and `join`, and by
+`Shared<T>.new`, `Mutex<T>.new` and `Receiver<T>.new`. Only the constructors ask for it. If a `Shared<T>` exists, its `T` was
+checked, so `fn f<T>(s: sync.Shared<T>)` needs no bound.
+
+One marker is enough for what Rust splits into `Send` and `Sync`. A type that is not safe to read while it changes says so
+with `inout self`, and exclusivity (§4.4) then keeps other readers out.
+
+**Promises.** The compiler cannot check a type whose safety is in C code or behind a `Ptr`, such as a mutex. Its package
+promises it, with the reason:
+
+```sway
+@because("value is only reached inside lock, which holds the mutex")
+unsafe impl<T> Sendable for Mutex<T> {}
+```
+
+- It must be `unsafe` and give a reason. A wrong one makes a data race possible in safe code.
+- One that the compiler can work out itself is an error, so the ones that remain mean something.
+- Only the package that declares the type can make it. An external package needs `allow_unsafe` for it (§7.1), and the error
+  prints the reason.
+- It may ask for `Sendable` arguments, `unsafe impl<T: Sendable> Sendable for Own<T> {}`, and for nothing else.
+- Often none is needed: build on `Mutex`, `Atomic` or `core.Own<T>` (§3.6) instead of `Ptr<T>`.
+
+**Types that stay on their thread.** A window, or a C library's handle, may only be used on the thread that made it. If it
+is kept as a pointer, it already is not `Sendable`. If it is kept as a number, a `thread.Bound` field says so. Such a type can be
+used, stored and captured by callbacks freely on its own thread. `Bound.new()` panics in a task, since a task that waits may
+go on on another thread (§10.3).
+
+> **Implementation note:** `Sendable` has no witness table. As a bound it is a flag that only the checker sees, so it costs
+> nothing at run time, and a `.iface` file says why each `pub` type is not `Sendable`.
+
 ---
 
 ## 7. Packages & Separate Compilation
@@ -608,7 +674,7 @@ allow_unsafe = ["@aster/task"]
 - `aster fetch` downloads `git` and `url` dependencies and pins each by SHA-256 in `aster.lock`; `aster vendor` copies the locked
   sources into `vendor/`. `build` and `check` never use the network, and no dependency can run code during a build.
 - An external package, direct or indirect, that uses `unsafe`, `extern "C"`, companion `.c` files or `link` is an error unless
-  the **root** `aster.pkg` lists it in `allow_unsafe`.
+  the **root** `aster.pkg` lists it in `allow_unsafe`. `unsafe impl Sendable` counts too (§6.3).
 - `link = ["sqlite3", "openssl"]` names installed C libraries. Aster uses `pkg-config` to compile the generated wrappers and
   companion C files and to link the program. If `pkg-config` is missing or the library is unknown, Aster tries `-l<name>`
   for unversioned libraries. A dependency names its libraries in its own `aster.pkg`. Programs that import it link them too.
@@ -823,18 +889,18 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 
 | Package | Contents |
 | :--- | :--- |
-| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `Builder`. `Drop` is a compiler built-in; `Eq`, `Clone`, `Debug`, `Hash` come from `@derive` or an `impl`. |
+| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `Builder`, `Own<T>` (§3.6). `Drop` and `Sendable` are compiler built-ins; `Eq`, `Clone`, `Debug`, `Hash` come from `@derive` or an `impl`. |
 | `std/text` | Searching, trimming, splitting, joining and replacing over `str`; number parsing |
 | `std/io` | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line`; the `Reader` and `Writer` traits |
 | `std/mem` | `unsafe fn` `rawptr` allocation wrappers and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | `Vec<T>`, a growable array that owns its elements |
 | `std/map` | `Map<K, V>`, an insertion-ordered hash map (`Eq + Hash` keys) |
-| `std/thread` | OS threads: `spawn<T>(f: once fn() -> T) -> JoinHandle<T>` |
+| `std/thread` | OS threads: `spawn<T: Sendable>(f: @sendable once fn() -> T) -> JoinHandle<T>`; `Bound`, for types that stay on their thread (§6.3) |
 | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
 | `std/os`, `std/fs` | Arguments, environment, working directory, exit; files and directories |
 | `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) for `aster test` |
-| `@aster/task` | Tasks: `spawn<T>(f: once fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
+| `@aster/task` | Tasks: `spawn<T: Sendable>(f: @sendable once fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
 | `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |
 
 `@aster/task` ([dspaccapeli/aster-task](https://github.com/dspaccapeli/aster-task)) and `@aster/net` ([dspaccapeli/aster-net](https://github.com/dspaccapeli/aster-net)) are official external packages imported through `aster.pkg` (§7.1).
@@ -843,8 +909,9 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 
 A value moved into `thread.spawn` belongs to that thread alone. What threads share goes through `std/sync`, whose types
 are *handles*: `clone()` gives another handle to the same mutex, value or channel, each handle is moved to its thread
-with `sink` like any value, and what they share is freed with the last handle. Nothing else is shared, so no `Send` or
-`Sync` marker is needed (D12).
+with `sink` like any value, and what they share is freed with the last handle. Nothing else is shared. What a closure takes
+to another thread, what it returns from there and what a handle holds must be `Sendable` (§6.3), so safe code has no data
+races as long as the `unsafe` code below it is right.
 
 ```sway
 let total = sync.Mutex<i64>.new(0)
@@ -910,14 +977,14 @@ scale(inout v.as_slice(), 2.0)
   scheduler.
 - Two threads may read the same variable at once. That is safe because a value changes only through `inout` or
   `sink`, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
-  through `Ptr`, as `std/sync`'s do, must make those changes thread-safe itself.
+  through `Ptr` is not `Sendable`, so the closures cannot use it, unless its package promises that this is safe (§6.3).
 
 > **Implementation note:** where the runtime cannot switch stacks (§10.3), `g` runs on an OS thread, and at most one per CPU.
 
 ### 10.3 Tasks
 
 `task.spawn(f)` starts `f` as a *task*: a lightweight thread, many of which run on one worker thread per CPU (D12).
-It takes the same `once fn() -> T` as `thread.spawn`, with the same `sink` captures, and returns a `Task<T>` whose
+It takes the same `@sendable once fn() -> T` as `thread.spawn`, with the same `sink` captures, and returns a `Task<T>` whose
 `join` waits for the result. Tasks and threads follow the same rules and share through the same `std/sync` types, so
 which one runs a piece of code is a choice made where it starts, not a kind of function (no `async`, P5).
 
@@ -934,6 +1001,8 @@ for i in 0..10000 {
 
 - A task waiting on a channel, a `Mutex`, `select`, `Task.join` or `task.sleep(ms)` gives its worker to another task.
   `task.yield()` lets others run first. There is no preemption: a task that computes without waiting keeps its worker.
+- A task that waited may go on on another worker, and so on another thread. A value that must stay on one thread cannot be
+  made in a task (`thread.Bound`, §6.3).
 - Each task has 512 KB of reserved stack with a guard page below; only the pages it touches use memory. A deeper
   recursion crashes on the guard page, as a thread's does.
 - A task spawned or woken by another task runs next on the same worker, so passing values between tasks takes no

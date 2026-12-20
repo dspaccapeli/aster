@@ -85,28 +85,30 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 
 		for _, s := range iface.Structs {
 			ip.types[s.Name] = &Type{
-				Kind:     KindStruct,
-				PkgPath:  iface.PkgPath,
-				Pub:      true,
-				Imported: true,
-				Name:     s.Name,
-				BaseName: s.Name,
-				IsCopy:   s.IsCopy,
-				HasDrop:  s.HasDrop,
-				Methods:  make(map[string]*FnSig),
+				Kind:        KindStruct,
+				PkgPath:     iface.PkgPath,
+				Pub:         true,
+				Imported:    true,
+				Name:        s.Name,
+				BaseName:    s.Name,
+				IsCopy:      s.IsCopy,
+				HasDrop:     s.HasDrop,
+				NotSendable: s.NotSendable,
+				Methods:     make(map[string]*FnSig),
 			}
 		}
 		for _, en := range iface.Enums {
 			ip.types[en.Name] = &Type{
-				Kind:     KindEnum,
-				PkgPath:  iface.PkgPath,
-				Pub:      true,
-				Imported: true,
-				Name:     en.Name,
-				BaseName: en.Name,
-				IsCopy:   en.IsCopy,
-				HasDrop:  en.HasDrop,
-				Methods:  make(map[string]*FnSig),
+				Kind:        KindEnum,
+				PkgPath:     iface.PkgPath,
+				Pub:         true,
+				Imported:    true,
+				Name:        en.Name,
+				BaseName:    en.Name,
+				IsCopy:      en.IsCopy,
+				HasDrop:     en.HasDrop,
+				NotSendable: en.NotSendable,
+				Methods:     make(map[string]*FnSig),
 			}
 		}
 		for _, tr := range iface.Traits {
@@ -153,7 +155,8 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 
 		var resolveIfaceType func(name string, tparams map[string]*Type) *Type
 		resolveIfaceType = func(name string, tparams map[string]*Type) *Type {
-			scopedName, scoped := strings.CutPrefix(name, "borrow ")
+			plainName, sendable := strings.CutPrefix(name, "@sendable ")
+			scopedName, scoped := strings.CutPrefix(plainName, "borrow ")
 			ownedName, owned := strings.CutPrefix(scopedName, "owned ")
 			onceName, once := strings.CutPrefix(ownedName, "once ")
 			if inner, retName, ok := splitFnName(onceName); ok {
@@ -171,10 +174,10 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				}
 				ret := resolveIfaceType(retName, tparams)
 				if scoped {
-					return c.checked.InternClosure(params, ret)
+					return c.checked.internClosureKind(params, ret, KindClosure, false, sendable)
 				}
 				if owned || once {
-					return c.checked.InternOwned(params, ret, once)
+					return c.checked.internClosureKind(params, ret, KindOwnedFn, once, sendable)
 				}
 				return c.checked.InternFn(params, ret)
 			}
@@ -241,7 +244,8 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 						}
 					}
 				}
-				tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds}
+				bounds, send := splitSendable(bounds)
+				tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send}
 				tps = append(tps, tpt)
 				tpMap[tp.Name] = tpt
 			}
@@ -410,6 +414,13 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 					tpi.More = append(tpi.More, traitRef(b))
 				}
 			}
+			if tp.Sendable {
+				if tpi.Bound == "" {
+					tpi.Bound = "Sendable"
+				} else {
+					tpi.More = append(tpi.More, "Sendable")
+				}
+			}
 			tps = append(tps, tpi)
 		}
 		var params []pkg.ParamIface
@@ -451,9 +462,10 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		switch t.Kind {
 		case KindStruct:
 			si := pkg.StructIface{
-				Name:    t.Name,
-				IsCopy:  t.IsCopy,
-				HasDrop: t.NeedsDrop(),
+				Name:        t.Name,
+				IsCopy:      t.IsCopy,
+				HasDrop:     t.NeedsDrop(),
+				NotSendable: whyNotSendable(t),
 			}
 			for _, f := range t.Fields {
 				si.Fields = append(si.Fields, pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: f.Type.String()})
@@ -462,9 +474,10 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			iface.Structs = append(iface.Structs, si)
 		case KindEnum:
 			ei := pkg.EnumIface{
-				Name:    t.Name,
-				IsCopy:  t.IsCopy,
-				HasDrop: t.NeedsDrop(),
+				Name:        t.Name,
+				IsCopy:      t.IsCopy,
+				HasDrop:     t.NeedsDrop(),
+				NotSendable: whyNotSendable(t),
 			}
 			for _, v := range t.Variants {
 				pName := ""

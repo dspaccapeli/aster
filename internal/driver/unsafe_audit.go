@@ -10,7 +10,7 @@ import (
 )
 
 // detectUnsafe reports whether package p uses any unsafe capability (companion .c files, linked C libraries,
-// extern "C" declarations, unsafe fn, or unsafe blocks) and returns a human-readable reason.
+// extern "C" declarations, unsafe impl, unsafe fn, or unsafe blocks) and returns a human-readable reason.
 func detectUnsafe(p *pkg.Package, astFile *ast.File, fs *diag.FileSet) (bool, string) {
 	if len(p.CFiles) > 0 {
 		return true, fmt.Sprintf("companion C file %s", filepath.Base(p.CFiles[0]))
@@ -24,6 +24,15 @@ func detectUnsafe(p *pkg.Package, astFile *ast.File, fs *diag.FileSet) (bool, st
 	for _, d := range astFile.Decls {
 		if d.Kind == ast.DeclExternFn {
 			return true, fmt.Sprintf("%s: extern %q declaration %q", formatPos(fs, d.Span), d.ABI, d.Name)
+		}
+		if d.Kind == ast.DeclImpl && d.Unsafe {
+			reason := ""
+			for _, attr := range d.Attrs {
+				if attr.Name == "because" {
+					reason = fmt.Sprintf(", because %q", attr.Text)
+				}
+			}
+			return true, fmt.Sprintf("%s: unsafe impl %s for %s%s", formatPos(fs, d.Span), d.TraitName, d.Name, reason)
 		}
 		if d.Unsafe {
 			return true, fmt.Sprintf("%s: unsafe fn %q", formatPos(fs, d.Span), d.Name)

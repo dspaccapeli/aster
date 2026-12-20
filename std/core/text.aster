@@ -37,6 +37,9 @@ pub struct Builder {
     cap: usize,
 }
 
+@because("only inout self methods change the text; its memory has a header that core.Own does not know")
+unsafe impl Sendable for Builder {}
+
 impl Drop for Builder {
     fn drop(inout self) {
         unsafe { aster_builder_free(self.ptr) }

@@ -104,6 +104,22 @@ fn main() -> i32 { io.println(low.val()); return 0 }
 			wantOut: "9",
 		},
 		{
+			name: "unsafe impl Sendable, with its reason",
+			depFiles: map[string]string{
+				"lib.aster": `struct Cell { p: Ptr<i64> }
+@because("nothing uses p")
+unsafe impl Sendable for Cell {}
+pub fn val() -> i32 { return 8 }
+`,
+			},
+			mainSrc: `import "std/io"
+import "@acme/low"
+fn main() -> i32 { io.println(low.val()); return 0 }
+`,
+			wantErr: `unsafe impl Sendable for Cell, because "nothing uses p"`,
+			wantOut: "8",
+		},
+		{
 			name: "companion C file and extern C",
 			depFiles: map[string]string{
 				"lib.aster": `extern "C" fn aster_low_native(x: i32) -> i32

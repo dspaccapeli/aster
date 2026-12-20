@@ -7,6 +7,9 @@ import (
 )
 
 func (p *Parser) parseType() ast.TypeID {
+	if p.cur().Kind == lexer.At {
+		return p.parseSendableType()
+	}
 	tok := p.cur()
 	isClosure := tok.Kind == lexer.KwBorrow || tok.Kind == lexer.KwOwned || tok.Kind == lexer.KwOnce
 	if tok.Kind == lexer.KwFn || isClosure {
@@ -99,4 +102,29 @@ func (p *Parser) parseType() ast.TypeID {
 	}
 	p.diags.Add(tok.Span, "expected type, got %s", tok.Kind)
 	return ast.NoType
+}
+
+// parseSendableType parses `@sendable once fn() -> T`: a closure type whose captures may be used from another thread.
+func (p *Parser) parseSendableType() ast.TypeID {
+	at := p.advance()
+	name, ok := p.expect(lexer.Ident)
+	if !ok {
+		return ast.NoType
+	}
+	if name.Text != "sendable" {
+		p.diags.Add(at.Span.To(name.Span), "unknown attribute @%s on a type; only @sendable may come before a closure type", name.Text)
+	}
+	id := p.parseType()
+	if id == ast.NoType {
+		return id
+	}
+	t := &p.file.Types[id]
+	switch t.Kind {
+	case ast.TypeClosure, ast.TypeOwned, ast.TypeOnce:
+		t.Sendable = true
+		t.Span = at.Span.To(t.Span)
+	default:
+		p.diags.Add(at.Span.To(t.Span), "@sendable only applies to borrow fn, owned fn and once fn types: the compiler works it out for the others")
+	}
+	return id
 }

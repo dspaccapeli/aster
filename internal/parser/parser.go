@@ -95,11 +95,12 @@ func (p *Parser) parseFile() {
 		attrs := p.parseAttrs()
 		pub := p.accept(lexer.KwPub)
 		unsafe := false
+		var unsafeTok lexer.Token
 		if p.cur().Kind == lexer.KwUnsafe {
 			unsafe = true
-			p.advance()
-			if p.cur().Kind != lexer.KwFn {
-				p.diags.Add(p.cur().Span, "expected 'fn' after 'unsafe', got %s", p.cur().Kind)
+			unsafeTok = p.advance()
+			if p.cur().Kind != lexer.KwFn && p.cur().Kind != lexer.KwImpl {
+				p.diags.Add(p.cur().Span, "expected 'fn' or 'impl' after 'unsafe', got %s", p.cur().Kind)
 			}
 		}
 		var id ast.DeclID
@@ -119,6 +120,11 @@ func (p *Parser) parseFile() {
 			id = p.parseTraitDecl(pub, attrs)
 		case lexer.KwImpl:
 			id = p.parseImplDecl(attrs)
+			if unsafe && id != ast.NoDecl {
+				d := &p.file.Decls[id]
+				d.Unsafe = true
+				d.Span = unsafeTok.Span.To(d.Span) // part of the interface of a generic type
+			}
 		case lexer.KwConst:
 			id = p.parseConstDecl(pub, attrs)
 		default:

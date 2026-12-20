@@ -522,6 +522,28 @@ func TestClosureTypes(t *testing.T) {
 	}
 }
 
+func TestSendableSyntax(t *testing.T) {
+	file := mustParse(t, sourceFixture(t, "sendable"))
+	impl := file.Decls[file.Top[0]]
+	if !impl.Unsafe || impl.TraitName != "Sendable" || len(impl.Attrs) != 1 || impl.Attrs[0].Text != "only one thread holds it" {
+		t.Fatalf("unsafe impl parsed as %+v", impl)
+	}
+	if d := file.Decls[file.Top[1]]; len(d.Attrs) != 1 || d.Attrs[0].Text != "it returns first" {
+		t.Fatalf("@same_thread parsed as %+v", d.Attrs)
+	}
+	params := file.Decls[file.Top[2]].Params
+	if a, b := file.Types[params[0].Type], file.Types[params[1].Type]; !a.Sendable || a.Kind != ast.TypeOnce || b.Sendable {
+		t.Fatalf("closure types parsed as %+v and %+v", a, b)
+	}
+	if m := file.Decls[file.Decls[file.Top[3]].Methods[0]]; !m.Unsafe || !m.Borrow {
+		t.Fatalf("unsafe borrow parsed as %+v", m)
+	}
+	mustFail(t, "fn f(x: @sendable i32) {}", "@sendable only applies to")
+	mustFail(t, "fn f(x: @fast owned fn()) {}", "unknown attribute @fast on a type")
+	mustFail(t, "unsafe struct S {}", "expected 'fn' or 'impl' after 'unsafe'")
+	mustFail(t, "@derive(\"Eq\") struct S {}", "expected identifier")
+}
+
 // `borrow` is reserved and in type position only introduces `borrow fn(...)`; the earlier spelling `Fn(...)` is gone.
 func TestBorrowMustBeFollowedByFn(t *testing.T) {
 	for _, src := range []string{

@@ -18,6 +18,8 @@ type accessPath struct {
 	// captured is set when the access comes from a closure argument capturing the variable rather
 	// than from an argument that names it, so diagnostics can say so.
 	captured bool
+	// thread is set when the access lends a borrow fn to something that may run it on another thread.
+	thread bool
 }
 
 func extractPath(checked *types.CheckedFile, eid ast.ExprID, mode ast.ParamMode) accessPath {
@@ -86,6 +88,8 @@ func checkCallExclusivity(diags *diag.Bag, paths []accessPath) {
 			}
 			if pathsOverlap(a, b) {
 				switch {
+				case a.thread || b.thread:
+					diags.Add(b.span, "%q may run on two threads at once here, but a borrow fn may change what it captured: take an owned fn, which only reads its captures, or use it once", b.root)
 				case b.captured && a.captured:
 					diags.Add(b.span, "aliasing violation: two closure arguments capture %q as %s and %s in the same call", b.root, b.mode, a.mode)
 				case b.captured:

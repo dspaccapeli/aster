@@ -100,6 +100,9 @@ func (c *Checker) checkPtrMethod(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt
 		}
 		params, ret = []ParamInfo{let(Usize)}, Str
 	case "as_raw":
+		if !c.curSameThread {
+			c.requireSendableForC(elem, callee.Span, pt.String()+".as_raw()")
+		}
 		ret = RawPtr
 	case "type_info":
 		ret = RawPtr

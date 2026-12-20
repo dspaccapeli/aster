@@ -70,7 +70,7 @@ fn width<T: core.Display + Clone>(x: T) -> i32 {
 }
 
 // Closures in closures, and T results handed on to other generic code.
-fn in_thread<T>(sink x: T) -> T {
+fn in_thread<T: Sendable>(sink x: T) -> T {
     let h = thread.spawn([sink x] || x)
     return h.join()
 }
@@ -89,7 +89,7 @@ fn nested<T: core.Display>(sink x: T) -> once fn() -> i32 {
 fn deep<T: core.Display>(sink x: T) -> owned fn(i32) -> i32 {
     return shower(Option.Some(Option.Some(x)))
 }
-fn start<T>(sink f: once fn() -> Option<T>) {
+fn start<T: Sendable>(sink f: @sendable once fn() -> Option<T>) {
     let h = thread.spawn(sink f)                  // detached, so the thread drops the result
 }
 fn clobber(n: i32) -> i32 {

@@ -16,7 +16,11 @@ func (p *Parser) parseAttrs() []ast.Attr {
 		}
 		end := nameTok.Span.End
 		var args []string
+		text := ""
 		if p.accept(lexer.LParen) {
+			if tok := p.cur(); tok.Kind == lexer.StrLit && (nameTok.Text == "because" || nameTok.Text == "same_thread") {
+				text = p.advance().Text
+			}
 			for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
 				aTok, ok := p.expect(lexer.Ident)
 				if !ok {
@@ -33,6 +37,7 @@ func (p *Parser) parseAttrs() []ast.Attr {
 		attrs = append(attrs, ast.Attr{
 			Name: nameTok.Text,
 			Args: args,
+			Text: text,
 			Span: diag.Span{File: at.Span.File, Start: at.Span.Start, End: end},
 		})
 		p.skipSemis()
@@ -156,6 +161,7 @@ func (p *Parser) parseImplDecl(attrs []ast.Attr) ast.DeclID {
 			}
 		} else if p.cur().Kind == lexer.KwBorrow {
 			if mid := p.parseBorrowAccessor(mPub); mid != ast.NoDecl {
+				p.file.Decls[mid].Unsafe = mUnsafe
 				methods = append(methods, mid)
 			}
 		} else {

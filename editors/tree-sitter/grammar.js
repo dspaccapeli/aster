@@ -81,7 +81,7 @@ module.exports = grammar({
     attribute: $ => seq(
       '@',
       field('name', $.identifier),
-      optional(seq('(', commaSep($.identifier), ')')),
+      optional(seq('(', choice($.string_literal, commaSep($.identifier)), ')')),
     ),
 
     visibility_modifier: _ => 'pub',
@@ -122,6 +122,7 @@ module.exports = grammar({
 
     borrow_method_declaration: $ => seq(
       optional($.visibility_modifier),
+      optional('unsafe'),
       'borrow',
       choice(
         seq('[', field('index', $.parameter), ']'),
@@ -195,6 +196,8 @@ module.exports = grammar({
     ),
 
     impl_declaration: $ => seq(
+      repeat($.attribute),
+      optional('unsafe'),
       'impl',
       optional(field('type_parameters', $.type_parameter_list)),
       optional(seq(field('trait', $.named_type), 'for')),
@@ -289,6 +292,7 @@ module.exports = grammar({
     ),
 
     function_type: $ => seq(
+      optional($.attribute), // @sendable
       optional(field('kind', choice('borrow', 'owned', 'once'))),
       'fn',
       '(',

@@ -1,0 +1,72 @@
+// Own<T>: memory that one value owns, for library types that manage their own storage.
+//
+//     pub struct Vec<T> {
+//         items: core.Own<T>,
+//         count: usize,
+//         cap: usize,
+//     }
+//
+// A Ptr<T> can be copied and written through anywhere, so a type that holds one is not Sendable, and its author has to
+// vouch for it. An Own<T> can only be changed through `inout`: a method that takes plain `self` cannot write to it, so
+// several threads may read a type built on it, and the compiler knows that. It frees its memory when it is dropped, but
+// does not know which elements exist, so a type that holds it drops them first.
+
+pub struct Own<T> {
+    p: Ptr<T>,
+}
+
+@because("one value holds the pointer, and only inout self methods change what it points at")
+unsafe impl<T: Sendable> Sendable for Own<T> {}
+
+impl<T> Drop for Own<T> {
+    fn drop(inout self) {
+        unsafe { self.p.free() }
+    }
+}
+
+impl<T> Own<T> {
+    // No memory yet.
+    pub fn empty() -> Own<T> {
+        return Own<T> { p: ptr_null() }
+    }
+
+    // Makes room for n elements, keeping those that still fit. The new ones are uninitialized.
+    pub unsafe fn resize(inout self, n: usize) {
+        self.p = self.p.realloc(n)
+    }
+
+    // Moves v into element i without dropping what was there.
+    pub unsafe fn write(inout self, i: usize, sink v: T) {
+        self.p.add(i).write(sink v)
+    }
+
+    // Moves element i out, leaving it uninitialized.
+    pub unsafe fn take(inout self, i: usize) -> T {
+        return self.p.add(i).take()
+    }
+
+    pub unsafe fn drop_at(inout self, i: usize) {
+        self.p.add(i).drop_in_place()
+    }
+
+    // Moves n elements from index `from` to index `to`. The two ranges may overlap.
+    pub unsafe fn shift(inout self, from: usize, to: usize, n: usize) {
+        self.p.add(to).copy_from(self.p.add(from), n)
+    }
+
+    // Element i, which must exist: nothing is checked.
+    pub unsafe borrow [i: usize](self) -> T {
+        return self.p.add(i)
+    }
+
+    // The first n elements, which must exist.
+    pub unsafe borrow view(inout self, n: usize) -> Slice<T> {
+        return self.p.as_slice(n)
+    }
+
+    // For C functions and tight loops. The compiler does not follow it: whoever writes through it must hold the value
+    // as `inout`, or the type is not safe to share.
+    pub unsafe fn as_ptr(self) -> Ptr<T> {
+        return self.p
+    }
+}

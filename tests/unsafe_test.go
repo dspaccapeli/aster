@@ -49,7 +49,7 @@ fn main() -> i32 {
     return s.poke()
 }`, `call to unsafe function "poke" requires`},
 		{"unsafe only applies to fn", `unsafe struct S {}
-fn main() -> i32 { return 0 }`, `expected 'fn' after 'unsafe'`},
+fn main() -> i32 { return 0 }`, `expected 'fn' or 'impl' after 'unsafe'`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
