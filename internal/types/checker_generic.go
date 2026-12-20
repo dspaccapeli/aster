@@ -212,6 +212,9 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	} else {
 		c.pendingImpls = append(c.pendingImpls, func() { c.addInstanceMethods(tm, inst) })
 	}
+	if c.boundsReady && c.resolvingInst == 0 && len(c.boundedImpls) > 0 {
+		c.flushBoundedImpls()
+	}
 	return inst
 }
 
@@ -450,9 +453,10 @@ func (c *Checker) addInstanceMethods(tm *Template, inst *Type) {
 		switch {
 		case !bounded:
 			c.addInstanceImpl(gi, inst, bindings)
-		case c.boundsReady:
+		case c.boundsReady && c.resolvingInst == 0:
 			c.addBoundedImpl(gi, inst, bindings)
 		default:
+			// A recursive argument's fields may still be under construction.
 			gi := gi
 			c.boundedImpls = append(c.boundedImpls, func() { c.addBoundedImpl(gi, inst, bindings) })
 		}
@@ -579,6 +583,9 @@ func (c *Checker) implements(t *Type, tr *TraitInfo) bool {
 		}
 		ok := true
 		for i, p := range gi.Params {
+			if p.Sendable {
+				ok = ok && bindings[i] != nil && whyNotSendable(bindings[i]) == ""
+			}
 			for _, need := range p.Bounds {
 				ok = ok && bindings[i] != nil && c.satisfies(bindings[i], need)
 			}

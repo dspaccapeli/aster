@@ -65,6 +65,12 @@ fn main() -> i32 {
 		{"behind a type that holds itself", sendableHead + `struct Tree { kids: vec.Vec<Tree>, count: Tally }
 fn f(sink t: Tree) { let s = sync.Shared<Tree>.new(sink t) }
 fn main() -> i32 { return 0 }`, `Tree is not Sendable: its part "count.cell"`},
+		{"recursive generic type with a late pointer field", sendableHead + `struct Node<T> { next: Option<sync.Shared<Node<T>>>, p: Ptr<T> }
+fn main() -> i32 {
+    let node = Node<i64> { next: Option.None, p: ptr_null() }
+    let s = sync.Shared<Node<i64>>.new(sink node)
+    return 0
+}`, `Node<i64> is not Sendable: its part "p" is a Ptr<i64>`},
 
 		// What a closure takes to another thread.
 		{"a captured Ptr type", m(`let x = tally()
@@ -121,6 +127,15 @@ fn main() -> i32 {
     keep(tally())
     return 0
 }`, `"keep" may use its T on another thread: ` + tallyWhy},
+		{"a trait impl with an unmet Sendable bound", `trait Work { fn work(self) -> i64 }
+struct Box<T> { value: T }
+impl<T: Sendable> Work for Box<T> { fn work(self) -> i64 { return 1 } }
+fn run<T: Work>(v: T) -> i64 { return v.work() }
+fn main() -> i32 {
+    let b = Box<Ptr<i64>> { value: ptr_null() }
+    let n = run(b)
+    return 0
+}`, `type Box<Ptr<i64>> does not implement trait "Work" required by "run"`},
 
 		// An @sendable closure can stand in for a plain one, but not where a plain one could be put in its place.
 		{"a plain closure put in an @sendable variable through inout", sendableHead + `fn set(inout f: owned fn() -> i64) { f = plain(2) }
@@ -452,7 +467,11 @@ fn main() -> i32 {
     return 0
 }
 `,
-		"app/c.c": `#include "runtime.h"
+		"app/c.h": `#include "runtime.h"
+void apply_twice(AsterClosure f);
+void keep_handler(void* f);
+`,
+		"app/c.c": `#include "c.h"
 void apply_twice(AsterClosure f) {
     void (*run)(void*, void*) = (void (*)(void*, void*))f.fn;
     run(f.env, NULL);
