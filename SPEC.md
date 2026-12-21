@@ -875,7 +875,7 @@ All C is compiled with `-std=c11 -fwrapv -fno-strict-aliasing`; `-fwrapv` is wha
 3. Type & Trait Checker       (forward-only inference, flat trait lookup, @derive)
    │
    ▼
-4. Ownership & Drop Checker   (let/inout/sink, call-site exclusivity, move states, drop schedule)
+4. Ownership & Drop Checker   (read-only/inout/sink parameters, call-site exclusivity, move states, drop schedule)
    │
    ▼
 5. C11 Emitter                (emit pkg.iface + pkg.h + pkg.c)

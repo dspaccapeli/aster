@@ -19,7 +19,7 @@ const (
 type varSlot struct {
 	name    string
 	typ     *types.Type
-	owned   bool // true for locals & sink params; false for let/inout params
+	owned   bool // true for locals & sink params; false for plain (read-only) and inout params
 	isInout bool // true for inout params (must drop old value on reassignment)
 	elems   bool // true for a slice variable initialized with a literal, which owns the elements
 	state   varState

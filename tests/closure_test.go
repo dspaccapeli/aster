@@ -176,7 +176,7 @@ fn main() -> i32 { return 0 }`, "can only be called or passed directly"},
 		{"closure parameter cannot be returned", closureHeader + `fn keep(f: borrow fn(i32)) -> i32 { return f }
 fn main() -> i32 { return 0 }`, "can only be called or passed directly"},
 		{"closure parameter must be let", `fn keep(sink f: borrow fn(i32)) {}
-fn main() -> i32 { return 0 }`, "must be a plain 'let' parameter"},
+fn main() -> i32 { return 0 }`, "must be a plain (read-only) parameter"},
 		{"an extern taking a closure called in safe code", `extern "C" fn cb(f: borrow fn(i32))
 fn main() -> i32 {
     cb(|x| {})
