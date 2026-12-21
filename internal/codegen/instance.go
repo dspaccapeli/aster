@@ -145,6 +145,9 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	var pre, post []string
 	ret := ""
 	switch {
+	case opaque(g.Return) && s.Return == types.Void:
+		pre = append(pre, "uint8_t r[1];") // the generic method still writes its result, 1 byte for void
+		args = append(args, "r")
 	case opaque(g.Return):
 		pre = append(pre, fmt.Sprintf("%s r;", e.cType(s.Return, false)))
 		args = append(args, "&r")
