@@ -1025,14 +1025,16 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(e.curFn.Return))
 			e.emitDropOps(earlyDrops)
 			e.line("return;")
+		} else if e.curFn.Return == types.Void {
+			val := e.renderExpr(s.Expr)
+			e.flushPreStmts()
+			e.line("(void)(%s);", val)
+			e.emitDropOps(earlyDrops)
+			e.line("return;")
 		} else if e.lamRetOut {
 			val := e.renderExpr(s.Expr)
 			e.flushPreStmts()
-			if e.curFn.Return == types.Void {
-				e.line("(void)(%s);", val)
-			} else {
-				e.line("*(%s*)out_ret = %s;", e.cType(e.curFn.Return, false), val)
-			}
+			e.line("*(%s*)out_ret = %s;", e.cType(e.curFn.Return, false), val)
 			e.emitDropOps(earlyDrops)
 			e.line("return;")
 		} else {
