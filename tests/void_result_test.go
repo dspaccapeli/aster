@@ -7,8 +7,8 @@ import (
 	"aster-lang/internal/driver"
 )
 
-// These programs use the result of a call that returns nothing where generated C must not declare a void variable: a
-// method that returns T on an instance whose T is void (SPEC §3.1: 1 byte in descriptors), and return with a void call.
+// void is a type like any other (SPEC §3.1), with one value, which a call that returns nothing gives. These programs
+// use such values: as the T of a method that returns T, in return, and wherever else a value can go.
 
 // voidJoinProgram joins threads that return nothing, and drops the handles of others.
 const voidJoinProgram = `
@@ -141,10 +141,121 @@ main
 drop g
 `
 
+// voidValueProgram stores and passes void values, in code that knows the type and in generic code, which must agree on
+// their size. Every call that gives one still runs, once and in order.
+const voidValueProgram = `
+import "std/io"
+import "std/vec"
+
+struct Pair { a: void, b: i32 }
+struct Box<T> { a: T, b: i32 }
+enum Event { Done(void), Count(i64) }
+trait Go { fn go(self) }
+struct Car { id: i32 }
+impl Go for Car { fn go(self) { io.println(self.id) } }
+
+fn say(s: str) { io.println(s) }
+fn n(i: i32) -> i32 { io.println(i); return i }
+
+fn id<T>(sink x: T) -> T { return x }
+fn some<T>(f: borrow fn() -> T) -> Option<T> { return Option.Some(f()) }
+fn box<T>(sink a: T) -> Box<T> { return Box<T> { a: a, b: 5 } }
+fn wrap<T>(sink f: owned fn() -> T) -> owned fn() -> T { return [sink f] || f() }
+fn go<T: Go>(x: T) { let r = x.go(); return r }
+
+fn middle(a: void, b: i32, sink c: void) -> i32 { return b }
+fn reset(inout x: void) { x = say("reset") }
+fn local() { let x = say("local"); return x }
+
+fn check(ok: bool) -> Result<void, str> {
+    if ok { return Result.Ok(say("check")) }
+    return Result.Err("bad")
+}
+fn twice(ok: bool) -> Result<i32, str> {
+    check(ok)?
+    let v = check(ok)?
+    return Result.Ok(2)
+}
+
+fn main() -> i32 {
+    var x = say("let")
+    x = say("assign")
+    let y: void = x
+    reset(inout x)
+    local()
+    io.println(middle(say("first"), n(2), say("third")))
+    let z = id(id(say("generic")))
+    go(Car { id: 7 })
+
+    let p = Pair { a: say("field"), b: 3 }
+    let a = p.a
+    let b = box(say("box"))
+    io.println(p.b + b.b)
+
+    match Event.Done(say("payload")) {
+        Event.Done(v) => { let w = v; io.println("done") }
+        Event.Count(c) => { io.println(c) }
+    }
+    match some(|| { say("some") }) {
+        Option.Some(v) => { io.println("is some") }
+        Option.None => { io.println("is none") }
+    }
+    match twice(true) { Result.Ok(k) => { io.println(k) } Result.Err(e) => { io.println(e) } }
+    match twice(false) { Result.Ok(k) => { io.println(k) } Result.Err(e) => { io.println(e) } }
+
+    let s = [say("s0"), say("s1")]
+    let s1 = s[1]
+    for e in s { io.println("each") }
+    var v: vec.Vec<void> = vec.Vec.new()
+    v.push(say("push"))
+    v.push(z)
+    match v.pop() { Option.Some(e) => { io.println("pop") } Option.None => { io.println("empty") } }
+    io.println(v.len())
+
+    let f = wrap(|| { say("wrapped") })
+    let r = f()
+    let g: owned fn() -> void = [r] || r
+    g()
+    return 0
+}
+`
+
+const voidValueWant = `let
+assign
+reset
+local
+first
+2
+third
+2
+generic
+7
+field
+box
+8
+payload
+done
+some
+is some
+check
+check
+2
+bad
+s0
+s1
+each
+each
+push
+pop
+1
+wrapped
+`
+
 var voidResultPrograms = []struct{ name, src, want string }{
 	{"join", voidJoinProgram, voidJoinWant},
 	{"method", voidMethodProgram, voidMethodWant},
 	{"return", voidReturnProgram, voidReturnWant},
+	{"value", voidValueProgram, voidValueWant},
 }
 
 func TestVoidResults(t *testing.T) {

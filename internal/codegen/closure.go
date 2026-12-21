@@ -254,6 +254,10 @@ func (e *Emitter) emitLambdaFn(fnName, envType string, info *types.LambdaInfo, h
 	e.indent++
 	if ret == types.Void {
 		e.line("(void)out_ret;")
+	} else if ret.Kind == types.KindTypeParam {
+		// A caller that knows this type to be void has no storage for the result.
+		e.line("AsterVoid _none;")
+		e.line("if (!out_ret) out_ret = &_none;")
 	}
 	if hasEnv {
 		e.line("%s* _env = (%s*)_envp;", envType, envType)

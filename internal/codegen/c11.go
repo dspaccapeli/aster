@@ -448,7 +448,7 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	}
 	switch t.Kind {
 	case types.KindVoid:
-		return "void"
+		return "AsterVoid" // a value like any other; as a function's return type see cReturnType
 	case types.KindBool:
 		return "bool"
 	case types.KindI8:
@@ -511,10 +511,18 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	}
 }
 
+// cReturnType is the C return type of a function that returns t: a void one returns nothing in C.
+func (e *Emitter) cReturnType(t *types.Type, isExtern bool) string {
+	if t == types.Void {
+		return "void"
+	}
+	return e.cType(t, isExtern)
+}
+
 // cFnType names the typedef for a fn type (emitted by emitTypes), so that it can be used wherever a
 // C type name can. The name is built from the C signature, so every package agrees on it.
 func (e *Emitter) cFnType(t *types.Type) string {
-	parts := []string{e.cType(t.FnReturn, false)}
+	parts := []string{e.cReturnType(t.FnReturn, false)}
 	for _, p := range t.FnParams {
 		parts = append(parts, e.cParamType(p, false))
 	}
@@ -766,7 +774,7 @@ func (e *Emitter) emitTypes() {
 			name := e.cFnType(t)
 			e.line("#ifndef %s_DEFINED", name)
 			e.line("#define %s_DEFINED", name)
-			e.line("typedef %s (*%s)(%s);", e.cType(t.FnReturn, false), name, strings.Join(params, ", "))
+			e.line("typedef %s (*%s)(%s);", e.cReturnType(t.FnReturn, false), name, strings.Join(params, ", "))
 			e.line("#endif")
 			e.sb.WriteByte('\n')
 			return
@@ -829,7 +837,7 @@ func (e *Emitter) emitTypes() {
 				e.line("union {")
 				e.indent++
 				for _, v := range t.Variants {
-					if v.Payload != nil && v.Payload != types.Void {
+					if v.Payload != nil {
 						e.line("%s %s;", e.cType(v.Payload, false), MangleField(v.Name))
 					}
 				}
@@ -871,7 +879,7 @@ func (e *Emitter) fnProtoString(sig *types.FnSig, name string, isExtern bool) st
 	// Foreign C functions (`extern "C"` without `aster_` prefix) use the C ABI (e.g. `str` -> `const char*`);
 	// Aster runtime/stdlib externs (`aster_*`) receive Aster-native C types (e.g. `AsterStr`, `inout` as pointer).
 	cABI := isExtern && isForeign(sig)
-	retC := e.cType(sig.Return, cABI)
+	retC := e.cReturnType(sig.Return, cABI)
 	returnsGeneric := !isExtern && opaque(sig.Return)
 	if returnsGeneric {
 		retC = "void"
@@ -1026,7 +1034,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			e.emitDropOps(earlyDrops)
 			e.line("return;")
 		} else if e.curFn.Return == types.Void {
-			val := e.renderExpr(s.Expr)
+			val := e.renderEffect(s.Expr)
 			e.flushPreStmts()
 			e.line("(void)(%s);", val)
 			e.emitDropOps(earlyDrops)
@@ -1129,7 +1137,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		e.emitDropOps(e.drops.TempDrops[sid])
 
 	case ast.StmtExpr:
-		exprStr := e.renderExpr(s.Expr)
+		exprStr := e.renderEffect(s.Expr)
 		e.flushPreStmts()
 		e.line("%s;", exprStr)
 		e.emitDropOps(e.drops.TempDrops[sid])
@@ -1373,7 +1381,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 	e.line("}")
 }
 
-// unitVariant reports whether v has no payload.
+// unitVariant reports whether v has no payload that could need dropping.
 func unitVariant(v types.VariantInfo) bool { return v.Payload == nil || v.Payload == types.Void }
 
 // bindsPayload reports whether a pattern names its payload.
@@ -1435,8 +1443,24 @@ func (e *Emitter) renderCallArg(arg ast.ExprID, param types.ParamInfo, isExtern 
 	return aStr
 }
 
+// renderEffect renders eid where its value is not used, so that a void call can stay the C call it is.
+func (e *Emitter) renderEffect(eid ast.ExprID) string {
+	if e.isVoidCall(eid) {
+		return e.renderValue(eid)
+	}
+	return e.renderExpr(eid)
+}
+
+// isVoidCall reports whether eid is a call that returns nothing, which has no value in C.
+func (e *Emitter) isVoidCall(eid ast.ExprID) bool {
+	return e.file.Exprs[eid].Kind == ast.ExprCall && e.checked.ExprTypes[eid] == types.Void
+}
+
 func (e *Emitter) renderExpr(eid ast.ExprID) string {
 	val := e.renderValue(eid)
+	if e.isVoidCall(eid) {
+		return fmt.Sprintf("((void)(%s), (AsterVoid)0)", val)
+	}
 	if e.drops.Copies[eid] {
 		val = fmt.Sprintf("aster_str_retain(%s)", val)
 	}
@@ -1474,7 +1498,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 	if vref, ok := e.checked.VariantExprs[eid]; ok {
 		v := vref.Enum.Variants[vref.VariantIdx]
 		ct := e.cType(vref.Enum, false)
-		if ex.Kind == ast.ExprField || v.Payload == nil || v.Payload == types.Void {
+		if ex.Kind == ast.ExprField || v.Payload == nil {
 			return fmt.Sprintf("((%s){ .tag = %d })", ct, vref.VariantIdx)
 		}
 		payloadStr := e.renderExpr(ex.Args[0])

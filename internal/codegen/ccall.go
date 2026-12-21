@@ -121,7 +121,7 @@ func (e *Emitter) emitCCall(sig *types.FnSig) {
 		params = []string{"void"}
 	}
 	call := fmt.Sprintf("%s(%s)", sig.Name, strings.Join(args, ", "))
-	ret := e.cType(sig.Return, true)
+	ret := e.cReturnType(sig.Return, true)
 	var body string
 	switch t := sig.Return; {
 	case t == nil || t.Kind == types.KindVoid:
