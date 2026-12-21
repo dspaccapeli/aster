@@ -306,18 +306,35 @@ func TestMatchPatterns(t *testing.T) {
 	}
 }
 
-// SPEC.md section 5.1 allows `Result.Ok(inout v)` / `Result.Ok(sink v)`, but the parser only accepts a
-// bare identifier in a payload binding. This pins down the current behaviour so that implementing the
-// spec shows up as a deliberate change.
-func TestMatchBindingModesAreNotYetParsed(t *testing.T) {
-	mustFail(t, `
+// A payload binding is a bare identifier (SPEC.md §2.4, §5.1): the match, not the binding, decides
+// whether the arm owns or borrows the payload, so a mode before the binding is a syntax error.
+func TestMatchBindingsTakeNoMode(t *testing.T) {
+	for _, mode := range []string{"sink", "inout", "let"} {
+		mustFail(t, `
 fn f(e: E) {
     match e {
-        E.B(sink v) => { }
+        E.B(`+mode+` v) => { }
         _ => { }
     }
 }
-`, "expected identifier, got sink")
+`, "expected identifier, got "+mode)
+	}
+}
+
+// A plain parameter is the read-only borrow; `let` is not written as a mode anywhere a mode may stand.
+func TestLetIsNotAParameterMode(t *testing.T) {
+	const want = "`let` is not a parameter mode"
+	for _, src := range []string{
+		"fn f(let x: i32) { }\n",
+		"impl S { fn f(let self) { } }\n",
+		"trait T { fn f(let self) }\n",
+		"extern \"C\" fn f(let x: i32)\n",
+		"fn f(g: borrow fn(let i32)) { }\n",
+		"fn f(g: owned fn(sink i32, let i32) -> i32) { }\n",
+		"fn f() { g(let x) }\n",
+	} {
+		mustFail(t, src, want)
+	}
 }
 
 func TestFunctionTypes(t *testing.T) {

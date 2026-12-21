@@ -23,8 +23,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `enum Result<T, E> { Ok(T), Err(E) }` | A value or an error; likewise, with `is_ok`, `is_err`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `ok`, `err`, `map` |
 | `trait Ord { fn cmp(self, other: Self) -> i32 }` | Three-way comparison; implemented for all integer primitives, `bool`, and `str` |
 | `min<T: Ord>(sink a: T, sink b: T) -> T`, `max<T: Ord>(sink a: T, sink b: T) -> T` | Smaller / larger of two values |
-| `max_i32(a, b)` | Monomorphic convenience |
-| `swap<T>(inout a: T, inout b: T)`, `swap_i32(inout a, inout b)` | Swap two distinct mutable places of any type `T` without cloning or dropping |
+| `swap<T>(inout a: T, inout b: T)` | Swap two distinct mutable places of any type `T` without cloning or dropping |
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
 | `split_at<T>(inout s: Slice<T>, mid: usize, f: borrow fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`); your own type implements `core.Display` |

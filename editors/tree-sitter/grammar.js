@@ -235,7 +235,8 @@ module.exports = grammar({
       ')',
     ),
 
-    param_mode: _ => choice('let', 'inout', 'sink'),
+    // A parameter without a mode is a read-only borrow; `let` is not written as a mode.
+    param_mode: _ => choice('inout', 'sink'),
 
     self_parameter: $ => seq(
       optional(field('mode', $.param_mode)),

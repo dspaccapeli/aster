@@ -16,7 +16,7 @@ The principles behind these goals, and the decisions already settled, are listed
 
 ### Core Pillars
 1. **No GC, deterministic destruction (`Drop`)** with predictable native performance.
-2. **Memory safety without lifetimes (`'a`):** References cannot be stored in structs or returned from functions; borrowing is expressed via `let` / `inout` / `sink` parameter modes and checked locally.
+2. **Memory safety without lifetimes (`'a`):** References cannot be stored in structs or returned from functions; borrowing is expressed through parameters, which are read-only borrows unless marked `inout` or `sink`, and checked locally.
 3. **Algebraic data types & null safety:** Tagged-union `enum`s, `Option<T>`, `Result<T, E>`, shallow exhaustive `match`, and `?`.
 4. **Separate, incremental compilation:** Acyclic packages with `.iface` summaries, `.h` headers, and polymorphic (witness-table) generics compiled once per package.
 5. **Simple, minimal compiler:** Forward-only type inference, C11 backend, no macro engine, no LLVM API dependency.
@@ -109,7 +109,7 @@ TypeParam   = Ident [ ":" [ Ident "." ] Ident { "+" [ Ident "." ] Ident } ] ;  (
 
 ParamList   = Param { "," Param } ;
 Param       = [ ParamMode ] ( "self" | Ident ":" Type ) ;
-ParamMode   = "let" | "inout" | "sink" ;          (* default is "let" *)
+ParamMode   = "inout" | "sink" ;                  (* none: a read-only borrow, §4.3 *)
 
 Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
             | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
@@ -121,10 +121,10 @@ ClosureExpr = [ "[" [ Capture { "," Capture } ] "]" ]
 Capture     = [ "sink" ] Ident ;
 ClosureParam= Ident [ ":" Type ] ;
 
-Block       = "{" { Stmt } [ Expr ] "}" ;
+Block       = "{" { Stmt } "}" ;                    (* no implicit result: a function returns with `return`, §5.0 *)
 
 Stmt        = LetStmt | VarStmt | ReturnStmt | BreakStmt | ContinueStmt
-            | IfStmt | MatchExpr | WhileStmt | ForStmt | UnsafeStmt | Block
+            | IfStmt | MatchStmt | WhileStmt | ForStmt | UnsafeStmt | Block
             | AssignStmt | ExprStmt ;
 
 LetStmt     = "let" Ident [ ":" Type ] "=" Expr ;
@@ -134,11 +134,11 @@ ReturnStmt  = "return" [ Expr ] ;
 WhileStmt   = "while" Expr Block ;
 ForStmt     = "for" Ident "in" Expr Block ;       (* a range a..b, a Slice<T>, or a value with as_slice() *)
 
-MatchExpr   = "match" [ "sink" ] Expr "{" { MatchArm } "}" ;
-MatchArm    = Pattern "=>" ( Expr | Block ) [ "," ] ;
+MatchStmt   = "match" [ "sink" ] Expr "{" { MatchArm } "}" ;
+MatchArm    = Pattern "=>" Stmt [ "," ] ;
 Pattern     = "_"
             | Literal
-            | [ Ident "." ] Ident [ "(" [ ParamMode ] Ident ")" ] ;
+            | [ Ident "." ] Ident [ "(" Ident ")" ] ;   (* the match decides whether a binding owns or borrows, §5.1 *)
 ```
 
 ---
@@ -291,7 +291,7 @@ elements, which only its holder knows.
 
 ### 4.3 Parameter Passing Modes
 Every parameter (including `self`) has one of three modes:
-1. **`let` (default):** Read-only borrow. Callee cannot mutate or consume it.
+1. **Read-only borrow (no keyword):** a plain parameter, as in `fn area(self)` or `fn len(s: str)`. Callee cannot mutate or consume it. Nothing is written at the call site either.
 2. **`inout`:** Exclusive mutable borrow. Callee may mutate it in place and must leave it initialized upon return. Caller must pass a mutable place (`var` local or field of a `var`/`inout` place) with explicit `inout` at the call site:
    ```sway
    advance(inout buf, 4)
@@ -316,7 +316,7 @@ let n = count_where(xs, |x| x > limit)            // borrows `limit`, read-only
 ```
 
 **Syntax.** `|a, b| expr`, `|a| { statements }`, `|| expr`. Parameter types are optional and come from the
-expected `borrow fn(...)` type; parameter modes (`let`/`inout`/`sink`) come from that type too and are not
+expected `borrow fn(...)` type; parameter modes (`inout`/`sink`, or none for a read-only borrow) come from that type too and are not
 written on the closure. A block body returns with `return`; an expression body is the result (for a
 `void` closure its value is discarded). `borrow fn(A, inout B) -> R` is the closure type; each parameter may
 carry a mode, and the return type may be omitted for `void`.
@@ -325,7 +325,7 @@ carry a mode, and the return type may be omitted for `void`.
 - A closure expression may only be written as a direct argument of a call whose parameter has a `borrow fn`
   type. It cannot be bound to a variable, stored in a field or payload, returned, or placed in a literal.
 - A `borrow fn` type may only be the type of a parameter of a function or inherent method, and that parameter
-  must be a plain `let` parameter. It is not allowed in struct fields, enum payloads, return types,
+  must be a plain (read-only) parameter. It is not allowed in struct fields, enum payloads, return types,
   `let` annotations, trait methods, or as a type argument. An `extern "C"` function may take one: calling it is unsafe
   (§4.7), and the C side must not keep the closure past the call.
 - A closure-typed parameter may be **called** (`f(x)`) or passed straight on as an argument to another
@@ -516,8 +516,8 @@ match sink res {
   arm that binds no payload. `x` is moved after the match whichever arm ran, so no drop flag is needed (§4.5). Like a
   `sink` argument, `match sink` takes a variable, not a field.
 - Otherwise payload binding borrows from the matched value, read-only.
-
-> **Implementation note:** a binding cannot change the payload in place (`Variant(inout v)`) yet.
+- A payload binding is a bare name: the match decides whether it owns or borrows the payload, so no mode is written on
+  it. A binding cannot change the payload in place.
 - A borrowed non-`@copy` binding refers to the contents of the matched variable for the whole arm. Within that arm the variable, or
   the field that was matched, cannot be assigned, moved or passed as `inout`. Other fields can, and so can `_` arms and
   arms that bind a `@copy` payload. `return o` is allowed, because it ends the arm.

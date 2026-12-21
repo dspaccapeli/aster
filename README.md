@@ -16,7 +16,7 @@
 
 Systems languages usually force a painful trade-off: manual memory safety (C/Zig), a garbage collector (Go), or lifetime annotations and slow builds (Rust). Aster explores a different point in the design space:
 
-- **No GC, no `'a` lifetimes.** References cannot be stored in structs or returned from functions. Ownership and aliasing are checked locally using three parameter modes (`let`, `inout`, `sink`) with deterministic `Drop` — giving you native speed and memory safety without fighting a lifetime solver.
+- **No GC, no `'a` lifetimes.** References cannot be stored in structs or returned from functions. Ownership and aliasing are checked locally using three parameter modes (a plain parameter is a read-only borrow; `inout` and `sink` mark the other two) with deterministic `Drop` — giving you native speed and memory safety without fighting a lifetime solver.
 - **Fast builds that scale to large codebases.** Generics are compiled *once* per package (Swift-style witness tables, not per-type monomorphization), packages compile separately in parallel to C11, and `std/` + locked dependencies are cached machine-wide (`~/.cache/aster/` on Linux, `~/Library/Caches/aster/` on macOS).
 - **Ergonomic, uncolored concurrency.** No `async`/`await` function coloring. Use 1:1 OS threads (`std/thread`) or opt into Go-style work-stealing stackful tasks (`@aster/task`) and non-blocking TCP (`@aster/net`) over the exact same `std/sync` channels, `Mutex`, and `select`.
 - **No data races in safe code.** The compiler works out which types may cross a thread (`Sendable`) and rejects the rest, with no annotations on ordinary types. A library that vouches for a type itself has to write `unsafe` and say why.

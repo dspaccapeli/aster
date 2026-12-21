@@ -13,7 +13,7 @@ commit.
   15 accepted up to 3× in debug and 1.5× in release; it measured at most 1.4×).
 
 **P2. Memory safety without lifetimes, but flexible enough for most programs.**
-- No stored or returned references and no lifetime annotations. Ownership, parameter modes (`let`, `inout`, `sink`) and
+- No stored or returned references and no lifetime annotations. Ownership, parameter modes (read-only by default, `inout`, `sink`) and
   call-site exclusivity are checked locally.
 - When the checker rejects ordinary correct code, that's a problem to fix in the rules (make them more precise), not
   something to work around with new annotations.
