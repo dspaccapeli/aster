@@ -999,8 +999,8 @@ scale(inout v.as_slice(), 2.0)
   Aster over `s.as_ptr()`, and panics if `mid` is past the end.
 - While four `join`s per CPU are already running, `g` runs here after `f` instead, so deeply nested joins do not flood the
   scheduler.
-- Two threads may read the same variable at once. That is safe because a value changes only through `inout` or
-  `sink`, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
+- Two threads may read the same variable at once. That is safe because a value changes only through an `inout`
+  argument or a `sink` capture, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
   through `Ptr` is not `Sendable`, so the closures cannot use it, unless its package promises that this is safe (§6.3).
 
 > **Implementation note:** where the runtime cannot switch stacks (§10.3), `g` runs on an OS thread, and at most one per CPU.
