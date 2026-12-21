@@ -12,7 +12,8 @@
 #
 #   gh attestation verify aster-<os>-<arch>.tar.gz --repo dspaccapeli/aster
 #
-# Everything runs inside main, called on the last line, so a download cut short runs nothing.
+# Requires curl or GNU Wget with TLS certificate verification.
+# Everything runs inside main, called in a complete group on the last line, so a download cut short runs nothing.
 
 main() {
 	set -eu
@@ -137,16 +138,11 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 download() {
 	if have curl; then
-		curl --proto '=https' --tlsv1.2 -fsSL "$1" -o "$2" || die "could not download $1"
-	elif have wget; then
-		# BusyBox wget (Alpine) has no --https-only. The URLs are https either way; the flag refuses http redirects.
-		if wget --help 2>&1 | grep -q -- --https-only; then
-			wget -q --https-only -O "$2" "$1" || die "could not download $1"
-		else
-			wget -q -O "$2" "$1" || die "could not download $1"
-		fi
+		curl --no-insecure --proto '=https' --tlsv1.2 -fsSL "$1" -o "$2" || die "could not download $1"
+	elif have wget && wget --version 2>/dev/null | grep -q '^GNU Wget '; then
+		wget -q --https-only --check-certificate=on -O "$2" "$1" || die "could not download $1"
 	else
-		die "neither curl nor wget was found; install one and try again"
+		die "install curl or GNU Wget to download over verified HTTPS; BusyBox wget may lack certificate verification"
 	fi
 }
 
@@ -162,4 +158,4 @@ sha256() {
 	fi
 }
 
-main "$@"
+{ main "$@"; }

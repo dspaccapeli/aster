@@ -104,6 +104,9 @@ jobs:
   install:
     name: Install from release (${{ matrix.os }})
     needs: build
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
@@ -146,7 +149,7 @@ jobs:
         include:
           - name: Debian, gcc only
             image: debian:stable-slim
-          - name: Alpine, BusyBox wget
+          - name: Alpine, GNU Wget
             image: alpine:latest
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
@@ -167,11 +170,13 @@ jobs:
           aster run
           aster test
 
-      - name: Alpine - install with BusyBox wget and no curl
+      - name: Alpine - install with GNU Wget and no curl
         if: startsWith(matrix.image, 'alpine')
         run: |
+          apk add --no-cache wget
           if command -v curl; then echo 'curl is installed, so this does not test wget'; exit 1; fi
-          wget -qO- "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh" | sh -s "$TAG"
+          wget -q --https-only --check-certificate=on -O install.sh "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/install.sh"
+          sh install.sh "$TAG"
           [ "$("$HOME/.aster/bin/aster" --version)" = "aster $TAG" ]
 
   latest:
@@ -183,11 +188,11 @@ jobs:
       queue: max
     permissions:
       contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Mark the release as latest
         id: mark
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Only a release already marked latest can prevent this tested release from being promoted.
           # The GraphQL query uses literal variables.
