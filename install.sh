@@ -66,7 +66,8 @@ main() {
 	bin="$root/bin"
 
 	tmp="$(mktemp -d 2>/dev/null || mktemp -d -t aster)"
-	trap 'rm -rf "$tmp"' EXIT
+	staged=""
+	trap 'rm -rf "$tmp"; [ -z "$staged" ] || rm -f "$staged"' EXIT
 	trap 'exit 1' HUP INT TERM
 
 	say "downloading $asset (${version:-latest release})"
@@ -83,15 +84,18 @@ main() {
 	[ -f "$tmp/x/aster" ] || die "$asset does not contain the aster binary"
 
 	mkdir -p "$bin"
-	# Copy beside the old binary, then rename over it, so an upgrade never leaves half a file.
-	cp "$tmp/x/aster" "$bin/aster.new"
-	chmod 755 "$bin/aster.new"
-	mv -f "$bin/aster.new" "$bin/aster"
+	[ ! -d "$bin/aster" ] || die "$bin/aster is a directory"
+	# Stage and test the new binary beside the old one before replacing it.
+	staged="$(mktemp "$bin/.aster.XXXXXX")"
+	cp "$tmp/x/aster" "$staged"
+	chmod 755 "$staged"
+	installed_version="$("$staged" --version)" || die "the downloaded aster binary could not run"
+	mv -f "$staged" "$bin/aster"
 	for license in LICENSE-APACHE LICENSE-MIT; do
 		if [ -f "$tmp/x/$license" ]; then cp "$tmp/x/$license" "$root/$license"; fi
 	done
 
-	say "installed $("$bin/aster" --version) to $bin/aster"
+	say "installed $installed_version to $bin/aster"
 
 	if have clang; then
 		:

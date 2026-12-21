@@ -75,8 +75,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+          if draft=$(gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [ "$draft" = true ]; then
+              gh release upload "$TAG" dist/* --clobber
+              gh release edit "$TAG" --draft=false --latest=false
+            else
+              echo "Release $TAG is already published; keeping its assets"
+            fi
           else
             gh release create "$TAG" dist/* --verify-tag --latest=false --title "Aster $TAG" --generate-notes
           fi
@@ -158,6 +163,9 @@ jobs:
     name: Mark as latest and install it like a user
     needs: [install, install-container]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-promote-latest
+      queue: max
     permissions:
       contents: write
     env:
@@ -169,15 +177,19 @@ jobs:
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
           for file in assets/*; do
             gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-ref "refs/tags/$TAG" \
+              --source-digest "$GITHUB_SHA" \
               --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
           done
 
       - name: Mark the release as latest
         id: mark
         run: |
-          # Re-running an older tag must not take "latest" from a newer release.
-          newest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
-            --json tagName --jq '.[].tagName' | sort -V | tail -n 1)
+          # Only a release already marked latest can prevent this tested release from being promoted.
+          current=$(gh api graphql -f query='query($owner: String!, $name: String!) {
+            repository(owner: $owner, name: $name) { latestRelease { tagName } }
+          }' -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" \
+            --jq '.data.repository.latestRelease.tagName // ""')
+          newest=$(printf '%s\n' "$current" "$TAG" | sort -V | tail -n 1)
           if [ "$newest" != "$TAG" ]; then
             echo "$newest is newer than $TAG; leaving it as latest"
             echo "promoted=false" >> "$GITHUB_OUTPUT"
@@ -188,14 +200,15 @@ jobs:
 
       - name: Install through releases/latest, as the documented one-liner does
         if: steps.mark.outputs.promoted == 'true'
+        shell: bash
         run: |
           for attempt in 1 2 3 4 5; do
-            curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh" | sh
-            got=$("$HOME/.aster/bin/aster" --version)
-            if [ "$got" = "aster $TAG" ]; then
+            if curl -fsSL "https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh" | sh &&
+              got=$("$HOME/.aster/bin/aster" --version) &&
+              [ "$got" = "aster $TAG" ]; then
               exit 0
             fi
-            echo "releases/latest served $got, not $TAG (attempt $attempt)"
+            echo "releases/latest did not install aster $TAG (attempt $attempt)"
             sleep 10
           done
           exit 1
