@@ -86,6 +86,21 @@ jobs:
             gh release create "$TAG" dist/* --verify-tag --latest=false --title "Aster $TAG" --generate-notes
           fi
 
+      - name: Verify the provenance of every published file
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir assets
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
+          for file in assets/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-ref "refs/tags/$TAG" \
+              --source-digest "$GITHUB_SHA" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" || {
+                echo "::error::Release $TAG asset ${file##*/} failed provenance verification for commit $GITHUB_SHA. If the tag was moved, publish a new version."
+                exit 1
+              }
+          done
+
   install:
     name: Install from release (${{ matrix.os }})
     needs: build
@@ -171,20 +186,12 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Verify the provenance of every published file
-        run: |
-          mkdir assets
-          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets
-          for file in assets/*; do
-            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --source-ref "refs/tags/$TAG" \
-              --source-digest "$GITHUB_SHA" \
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
-          done
-
       - name: Mark the release as latest
         id: mark
         run: |
           # Only a release already marked latest can prevent this tested release from being promoted.
+          # The GraphQL query uses literal variables.
+          # shellcheck disable=SC2016
           current=$(gh api graphql -f query='query($owner: String!, $name: String!) {
             repository(owner: $owner, name: $name) { latestRelease { tagName } }
           }' -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" \

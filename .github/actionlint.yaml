@@ -1,0 +1,5 @@
+paths:
+  .github/workflows/release.yml:
+    ignore:
+      # GitHub supports queue; remove this when rhysd/actionlint#654 lands.
+      - '^unexpected key "queue" for "concurrency" section\.'

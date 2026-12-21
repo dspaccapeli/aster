@@ -83,10 +83,10 @@ main() {
 	tar -xzf "$tmp/$asset" -C "$tmp/x"
 	[ -f "$tmp/x/aster" ] || die "$asset does not contain the aster binary"
 
-	mkdir -p "$bin"
+	mkdir -p "$bin" || die "cannot create install directory $bin"
 	[ ! -d "$bin/aster" ] || die "$bin/aster is a directory"
 	# Stage and test the new binary beside the old one before replacing it.
-	staged="$(mktemp "$bin/.aster.XXXXXX")"
+	staged="$(mktemp "$bin/.aster.XXXXXX")" || die "cannot write to $bin"
 	cp "$tmp/x/aster" "$staged"
 	chmod 755 "$staged"
 	installed_version="$("$staged" --version)" || die "the downloaded aster binary could not run"
