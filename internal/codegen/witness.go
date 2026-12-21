@@ -156,6 +156,7 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 		e.line("switch ((%s).tag) {", a)
 		e.indent++
 		for i, v := range t.Variants {
+			// void has no Eq, Hash or Debug and @derive rejects it, so a void payload never reaches this witness.
 			if v.Payload == nil || v.Payload == types.Void {
 				e.line("case %d: return true;", i)
 				continue
@@ -205,6 +206,7 @@ func (e *Emitter) emitSynthClone(t *types.Type) {
 		e.line("switch ((%s).tag) {", a)
 		e.indent++
 		for i, v := range t.Variants {
+			// void has no Eq, Hash or Debug and @derive rejects it, so a void payload never reaches this witness.
 			if v.Payload == nil || v.Payload == types.Void {
 				e.line("case %d: return (%s){ .tag = %d };", i, e.cType(t, false), i)
 				continue
@@ -264,6 +266,7 @@ func (e *Emitter) emitSynthDebug(t *types.Type) {
 		e.line("switch ((%s).tag) {", a)
 		e.indent++
 		for i, v := range t.Variants {
+			// void has no Eq, Hash or Debug and @derive rejects it, so a void payload never reaches this witness.
 			if v.Payload == nil || v.Payload == types.Void {
 				e.line("case %d: printf(\"%s.%s\"); break;", i, t.Name, v.Name)
 			} else {
@@ -429,6 +432,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 		if t.HasPayloads() {
 			e.line("switch ((%s).tag) {", a)
 			for i, v := range t.Variants {
+				// void has no Eq, Hash or Debug and @derive rejects it, so a void payload never reaches this witness.
 				if v.Payload != nil && v.Payload != types.Void {
 					e.line("case %d: h = aster_hash_mix(h, %s); break;", i, part(v.Payload, fmt.Sprintf("(%s).%s", a, MangleField(v.Name))))
 				}

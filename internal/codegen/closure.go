@@ -255,7 +255,8 @@ func (e *Emitter) emitLambdaFn(fnName, envType string, info *types.LambdaInfo, h
 	if ret == types.Void {
 		e.line("(void)out_ret;")
 	} else if ret.Kind == types.KindTypeParam {
-		// A caller that knows this type to be void has no storage for the result.
+		// This closure is written once for every T. A caller that knows T to be void passes no result storage (NULL),
+		// as for any closure that returns nothing, so give the write a place to go. Without it that call crashes.
 		e.line("AsterVoid _none;")
 		e.line("if (!out_ret) out_ret = &_none;")
 	}
