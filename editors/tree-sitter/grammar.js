@@ -508,13 +508,13 @@ module.exports = grammar({
       ')',
     ),
 
-    // A call names only `inout` (or the default `let`); a sink parameter moves its argument without a keyword.
+    // A call names only `inout`; every other argument, including one moved into a sink parameter, is written bare.
     argument: $ => seq(
       optional(field('mode', $.argument_mode)),
       $._expression,
     ),
 
-    argument_mode: _ => choice('let', 'inout'),
+    argument_mode: _ => 'inout',
 
     field_expression: $ => prec(PREC.POSTFIX, seq(
       field('value', $._expression),

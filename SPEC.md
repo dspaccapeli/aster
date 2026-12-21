@@ -306,15 +306,15 @@ Every parameter (including `self`) has one of three modes:
    A move-only argument is moved and the caller's variable becomes `Moved`; the callee is responsible for dropping it. A
    `@copy` argument is copied and a `str` shares its text, so the caller keeps using either. Ordinary, method, generic,
    trait, function-value and closure calls all follow this rule, as does `Ptr<T>.write` (§3.6). A temporary moves into the
-   call. Every rule of §4.4 and §4.5 still applies: only whole values move, a borrowed (`let` or `inout`) parameter cannot
+   call. Every rule of §4.4 and §4.5 still applies: only whole values move, a borrowed (plain or `inout`) parameter cannot
    be passed on to a `sink` parameter, one call cannot move a variable it also uses in another argument, and a variable
    cannot be moved in only one branch or out of a loop. Writing `sink` at a call site (`consume(sink buf)`) is an error
    that asks for the keyword to be removed.
 
-   Because the call does not say whether it moves, a change to a callee's parameter mode changes its callers. Changing
-   `let` to `sink` moves an argument that was borrowed: a variable whose last use is that call is now dropped by the
+   Because the call does not say whether it moves, a change to a callee's parameter mode changes its callers. Making a
+   plain parameter `sink` moves an argument that was borrowed: a variable whose last use is that call is now dropped by the
    callee, before the call returns, instead of at the end of the caller's scope, and a use of it after the call becomes a
-   `use of moved value` error. Changing `sink` to `let` makes the caller drop it at the end of its scope again. A `Drop`
+   `use of moved value` error. Removing `sink` makes the caller drop it at the end of its scope again. A `Drop`
    with visible effects (closing a file, releasing a lock, ending a channel's stream) therefore happens at a different
    point, so treat a parameter's mode as part of a function's interface.
 
@@ -999,8 +999,8 @@ scale(inout v.as_slice(), 2.0)
   Aster over `s.as_ptr()`, and panics if `mid` is past the end.
 - While four `join`s per CPU are already running, `g` runs here after `f` instead, so deeply nested joins do not flood the
   scheduler.
-- Two threads may read the same variable at once. That is safe because a value changes only through `inout` or
-  `sink`, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
+- Two threads may read the same variable at once. That is safe because a value changes only through an `inout`
+  argument or a `sink` capture, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
   through `Ptr` is not `Sendable`, so the closures cannot use it, unless its package promises that this is safe (§6.3).
 
 > **Implementation note:** where the runtime cannot switch stacks (§10.3), `g` runs on an OS thread, and at most one per CPU.

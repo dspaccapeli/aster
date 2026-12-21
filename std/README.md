@@ -190,7 +190,7 @@ Dropping a `Listener` or `Conn` closes it.
 ## `std/sync`
 
 What threads share. Every type is a handle: `clone()` gives another handle to the same mutex, value or channel, handles
-move to threads with `sink`, and what they share is freed with the last one. `T` must be `Sendable`. See SPEC §10.1.
+move to threads with a `sink` capture, and what they share is freed with the last one. `T` must be `Sendable`. See SPEC §10.1.
 
 | Item | Description |
 | :--- | :--- |
