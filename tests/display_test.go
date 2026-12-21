@@ -58,7 +58,7 @@ import "std/io"
 import "shape"
 
 fn biggest<T: core.Ord>(sink a: T, sink b: T) -> T {
-    return core.max(sink a, sink b)
+    return core.max(a, b)
 }
 
 fn main() -> i32 {

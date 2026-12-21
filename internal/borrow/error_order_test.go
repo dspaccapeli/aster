@@ -10,9 +10,9 @@ import (
 // random map order come out right now and then.
 func TestConditionalMoveErrorsFollowDeclarationOrder(t *testing.T) {
 	cases := []struct{ name, body string }{
-		{"if", `if q { take3(sink b, sink a, sink c) }`},
-		{"match arms", `match n { 0 => { take3(sink b, sink a, sink c) } _ => {} }`},
-		{"loop with two exits", `take3(sink b, sink a, sink c)
+		{"if", `if q { take3(b, a, c) }`},
+		{"match arms", `match n { 0 => { take3(b, a, c) } _ => {} }`},
+		{"loop with two exits", `take3(b, a, c)
     while q {
         if n == 0 {
             b = mk(4)
@@ -21,7 +21,7 @@ func TestConditionalMoveErrorsFollowDeclarationOrder(t *testing.T) {
         a = mk(5)
         c = mk(6)
     }`},
-		{"right side of &&", `let r = q && take3(sink b, sink a, sink c)`},
+		{"right side of &&", `let r = q && take3(b, a, c)`},
 	}
 	variable := regexp.MustCompile(`conditional move: variable "(\w+)"`)
 	for _, tc := range cases {

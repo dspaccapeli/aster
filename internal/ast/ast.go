@@ -269,7 +269,7 @@ type Expr struct {
 	LHS      ExprID        // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start
 	RHS      ExprID        // Binary rhs, Index expr, Range end
 	Args     []ExprID      // Call arguments, SliceLit elements
-	ArgModes []ParamMode   // Call argument explicit modes (ModeLet if omitted, ModeInout, ModeSink)
+	ArgModes []ParamMode   // Call argument modes as written: ModeInout, or ModeLet if omitted (a sink parameter needs no keyword)
 	TypeArgs []TypeID      // optional explicit generic args e.g. Option<i32>.Some(1)
 	CastType TypeID        // ExprCast target type
 	Fields   []FieldInit   // ExprStructLit field initializers

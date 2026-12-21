@@ -101,7 +101,7 @@ fn max<T: Ord>(sink a: T, sink b: T) -> T {
 fn main() -> i32 {
     let lo = Token { val: 65 } // 'A' (loses -> dropped inside max)
     let hi = Token { val: 66 } // 'B' (wins -> returned, dropped at main exit)
-    let winner = max(sink lo, sink hi)
+    let winner = max(lo, hi)
     if winner.val == 66 {
         return 42
     }

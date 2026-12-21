@@ -37,7 +37,7 @@ fn shower<T: core.Display>(sink x: T) -> owned fn(i32) -> i32 {
 fn pass<T>(sink x: T) -> T { return x }
 fn consumer<T: core.Display>(sink x: T) -> once fn() -> i32 {
     return [sink x] || {
-        let y = pass(sink x)
+        let y = pass(x)
         io.println(y)
         return 3
     }
@@ -90,7 +90,7 @@ fn deep<T: core.Display>(sink x: T) -> owned fn(i32) -> i32 {
     return shower(Option.Some(Option.Some(x)))
 }
 fn start<T: Sendable>(sink f: @sendable once fn() -> Option<T>) {
-    let h = thread.spawn(sink f)                  // detached, so the thread drops the result
+    let h = thread.spawn(f)                       // detached, so the thread drops the result
 }
 fn clobber(n: i32) -> i32 {
     if n == 0 { return 0 }
@@ -214,7 +214,7 @@ impl<T> Reg<T> {
 struct R { s: str }
 fn mk<T>(sink x: T, sink y: T) -> i64 {
     var r = Reg<T> { v: x }
-    return r.put(sink y, |v, n| n + 5)
+    return r.put(y, |v, n| n + 5)
 }
 fn main() -> i32 {
     var r = Reg<i64> { v: 40 }

@@ -70,7 +70,7 @@ impl<T> Vec<T> {
         if self.count == self.cap {
             self.reserve(1)
         }
-        unsafe { self.items.write(self.count, sink x) }
+        unsafe { self.items.write(self.count, x) }
         self.count += 1
     }
 
@@ -91,7 +91,7 @@ impl<T> Vec<T> {
         self.reserve(1)
         unsafe {
             self.items.shift(i, i + 1, self.count - i)
-            self.items.write(i, sink x)
+            self.items.write(i, x)
         }
         self.count += 1
     }
@@ -116,8 +116,8 @@ impl<T> Vec<T> {
         unsafe {
             let a = self.items.take(i)
             let b = self.items.take(j)
-            self.items.write(i, sink b)
-            self.items.write(j, sink a)
+            self.items.write(i, b)
+            self.items.write(j, a)
         }
     }
 

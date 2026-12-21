@@ -100,7 +100,7 @@ func TestCheckMatchesBuild(t *testing.T) {
 		{"borrow error in an import", map[string]string{
 			"app/main.aster": "import \"lib\"\nfn main() -> i32 { return lib.one() }",
 			"lib/lib.aster": lib + "struct R { id: i32 }\nimpl Drop for R { fn drop(inout self) {} }\nfn eat(sink r: R) {}\n" +
-				"fn bad(sink r: R) { eat(sink r)\n eat(sink r) }\n",
+				"fn bad(sink r: R) { eat(r)\n eat(r) }\n",
 		}, []string{"lib.aster:6:"}},
 		{"misuse of an import", map[string]string{
 			"app/main.aster": "import \"lib\"\nfn main() -> i32 { return lib.two() }",

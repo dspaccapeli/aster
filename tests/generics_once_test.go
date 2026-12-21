@@ -95,8 +95,8 @@ fn check<T>(sink x: T, ok: bool) -> Result<T, Oops> {
     return Result.Err(Oops { code: 7, why: text("no") })
 }
 fn twice<T>(sink x: T) -> Result<T, Oops> {
-    let y = check(sink x, true)?
-    return check(sink y, false)
+    let y = check(x, true)?
+    return check(y, false)
 }
 fn dropped<T>(sink x: T) {
     let o = Option<T>.Some(x)
@@ -168,7 +168,7 @@ impl<A: Eq, B: Eq> Eq for Pair<A, B> {
 fn total<T>(v: vec.Vec<T>) -> usize { return v.len() }
 fn copied<T: Clone>(v: vec.Vec<T>) -> vec.Vec<T> { return v.clone() }
 fn has<T: Eq>(vs: vec.Vec<vec.Vec<T>>, x: vec.Vec<T>) -> bool { return vs.contains(x) }
-fn wrap<T>(sink x: T) -> Pair<T, str> { return Pair<T, str>.new(sink x, text("w")) }
+fn wrap<T>(sink x: T) -> Pair<T, str> { return Pair<T, str>.new(x, text("w")) }
 fn same<T: Eq>(a: Pair<T, T>, b: Pair<T, T>) -> bool { return a.eq(b) }
 
 // G<Option<T>> inside G<T>'s method: each call is one more level, with no copy of the method per level.
@@ -319,7 +319,7 @@ func TestClosuresIntoGenericMethods(t *testing.T) {
 struct Bag<T> { items: vec.Vec<T>, k: i32 }
 impl<T> Bag<T> {
     fn new() -> Bag<T> { return Bag<T> { items: vec.Vec.new(), k: 3 } }
-    fn add(inout self, sink x: T) { self.items.push(sink x) }
+    fn add(inout self, sink x: T) { self.items.push(x) }
     fn sum(self, f: borrow fn(T) -> i32) -> i32 {
         var s = 0
         for x in self.items { s += f(x) * self.k }

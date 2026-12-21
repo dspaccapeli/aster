@@ -44,7 +44,7 @@ impl<T> Lazy<T> {
 struct Event<T> { hs: vec.Vec<owned fn(T) -> i64> }
 impl<T> Event<T> {
     fn new() -> Event<T> { return Event { hs: vec.Vec.new() } }
-    fn on(inout self, sink h: owned fn(T) -> i64) { self.hs.push(sink h) }
+    fn on(inout self, sink h: owned fn(T) -> i64) { self.hs.push(h) }
     fn fire(self, x: T) -> i64 {
         var sum = 0 as i64
         for h in self.hs { sum += h(x) }
@@ -58,14 +58,14 @@ fn maybe<T>(sink x: T, yes: bool) -> Option<once fn() -> Option<T>> {
     return Option.Some([sink x] || Option.Some(x))
 }
 fn compose<A, B, C>(sink f: owned fn(sink A) -> B, sink g: owned fn(sink B) -> C) -> owned fn(sink A) -> C {
-    return [sink f, sink g] |x| g(f(sink x))
+    return [sink f, sink g] |x| g(f(x))
 }
 
 // Existing closures and named functions handed to generic code.
 fn inner<A, B>(a: A, f: borrow fn(A) -> B) -> B { return f(a) }
 fn outer<T>(x: T, f: borrow fn(T) -> i64) -> i64 { return inner(x, f) }
-fn give<A, B>(sink a: A, sink f: once fn(sink A) -> B) -> B { return f(sink a) }
-fn give2<T>(sink x: T, sink f: once fn(sink T) -> i64) -> i64 { return give(sink x, sink f) }
+fn give<A, B>(sink a: A, sink f: once fn(sink A) -> B) -> B { return f(a) }
+fn give2<T>(sink x: T, sink f: once fn(sink T) -> i64) -> i64 { return give(x, f) }
 fn each<T>(xs: Slice<T>, f: borrow fn(T)) { for x in xs { f(x) } }
 fn bump<T>(inout x: T, f: borrow fn(inout T)) { f(inout x) }
 fn over<T>(xs: Slice<T>, f: borrow fn(Slice<T>) -> usize) -> usize { return f(xs) }
@@ -126,7 +126,7 @@ fn main() -> i32 {
     e.on([k] |x| x * k)
     e.on(inc)
     let h: owned fn(i64) -> i64 = |x| x - 1
-    e.on(sink h)
+    e.on(h)
     io.println(e.fire(10))
     for g in e.hs { io.println(g(1)) }
     var ep: Event<P> = Event.new()
@@ -135,7 +135,7 @@ fn main() -> i32 {
     io.println(ep.fire(P { a: 1, b: 2, c: 3 }))
 
     let sf: owned fn(i64) -> i64 = [k] |x| x + k
-    let s = same(sink sf)
+    let s = same(sf)
     io.println(s(5))
     let o = once_of(Res { name: "once" })
     io.println(o())
@@ -149,7 +149,7 @@ fn main() -> i32 {
     }
     let len: owned fn(sink str) -> i64 = |t| t.len() as i64
     let twice: owned fn(sink i64) -> i64 = |n| n + n
-    let both = compose(sink len, sink twice)
+    let both = compose(len, twice)
     io.println(both("abcd"))
 
     io.println(outer("abc", |t| t.len() as i64 + 39))
@@ -161,7 +161,7 @@ fn main() -> i32 {
     io.println(inner(8 as i64, kept))
     io.println(give(Res { name: "given" }, name_of))
     let ds: once fn(sink Res) -> str = name_of
-    io.println(give(Res { name: "moved" }, sink ds))
+    io.println(give(Res { name: "moved" }, ds))
     let rs = [Res { name: "x" }, Res { name: "y" }]
     each(rs, show)
     var n = 1 as i64
@@ -364,7 +364,7 @@ fn filter_map<T, U>(xs: Slice<T>, f: borrow fn(T) -> Option<U>) -> vec.Vec<U> {
     var out: vec.Vec<U> = vec.Vec.new()
     for x in xs {
         match f(x) {
-            Option.Some(v) => out.push(sink v)
+            Option.Some(v) => out.push(v)
             Option.None => {}
         }
     }

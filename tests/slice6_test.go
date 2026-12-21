@@ -29,8 +29,8 @@ fn worker(sink job: Job) -> i32 {
 }
 
 fn main() -> i32 {
-    let h1 = thread.spawn(|| worker(sink Job { value: 10 }))
-    let h2 = thread.spawn(|| worker(sink Job { value: 11 }))
+    let h1 = thread.spawn(|| worker(Job { value: 10 }))
+    let h2 = thread.spawn(|| worker(Job { value: 11 }))
     let sum = h1.join() + h2.join() // 20 + 22 = 42
     return core.max(sum, 0)
 }
@@ -78,8 +78,8 @@ fn main() -> i32 {
 
     let w1 = Work { ch: ch.sender(), mu: mu.clone(), atom: atom.clone(), count: 10 }
     let w2 = Work { ch: ch.sender(), mu: mu.clone(), atom: atom.clone(), count: 11 }
-    let h1 = thread.spawn([sink w1] || producer(sink w1))
-    let h2 = thread.spawn([sink w2] || producer(sink w2))
+    let h1 = thread.spawn([sink w1] || producer(w1))
+    let h2 = thread.spawn([sink w2] || producer(w2))
 
     var recv_sum = 0
     ch.each(|v| { recv_sum += v }) // until both producers are done
@@ -148,7 +148,7 @@ fn worker(sink job: Job) -> i32 {
 
 fn main() -> i32 {
     let j = Job { value: 10 }
-    let h = thread.spawn([sink j] || worker(sink j))
+    let h = thread.spawn([sink j] || worker(j))
     let bad = j.value // must fail: j was moved into the worker thread!
     return h.join() + bad
 }

@@ -740,7 +740,7 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 			c.checkRead(callee.LHS)
 		}
 		for _, a := range e.Args {
-			// Ptr<T>.write(sink v) moves v into the pointed-to slot; ptr_mut(inout x) writes x; others read.
+			// Ptr<T>.write(v) moves v into the pointed-to slot; ptr_mut(inout x) writes x; others read.
 			if method == "ptr.write" {
 				c.checkValueUse(a)
 			} else if method == "ptr_mut" {

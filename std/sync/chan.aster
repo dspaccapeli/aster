@@ -3,10 +3,10 @@
 //     let rx = sync.Receiver<Job>.new(64)          // a bounded channel: send waits while 64 are queued
 //     let tx = rx.sender()
 //     thread.spawn([sink rx] || {
-//         rx.each(|job| run(sink job))             // until every sender is gone
+//         rx.each(|job| run(job))                  // until every sender is gone
 //         return 0
 //     })
-//     tx.send(sink job)
+//     tx.send(job)
 
 extern "C" fn aster_chan_new(cap: usize) -> rawptr
 extern "C" fn aster_chan_add(raw: rawptr, sender: bool)
@@ -131,7 +131,7 @@ impl<T> Receiver<T> {
     pub fn each(self, f: borrow fn(sink T)) {
         while true {
             match self.recv() {
-                Option.Some(v) => f(sink v)
+                Option.Some(v) => f(v)
                 Option.None => return
             }
         }
@@ -151,7 +151,7 @@ impl<T> Sender<T> {
             if i == -2 {
                 return Option.Some(v)
             }
-            self.buf.add(i as usize).write(sink v)
+            self.buf.add(i as usize).write(v)
             aster_chan_sent(self.raw, i as usize)
             return Option.None
         }

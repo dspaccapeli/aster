@@ -48,7 +48,7 @@ impl<T> Option<T> {
 
     pub fn map<U>(sink self, f: borrow fn(sink T) -> U) -> Option<U> {
         match sink self {
-            Option.Some(v) => { return Option.Some(f(sink v)) }
+            Option.Some(v) => { return Option.Some(f(v)) }
             Option.None => { return Option.None }
         }
     }
@@ -102,7 +102,7 @@ impl<T, E> Result<T, E> {
     pub fn unwrap_or_else(sink self, f: borrow fn(sink E) -> T) -> T {
         match sink self {
             Result.Ok(v) => { return v }
-            Result.Err(e) => { return f(sink e) }
+            Result.Err(e) => { return f(e) }
         }
     }
 
@@ -122,7 +122,7 @@ impl<T, E> Result<T, E> {
 
     pub fn map<U>(sink self, f: borrow fn(sink T) -> U) -> Result<U, E> {
         match sink self {
-            Result.Ok(v) => { return Result.Ok(f(sink v)) }
+            Result.Ok(v) => { return Result.Ok(f(v)) }
             Result.Err(e) => { return Result.Err(e) }
         }
     }

@@ -215,7 +215,7 @@ func TestEqOperatorErrors(t *testing.T) {
 			`@derive(Eq)
 struct Box { x: i32 }
 fn take(sink b: Box) -> Box { return b }
-fn f(sink b: Box) -> bool { return b == take(sink b) }` + main,
+fn f(sink b: Box) -> bool { return b == take(b) }` + main,
 			"already in use",
 		},
 	}

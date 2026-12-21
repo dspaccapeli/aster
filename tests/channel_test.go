@@ -39,7 +39,7 @@ fn main() -> i32 {
             return 0
         }))
     }
-    core.drop(sink ch)
+    core.drop(ch)
     while hs.len() > 0 {
         match hs.pop() {
             Option.Some(h) => h.join()
@@ -73,7 +73,7 @@ fn main() -> i32 {
             return 0
         })
     }
-    core.drop(sink ch2)
+    core.drop(ch2)
     while hs.len() > 0 {
         match hs.pop() {
             Option.Some(h) => h.join()
@@ -97,9 +97,9 @@ fn main() -> i32 {
             return 0
         }))
     }
-    core.drop(sink quiet)
+    core.drop(quiet)
     time.sleep(time.Duration.from_millis(20))
-    core.drop(sink tx)
+    core.drop(tx)
     while hs.len() > 0 {
         match hs.pop() {
             Option.Some(h) => h.join()
@@ -121,14 +121,14 @@ fn main() -> i32 {
     let first = full.sender()
     var one = vec.Vec<i64>.new()
     one.push(1)
-    first.send(sink one)
+    first.send(one)
     for k in 0..3 {
         let tx = full.sender()
         let b = back.clone()
         rs.push(thread.spawn([sink tx, sink b] || {
             var v = vec.Vec<i64>.new()
             v.push(2)
-            match tx.send(sink v) {
+            match tx.send(v) {
                 Option.Some(w) => { b.add(w.len() as i64) }
                 Option.None => return 1
             }
@@ -136,7 +136,7 @@ fn main() -> i32 {
         }))
     }
     time.sleep(time.Duration.from_millis(20))
-    core.drop(sink full)
+    core.drop(full)
     while rs.len() > 0 {
         match rs.pop() {
             Option.Some(h) => h.join()

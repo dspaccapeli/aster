@@ -64,7 +64,7 @@ elements are its holder's to drop. Nothing is bounds-checked, so all but `empty`
 | Item | Description |
 | :--- | :--- |
 | `Own<T>.empty()`, `resize(n)` | No memory; room for `n` elements, keeping those that fit |
-| `write(i, sink v)`, `take(i) -> T`, `drop_at(i)`, `shift(from, to, n)` | Move an element in, out, drop it, or move `n` of them. They take `inout self` |
+| `write(i, sink v: T)`, `take(i) -> T`, `drop_at(i)`, `shift(from, to, n)` | Move an element in, out, drop it, or move `n` of them. They take `inout self` |
 | `own[i]`, `view(n)` | Element `i`; the first `n` as a `Slice<T>` |
 | `as_ptr()` | The `Ptr<T>`, for C. Writing through it without holding the value as `inout` is not safe |
 
@@ -112,7 +112,7 @@ Streaming traits & helpers (zero-copy `Slice<u8>` buffers):
 | :--- | :--- |
 | `Vec<T>.new()`, `Vec<T>.with_capacity(n)` | An empty vector. `new` does not allocate |
 | `len`, `is_empty`, `capacity`, `reserve(n)`, `truncate(n)`, `clear` | Size. `reserve` makes room for `n` more elements |
-| `push(sink x)`, `pop() -> Option<T>`, `insert(i, sink x)`, `remove(i) -> T`, `swap(i, j)` | Changing it |
+| `push(sink x: T)`, `pop() -> Option<T>`, `insert(i, sink x: T)`, `remove(i) -> T`, `swap(i, j)` | Changing it |
 | `v[i]`, `as_slice()` | Access. The slice is a view to pass to a function |
 | `contains(x)`, `index_of(x) -> Option<usize>`, `eq` | If `T` has `Eq` |
 | `extend(xs: Slice<T>)`, `clone`, `get(i) -> Option<T>` | If `T` has `Clone`. `get` gives a copy, or `None` out of bounds |
@@ -129,8 +129,8 @@ them in that order on every run.
 | Item | Description |
 | :--- | :--- |
 | `Map<K, V>.new()`, `len`, `is_empty`, `clear` | An empty map does not allocate |
-| `insert(sink k, sink v)` | Adds `k`, or gives it the value `v` if it is there already |
-| `update(sink k, init, f)` | Single-lookup insert or update: runs `f(inout v)` if `k` is present, otherwise inserts `init()` |
+| `insert(sink k: K, sink v: V)` | Adds `k`, or gives it the value `v` if it is there already |
+| `update(sink k: K, init, f)` | Single-lookup insert or update: runs `f(inout v)` if `k` is present, otherwise inserts `init()` |
 | `m[k]` | The value, to read or change (`m[k] += 1`). Panics if `k` is missing; `m[k] = v` does not add a key |
 | `contains(k)`, `remove(k) -> bool` | `remove` says whether `k` was there. The last entry takes the removed one's place |
 | `get(k) -> Option<V>` | A copy of the value, or `None`. Needs `V: Clone` |
@@ -150,7 +150,7 @@ OS threads on top of `pthread`.
 
 | Item | Description |
 | :--- | :--- |
-| `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(sink job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. What it captures and returns must be `Sendable`. |
+| `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. What it captures and returns must be `Sendable`. |
 | `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result |
 | `Bound`, `Bound.new()` | A field for a type that must stay on the thread that made it, such as a window: `struct Window { id: i64, home: thread.Bound }` is not `Sendable`. `new` panics in a task, which can change threads |
 
@@ -161,7 +161,7 @@ and threads share through `std/sync`, whose waits park a task instead of blockin
 
 | Item | Description |
 | :--- | :--- |
-| `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(sink job))` |
+| `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(job))` |
 | `Task<T>.join(sink self) -> T` | Waits for the task and returns its result; dropping a `Task<T>` without joining lets it finish on its own and drops its result |
 | `join(f: @sendable borrow fn(), g: @sendable borrow fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
 | `sleep(ms: i64)` | Waits `ms` milliseconds while other tasks run |
@@ -194,13 +194,13 @@ move to threads with `sink`, and what they share is freed with the last one. `T`
 
 | Item | Description |
 | :--- | :--- |
-| `Mutex<T>.new(sink v)` | A value threads change one at a time |
+| `Mutex<T>.new(sink v: T)` | A value threads change one at a time |
 | `m.lock<R>(f: borrow fn(inout T) -> R) -> R` | Runs `f` with the lock held and returns its result: `m.lock(\|n\| { n += 1 })`, `let v = m.lock(\|n\| n)`. Locking it again inside `f` panics. |
-| `Shared<T>.new(sink v)`, `s.read<R>(f: borrow fn(T) -> R) -> R` | A value threads read and nobody changes |
+| `Shared<T>.new(sink v: T)`, `s.read<R>(f: borrow fn(T) -> R) -> R` | A value threads read and nobody changes |
 | `Atomic.new(v: i64)` | `load`, `store`, `add` (returns the new value), `compare_exchange(expected, desired) -> bool` |
 | `Receiver<T>.new(capacity)` | A bounded channel, seen from its receiving end |
 | `rx.sender() -> Sender<T>` | A sender for it; clone either end for more |
-| `tx.send(sink v) -> Option<T>` | Queues `v`, waiting while the channel is full; `Some(v)` gives it back if no receiver is left |
+| `tx.send(sink v: T) -> Option<T>` | Queues `v`, waiting while the channel is full; `Some(v)` gives it back if no receiver is left |
 | `rx.recv() -> Option<T>` | The next value, waiting for one; `None` once every sender is gone and the queue is empty |
 | `rx.each(f: borrow fn(sink T))` | Runs `f` on each value until the stream ends |
 | `select(body: borrow fn(inout Select)) -> bool` | Waits until one case named in `body` can run, runs it and returns `true`; `false` once every channel ended and there is no timeout. `body` may run several times, so it should only name cases. |
@@ -208,7 +208,7 @@ move to threads with `sink`, and what they share is freed with the last one. `T`
 | `s.send<T>(tx: Sender<T>, f: borrow fn() -> T)` | A case: sends the value returned by `f` once `tx` has room (`f` only runs if this case is chosen; pair with `Option.take()` for non-`@copy` values) |
 | `s.timeout(ms: u64, f: borrow fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
 
-`core.drop(sink x)` drops a handle early, as in `core.drop(sink tx)` to end a stream.
+`core.drop(sink x: T)` drops a handle early, as in `core.drop(tx)` to end a stream.
 
 ## `std/time`
 

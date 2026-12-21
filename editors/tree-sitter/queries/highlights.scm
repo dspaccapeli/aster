@@ -55,6 +55,7 @@
 "return" @keyword.return
 
 (param_mode) @keyword.modifier
+(argument_mode) @keyword.modifier
 (visibility_modifier) @keyword.modifier
 
 ; Built-in & User Types
