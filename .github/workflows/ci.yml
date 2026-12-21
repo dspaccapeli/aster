@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_call:
 
 jobs:
   linux:
@@ -77,3 +78,12 @@ jobs:
 
       - name: Generate, parse all .aster files, check highlights
         run: editors/tree-sitter/check.sh
+
+  shellcheck:
+    name: Install script (POSIX sh)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shellcheck (POSIX sh)
+        run: shellcheck --shell=sh install.sh
