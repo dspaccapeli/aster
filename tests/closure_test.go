@@ -228,13 +228,13 @@ fn main() -> i32 { return 0 }`, "cannot be passed for the type parameter"},
     var v: i32 = 1
     apply(inout v, |x| x + v)
     return v
-}`, `this closure captures "v" as let while it is already passed as inout`},
+}`, `this closure captures "v" as read-only while it is already passed as inout`},
 		{"closure writes what the call also reads", closureHeader + `fn two(a: i32, f: borrow fn()) {}
 fn main() -> i32 {
     var v: i32 = 1
     two(v, || { v += 1 })
     return v
-}`, `this closure captures "v" as inout while it is already passed as let`},
+}`, `this closure captures "v" as inout while it is already passed as read-only`},
 		{"closure writes what the call passes inout", closureHeader + `fn main() -> i32 {
     var v: i32 = 1
     apply(inout v, |x| { v = 2
@@ -246,7 +246,7 @@ fn main() -> i32 {
     var v: i32 = 1
     two(|| { let z = v }, inout v)
     return v
-}`, `cannot pass "v" as inout while a closure argument already captures it as let`},
+}`, `cannot pass "v" as inout while a closure argument already captures it as read-only`},
 		{"two closures capturing the same variable", closureHeader + `fn pair(f: borrow fn(), g: borrow fn()) {}
 fn main() -> i32 {
     var v: i32 = 1

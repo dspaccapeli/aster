@@ -79,6 +79,14 @@ func pathsOverlap(a, b accessPath) bool {
 	return true
 }
 
+// modeWord names how an argument is passed in a diagnostic: the default read-only borrow has no keyword.
+func modeWord(m ast.ParamMode) string {
+	if m == ast.ModeLet {
+		return "read-only"
+	}
+	return m.String()
+}
+
 func checkCallExclusivity(diags *diag.Bag, paths []accessPath) {
 	for i := 0; i < len(paths); i++ {
 		for j := i + 1; j < len(paths); j++ {
@@ -91,13 +99,13 @@ func checkCallExclusivity(diags *diag.Bag, paths []accessPath) {
 				case a.thread || b.thread:
 					diags.Add(b.span, "%q may run on two threads at once here, but a borrow fn may change what it captured: take an owned fn, which only reads its captures, or use it once", b.root)
 				case b.captured && a.captured:
-					diags.Add(b.span, "aliasing violation: two closure arguments capture %q as %s and %s in the same call", b.root, b.mode, a.mode)
+					diags.Add(b.span, "aliasing violation: two closure arguments capture %q as %s and %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode))
 				case b.captured:
-					diags.Add(b.span, "aliasing violation: this closure captures %q as %s while it is already passed as %s in the same call", b.root, b.mode, a.mode)
+					diags.Add(b.span, "aliasing violation: this closure captures %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode))
 				case a.captured:
-					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while a closure argument already captures it as %s in the same call", b.root, b.mode, a.mode)
+					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while a closure argument already captures it as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode))
 				default:
-					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while it is already passed as %s in the same call", b.root, b.mode, a.mode)
+					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode))
 				}
 			}
 		}

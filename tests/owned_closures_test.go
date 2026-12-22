@@ -166,7 +166,7 @@ fn main() -> i32 { let s = S { f: || 1 }
  return s.f() }`, "partial move"},
 		{"a closure moving a variable another argument uses", `fn both(r: R, sink f: once fn() -> i32) -> i32 { return f() }
 fn main() -> i32 { let r = mk()
- return both(r, [sink r] || take(sink r)) }`, `cannot pass "r" as sink while it is already passed as let`},
+ return both(r, [sink r] || take(sink r)) }`, `cannot pass "r" as sink while it is already passed as read-only`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
