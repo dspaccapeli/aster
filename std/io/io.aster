@@ -141,7 +141,7 @@ pub fn write_all<W: Writer>(inout w: W, buf: Slice<u8>) -> Result<usize, Error> 
 pub fn copy<R: Reader, W: Writer>(inout r: R, inout w: W) -> Result<usize, Error> {
     let chunk_size: usize = 8192
     unsafe {
-        let buf: Ptr<u8> = ptr_alloc(chunk_size)
+        let buf = Ptr<u8>.alloc(chunk_size)
         let res = copy_through(inout r, inout w, inout buf.as_slice(chunk_size))
         buf.free()
         return res

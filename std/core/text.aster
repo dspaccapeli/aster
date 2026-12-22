@@ -49,7 +49,7 @@ impl Drop for Builder {
 impl Builder {
     // An empty builder. It allocates nothing until text is added.
     pub fn new() -> Builder {
-        unsafe { return Builder { ptr: ptr_null(), count: 0, cap: 0 } }
+        return Builder { ptr: Ptr<u8>.null(), count: 0, cap: 0 }
     }
 
     // An empty builder with room for `n` bytes.
@@ -100,7 +100,7 @@ impl Builder {
         unsafe {
             let p = b.ptr
             let n = b.count
-            b.ptr = ptr_null()
+            b.ptr = Ptr<u8>.null()
             b.count = 0
             b.cap = 0
             return aster_builder_into_str(p, n)

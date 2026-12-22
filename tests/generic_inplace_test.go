@@ -105,10 +105,10 @@ fn main() -> i32 {
     replace_bound(Option.Some(res("i-old")), res("i-new"), name_of)
     replace_unbound(Option.Some(res("j-old")), res("j-new"), name_of)
     unsafe {
-        let p: Ptr<Option<Res>> = ptr_alloc(1)
+        let p = Ptr<Option<Res>>.alloc(1)
         p.write(Option.Some(res("k")))
         take_free(p, name_of)
-        let q: Ptr<Option<Res>> = ptr_alloc(1)
+        let q = Ptr<Option<Res>>.alloc(1)
         q.write(Option.Some(res("l-old")))
         take_overwrite(q, res("l-new"))
         show(q.take())

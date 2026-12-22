@@ -803,7 +803,8 @@ func (c *Checker) genericInstanceFor(tm *Template, e ast.Expr, expected *Type) *
 
 // staticCallTarget returns the type named by the receiver of `Receiver.f(...)` when that is a type
 // rather than a value: a plain struct, or a generic struct with explicit or expected arguments, of this
-// package or (as in `vec.Vec<i32>`) another one. It returns nil when the receiver is not a type name.
+// package or (as in `vec.Vec<i32>`) another one, or a Ptr with such arguments. It returns nil when the receiver is not
+// a type name.
 func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *Type {
 	root := recv
 	if recv.Kind == ast.ExprField {
@@ -814,6 +815,16 @@ func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *
 	}
 	if _, _, isLocal := c.resolveLocal(root.Text); isLocal {
 		return nil
+	}
+	if recv.Kind == ast.ExprIdent && recv.Text == "Ptr" {
+		if len(recv.TypeArgs) > 0 {
+			return c.resolvePtr(recv.TypeArgs, recv.Span)
+		}
+		if expected != nil && expected.Kind == KindPtr {
+			return expected
+		}
+		c.diags.Add(recv.Span, "cannot tell which Ptr<...> this makes: write Ptr<Type>.%s(...) or use it where the type is known (a typed let, a return, an argument)", name)
+		return Invalid
 	}
 	var tm *Template
 	var t *Type

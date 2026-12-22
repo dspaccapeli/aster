@@ -23,10 +23,10 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		return Void
 	}
 
-	// Built-in pointer constructors `ptr_alloc(n)`, `ptr_null()`, and `ptr_mut(inout x)`.
-	if callee.Kind == ast.ExprIdent && (callee.Text == "ptr_alloc" || callee.Text == "ptr_null" || callee.Text == "ptr_mut") {
+	// Built-in `ptr_mut(inout x)`: the pointer to a place.
+	if callee.Kind == ast.ExprIdent && callee.Text == "ptr_mut" {
 		if _, user := c.lookupFn(callee.Text); !user {
-			return c.checkPtrConstructor(eid, e, callee, expected)
+			return c.checkPtrMut(eid, e, callee)
 		}
 	}
 
@@ -38,6 +38,9 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 					c.checkExpr(a, nil)
 				}
 				return Invalid
+			}
+			if t.Kind == KindPtr {
+				return c.checkPtrStatic(eid, e, callee, t)
 			}
 			sig := t.Methods[callee.Text]
 			if sig == nil {
@@ -290,6 +293,13 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		switch callee.Text {
 		case "println", "print", "eprintln", "eprint":
 			c.diags.Add(callee.Span, "undefined function %q; did you mean io.%s? Add: import \"std/io\"", callee.Text, callee.Text)
+		case "ptr_alloc", "ptr_null":
+			ptr := "Ptr<T>"
+			if expected != nil && expected.Kind == KindPtr {
+				ptr = expected.String()
+			}
+			now := map[string]string{"ptr_alloc": "alloc(n)", "ptr_null": "null()"}[callee.Text]
+			c.diags.Add(callee.Span, "undefined function %q: it is now written %s.%s", callee.Text, ptr, now)
 		default:
 			c.diags.Add(callee.Span, "undefined function %q", callee.Text)
 		}

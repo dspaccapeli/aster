@@ -273,14 +273,14 @@ fn main() -> i32 {
         io.println(file.is_null())
         io.println(fclose(file))
 
-        let out: Ptr<Ptr<void>> = ptr_alloc(1)
+        let out = Ptr<Ptr<void>>.alloc(1)
         io.println(posix_memalign(out, 64, 64))
         let block = out.read()
         io.println(block.is_null())
         free(block)
         out.free()
 
-        let key: Ptr<u64> = ptr_alloc(1)
+        let key = Ptr<u64>.alloc(1)
         io.println(pthread_key_create(key, done))
         key.free()
     }

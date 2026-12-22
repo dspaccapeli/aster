@@ -143,7 +143,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 - **No stored or returned references, partial moves, unwinding panics, `async`/`await`, or macros.**
 - **`Slice<T>` is a non-escaping borrowed view:** usable (`s[i]`, `s[a..b]`, `s.len()`) and passable to calls, but not stored, copied, or returned.
 - **Simple iteration and matching:** `for` reads elements (loop over indexes to mutate); `match` reads payloads or moves them out with `match sink`.
-- **Explicit `unsafe` boundary:** `rawptr`, `Ptr<T>`, and `extern "C"` require `unsafe`, and external packages using `unsafe`, `.c` files, or `link` must be approved via `allow_unsafe` in the root `aster.pkg`.
+- **Explicit `unsafe` boundary:** `Ptr<T>` and `extern "C"` require `unsafe`, and external packages using `unsafe`, `.c` files, or `link` must be approved via `allow_unsafe` in the root `aster.pkg`.
 
 ---
 

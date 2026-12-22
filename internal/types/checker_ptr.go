@@ -8,7 +8,19 @@ import (
 // Typed pointers (Ptr<T>) are the unchecked primitive that library types such as vectors are built
 // from. They are plain copyable values with no ownership or lifetime: whoever holds one is
 // responsible for allocating, initialising, dropping and freeing what it points at. Every
-// operation except is_null therefore requires an unsafe context.
+// operation except null and is_null therefore requires an unsafe context.
+//
+// Ptr<void> is C's void*: a pointer to something whose type is not known. Although a void value takes a byte, there is
+// no element to allocate, move or count, so code that writes the type Ptr<void> can only make a null one, test it,
+// compare it and pass it on. Generic code on a Ptr<T> does not know that its T is void, and handles void values.
+
+// isOpaquePtr reports whether t is Ptr<void>.
+func (t *Type) isOpaquePtr() bool { return t.Kind == KindPtr && t.Elem.Kind == KindVoid }
+
+func (c *Checker) noElements(op string, span diag.Span) *Type {
+	c.diags.Add(span, "%s is not available on Ptr<void>, an opaque pointer: nothing is known about what it points at or how that was allocated", op)
+	return Invalid
+}
 
 func (c *Checker) requireUnsafeOp(what string, span diag.Span) {
 	if c.unsafeDepth == 0 {
@@ -16,53 +28,48 @@ func (c *Checker) requireUnsafeOp(what string, span diag.Span) {
 	}
 }
 
-func (c *Checker) checkPtrConstructor(eid ast.ExprID, e ast.Expr, callee ast.Expr, expected *Type) *Type {
-	name := callee.Text
-	if name == "ptr_mut" {
-		if len(e.Args) != 1 {
-			c.diags.Add(e.Span, "ptr_mut expects 1 argument, got %d", len(e.Args))
-			return Invalid
-		}
-		c.requireUnsafeOp("ptr_mut", callee.Span)
-		arg := e.Args[0]
-		argSpan := c.file.Exprs[arg].Span
-		if len(e.ArgModes) == 0 || e.ArgModes[0] != ast.ModeInout {
-			c.diags.Add(argSpan, "argument 1 to \"ptr_mut\" requires 'inout' at call site")
-		}
-		c.checkAssignable(arg)
-		at := c.checkExpr(arg, nil)
-		if at == Invalid {
-			return Invalid
-		}
-		if c.noSlice(at, argSpan, "be pointed to by Ptr") == Invalid {
-			return Invalid
-		}
-		c.checked.BuiltinMethods[eid] = "ptr_mut"
-		return c.checked.InternPtr(at)
-	}
-	want := 0
-	if name == "ptr_alloc" {
-		want = 1
-	}
-	if len(e.Args) != want {
-		c.diags.Add(e.Span, "%s expects %d argument(s), got %d", name, want, len(e.Args))
+// checkPtrMut checks ptr_mut(inout x), whose element type is that of the place x.
+func (c *Checker) checkPtrMut(eid ast.ExprID, e ast.Expr, callee ast.Expr) *Type {
+	if len(e.Args) != 1 {
+		c.diags.Add(e.Span, "ptr_mut expects 1 argument, got %d", len(e.Args))
 		return Invalid
 	}
-	if expected == nil || expected.Kind != KindPtr {
-		c.diags.Add(e.Span, "%s needs a known Ptr<T> type: use it where a Ptr<T> is expected (a typed let, a field, an argument or a return)", name)
+	c.requireUnsafeOp("ptr_mut", callee.Span)
+	arg := e.Args[0]
+	argSpan := c.file.Exprs[arg].Span
+	if len(e.ArgModes) == 0 || e.ArgModes[0] != ast.ModeInout {
+		c.diags.Add(argSpan, "argument 1 to \"ptr_mut\" requires 'inout' at call site")
+	}
+	c.checkAssignable(arg)
+	at := c.checkExpr(arg, nil)
+	if at == Invalid {
 		return Invalid
 	}
-	if want == 1 {
-		c.requireUnsafeOp("ptr_alloc", callee.Span)
-		c.argOK[e.Args[0]] = true
-		if at := c.checkExpr(e.Args[0], Usize); at != Invalid && at != Usize {
-			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "ptr_alloc expects a usize element count, got %s", at)
-		}
-		c.checked.BuiltinMethods[eid] = "ptr_alloc"
-	} else {
-		c.checked.BuiltinMethods[eid] = "ptr_null"
+	if c.noSlice(at, argSpan, "be pointed to by Ptr") == Invalid {
+		return Invalid
 	}
-	return expected
+	c.checked.BuiltinMethods[eid] = "ptr_mut"
+	return c.checked.InternPtr(at)
+}
+
+// checkPtrStatic checks Ptr<T>.alloc(n) and Ptr<T>.null(), where pt is the Ptr<T>.
+func (c *Checker) checkPtrStatic(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt *Type) *Type {
+	var params []ParamInfo
+	switch callee.Text {
+	case "alloc":
+		if pt.isOpaquePtr() {
+			return c.noElements("alloc()", callee.Span)
+		}
+		c.requireUnsafeOp(pt.String()+".alloc()", callee.Span)
+		params = []ParamInfo{{Mode: ast.ModeLet, Type: Usize}}
+	case "null":
+	default:
+		c.noMethod(pt, "function", callee)
+		return Invalid
+	}
+	c.checked.BuiltinMethods[eid] = "Ptr." + callee.Text
+	c.checkCallArgs(e, &FnSig{Name: callee.Text, Params: params, Return: pt}, 0)
+	return pt
 }
 
 func (c *Checker) checkPtrMethod(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt *Type) *Type {
@@ -103,12 +110,15 @@ func (c *Checker) checkPtrMethod(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt
 		if !c.curSameThread {
 			c.requireSendableForC(elem, callee.Span, pt.String()+".as_raw()")
 		}
-		ret = RawPtr
+		ret = c.checked.InternPtr(Void)
 	case "type_info":
-		ret = RawPtr
+		ret = c.checked.InternPtr(Void)
 	default:
 		c.diags.Add(callee.Span, "type %s has no method %q", pt, callee.Text)
 		return Invalid
+	}
+	if pt.isOpaquePtr() && callee.Text != "is_null" {
+		return c.noElements(callee.Text+"()", callee.Span)
 	}
 	if !safe {
 		c.requireUnsafeOp(pt.String()+"."+callee.Text+"()", callee.Span)

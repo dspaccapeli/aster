@@ -8,31 +8,31 @@
 //     })
 //     tx.send(job)
 
-extern "C" fn aster_chan_new(cap: usize) -> rawptr
-extern "C" fn aster_chan_add(raw: rawptr, sender: bool)
-extern "C" fn aster_chan_remove(raw: rawptr, sender: bool) -> bool
-extern "C" fn aster_chan_try_send(raw: rawptr) -> i64
-extern "C" fn aster_chan_sent(raw: rawptr, index: usize)
-extern "C" fn aster_chan_try_recv(raw: rawptr) -> i64
-extern "C" fn aster_chan_received(raw: rawptr, index: usize)
-extern "C" fn aster_chan_wait(raw: rawptr, for_room: bool)
-extern "C" fn aster_chan_free(raw: rawptr)
+extern "C" fn aster_chan_new(cap: usize) -> Ptr<void>
+extern "C" fn aster_chan_add(raw: Ptr<void>, sender: bool)
+extern "C" fn aster_chan_remove(raw: Ptr<void>, sender: bool) -> bool
+extern "C" fn aster_chan_try_send(raw: Ptr<void>) -> i64
+extern "C" fn aster_chan_sent(raw: Ptr<void>, index: usize)
+extern "C" fn aster_chan_try_recv(raw: Ptr<void>) -> i64
+extern "C" fn aster_chan_received(raw: Ptr<void>, index: usize)
+extern "C" fn aster_chan_wait(raw: Ptr<void>, for_room: bool)
+extern "C" fn aster_chan_free(raw: Ptr<void>)
 
 // The receiving end of a channel. Several receivers, made with clone(), share the values: each goes to one of them.
 pub struct Receiver<T> {
-    raw: rawptr, // the ring's positions and stamps, the waiters and the counts (chan.c)
+    raw: Ptr<void>, // the ring's positions and stamps, the waiters and the counts (chan.c)
     buf: Ptr<T>, // the queued values
 }
 
 // The sending end. The stream ends, after the values already sent, once the channel has had a sender and every one
 // of them is gone.
 pub struct Sender<T> {
-    raw: rawptr,
+    raw: Ptr<void>,
     buf: Ptr<T>,
 }
 
 // What the last handle of a channel does: drop the values nobody received, and free the buffer and the block.
-unsafe fn free_channel<T>(raw: rawptr, buf: Ptr<T>) {
+unsafe fn free_channel<T>(raw: Ptr<void>, buf: Ptr<T>) {
     while true {
         let i = aster_chan_try_recv(raw)
         if i < 0 {
@@ -95,7 +95,7 @@ impl<T: Sendable> Receiver<T> {
         if capacity == 0 {
             panic("a channel needs a capacity of at least 1")
         }
-        unsafe { return Receiver<T> { raw: aster_chan_new(capacity), buf: ptr_alloc(capacity) } }
+        unsafe { return Receiver<T> { raw: aster_chan_new(capacity), buf: Ptr<T>.alloc(capacity) } }
     }
 }
 

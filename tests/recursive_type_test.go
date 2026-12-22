@@ -57,7 +57,7 @@ impl Drop for List {
 impl List {
     pub fn push(inout self, v: i32) {
         unsafe {
-            let p: Ptr<Node> = ptr_alloc(1)
+            let p = Ptr<Node>.alloc(1)
             p.write(Node { value: v, next: self.head })
             self.head = p
         }
@@ -72,13 +72,13 @@ impl List {
         }
     }
 }
-pub fn empty() -> List { return List { head: ptr_null() } }
+pub fn empty() -> List { return List { head: Ptr<Node>.null() } }
 `
 	const app = `import "list"
 fn main() -> i32 {
     var l = list.empty()
     for i in 0..5 { l.push(i) }
-    let t = list.Tree { left: ptr_null(), both: Option.None }
+    let t = list.Tree { left: Ptr<Option<list.Tree>>.null(), both: Option.None }
     match l.pop() {
         Option.Some(v) => { return v }     // the other four nodes are freed by Drop
         Option.None => { return 99 }

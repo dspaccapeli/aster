@@ -119,7 +119,7 @@ impl Bag {
     borrow view(self) -> Slice<i32> { unsafe { return self.p.as_slice(1) } }
 }
 fn main() -> i32 {
-    var b = Bag { p: ptr_null() }
+    var b = Bag { p: Ptr<i32>.null() }
     b.view()[0] = 1
     return 0
 }`,
@@ -133,7 +133,7 @@ impl Bag {
 }
 fn touch(inout s: Slice<i32>) {}
 fn main() -> i32 {
-    var b = Bag { p: ptr_null() }
+    var b = Bag { p: Ptr<i32>.null() }
     touch(inout b.view())
     return 0
 }`,

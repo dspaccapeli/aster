@@ -15,7 +15,7 @@ func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, meth
 	consumed := e.consumedNow
 	e.consumedNow = false
 	switch method {
-	case "ptr_alloc", "ptr_null":
+	case "Ptr.alloc", "Ptr.null":
 		pt := e.checked.ExprTypes[eid]
 		return e.ptrOp(method, pt, "", eid, e.renderArgs(ex.Args))
 	case "ptr_mut":
@@ -71,7 +71,8 @@ func (e *Emitter) renderArgs(args []ast.ExprID) []string {
 func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, args []string) string {
 	elem := pt.Elem
 	generic := opaque(elem)
-	ct := e.cType(elem, false) // p may be a void* (for Ptr<void>), so it is cast to ct* where it is dereferenced
+	ct := e.cType(elem, false)
+	ptr := e.cType(pt, false)
 	var size string
 	if generic {
 		size = e.typeInfoExpr(elem) + "->size"
@@ -79,25 +80,25 @@ func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, arg
 		size = "sizeof(" + ct + ")"
 	}
 	switch op {
-	case "ptr_null":
-		return fmt.Sprintf("((%s*)NULL)", ct)
-	case "ptr_alloc":
-		return fmt.Sprintf("((%s*)aster_alloc(aster_array_size((size_t)(%s), %s, %s)))", ct, args[0], size, e.panicLoc(eid))
+	case "Ptr.null":
+		return fmt.Sprintf("((%s)NULL)", ptr)
+	case "Ptr.alloc":
+		return fmt.Sprintf("((%s)aster_alloc(aster_array_size((size_t)(%s), %s, %s)))", ptr, args[0], size, e.panicLoc(eid))
 	case "add":
 		if generic {
 			return fmt.Sprintf("aster_ptr_add((void*)(%s), (size_t)(%s), %s)", p, args[0], size)
 		}
-		return fmt.Sprintf("((%s*)aster_ptr_add((void*)(%s), (size_t)(%s), %s))", ct, p, args[0], size)
+		return fmt.Sprintf("((%s)aster_ptr_add((void*)(%s), (size_t)(%s), %s))", ptr, p, args[0], size)
 	case "read", "take":
 		if generic {
 			return fmt.Sprintf("(%s)", p) // a T value is a pointer to its storage
 		}
-		return fmt.Sprintf("(*(%s*)(%s))", ct, p)
+		return fmt.Sprintf("(*(%s))", p)
 	case "write":
 		if generic {
 			return fmt.Sprintf("(memmove((%s), (%s), %s), (void)0)", p, args[0], size)
 		}
-		return fmt.Sprintf("((void)(*(%s*)(%s) = %s))", ct, p, args[0])
+		return fmt.Sprintf("((void)(*(%s) = %s))", p, args[0])
 	case "drop_in_place":
 		switch {
 		case generic:
@@ -109,7 +110,7 @@ func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, arg
 	case "free":
 		return fmt.Sprintf("aster_free((void*)(%s))", p)
 	case "realloc":
-		return fmt.Sprintf("((%s*)aster_realloc((void*)(%s), aster_array_size((size_t)(%s), %s, %s)))", ct, p, args[0], size, e.panicLoc(eid))
+		return fmt.Sprintf("((%s)aster_realloc((void*)(%s), aster_array_size((size_t)(%s), %s, %s)))", ptr, p, args[0], size, e.panicLoc(eid))
 	case "copy_from":
 		return fmt.Sprintf("aster_ptr_copy_from((void*)(%s), (const void*)(%s), (size_t)(%s), %s)", p, args[0], args[1], size)
 	case "as_slice":

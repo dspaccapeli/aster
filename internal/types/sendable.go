@@ -53,7 +53,7 @@ func (n notSendable) why(t *Type, path []string) string {
 		part = "it is "
 	}
 	switch t.Kind {
-	case KindPtr, KindRawPtr:
+	case KindPtr:
 		if len(path) == 0 {
 			return part + "a raw pointer"
 		}

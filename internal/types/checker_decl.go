@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 )
 
 func (c *Checker) registerTrait(d ast.Decl) {
@@ -179,7 +180,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.requireSendableForC(pt, p.Span, fmt.Sprintf("extern %q parameter %q", d.ABI, p.Name))
 		}
 		if foreign && p.Mode == ast.ModeInout {
-			c.diags.Add(p.Span, "extern \"C\" parameter %q cannot use inout; pass a Ptr<T> or rawptr instead", p.Name)
+			c.diags.Add(p.Span, "extern \"C\" parameter %q cannot use inout; pass a Ptr<T> instead", p.Name)
 		}
 		if foreign && !hasCType(pt) {
 			c.diags.Add(p.Span, "extern \"C\" parameter %q: C has no type like %s; use a companion C adapter", p.Name, pt)
@@ -190,7 +191,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	if d.ReturnType != ast.NoType {
 		ret = c.noSlice(c.resolveType(d.ReturnType), c.file.Types[d.ReturnType].Span, "be returned")
 		if foreign && ret == Str {
-			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or rawptr and convert", d.Name)
+			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or Ptr<void> and convert", d.Name)
 		}
 		if foreign && !hasCType(ret) {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q: C has no type like %s; use a companion C adapter", d.Name, ret)
@@ -610,15 +611,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		}
 		return c.checked.InternSlice(elem)
 	case "Ptr":
-		if len(te.Args) != 1 {
-			c.diags.Add(te.Span, "Ptr expects 1 type argument, got %d", len(te.Args))
-			return Invalid
-		}
-		elem := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be stored behind a Ptr")
-		if elem == Invalid {
-			return Invalid
-		}
-		return c.checked.InternPtr(elem)
+		return c.resolvePtr(te.Args, te.Span)
 	}
 
 	if te.Pkg != "" {
@@ -664,8 +657,25 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if t, ok := c.lookupNamedType(te.Name); ok {
 		return t
 	}
+	if te.Name == "rawptr" {
+		c.diags.Add(te.Span, "unknown type \"rawptr\": an untyped pointer is now written Ptr<void>")
+		return Invalid
+	}
 	c.diags.Add(te.Span, "unknown type %q", te.Name)
 	return Invalid
+}
+
+// resolvePtr resolves Ptr<args>, written as a type or before `.alloc(n)` and `.null()`.
+func (c *Checker) resolvePtr(args []ast.TypeID, span diag.Span) *Type {
+	if len(args) != 1 {
+		c.diags.Add(span, "Ptr expects 1 type argument, got %d", len(args))
+		return Invalid
+	}
+	elem := c.noSlice(c.resolveType(args[0]), span, "be stored behind a Ptr")
+	if elem == Invalid {
+		return Invalid
+	}
+	return c.checked.InternPtr(elem)
 }
 
 func (c *Checker) resolveInstance(tm *Template, te ast.TypeExpr) *Type {
@@ -720,7 +730,7 @@ func hasCType(t *Type) bool {
 			return false
 		}
 		for _, f := range t.Fields {
-			if !f.Type.IsNumeric() && f.Type.Kind != KindBool && f.Type.Kind != KindRawPtr {
+			if !f.Type.IsNumeric() && f.Type.Kind != KindBool && !f.Type.isOpaquePtr() {
 				return false
 			}
 		}
