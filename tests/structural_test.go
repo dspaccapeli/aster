@@ -293,7 +293,7 @@ fn h<T: Hash>(v: T) {}
 fn f(p: P) { h(p) }`, `type P does not implement trait "Hash" required by "h": its field "x" of type f64 does not implement Hash`},
 		{"a function in a field", `struct P { f: fn() }
 fn f(a: P, b: P) -> bool { return a == b }`,
-			`operator == does not work on P: type does not implement Eq: its field "f" of type fn() -> void does not implement Eq`},
+			`operator == does not work on P: type does not implement Eq: its field "f" of type fn() -> unit does not implement Eq`},
 		{"a raw pointer in a field", `struct P { p: Ptr<i32> }
 fn f(a: P) -> P { return a.clone() }`, `its field "p" of type Ptr<i32> does not implement Clone`},
 
@@ -331,7 +331,7 @@ fn f<T>(a: Box<T>, b: Box<T>) -> bool { return a == b }`, `operator == does not 
 		{"Hash asks for Eq as well", `struct Box<T> { v: T }
 fn f<T: Hash>(a: Box<T>) -> u64 { return a.hash() }`, `type Box<T> has no method "hash" because T does not implement Eq`},
 		{"a type parameter that no field uses", `struct Tag<T> { n: i32 }
-fn f(a: Tag<fn()>, b: Tag<fn()>) -> bool { return a == b }`, `fn() -> void does not implement Eq`},
+fn f(a: Tag<fn()>, b: Tag<fn()>) -> bool { return a == b }`, `fn() -> unit does not implement Eq`},
 
 		{"a circle", `import "std/vec"
 struct Node { v: i32, children: vec.Vec<Node> }
@@ -347,7 +347,7 @@ struct L { p: Option<P<L>> }
 fn f(b: L) -> L { return b.clone() }`, `that would depend on itself, through L.p`},
 		{"a circle that also holds a type without the trait", `import "std/vec"
 struct Node { f: fn(), children: vec.Vec<Node> }
-fn f(a: Node) -> Node { return a.clone() }`, `its field "f" of type fn() -> void does not implement Clone`},
+fn f(a: Node) -> Node { return a.clone() }`, `its field "f" of type fn() -> unit does not implement Clone`},
 		{"what holds a circle", `import "std/vec"
 struct Node { children: vec.Vec<Node> }
 struct Doc { root: Node }
@@ -485,7 +485,7 @@ fn f(a: W) -> W { return a.clone() }`, `its field "h" of type lib.Holds does not
 		{"a circle", `fn f(a: lib.Node) -> lib.Node { return a.clone() }`, `that would depend on itself, through Node.kids`},
 		{"a generic type with a float", `fn f(a: lib.Weighed<i32>) -> u64 { return a.hash() }`, `its field "w" of type f64 does not implement Hash`},
 		{"a generic type with an Eq of its own", `fn f(a: lib.Loose<i32>) -> u64 { return a.hash() }`, `it has an Eq of its own`},
-		{"an argument without the trait", `fn f(a: lib.Box<fn()>) -> lib.Box<fn()> { return a.clone() }`, `because fn() -> void does not implement Clone`},
+		{"an argument without the trait", `fn f(a: lib.Box<fn()>) -> lib.Box<fn()> { return a.clone() }`, `because fn() -> unit does not implement Clone`},
 		{"a type parameter without the bound", `fn f<T>(a: lib.Box<T>) -> lib.Box<T> { return a.clone() }`, `because T does not implement Clone`},
 		{"a method of two traits", `fn f(a: lib.Rec) -> i32 { return a.write() }`, `method "write" of lib.Rec is in both lib.Saved and std/core.Display`},
 		{"Clone does not make a type copied", `fn take(sink r: lib.Rec) {}

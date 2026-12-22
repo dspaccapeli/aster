@@ -243,8 +243,6 @@ fn main() -> i32 { return 0 }`, `Ptr<T>.alloc() is unsafe`},
     let p = ptr_null()
     return 0
 }`, `it is now written Ptr<T>.null()`},
-		{"rawptr", `fn f(p: rawptr) {}
-fn main() -> i32 { return 0 }`, `an untyped pointer is now written Ptr<void>`},
 		{"read is for copy types only", `struct R { id: i32 }
 impl Drop for R {
     fn drop(inout self) {}
@@ -351,25 +349,25 @@ fn main() -> i32 {
 	}
 }
 
-// What an opaque pointer cannot do, whether or not a void value, which takes a byte, would allow it.
+// What an opaque pointer cannot do, whether or not a unit value, which takes a byte, would allow it.
 func TestOpaquePtrHasNoElements(t *testing.T) {
 	for _, op := range []string{"add(1)", "read()", "take()", "write(v)", "drop_in_place()", "free()", "realloc(2)", "copy_from(p, 1)", "as_slice(1)", "as_raw()", "type_info()"} {
 		t.Run(op, func(t *testing.T) {
 			name, _, _ := strings.Cut(op, "(")
-			want := name + "() is not available on Ptr<void>"
-			_, diagText, err := checkSource(t, "fn f(p: Ptr<void>, v: void) { unsafe { p."+op+" } }\nfn main() -> i32 { return 0 }")
+			want := name + "() is not available on Ptr<unit>"
+			_, diagText, err := checkSource(t, "fn f(p: Ptr<unit>, v: unit) { unsafe { p."+op+" } }\nfn main() -> i32 { return 0 }")
 			if err == nil || !strings.Contains(diagText, want) {
 				t.Fatalf("expected error containing %q, got:\n%s", want, diagText)
 			}
 		})
 	}
 	for _, tc := range []struct{ name, src, wantErr string }{
-		{"alloc", "unsafe { let p = Ptr<void>.alloc(8) }", "alloc() is not available on Ptr<void>"},
-		{"alloc where the type is known", "unsafe { let p: Ptr<void> = Ptr.alloc(8) }", "alloc() is not available on Ptr<void>"},
-		{"as_str", "let p = Ptr<void>.null()\n    unsafe { let s = p.as_str(1) }", "only a Ptr<u8> can be viewed as a str"},
-		{"a typed pointer where an opaque one is expected", "let p: Ptr<void> = Ptr<i32>.null()", "Ptr<i32>"},
-		{"an opaque pointer where a typed one is expected", "let p: Ptr<i32> = Ptr<void>.null()", "Ptr<void>"},
-		{"compared with a typed pointer", "let same = Ptr<void>.null() == Ptr<i32>.null()", "matching operand types"},
+		{"alloc", "unsafe { let p = Ptr<unit>.alloc(8) }", "alloc() is not available on Ptr<unit>"},
+		{"alloc where the type is known", "unsafe { let p: Ptr<unit> = Ptr.alloc(8) }", "alloc() is not available on Ptr<unit>"},
+		{"as_str", "let p = Ptr<unit>.null()\n    unsafe { let s = p.as_str(1) }", "only a Ptr<u8> can be viewed as a str"},
+		{"a typed pointer where an opaque one is expected", "let p: Ptr<unit> = Ptr<i32>.null()", "Ptr<i32>"},
+		{"an opaque pointer where a typed one is expected", "let p: Ptr<i32> = Ptr<unit>.null()", "Ptr<unit>"},
+		{"compared with a typed pointer", "let same = Ptr<unit>.null() == Ptr<i32>.null()", "matching operand types"},
 		{"erased outside unsafe", "let p = Ptr<i32>.null().as_raw()", "Ptr<i32>.as_raw() is unsafe"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -382,7 +380,7 @@ func TestOpaquePtrHasNoElements(t *testing.T) {
 }
 
 // ptrStaticFiles makes pointers with Ptr<T>.alloc and Ptr<T>.null in concrete and generic code of two packages: to
-// types of either package, to types built from a type parameter, and with T = void, whose values generic code stores
+// types of either package, to types built from a type parameter, and with T = unit, whose values generic code stores
 // like any others. Every Tag is dropped once.
 var ptrStaticFiles = map[string]string{
 	"lib/lib.aster": `import "std/io"
@@ -482,7 +480,7 @@ fn main() -> i32 {
     var s = lib.Cell<str>.new("text")
     s.cycle()
     io.println(s.swap(""))
-    var v = lib.Cell<void>.new(io.print("void "))
+    var v = lib.Cell<unit>.new(io.print("unit "))
     v.cycle()
     let old = v.swap(io.println("again"))
     return 0
@@ -490,22 +488,22 @@ fn main() -> i32 {
 `,
 }
 
-const ptrStaticWant = "9\n-2-1true\ntrue\n9\ntrue\ntrue\n-3\ntext\nvoid again\n-4"
+const ptrStaticWant = "9\n-2-1true\ntrue\n9\ntrue\ntrue\n-3\ntext\nunit again\n-4"
 
-// opaquePtrProgram keeps C's memory behind Ptr<void>: null and equality, a typed pointer that becomes opaque, in a
+// opaquePtrProgram keeps C's memory behind Ptr<unit>: null and equality, a typed pointer that becomes opaque, in a
 // container and in generic code, and a typed pointer that C gives back for it.
 const opaquePtrProgram = `import "std/io"
 import "std/mem"
 import "std/vec"
 
-extern "C" fn memcpy(dst: Ptr<i64>, src: Ptr<void>, n: usize) -> Ptr<void>
+extern "C" fn memcpy(dst: Ptr<i64>, src: Ptr<unit>, n: usize) -> Ptr<unit>
 
 struct Held<T> { v: T }
 fn hold<T>(sink v: T) -> Held<T> { return Held<T> { v: v } }
 
 fn main() -> i32 {
-    let none = Ptr<void>.null()
-    io.println(none.is_null() && none == Ptr<void>.null())
+    let none = Ptr<unit>.null()
+    io.println(none.is_null() && none == Ptr<unit>.null())
     unsafe {
         let from = Ptr<i64>.alloc(1)
         let to = Ptr<i64>.alloc(1)
@@ -515,7 +513,7 @@ fn main() -> i32 {
         io.println(memcpy(to, raw, 8) == to.as_raw())
         io.println(to.read())
 
-        var all = vec.Vec<Ptr<void>>.new()
+        var all = vec.Vec<Ptr<unit>>.new()
         all.push(raw)
         all.push(hold(to.as_raw()).v)
         all.push(mem.alloc(16))

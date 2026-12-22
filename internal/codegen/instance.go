@@ -145,7 +145,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	case opaque(g.Return):
 		pre = append(pre, fmt.Sprintf("%s r;", e.cType(s.Return, false)))
 		args = append(args, "&r")
-		if s.Return != types.Void {
+		if s.Return != types.Unit {
 			post = append(post, "return r;")
 		}
 	case g.Return.Kind == types.KindSlice && e.cType(g.Return, false) != e.cType(s.Return, false):
@@ -153,7 +153,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 		post = append(post, fmt.Sprintf("return (%s){ .ptr = s.ptr, .len = s.len };", e.cType(s.Return, false)))
 	case genericFnPtr(g.Return) || genericPtr(g.Return):
 		ret = fmt.Sprintf("return (%s)", e.cType(s.Return, false))
-	case g.Return != types.Void:
+	case g.Return != types.Unit:
 		ret = "return "
 	}
 	for i := range s.Params {
@@ -255,7 +255,7 @@ func genericFnPtr(t *types.Type) bool {
 }
 
 // genericPtr reports whether t is a Ptr that mentions a type parameter. Its C type in generic code may point to an
-// erased struct (such as Holder<void>*) or be void** (for Ptr<Ptr<T>> or inout Ptr<T>), differing from the caller's
+// erased struct (such as Holder_void*) or be void** (for Ptr<Ptr<T>> or inout Ptr<T>), differing from the caller's
 // concrete pointer type.
 func genericPtr(t *types.Type) bool {
 	return t.Kind == types.KindPtr && types.ContainsTypeParam(t)
@@ -343,7 +343,7 @@ func (e *Emitter) adapter(tr *types.TraitInfo, decl, g *types.FnSig) string {
 			args = append(args, fmt.Sprintf("a%d", i))
 		}
 		call := fmt.Sprintf("%s(%s)", e.fnCSymbol(g), strings.Join(args, ", "))
-		if decl.Return == types.Void || decl.Return == types.SelfType {
+		if decl.Return == types.Unit || decl.Return == types.SelfType {
 			e.line("%s;", call)
 		} else {
 			e.line("return %s;", call)
@@ -520,7 +520,7 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 			return
 		}
 		for i, v := range t.Variants {
-			if v.Payload != nil && v.Payload != types.Void {
+			if v.Payload != nil && v.Payload != types.Unit {
 				each(i, v.Payload, payload, v.Name)
 			}
 		}

@@ -16,3 +16,8 @@ fn f(xs: Slice<i32>, e: E) -> i32 {
     let x = 1; let y = 2
     return a + b
 }
+
+// The name of a built-in type is not a keyword, so a variable can have it.
+fn below(n: i64, unit: i64) -> bool {
+    return n < unit
+}

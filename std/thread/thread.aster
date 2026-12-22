@@ -3,15 +3,15 @@
 //     let t = thread.spawn([sink job] || work(job))
 //     let result = t.join()
 
-extern "C" fn aster_thread_spawn_any(f_ptr: Ptr<void>, slot: Ptr<void>, ti: Ptr<void>) -> Ptr<void>
-extern "C" fn aster_thread_join_any(h: Ptr<void>)
-extern "C" fn aster_thread_release(h: Ptr<void>)
+extern "C" fn aster_thread_spawn_any(f_ptr: Ptr<unit>, slot: Ptr<unit>, ti: Ptr<unit>) -> Ptr<unit>
+extern "C" fn aster_thread_join_any(h: Ptr<unit>)
+extern "C" fn aster_thread_release(h: Ptr<unit>)
 extern "C" fn aster_in_task() -> bool
 
 // A running thread returning a value of type T. Dropping it without join detaches the thread,
 // which finishes on its own and drops its result.
 pub struct JoinHandle<T> {
-    raw: Ptr<void>,
+    raw: Ptr<unit>,
     slot: Ptr<T>,
 }
 
@@ -50,7 +50,7 @@ pub fn spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T> {
 //
 //     pub struct Window { id: i64, home: thread.Bound }
 pub struct Bound {
-    mark: Ptr<void>, // always null: holding a raw pointer is what makes a type not Sendable
+    mark: Ptr<unit>, // always null: holding a raw pointer is what makes a type not Sendable
 }
 
 impl Bound {
@@ -61,6 +61,6 @@ impl Bound {
                 panic("thread.Bound: a task can move to another thread, so make this value on a thread")
             }
         }
-        return Bound { mark: Ptr<void>.null() }
+        return Bound { mark: Ptr<unit>.null() }
     }
 }

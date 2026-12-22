@@ -147,7 +147,7 @@ type Decl struct {
 	TargetArgs []TypeID    // DeclImpl: type arguments of the target, as in `impl<T> Vec<T>`
 	Borrow     bool        // DeclFn: a `borrow [i: I](self) -> T` accessor; Params are (self, i)
 	Params     []Param
-	ReturnType TypeID // NoType means void
+	ReturnType TypeID // NoType means unit
 	Body       StmtID // BlockStmt for DeclFn; NoStmt for DeclExternFn / trait method sigs
 	Fields     []FieldDecl
 	Variants   []VariantDecl
@@ -300,5 +300,5 @@ type TypeExpr struct {
 	Args       []TypeID
 	Sendable   bool        // for the closure types: written @sendable
 	ParamModes []ParamMode // for TypeFn
-	ReturnType TypeID      // for TypeFn (NoType = void)
+	ReturnType TypeID      // for TypeFn (NoType = unit)
 }

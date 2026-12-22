@@ -389,7 +389,7 @@ func formatFnSig(sig *types.FnSig) string {
 		}
 	}
 	sb.WriteByte(')')
-	if sig.Return != nil && sig.Return.Kind != types.KindVoid {
+	if sig.Return != nil && sig.Return.Kind != types.KindUnit {
 		sb.WriteString(" -> ")
 		sb.WriteString(sig.Return.String())
 	}

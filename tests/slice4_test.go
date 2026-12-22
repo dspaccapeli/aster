@@ -200,7 +200,7 @@ struct Wrap { o: Opaque }
 fn same(a: Wrap, b: Wrap) -> bool { return a == b }
 fn main() -> i32 { return 0 }
 `,
-			wantErr: `type does not implement Eq: its field "o" of type Opaque does not implement Eq: its field "x" of type fn() -> void does not implement Eq`,
+			wantErr: `type does not implement Eq: its field "o" of type Opaque does not implement Eq: its field "x" of type fn() -> unit does not implement Eq`,
 		},
 	}
 

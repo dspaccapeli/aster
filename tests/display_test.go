@@ -98,7 +98,7 @@ impl<T> Box<T> {
 }`, `duplicate type parameter "T"`},
 		{"printing a type without Display", `import "std/io"
 struct P { f: fn() }
-fn show(p: P) { io.println(p) }`, `type P does not implement trait "Display" required by "println": its field "f" of type fn() -> void does not implement Display`},
+fn show(p: P) { io.println(p) }`, `type P does not implement trait "Display" required by "println": its field "f" of type fn() -> unit does not implement Display`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

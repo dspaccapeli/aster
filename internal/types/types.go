@@ -13,7 +13,7 @@ type Kind int
 
 const (
 	KindInvalid Kind = iota
-	KindVoid
+	KindUnit
 	KindBool
 	KindI8
 	KindI16
@@ -180,7 +180,7 @@ func (t *Type) HasPayloads() bool {
 
 var (
 	Invalid  = &Type{Kind: KindInvalid, Name: "<invalid>", IsCopy: true}
-	Void     = &Type{Kind: KindVoid, Name: "void", IsCopy: true}
+	Unit     = &Type{Kind: KindUnit, Name: "unit", IsCopy: true}
 	Bool     = &Type{Kind: KindBool, Name: "bool", IsCopy: true}
 	I8       = &Type{Kind: KindI8, Name: "i8", IsCopy: true}
 	I16      = &Type{Kind: KindI16, Name: "i16", IsCopy: true}
@@ -199,7 +199,7 @@ var (
 )
 
 var primitives = map[string]*Type{
-	"void":  Void,
+	"unit":  Unit,
 	"bool":  Bool,
 	"i8":    I8,
 	"i16":   I16,

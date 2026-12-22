@@ -12,19 +12,19 @@
 // is freed with the last one. Handles move to other threads or tasks with `sink`, like any value. The value in a Mutex
 // is reached only inside lock's closure, which cannot keep it.
 
-extern "C" fn aster_handle_retain(raw: Ptr<void>)
-extern "C" fn aster_handle_release(raw: Ptr<void>) -> bool
-extern "C" fn aster_shared_new() -> Ptr<void>
-extern "C" fn aster_free(raw: Ptr<void>)
-extern "C" fn aster_mutex_new() -> Ptr<void>
-extern "C" fn aster_mutex_lock(raw: Ptr<void>)
-extern "C" fn aster_mutex_unlock(raw: Ptr<void>)
-extern "C" fn aster_mutex_free(raw: Ptr<void>)
-extern "C" fn aster_atomic_new(init: i64) -> Ptr<void>
-extern "C" fn aster_atomic_load(raw: Ptr<void>) -> i64
-extern "C" fn aster_atomic_store(raw: Ptr<void>, v: i64)
-extern "C" fn aster_atomic_add(raw: Ptr<void>, delta: i64) -> i64
-extern "C" fn aster_atomic_compare_exchange(raw: Ptr<void>, expected: i64, desired: i64) -> bool
+extern "C" fn aster_handle_retain(raw: Ptr<unit>)
+extern "C" fn aster_handle_release(raw: Ptr<unit>) -> bool
+extern "C" fn aster_shared_new() -> Ptr<unit>
+extern "C" fn aster_free(raw: Ptr<unit>)
+extern "C" fn aster_mutex_new() -> Ptr<unit>
+extern "C" fn aster_mutex_lock(raw: Ptr<unit>)
+extern "C" fn aster_mutex_unlock(raw: Ptr<unit>)
+extern "C" fn aster_mutex_free(raw: Ptr<unit>)
+extern "C" fn aster_atomic_new(init: i64) -> Ptr<unit>
+extern "C" fn aster_atomic_load(raw: Ptr<unit>) -> i64
+extern "C" fn aster_atomic_store(raw: Ptr<unit>, v: i64)
+extern "C" fn aster_atomic_add(raw: Ptr<unit>, delta: i64) -> i64
+extern "C" fn aster_atomic_compare_exchange(raw: Ptr<unit>, expected: i64, desired: i64) -> bool
 
 // The value a Ptr<T> points at, as a place: `s[0]` can be passed `inout`.
 struct Slot<T> {
@@ -47,7 +47,7 @@ unsafe fn boxed<T>(sink v: T) -> Ptr<T> {
 
 // A value that threads change one at a time, inside lock.
 pub struct Mutex<T> {
-    raw: Ptr<void>,
+    raw: Ptr<unit>,
     value: Ptr<T>,
 }
 
@@ -98,7 +98,7 @@ impl<T> Mutex<T> {
 
 // A value that threads read and nobody changes.
 pub struct Shared<T> {
-    raw: Ptr<void>,
+    raw: Ptr<unit>,
     value: Ptr<T>,
 }
 
@@ -144,7 +144,7 @@ impl<T> Shared<T> {
 
 // A 64-bit integer that threads change without a lock. Every operation is sequentially consistent.
 pub struct Atomic {
-    raw: Ptr<void>,
+    raw: Ptr<unit>,
 }
 
 @because("every operation on the number and on the count of handles is atomic")

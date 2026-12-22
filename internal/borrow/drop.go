@@ -17,7 +17,7 @@ type DropPlan struct {
 	EarlyExits   map[ast.StmtID][]DropOp   // before StmtReturn, StmtBreak, StmtContinue
 	TryDrops     map[ast.ExprID][]DropOp   // before early return inside `?` operator
 	AssignDrops  map[ast.StmtID]*DropOp    // drop old value of LHS before whole-var reassignment
-	FnParamDrops map[ast.DeclID][]DropOp   // sink params dropped on normal fallthrough of void fn
+	FnParamDrops map[ast.DeclID][]DropOp   // sink params dropped on normal fallthrough of unit fn
 	Temps        map[ast.ExprID]string     // expressions whose value is kept in a hidden variable of this name
 	TempDrops    map[ast.StmtID][]DropOp   // temporaries dropped once the statement's expression (or match) is done
 	OwningMatch  map[ast.StmtID]bool       // matches that own the matched value: each arm owns its payload

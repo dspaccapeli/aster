@@ -178,15 +178,15 @@ fn main() -> i32 {
 
 		// Closures that C gets.
 		{"an extern with a plain closure", `extern "C" fn run(f: borrow fn())
-fn main() -> i32 { return 0 }`, `extern "C" parameter "f": C may use it on another thread, so borrow fn() -> void must be @sendable`},
+fn main() -> i32 { return 0 }`, `extern "C" parameter "f": C may use it on another thread, so borrow fn() -> unit must be @sendable`},
 		{"an extern with a pointer to one", `extern "C" fn run(f: Ptr<owned fn()>)
 fn main() -> i32 { return 0 }`, `must be @sendable`},
 		{"an extern with one inside a struct", `struct Job { f: owned fn() }
 extern "C" fn run(j: Ptr<Job>)
 fn main() -> i32 { return 0 }`, `must be @sendable`},
-		{"as_raw on a closure", `unsafe fn f(p: Ptr<once fn() -> i32>) -> Ptr<void> { return p.as_raw() }
+		{"as_raw on a closure", `unsafe fn f(p: Ptr<once fn() -> i32>) -> Ptr<unit> { return p.as_raw() }
 fn main() -> i32 { return 0 }`, `Ptr<once fn() -> i32>.as_raw(): C may use it on another thread`},
-		{"as_raw on what may be a closure", `unsafe fn f<T>(p: Ptr<T>) -> Ptr<void> { return p.as_raw() }
+		{"as_raw on what may be a closure", `unsafe fn f<T>(p: Ptr<T>) -> Ptr<unit> { return p.as_raw() }
 fn main() -> i32 { return 0 }`, `T needs a Sendable bound`},
 		{"@same_thread without a reason", `@same_thread
 extern "C" fn run(f: borrow fn())
@@ -217,7 +217,7 @@ fn main() -> i32 { return 0 }`, `duplicate impl of Sendable for Tally`},
 unsafe impl Sendable for thread.Bound {}
 fn main() -> i32 { return 0 }`, `coherence violation`},
 		{"a vouch for a pointer", `@because("trust me")
-unsafe impl Sendable for Ptr<void> {}
+unsafe impl Sendable for Ptr<unit> {}
 fn main() -> i32 { return 0 }`, `impl target type "Ptr" not found`},
 		{"a vouch for a built-in type", `@because("trust me")
 unsafe impl Sendable for i32 {}
@@ -447,7 +447,7 @@ func TestSameThreadClosureForC(t *testing.T) {
 @same_thread("apply_twice calls f before it returns, and starts no thread")
 extern "C" fn apply_twice(f: borrow fn())
 
-extern "C" fn keep_handler(f: Ptr<void>)
+extern "C" fn keep_handler(f: Ptr<unit>)
 
 fn noop() {}
 
@@ -476,7 +476,7 @@ void keep_handler(void* f);
 		"app/c.c": `#include "c.h"
 void apply_twice(AsterClosure f) {
     void (*run)(void*, void*) = (void (*)(void*, void*))f.fn;
-    AsterVoid result = 1;
+    AsterUnit result = 1;
     run(f.env, NULL);
     run(f.env, &result);
     if (result != 0) abort();
