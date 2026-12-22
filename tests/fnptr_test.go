@@ -79,7 +79,7 @@ fn main() -> i32 {
     let f = takes_scoped
     f([sink f] || {})
     return 0
-}`, `cannot move "f" here: it is already in use in the same call`},
+}`, `this closure captures "f" as sink while it is already passed as read-only in the same call`},
 		{"sink through a fn value moves", `fn main() -> i32 {
     let f = eat
     let r = R { v: 1 }
