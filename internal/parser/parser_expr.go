@@ -66,8 +66,8 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 					p.advance()
 					mode = ast.ModeInout
 				case lexer.KwLet:
-					// A plain argument is already the read-only borrow, as for a parameter (see parseParamMode).
-					p.diags.Add(p.cur().Span, "`let` is not a parameter mode: leave it out, a plain argument is already a read-only borrow")
+					// The parameter's mode decides how a plain argument is passed, so there is nothing for `let` to say.
+					p.diags.Add(p.cur().Span, "`let` is not a parameter mode: leave it out, the parameter decides whether the argument is borrowed or moved")
 					p.advance()
 				case lexer.KwSink:
 					// A sink parameter moves its argument by itself, so the call site no longer says so.

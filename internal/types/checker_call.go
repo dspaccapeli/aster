@@ -591,7 +591,7 @@ func (c *Checker) checkArgMode(e ast.Expr, i int, mode ast.ParamMode, fnName str
 	case ast.ModeSink:
 		// The parameter moves a non-@copy argument and copies a @copy one; the call site names no mode.
 		if callMode == ast.ModeInout {
-			c.diags.Add(arg.Span, "argument %d to %q expects 'sink', got 'inout'", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q is a sink parameter, cannot pass inout: write it without 'inout'", i+1, fnName)
 		}
 	case ast.ModeLet:
 		if callMode != ast.ModeLet {

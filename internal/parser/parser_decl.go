@@ -394,9 +394,9 @@ func (p *Parser) parseFnAfterKeyword(start diag.Span, pub bool, attrs []ast.Attr
 	})
 }
 
-// parseParamMode parses an optional `inout` or `sink` before a parameter, a parameter type in a
-// closure type, or a call argument. With neither, the mode is the default read-only borrow
-// (ast.ModeLet), which has no keyword: a written `let` is reported and skipped.
+// parseParamMode parses an optional `inout` or `sink` before a parameter or a parameter type in a
+// closure type. With neither, the mode is the default read-only borrow (ast.ModeLet), which has no
+// keyword: a written `let` is reported and skipped. Call arguments have their own rule, in parseExpr.
 func (p *Parser) parseParamMode() (ast.ParamMode, bool) {
 	switch p.cur().Kind {
 	case lexer.KwLet:
