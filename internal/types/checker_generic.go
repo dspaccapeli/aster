@@ -26,6 +26,10 @@ type Template struct {
 	Self *Type
 	// Impls are its impl blocks, in source order.
 	Impls []*GenericImpl
+	// Inferred are the structural traits it has without an impl block, for a type declared here. Their methods have no
+	// declaration, and code generation writes their bodies. Lacks says why it does not have the others, by trait key.
+	Inferred []*GenericImpl
+	Lacks    map[string]string
 
 	src     *ast.File // the file holding decl and impls (another package's file for an imported template)
 	decl    ast.DeclID
@@ -33,8 +37,10 @@ type Template struct {
 	impls   []ast.DeclID
 	pkgPath string
 	home    *importedPkg // the package that declares it, or nil for the one being checked
-	state   int          // 0: impls not registered yet, 1: being registered, 2: registered
-	waiting []*Type      // instances created while its impls were being registered
+	// inferred gives, for an imported type, the bounds of each inferred impl's type parameters, by trait key.
+	inferred map[string][]*TraitInfo
+	state    int     // 0: impls not registered yet, 1: being registered, 2: registered
+	waiting  []*Type // instances created while its impls were being registered
 }
 
 // GenericImpl is one impl block of a generic struct, such as `impl<T: Eq> Eq for Vec<T>`.
@@ -45,9 +51,6 @@ type GenericImpl struct {
 	Drop    bool
 	Methods []*FnSig // generic over Params, in source order
 	Span    diag.Span
-	// Derived is an impl written by @derive, such as `impl<T: Eq> Eq for Pair<T>`: its methods have no declaration, and
-	// code generation writes their bodies.
-	Derived bool
 }
 
 // inTemplate runs f with names resolved as in the declaration of tm: bindings give its type parameters (or an
@@ -190,7 +193,7 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 				c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, tm.Name)
 			}
 			if !ft.IsCopy {
-				inst.IsCopy = false // like Rust's derive(Copy): Pair<i32> is @copy, Pair<str> is not
+				inst.IsCopy = false // Pair<i32> is @copy, Pair<str> is not
 			}
 			inst.Fields = append(inst.Fields, FieldInfo{Pub: f.Pub, Name: f.Name, Type: ft, Span: f.Span})
 		}
@@ -212,9 +215,7 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	} else {
 		c.pendingImpls = append(c.pendingImpls, func() { c.addInstanceMethods(tm, inst) })
 	}
-	if c.boundsReady && c.resolvingInst == 0 && len(c.boundedImpls) > 0 {
-		c.flushBoundedImpls()
-	}
+	c.flushIfSettled()
 	return inst
 }
 
@@ -233,6 +234,7 @@ func (c *Checker) registerGeneric(tm *Template) {
 		return
 	}
 	tm.state = 1
+	c.registering++
 	inherent := map[string]bool{}
 	traits := map[*TraitInfo]bool{}
 	drop := false
@@ -269,26 +271,6 @@ func (c *Checker) registerGeneric(tm *Template) {
 		}
 		tm.Impls = append(tm.Impls, gi)
 	}
-	for _, attr := range tm.src.Decls[tm.decl].Attrs {
-		if attr.Name != "derive" {
-			continue
-		}
-		for _, name := range attr.Args {
-			tr := c.builtinTraits[name]
-			if name == "Eq" || name == "Clone" || name == "Debug" || name == "Hash" {
-				if traits[tr] {
-					c.diags.Add(attr.Span, "duplicate impl of %s for %s", name, tm.Name)
-					continue
-				}
-				traits[tr] = true
-				if gi := c.deriveGeneric(tm, tr, attr.Span); gi != nil {
-					tm.Impls = append(tm.Impls, gi)
-				}
-			} else if tm.home == nil {
-				c.diags.Add(attr.Span, "unsupported @derive(%s); supported: Debug, Eq, Clone, Hash", name)
-			}
-		}
-	}
 	self := make([]*Type, len(tm.params))
 	for i, tp := range tm.params {
 		self[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i}
@@ -300,6 +282,8 @@ func (c *Checker) registerGeneric(tm *Template) {
 		tm.waiting = tm.waiting[1:]
 		c.addInstanceMethods(tm, inst)
 	}
+	c.registering--
+	c.flushIfSettled()
 }
 
 func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl {
@@ -314,7 +298,7 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 				if tr := c.lookupTrait(b); tr != nil {
 					bounds = append(bounds, tr)
 				} else {
-					c.diags.Add(tp.Span, "unknown trait bound %q", b)
+					c.unknownTrait(tp.Span, "trait bound", b)
 				}
 			}
 			if bindings[tp.Name] != nil {
@@ -362,64 +346,6 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 	return gi
 }
 
-// deriveGeneric is the impl that @derive(tr) writes for tm: tr for every instance whose arguments have tr, as in
-// `impl<A: Eq, B: Eq> Eq for Pair<A, B>`. Whether the fields have tr too is checked by checkDerived.
-func (c *Checker) deriveGeneric(tm *Template, tr *TraitInfo, span diag.Span) *GenericImpl {
-	gi := &GenericImpl{Trait: tr, Span: span, Derived: true}
-	for i, tp := range tm.params {
-		gi.Params = append(gi.Params, &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: []*TraitInfo{tr}})
-	}
-	if gi.Target = c.instantiate(tm, gi.Params, span); gi.Target == Invalid {
-		return nil
-	}
-	for _, m := range tr.Methods {
-		sig := &FnSig{
-			PkgPath:    tm.pkgPath,
-			Pub:        true,
-			Name:       m.Name,
-			OwnerType:  gi.Target,
-			TraitName:  tr.Name,
-			DeclID:     ast.NoDecl,
-			TypeParams: gi.Params,
-			Return:     m.Return,
-			Span:       span,
-		}
-		if sig.Return == SelfType {
-			sig.Return = gi.Target
-		}
-		for _, p := range m.Params {
-			if p.Type == SelfType {
-				p.Type = gi.Target
-			}
-			p.Span = span
-			sig.Params = append(sig.Params, p)
-		}
-		gi.Methods = append(gi.Methods, sig)
-	}
-	return gi
-}
-
-// checkDerived reports the fields and payloads of a generic type declared here that lack a trait it derives, given
-// that its type arguments have it.
-func (c *Checker) checkDerived(tm *Template) {
-	for _, gi := range tm.Impls {
-		if !gi.Derived {
-			continue
-		}
-		check := func(name string, t *Type) {
-			if t != nil && t != Invalid && !c.satisfies(t, gi.Trait) {
-				c.diags.Add(gi.Span, "cannot @derive(%s) for %q: %q of type %s does not implement %s", gi.Trait.Name, tm.Name, name, t, gi.Trait.Name)
-			}
-		}
-		for _, f := range gi.Target.Fields {
-			check(f.Name, f.Type)
-		}
-		for _, v := range gi.Target.Variants {
-			check(v.Name, v.Payload)
-		}
-	}
-}
-
 // mentions reports whether any of ts mentions the type parameter p.
 func mentions(ts []*Type, p *Type) bool {
 	for _, t := range ts {
@@ -453,33 +379,19 @@ func (c *Checker) addInstanceMethods(tm *Template, inst *Type) {
 		switch {
 		case !bounded:
 			c.addInstanceImpl(gi, inst, bindings)
-		case c.boundsReady && c.resolvingInst == 0:
-			c.addBoundedImpl(gi, inst, bindings)
 		default:
-			// A recursive argument's fields may still be under construction.
-			gi := gi
+			// Until things settle, a recursive argument's fields or impls may still be under construction.
 			c.boundedImpls = append(c.boundedImpls, func() { c.addBoundedImpl(gi, inst, bindings) })
 		}
 	}
+	c.boundedImpls = append(c.boundedImpls, func() { c.addInferredImpls(tm, inst) })
 }
 
 // addBoundedImpl adds an impl such as `impl<T: Eq> Vec<T>` if the arguments have the traits it asks for. Otherwise the
 // instance does without its methods, and remembers why.
 func (c *Checker) addBoundedImpl(gi *GenericImpl, inst *Type, bindings []*Type) {
-	missing := ""
-	for i, p := range gi.Params {
-		if p.Sendable && missing == "" {
-			if why := whyNotSendable(bindings[i]); why != "" {
-				missing = fmt.Sprintf("%s is not Sendable: %s", bindings[i], why)
-			}
-		}
-		for _, tr := range p.Bounds {
-			if t := bindings[i]; missing == "" && t != Invalid && !c.satisfies(t, tr) {
-				missing = fmt.Sprintf("%s does not implement %s", t, tr.Name)
-			}
-		}
-	}
-	if missing == "" {
+	ok, missing := c.boundsHold(gi, bindings)
+	if ok {
 		c.addInstanceImpl(gi, inst, bindings)
 		return
 	}
@@ -491,8 +403,12 @@ func (c *Checker) addBoundedImpl(gi *GenericImpl, inst *Type, bindings []*Type) 
 	}
 }
 
-func (c *Checker) flushBoundedImpls() {
-	c.boundsReady = true
+// flushIfSettled adds the impls that waited, unless a type, an impl or a verdict they may depend on is being worked out:
+// whoever works it out calls this at the end.
+func (c *Checker) flushIfSettled() {
+	if !c.boundsReady || c.resolvingInst > 0 || c.registering > 0 || len(c.deciding) > 0 {
+		return
+	}
 	for len(c.boundedImpls) > 0 {
 		f := c.boundedImpls[0]
 		c.boundedImpls = c.boundedImpls[1:]
@@ -521,9 +437,7 @@ func (c *Checker) addInstanceImpl(gi *GenericImpl, inst *Type, bindings []*Type)
 	if c.checked.TraitImpls[key] != nil {
 		return
 	}
-	impl := &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span}
-	c.checked.TraitImpls[key] = impl
-	c.checked.TraitImplOrder = append(c.checked.TraitImplOrder, impl)
+	c.checked.addImpl(key, &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span})
 }
 
 // instanceSig is generic method g as a method of inst: its signature with the arguments substituted.
@@ -539,62 +453,6 @@ func (c *Checker) instanceSig(g *FnSig, inst *Type, bindings []*Type) *FnSig {
 	s.Return = c.checked.Substitute(g.Return, bindings)
 	s.PlaceType = c.checked.Substitute(g.PlaceType, bindings)
 	return &s
-}
-
-// noteDerives records the traits a type derives, so that bounds can be decided before the impls exist.
-func (c *Checker) noteDerives(d ast.Decl) {
-	t := c.checked.NamedTypes[d.Name]
-	if t == nil {
-		return
-	}
-	for _, attr := range d.Attrs {
-		for _, name := range attr.Args {
-			if attr.Name == "derive" {
-				if c.derives[t] == nil {
-					c.derives[t] = make(map[string]bool)
-				}
-				c.derives[t][name] = true
-			}
-		}
-	}
-}
-
-// implements reports whether t has trait tr, counting impls that are declared but not registered yet.
-func (c *Checker) implements(t *Type, tr *TraitInfo) bool {
-	if c.checked.LookupTraitImpl(tr.Key(), t) != nil || tr.PkgPath == "" && c.derives[t][tr.Name] {
-		return true
-	}
-	if t.InstArgs == nil {
-		return false
-	}
-	key := implKey(tr, t)
-	if c.provingBounds[key] {
-		return true // a type that holds itself behind a pointer
-	}
-	c.provingBounds[key] = true
-	defer delete(c.provingBounds, key)
-
-	tm := c.templateOf(t)
-	c.registerGeneric(tm)
-	for _, gi := range tm.Impls {
-		bindings := make([]*Type, len(gi.Params))
-		if gi.Trait != tr || !c.unify(gi.Target, t, bindings) {
-			continue
-		}
-		ok := true
-		for i, p := range gi.Params {
-			if p.Sendable {
-				ok = ok && bindings[i] != nil && whyNotSendable(bindings[i]) == ""
-			}
-			for _, need := range p.Bounds {
-				ok = ok && bindings[i] != nil && c.satisfies(bindings[i], need)
-			}
-		}
-		if ok {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *Checker) templateOf(t *Type) *Template {

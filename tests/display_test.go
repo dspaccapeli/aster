@@ -97,8 +97,8 @@ impl<T> Box<T> {
     fn put<T>(self, u: T) {}
 }`, `duplicate type parameter "T"`},
 		{"printing a type without Display", `import "std/io"
-struct P {}
-fn show() { io.println(P {}) }`, `type P does not implement trait "Display"`},
+struct P { f: fn() }
+fn show(p: P) { io.println(p) }`, `type P does not implement trait "Display" required by "println": its field "f" of type fn() -> void does not implement Display`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

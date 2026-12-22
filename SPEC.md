@@ -26,7 +26,7 @@ The principles behind these goals, and the decisions already settled, are listed
 - Partial moves or conditional moves (no runtime drop flags).
 - Unwinding panics (`panic = abort` only).
 - `async` / `await` (stackless coroutines).
-- Macros / `comptime` (replaced by compiler built-in `@derive`).
+- Macros / `comptime`. The code they are most often used for, comparing, hashing, copying and printing a type, comes by itself (§6.1).
 - Associated types, default trait methods, blanket impls, or `Deref` coercions.
 - Throwaway built-in indexing hacks for `Vec`/`Map` (only `Slice<T>` and `str` have built-in `[i]`; library types define theirs with `borrow`, §4.6).
 
@@ -71,7 +71,6 @@ Every arithmetic and bitwise operator has an assignment form: `+=` `-=` `*=` `/=
 ### 2.3 Attributes
 Compiler-recognized attributes use `@name` or `@name(...)`:
 - `@copy` — marks a `struct` or `enum` as trivially copyable.
-- `@derive(Debug, Eq, Clone, Hash)` — generates standard trait implementations.
 - `@sendable` — before a closure type, says that what the closure captured may be used from another thread (§3.5, §6.3).
 - `@because("reason")` — the reason an `unsafe impl Sendable` must give (§6.3).
 - `@same_thread("reason")` — on a function that gives a closure to C, says that C runs it on the calling thread (§4.7).
@@ -163,7 +162,7 @@ A number literal, or an operation on literals only, has no type of its own. It t
 the place it goes to, and is otherwise `i32`, or `f64` if it has a fraction or exponent. So `x / 2` works for a float `x`, and
 `let m: u32 = 1 << 31` is a `u32`. A literal that does not fit its type is a compile error.
 
-`==` and `!=` compare numbers, `bool`, `str` (by content), pointers, plain functions, and any struct, enum, or type parameter implementing `Eq` (via `Eq.eq`, e.g. from `@derive(Eq)`).
+`==` and `!=` compare numbers, `bool`, `str` (by content), pointers, plain functions, and any struct, enum, or type parameter implementing `Eq` (via `Eq.eq`). A struct or enum has `Eq` by itself when all that it holds does (§6.1).
 
 Integer arithmetic wraps on overflow, including `MIN / -1` (which is `MIN`, with remainder 0). Dividing by zero, or taking a
 remainder by zero, panics; a literal or constant zero divisor is a compile error.
@@ -199,8 +198,8 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
 - **`Option<T>`**: `enum Option<T> { Some(T), None }`
 - **`Result<T, E>`**: `enum Result<T, E> { Ok(T), Err(E) }`
 
-Both are ordinary generic enums declared in `std/core`, with `@copy` and `@derive(Eq, Clone, Hash, Debug)`. They are its
-**prelude**: every package sees `Option` and `Result` by name without importing `std/core`, and a package's own type of
+Both are ordinary generic enums declared in `std/core`, with `@copy` and a written
+`Display`. They are its **prelude**: every package sees `Option` and `Result` by name without importing `std/core`, and a package's own type of
 the same name hides them. The compiler knows them only for `?` (§5.2). Other names of `std/core` need an import.
 
 ### 3.3 User-Defined Types
@@ -225,7 +224,6 @@ impl<T> Vec<T> { pub fn new() -> Vec<T> { ... } }
 impl<T: Eq> Vec<T> { pub fn contains(self, x: T) -> bool { ... } }
 impl<T: Clone> Clone for Vec<T> { ... }
 
-@derive(Eq, Clone)
 pub enum Tree<T> { Leaf, Node(T) }
 ```
 
@@ -235,8 +233,8 @@ them from its payload: `Tree.Node(5)` is a `Tree<i32>`. Another package names th
 - An `impl` with a bound applies only to instances whose arguments have the trait. Otherwise its methods do not exist, and calling
   one names the missing trait.
 - An instance is the same type in every package.
-- `@derive(Eq)` writes `impl<T: Eq> Eq for Tree<T>`: an instance has the trait when its arguments do. `@copy` likewise makes
-  `Tree<i32>` `@copy` and leaves `Tree<str>` move-only.
+- `Tree` gets `impl<T: Eq> Eq for Tree<T>` by itself, and the same for `Hash`, `Clone` and `Display` (§6.1): an instance has the
+  trait when its arguments do. `@copy` likewise makes `Tree<i32>` `@copy` and leaves `Tree<str>` move-only.
 - A `pub` generic type's fields, payloads and method signatures can use only `pub` names of its package, because other
   packages see them. Its method bodies may use anything. Its private fields and methods stay private.
 
@@ -476,6 +474,7 @@ Because references cannot be stored in variables/structs or returned from functi
 - **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. (Reassigning or mutating the field in place is allowed; `core.swap(inout a, inout b)` replaces a field while keeping the old value.)
 - **No conditional moves:** At any control-flow merge (`if`/`else`, loop back-edge), every local variable must have the **same** ownership state (`Alive` or `Moved`) along all incoming paths. Moving a variable in only one branch is a compile error.
   - *Result:* Zero runtime drop flags. Every variable's liveness is known statically at every program point.
+- **`impl Drop` adds to destruction:** A value is destroyed with everything it holds, and no type has to ask for that: a struct with a `str` or a `Vec` in it frees both. An `impl Drop` is for what the fields do not say, such as a file to close or memory behind a `Ptr`. It runs first, and the fields are destroyed after it. Such a type has no `Eq`, `Hash`, `Clone` or `Display` until it writes them (§6.1).
 - **Drop order:** On block exit, `return`, `break`, or `continue`, the compiler emits `Drop.drop(inout x)` in **reverse declaration order** for every `Alive`, non-`Copy` local variable leaving scope.
 - **Reassignment:** Assigning to a mutable `Alive` variable (`x = new_val`) drops the old value of `x` before writing `new_val`. Assigning to a `Moved` `var` variable re-initializes it to `Alive` without dropping.
 - **Temporaries:** A value that is never stored in a variable (`make().len()`) is dropped at the end of its statement, after the values created later in it. A `match` owns the value it matches if that is a temporary (§5.1). On the right of `&&` or `||` it is as soon as that side has run. If a `?` returns early, values still waiting to move into a call or literal (`S { a: make(), b: other()? }`) are dropped too.
@@ -605,15 +604,47 @@ trait Drop {
 - A trait of another package is named with its package: `impl core.Display for Point`, `fn f<T: core.Ord>`.
 - A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl. On a
   generic type they come after the type's, and their names must differ from its: `impl<T> Mutex<T> { fn lock<R>(...) }`.
+- A type may implement two traits that have a method of the same name. Calling it on a value of that type (`p.show()`) is an
+  error that names both traits, unless the type has a method of its own with that name, which comes first. To choose a trait,
+  call the method where only that trait is known: in a function with the bound `T: Named`. Operators and generic
+  functions are not affected, since each asks for one trait.
+
+**Structural traits.** A struct or enum has `Eq`, `Hash`, `Clone` and `core.Display` by itself when everything it holds has
+them. There is nothing to write:
+
+```sway
+struct Point { x: i32, y: i32 }
+enum Shape { Dot, Circle(i32), Path(Point) }
+
+p == q                          // every field, or the same variant and its payload
+let r = p.clone()               // Clone never makes a copy by itself: only `@copy` does that
+points.insert(p, "here")        // Eq and Hash make it a Map key
+io.println(p)                   // Point { x: 1, y: 2 }
+io.println(Shape.Circle(3))     // Shape.Circle(3), and Shape.Dot
+```
+
+- **A written impl comes first**, one trait at a time. A type with a password in it writes its own `Display`, and a struct that
+  holds it prints what that says. On a generic type a written impl stands for the whole type, even if it is for one instance.
+- **`Hash` needs the `Eq` that comes by itself.** Equal values must have equal hashes, so a type with an `Eq` of its own has no
+  `Hash` until it writes one.
+- **A type with an `impl Drop` of its own gets none of them.** It owns something that the compiler cannot see in its fields,
+  such as an open file, so its package decides what a copy or a comparison means. A type that only holds things to drop,
+  such as a `str`, is not affected.
+- **On a generic type**, each type parameter needs the trait (`Eq + Hash` for `Hash`), whether or not a field uses it.
+- **A type that leads back to itself** (`struct Node { children: vec.Vec<Node> }`) has none of them where the answer would
+  depend on itself. Writing the impl for one type of the circle settles it for the others.
+- A type without a trait is still a valid type. Only using the trait is an error, which names the field or type argument in
+  the way: `its field "x" of type f64 does not implement Hash`.
+- The type's package works this out and its interface says so, including for private fields: adding a field without `Hash`
+  to a `pub` type is a change to what the package offers.
 
 **`Display`** (`fn write(self, inout b: Builder)`, in `std/core`) is how a value writes itself as text for people to read.
 `std/core` implements it, in Aster, for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`,
-`Err(e)`). `Builder.push` and `io.print`/`println` take any `T: Display`, so `io.println(p)` prints a `Point` once it
-implements `core.Display`. `Debug` stays the built-in, derived form for programmers.
+`Err(e)`). `Builder.push` and `io.print`/`println` take any `T: Display`, so `io.println(p)` prints a `Point`. The
+form that comes by itself looks like the literal that makes the value, except that text is not quoted.
 
-> **Implementation note:** `Drop` is special-cased by the compiler (it drives the drop schedule). `Eq`, `Clone`, `Debug` and
-> `Hash` are built in: `@derive` synthesizes them, or a type implements them itself. `Ord` is an ordinary trait in
-> `std/core`. `@derive` rejects any other trait name.
+> **Implementation note:** `Drop`, `Eq`, `Clone`, `Hash` and `Sendable` are known to the compiler. `Display` and `Ord` are
+> ordinary traits in `std/core`; the compiler only writes the impls of `Display`.
 
 **`Hash`** (`fn hash(self) -> u64`) is what `Map` keys need, with `Eq`. Integers, `bool` and `str` have it; floats do not, because
 `NaN` is not equal to itself. Hashes depend on a random seed chosen when the program starts, so that someone who picks a
@@ -635,8 +666,8 @@ Generic code is checked once against its bounds and compiled once, in the packag
 - **Generic code** may use instances of its type parameters: `fn f<T: Clone>(v: Vec<T>) -> Vec<T>`, `Option<T>`, or
   `G<Option<T>>` inside `G<T>`'s own method, which needs no copy per level.
 - `Drop` for a generic struct cannot have bounds: every instance is dropped the same way.
-
-- **Built-in derives:** `@derive(Debug, Eq, Clone, Hash)` directly synthesizes `impl` methods during type-checking.
+- **Structural traits** (§6.1) are impls like the written ones: type-checking adds them, and those of a generic type are
+  compiled once.
 
 ### 6.3 `Sendable`
 A type is `Sendable` if its values may be used from another thread (D16): moved to it, or read by several at once. It is a
@@ -691,9 +722,10 @@ go on on another thread (§10.3).
 - Items are package-private by default; `pub` exports them.
 - Compiling a package produces three artifacts in the build cache:
   1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures. A `pub` generic struct or
-     enum is written as the source of its declaration, attributes included, and the signatures of its impl blocks, without
-     method bodies.
-  2. **`pkg.h`** — generated C11 header declaring the package's exported types, witness tables, and function prototypes.
+     enum is written as the source of its declaration and the signatures of its impl blocks, without method bodies. The impls
+     that the compiler added (§6.1) are marked, with their bounds if the type is generic, and a type that lacks one of
+     those traits says why. Importers use these answers and do not work them out again.
+  2. **`pkg.h`** — generated C11 header declaring the package's exported types, traits, and function prototypes.
   3. **`pkg.c` → `pkg.o`** — compiled object file.
 - Modifying a function body only recompiles that package's `.c` → `.o` and re-links; dependent packages are not re-parsed
   or re-typechecked. This holds for the methods of generic types too, which are compiled only where they are declared.
@@ -920,7 +952,7 @@ All C is compiled with `-std=c11 -fwrapv -fno-strict-aliasing`; `-fwrapv` is wha
 2. Package Resolver           (DAG check, load dep .iface files)
    │
    ▼
-3. Type & Trait Checker       (forward-only inference, flat trait lookup, @derive)
+3. Type & Trait Checker       (forward-only inference, flat trait lookup, structural traits)
    │
    ▼
 4. Ownership & Drop Checker   (read-only/inout/sink parameters, call-site exclusivity, move states, drop schedule)
@@ -941,7 +973,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 
 | Package | Contents |
 | :--- | :--- |
-| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `Builder`, `Own<T>` (§3.6). `Drop` and `Sendable` are compiler built-ins; `Eq`, `Clone`, `Debug`, `Hash` come from `@derive` or an `impl`. |
+| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
 | `std/text` | Searching, trimming, splitting, joining and replacing over `str`; number parsing |
 | `std/io` | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line`; the `Reader` and `Writer` traits |
 | `std/mem` | `unsafe fn` allocation wrappers over `Ptr<void>` and `Buffer`, an owned, bounds-checked byte buffer |

@@ -167,7 +167,7 @@ var containerPrograms = []struct{ name, want, src string }{
  io.print(a == c)
  io.print(a)
  io.print(b)`},
-	{"derived impls reach into containers", "truefalse1", `let a = Doc { title: text("t"), tags: tags() }
+	{"inferred impls reach into containers", "truefalse1", `let a = Doc { title: text("t"), tags: tags() }
  var b = a.clone()
  io.print(a.eq(b))
  b.tags[0] = text("zz")
@@ -232,7 +232,6 @@ fn with(s: str, f: borrow fn(str)) { f(s) }
 fn tags() -> vec.Vec<str> { var v = vec.Vec<str>.new()
  v.push(text("a"))
  return v }
-@derive(Eq, Clone)
 struct Doc { title: str, tags: vec.Vec<str> }
 `
 

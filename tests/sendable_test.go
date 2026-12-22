@@ -232,9 +232,6 @@ fn main() -> i32 { return 0 }`, "only `unsafe impl Sendable`"},
 		{"@because on something else", `@because("x")
 fn f() {}
 fn main() -> i32 { return 0 }`, `@because`},
-		{"@derive(Sendable)", `@derive(Sendable)
-struct P { x: i32 }
-fn main() -> i32 { return 0 }`, `unsupported @derive(Sendable)`},
 		{"a trait of that name", `trait Sendable {}
 fn main() -> i32 { return 0 }`, `duplicate trait "Sendable"`},
 		{"@sendable on another type", `fn f(x: @sendable i32) {}

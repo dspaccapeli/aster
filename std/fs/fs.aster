@@ -37,7 +37,6 @@ pub const SEEK_END: i32 = 2
 const MAX_READ_CHUNK: usize = 1048576
 
 @copy
-@derive(Eq, Debug)
 pub enum Op {
     Open,
     Create,
@@ -53,7 +52,6 @@ pub enum Op {
 }
 
 @copy
-@derive(Eq)
 pub struct Error {
     op: Op,
     code: i32,
@@ -104,7 +102,6 @@ fn done(op: Op, rc: i32) -> Result<bool, Error> {
 
 // Metadata for a filesystem entry.
 @copy
-@derive(Eq, Debug)
 pub struct Metadata {
     size_bytes: u64,
     mode_bits: u32,

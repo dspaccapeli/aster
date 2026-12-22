@@ -66,7 +66,7 @@ type Type struct {
 	IsOption       bool
 	IsResult       bool
 	IsCopy         bool
-	HasDrop        bool
+	HasDrop        bool // it has a Drop of its own, besides dropping what it holds
 	DropFn         *FnSig
 	Methods        map[string]*FnSig
 	OriginPkg      string            // for an instance of a generic struct: the package that declares the template
@@ -81,6 +81,8 @@ type Type struct {
 	Vouched        bool              // its package says `unsafe impl Sendable`
 	VouchedIf      []*Type           // for an instance that is Vouched: the arguments that must be Sendable for it to hold
 	NotSendable    string            // for an imported type: why it is not Sendable, or ""
+	DropsParts     bool              // for an imported type: something it holds needs to be dropped
+	Lacks          map[string]string // for a declared type: the structural traits it does not have, by trait key, and why
 }
 
 // NeedsDrop reports whether values of this type require running Drop (directly or recursively).
@@ -94,9 +96,15 @@ func (t *Type) NeedsDrop() bool {
 	if t.HasDrop {
 		return true
 	}
-	switch t.Kind {
-	case KindStr, KindOwnedFn:
+	return t.Kind == KindStr || t.Kind == KindOwnedFn || t.partsNeedDrop()
+}
+
+// partsNeedDrop reports whether something that a value of this type holds requires running Drop.
+func (t *Type) partsNeedDrop() bool {
+	if t.DropsParts {
 		return true
+	}
+	switch t.Kind {
 	case KindStruct:
 		for _, f := range t.Fields {
 			if f.Type.NeedsDrop() {
@@ -229,7 +237,7 @@ type TraitInfo struct {
 }
 
 // Key identifies the trait across packages: its name qualified by the declaring package. Built-in
-// traits (Eq, Clone, Debug) belong to no package and keep their bare name.
+// traits (Eq, Hash, Clone) belong to no package and keep their bare name.
 func (tr *TraitInfo) Key() string {
 	if tr.PkgPath == "" {
 		return tr.Name
@@ -256,8 +264,8 @@ type TraitImpl struct {
 	Trait       *TraitInfo
 	Target      *Type
 	Methods     map[string]*FnSig
-	Synthesized bool // true for @derive(...) or primitive built-ins
-	IsBuiltin   bool // true for primitive built-in Eq/Clone/Debug
+	Synthesized bool // the compiler writes its methods: it was inferred, or is a primitive type's
+	IsBuiltin   bool // a primitive type's Eq, Hash or Clone
 	Imported    bool // true when loaded from an imported package's .iface
 	Span        diag.Span
 }
@@ -274,6 +282,7 @@ type FnSig struct {
 	Name       string
 	OwnerType  *Type // non-nil for methods in impl blocks
 	TraitName  string
+	TraitPkg   string // the package that declares the trait TraitName, or "" for a built-in one
 	DeclID     ast.DeclID
 	IsExtern   bool
 	IsTest     bool  // marked with @test
@@ -315,6 +324,7 @@ type CheckedFile struct {
 	TraitOrder       []*TraitInfo
 	TraitImpls       map[TraitImplKey]*TraitImpl
 	TraitImplOrder   []*TraitImpl
+	implsOf          map[*Type][]*TraitImpl         // TraitImplOrder by target
 	ExprTypes        []*Type                        // indexed by ast.ExprID
 	StmtTypes        []*Type                        // indexed by ast.StmtID (Let/Var/For)
 	Consts           map[string]*Constant           // constants declared here
@@ -344,6 +354,12 @@ type CheckedFile struct {
 	CaptureIdents   map[ast.ExprID]bool  // identifiers that name a variable captured by the innermost enclosing lambda
 
 	instantiate func(inst *Type, args []*Type) *Type // the instance of inst's generic struct for args
+}
+
+func (cf *CheckedFile) addImpl(key TraitImplKey, impl *TraitImpl) {
+	cf.TraitImpls[key] = impl
+	cf.TraitImplOrder = append(cf.TraitImplOrder, impl)
+	cf.implsOf[impl.Target] = append(cf.implsOf[impl.Target], impl)
 }
 
 // LookupTraitImpl finds target's impl of the trait with the given Key.

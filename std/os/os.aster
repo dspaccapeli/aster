@@ -22,7 +22,6 @@ extern "C" fn aster_errno_last() -> i32
 extern "C" fn aster_errno_text(code: i32) -> str
 
 @copy
-@derive(Eq, Debug)
 pub enum Op {
     Cwd,
     Chdir,
@@ -31,7 +30,6 @@ pub enum Op {
 }
 
 @copy
-@derive(Eq)
 pub struct Error {
     op: Op,
     code: i32,

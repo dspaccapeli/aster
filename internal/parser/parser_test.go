@@ -215,8 +215,7 @@ func TestDeclarations(t *testing.T) {
 	if p.Kind != ast.DeclStruct || !p.Pub || len(p.Fields) != 2 || !p.Fields[0].Pub || p.Fields[1].Pub {
 		t.Errorf("struct P parsed wrong: %+v", p)
 	}
-	if len(p.Attrs) != 2 || p.Attrs[0].Name != "copy" || p.Attrs[1].Name != "derive" ||
-		strings.Join(p.Attrs[1].Args, ",") != "Eq,Clone,Debug" {
+	if len(p.Attrs) != 1 || p.Attrs[0].Name != "copy" || len(p.Attrs[0].Args) != 0 {
 		t.Errorf("attributes parsed wrong: %+v", p.Attrs)
 	}
 
@@ -412,7 +411,7 @@ func TestErrorMessagesCarryLineAndColumn(t *testing.T) {
 func TestTruncatedInputNeverPanicsOrHangs(t *testing.T) {
 	src := `import "std/io"
 
-@derive(Eq)
+@copy
 pub struct P { pub x: i32, y: i32 }
 enum E { A, B(i32) }
 trait T { fn f(self) -> i32 }

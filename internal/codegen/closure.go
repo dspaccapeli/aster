@@ -271,7 +271,7 @@ func (e *Emitter) emitLambdaFn(fnName, envType string, info *types.LambdaInfo, h
 	}
 	e.lamRetOut = !opaque(ret)
 	e.indent--
-	e.withDescriptors(e.sb.Len(), func() {
+	e.withDescriptors(func() {
 		e.indent++
 		body()
 		e.indent--
@@ -345,7 +345,7 @@ func (e *Emitter) renderOwnedLambda(eid ast.ExprID, ex ast.Expr, info *types.Lam
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
 		e.unpackHidden()
 		e.indent--
-		e.withDescriptors(e.sb.Len(), func() {
+		e.withDescriptors(func() {
 			e.indent++
 			for i := len(info.List) - 1; i >= 0; i-- {
 				oc := info.List[i]

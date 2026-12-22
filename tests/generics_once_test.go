@@ -22,7 +22,6 @@ pub fn twice<T: Eq + Hash>(a: T, b: T) -> i32 {
 }
 `,
 		"app": `import "lib"
-@derive(Eq, Hash)
 struct P { x: i32, name: str }
 fn local<T: Hash + Eq>(a: T, b: T) -> i32 { return lib.twice(a, b) }
 fn main() -> i32 {
@@ -74,7 +73,6 @@ import "std/core"
 fn text(s: str) -> str { var b = core.Builder.new()
  b.push(s)
  return b.to_str() }
-@derive(Debug)
 struct Oops { code: i32, why: str }
 fn first<T: Clone>(xs: Slice<T>) -> Option<T> {
     if xs.len() == 0 { return Option<T>.None }
@@ -342,8 +340,8 @@ fn main() -> i32 {
 }
 
 // Generic enums work like generic structs: checked and compiled once, their methods called through wrappers, built in
-// generic code through descriptors, and their arguments inferred from a payload. @derive on a generic type writes an
-// impl bounded by the derived trait (`impl<T: Eq> Eq for Shape<T>`), compiled once too.
+// generic code through descriptors, and their arguments inferred from a payload. The Eq, Hash, Clone and Display that a
+// generic type gets are bounded impls (`impl<T: Eq> Eq for Shape<T>`), compiled once too.
 const genericEnumsProgram = `import "std/io"
 import "std/core"
 import "std/vec"
@@ -377,10 +375,8 @@ impl<L: Clone, R: Clone> Either<L, R> {
     }
 }
 
-@derive(Eq, Clone, Hash, Debug)
 enum Shape<T> { Dot, Circle(T), Pair(Duo<T>) }
 
-@derive(Eq, Clone, Hash, Debug)
 struct Duo<T> { a: T, b: T, n: i32 }
 
 fn count_left<L, R>(xs: vec.Vec<Either<L, R>>) -> i32 {
@@ -410,24 +406,22 @@ fn main() -> i32 {
     let d1 = Shape<str>.Pair(Duo<str> { a: text("p"), b: text("q"), n: 1 })
     if same(d1, s1) { return 4 }
     if !same(d1, d1.clone()) { return 5 }
-    d1.debug_print()
-    io.println("")
+    io.println(d1)
     let dot: Shape<i32> = Shape.Dot
-    dot.debug_print()
-    io.println("")
+    io.println(dot)
     return 0
 }
 `
 
-func TestGenericEnumsAndDerive(t *testing.T) {
+func TestGenericEnumsAndInferredImpls(t *testing.T) {
 	code, out, errOut := buildProjectAndRun(t, genericEnumsProgram)
-	want := "1\n2\nShape.Pair(Duo { a: \"p\", b: \"q\", n: 1 })\nShape.Dot\n"
+	want := "1\n2\nShape.Pair(Duo { a: p, b: q, n: 1 })\nShape.Dot\n"
 	if code != 0 || out != want {
 		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
 	}
 }
 
-func TestGenericEnumsAndDeriveUnderSanitizers(t *testing.T) {
+func TestGenericEnumsAndInferredImplsUnderSanitizers(t *testing.T) {
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericEnumsProgram, san))
 		if code != 0 || !strings.HasPrefix(out, "1\n2\nShape.Pair(") || hasSanitizerReport(out) {
@@ -436,14 +430,12 @@ func TestGenericEnumsAndDeriveUnderSanitizers(t *testing.T) {
 	}
 }
 
-// Another package names a generic enum's variants through its own name, and uses a derived generic struct as a Map key:
-// the interface carries what each derives.
-func TestGenericEnumsAndDeriveAcrossPackages(t *testing.T) {
+// Another package names a generic enum's variants through its own name, and uses a generic struct as a Map key:
+// the interface carries the traits that each has.
+func TestGenericEnumsAndInferredImplsAcrossPackages(t *testing.T) {
 	root := writeProject(t, map[string]string{
-		"lib/lib.aster": `@derive(Eq, Hash, Clone, Debug)
-pub struct Pair<A, B> { pub a: A, pub b: B }
+		"lib/lib.aster": `pub struct Pair<A, B> { pub a: A, pub b: B }
 
-@derive(Eq, Clone)
 pub enum Tree<T> { Leaf, Node(T) }
 
 impl<T> Tree<T> {
@@ -471,8 +463,7 @@ fn main() -> i32 {
     m.insert(lib.Pair<str, i32> { a: "x", b: 1 }, 10)
     m.insert(lib.Pair<str, i32> { a: "y", b: 2 }, 20)
     let k = lib.Pair<str, i32> { a: "y", b: 2 }
-    k.debug_print()
-    io.println("")
+    io.println(k)
     let t: lib.Tree<str> = lib.Tree.Node("n")
     let u = t.clone()
     if !t.eq(u) || t.is_leaf() { return 1 }
@@ -500,18 +491,12 @@ fn main() -> i32 { let e = E.A
 		{"a payload of the wrong type", `enum E<T> { A, B(T) }
 fn main() -> i32 { let e: E<i32> = E.B(true)
  return 0 }`, "payload expects i32, got bool"},
-		{"a derived trait a field lacks", `@derive(Hash)
-struct P<T> { v: T, f: f64 }`, `cannot @derive(Hash) for "P": "f" of type f64 does not implement Hash`},
-		{"a derived trait an argument lacks", `@derive(Hash)
-struct P<T> { v: T }
+		{"a trait a field lacks", `struct P<T> { v: T, f: f64 }
+fn h(p: P<i32>) -> u64 { return p.hash() }`, `has no method "hash" because it does not implement Hash: its field "f" of type f64 does not implement Hash`},
+		{"a trait an argument lacks", `struct P<T> { v: T }
 fn main() -> i32 { let p = P<f64> { v: 1.5 }
  let h = p.hash()
  return 0 }`, `has no method "hash" because f64 does not implement Hash`},
-		{"an unknown derive", `@derive(Ord)
-enum E<T> { A(T) }`, "unsupported @derive(Ord)"},
-		{"derive next to an impl of the same trait", `@derive(Eq)
-struct P<T> { v: T }
-impl<T: Eq> Eq for P<T> { fn eq(self, other: P<T>) -> bool { return true } }`, "duplicate impl of Eq for P"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -528,7 +513,7 @@ impl<T: Eq> Eq for P<T> { fn eq(self, other: P<T>) -> bool { return true } }`, "
 	}
 }
 
-// @copy on a generic type makes an instance @copy when all its fields or payloads are, as Rust's derive(Copy) does.
+// @copy on a generic type makes an instance @copy when all its fields or payloads are.
 func TestCopyGenericTypes(t *testing.T) {
 	code, _, errOut := buildProjectAndRun(t, `@copy
 struct P<T> { v: T }
@@ -555,8 +540,8 @@ fn main() -> i32 {
 	}
 }
 
-// Option and Result are ordinary generic enums of std/core, which every package sees by name: they derive Eq, Clone,
-// Hash and Debug, infer their arguments from a payload, and are @copy when their payloads are.
+// Option and Result are ordinary generic enums of std/core, which every package sees by name: they get Eq, Clone
+// and Hash like any other, infer their arguments from a payload, and are @copy when their payloads are.
 func TestOptionAndResultAreOrdinaryEnums(t *testing.T) {
 	code, out, errOut := buildProjectAndRun(t, `import "std/io"
 import "std/map"
@@ -571,17 +556,15 @@ fn main() -> i32 {
     var m = map.Map<Option<str>, i32>.new()
     m.insert(Option.Some("k"), 3)
     m.insert(Option<str>.None, 4)
-    half(3).debug_print()
-    io.println("")
-    Option<str>.None.debug_print()
-    io.println("")
+    io.println(half(3))
+    io.println(Option<str>.None)
     match half(8) {
         Result.Ok(v) => { return m[Option.Some("k")] + m[Option<str>.None] + v },
         Result.Err(e) => { return 0 },
     }
 }
 `)
-	if code != 11 || out != "Result.Err(\"odd\")\nOption.None\n" {
+	if code != 11 || out != "Err(odd)\nNone\n" {
 		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
 	}
 }
