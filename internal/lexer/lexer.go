@@ -11,6 +11,8 @@ type Lexer struct {
 	src    []byte
 	pos    int
 	diags  *diag.Bag
+
+	importsOnly bool // see ScanImports
 }
 
 func Scan(f *diag.File, diags *diag.Bag) []Token {
@@ -22,9 +24,22 @@ func Scan(f *diag.File, diags *diag.Bag) []Token {
 	return l.scanAll()
 }
 
+// ScanImports scans the imports a file starts with, and no further than the first token after them. Every build reads
+// the imports of every package, changed or not, so this keeps a build with nothing to do from scanning all the code.
+func ScanImports(f *diag.File) []Token {
+	l := &Lexer{
+		fileID:      f.ID,
+		src:         f.Src,
+		diags:       &diag.Bag{}, // the build reports errors when it scans the file as a whole
+		importsOnly: true,
+	}
+	return l.scanAll()
+}
+
 func (l *Lexer) scanAll() []Token {
 	var toks []Token
 	lastKind := Illegal
+	done := false
 
 	emit := func(k Kind, text string, start, end int) {
 		toks = append(toks, Token{
@@ -33,9 +48,10 @@ func (l *Lexer) scanAll() []Token {
 			Span: diag.Span{File: l.fileID, Start: start, End: end},
 		})
 		lastKind = k
+		done = l.importsOnly && k != KwImport && k != StrLit && k != Semi
 	}
 
-	for l.pos < len(l.src) {
+	for l.pos < len(l.src) && !done {
 		ch := l.src[l.pos]
 
 		// Horizontal whitespace
