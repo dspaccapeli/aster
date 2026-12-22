@@ -16,6 +16,8 @@ import "std/vec"
 fn main() -> i32 {
     // Capacity 1: 12 sender threads, 4 receiver threads.
     let ch = sync.Receiver<i64>.new(1)
+    // Keep a sender alive until all workers have theirs.
+    let sender = ch.sender()
     let sum = sync.Atomic.new(0)
     let count = sync.Atomic.new(0)
     var rs = vec.Vec<thread.JoinHandle<i32>>.new()
@@ -33,12 +35,13 @@ fn main() -> i32 {
     }
     var hs = vec.Vec<thread.JoinHandle<i32>>.new()
     for k in 0..12 {
-        let tx = ch.sender()
+        let tx = sender.clone()
         hs.push(thread.spawn([sink tx, k] || {
             for i in 0..2000 { tx.send((k * 2000 + i) as i64) }
             return 0
         }))
     }
+    core.drop(sender)
     core.drop(ch)
     while hs.len() > 0 {
         match hs.pop() {
@@ -57,6 +60,7 @@ fn main() -> i32 {
 
     // Capacity 2: 8 sender tasks, 4 receiver threads.
     let ch2 = sync.Receiver<i64>.new(2)
+    let sender2 = ch2.sender()
     let sum2 = sync.Atomic.new(0)
     for r in 0..4 {
         let rx = ch2.clone()
@@ -67,12 +71,13 @@ fn main() -> i32 {
         }))
     }
     for k in 0..8 {
-        let tx = ch2.sender()
+        let tx = sender2.clone()
         thread.spawn([sink tx, k] || {
             for i in 0..1000 { tx.send((k * 1000 + i) as i64) }
             return 0
         })
     }
+    core.drop(sender2)
     core.drop(ch2)
     while hs.len() > 0 {
         match hs.pop() {

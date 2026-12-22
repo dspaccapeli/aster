@@ -61,7 +61,7 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	parts := make([]string, len(t.Variants))
 	for i, v := range t.Variants {
 		parts[i] = "NULL"
-		if v.Payload != nil && v.Payload != types.Void {
+		if v.Payload != nil {
 			parts[i] = e.typeInfoExpr(v.Payload) // computed first, if it is itself local
 		}
 	}
@@ -136,7 +136,7 @@ func (e *Emitter) renderOpaqueVariantAt(eid ast.ExprID, ex ast.Expr, vref types.
 	t := e.checked.ExprTypes[eid]
 	v := t.Variants[vref.VariantIdx]
 	var copyIn string
-	if ex.Kind != ast.ExprField && v.Payload != nil && v.Payload != types.Void {
+	if ex.Kind != ast.ExprField && v.Payload != nil {
 		val := e.renderConsumed(ex.Args[0]) // copied into the payload before anything else runs
 		if opaque(v.Payload) {
 			copyIn = fmt.Sprintf("%s, %s->size", val, e.typeInfoExpr(v.Payload))

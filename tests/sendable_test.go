@@ -449,6 +449,8 @@ extern "C" fn apply_twice(f: borrow fn())
 
 extern "C" fn keep_handler(f: rawptr)
 
+fn noop() {}
+
 @same_thread("the event loop calls handlers on the thread that runs it")
 fn on_event(sink f: owned fn()) {
     unsafe {
@@ -461,7 +463,7 @@ fn on_event(sink f: owned fn()) {
 }
 fn main() -> i32 {
     var n = 0
-    unsafe { apply_twice(|| { n += 1 }) }
+    unsafe { apply_twice(|| { n += 1 }); apply_twice(noop) }
     on_event(|| {})
     io.println(n)
     return 0
@@ -474,8 +476,10 @@ void keep_handler(void* f);
 		"app/c.c": `#include "c.h"
 void apply_twice(AsterClosure f) {
     void (*run)(void*, void*) = (void (*)(void*, void*))f.fn;
+    AsterVoid result = 1;
     run(f.env, NULL);
-    run(f.env, NULL);
+    run(f.env, &result);
+    if (result != 0) abort();
 }
 void keep_handler(void* f) { (void)f; }
 `,
