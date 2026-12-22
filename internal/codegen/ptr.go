@@ -71,7 +71,7 @@ func (e *Emitter) renderArgs(args []ast.ExprID) []string {
 func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, args []string) string {
 	elem := pt.Elem
 	generic := opaque(elem)
-	ct := e.cType(elem, false)
+	ct := e.cType(elem, false) // p may be a void* (for Ptr<void>), so it is cast to ct* where it is dereferenced
 	var size string
 	if generic {
 		size = e.typeInfoExpr(elem) + "->size"
@@ -92,12 +92,12 @@ func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, arg
 		if generic {
 			return fmt.Sprintf("(%s)", p) // a T value is a pointer to its storage
 		}
-		return fmt.Sprintf("(*(%s))", p)
+		return fmt.Sprintf("(*(%s*)(%s))", ct, p)
 	case "write":
 		if generic {
 			return fmt.Sprintf("(memmove((%s), (%s), %s), (void)0)", p, args[0], size)
 		}
-		return fmt.Sprintf("((void)(*(%s) = %s))", p, args[0])
+		return fmt.Sprintf("((void)(*(%s*)(%s) = %s))", ct, p, args[0])
 	case "drop_in_place":
 		switch {
 		case generic:

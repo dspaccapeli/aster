@@ -770,7 +770,7 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 | `i32`, `u64`, `bool`, `f64` | `int32_t`, `uint64_t`, `bool`, `double` |
 | `void` | `AsterVoid`, a `uint8_t`, wherever a value is stored; C's `void` as a function's return type |
 | `Slice<T>` | `typedef struct { T* ptr; size_t len; } aster_Slice_<T>;`, one shared definition per element type, guarded so every package header can emit it (and `Option`/`Result` likewise). Generic code sees `aster_Slice_void`, the same layout with an untyped pointer. |
-| `Ptr<T>` | `T*` (`void*` in generic code) |
+| `Ptr<T>` | `T*` (`void*` in generic code). `Ptr<void>` is C's `void*` |
 | `struct Point { x: f64, y: f64 }` | `typedef struct { double x; double y; } pkg_Point;` |
 | `enum Res { Ok(i32), Err(u8) }` | `typedef struct { uint32_t tag; union { int32_t Ok; uint8_t Err; }; } pkg_Res;` |
 | `let x: T` param | `const T* x` (or `T x` if `@copy` or `str`) |

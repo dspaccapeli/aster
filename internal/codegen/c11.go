@@ -491,6 +491,9 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	case types.KindSlice:
 		return MangleSliceType(e.cType(t.Elem, false))
 	case types.KindPtr:
+		if t.Elem.Kind == types.KindVoid {
+			return "void*" // C's untyped pointer, as in extern "C" declarations, not a pointer to an AsterVoid
+		}
 		return e.cType(t.Elem, false) + "*"
 	case types.KindStruct, types.KindEnum:
 		if opaque(t) && !fixed(t) {

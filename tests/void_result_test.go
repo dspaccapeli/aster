@@ -251,11 +251,48 @@ pop
 wrapped
 `
 
+// voidPointerProgram uses Ptr<void> for C's void*: as a parameter, a result, a callback's parameter and behind another
+// pointer. Each declaration is checked against the C header, which rejects a pointer to any other type.
+const voidPointerProgram = `
+import "std/io"
+
+extern "C" fn tmpfile() -> Ptr<void>
+extern "C" fn fclose(p: Ptr<void>) -> i32
+extern "C" fn posix_memalign(out: Ptr<Ptr<void>>, align: usize, size: usize) -> i32
+extern "C" fn free(p: Ptr<void>)
+extern "C" fn pthread_key_create(key: Ptr<u64>, f: fn(Ptr<void>) -> void) -> i32
+
+fn done(p: Ptr<void>) {}
+
+fn main() -> i32 {
+    unsafe {
+        let file = tmpfile()
+        io.println(file.is_null())
+        io.println(fclose(file))
+
+        let out: Ptr<Ptr<void>> = ptr_alloc(1)
+        io.println(posix_memalign(out, 64, 64))
+        let block = out.read()
+        io.println(block.is_null())
+        free(block)
+        out.free()
+
+        let key: Ptr<u64> = ptr_alloc(1)
+        io.println(pthread_key_create(key, done))
+        key.free()
+    }
+    return 0
+}
+`
+
+const voidPointerWant = "false\n0\n0\nfalse\n0\n"
+
 var voidResultPrograms = []struct{ name, src, want string }{
 	{"join", voidJoinProgram, voidJoinWant},
 	{"method", voidMethodProgram, voidMethodWant},
 	{"return", voidReturnProgram, voidReturnWant},
 	{"value", voidValueProgram, voidValueWant},
+	{"pointer", voidPointerProgram, voidPointerWant},
 }
 
 func TestVoidResults(t *testing.T) {

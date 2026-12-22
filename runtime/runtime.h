@@ -55,7 +55,7 @@ typedef struct {
 } AsterOwnedClosure;
 
 /* A value of type void, wherever one is stored. C's own void is only the return type of a function that returns nothing,
-   and what generic code calls a type it does not know. */
+   what Ptr<void> points at, and what generic code calls a type it does not know. */
 typedef uint8_t AsterVoid;
 
 /* Slice<T> as seen by generic code: the same {pointer, length} layout as every Slice<X>, with an
