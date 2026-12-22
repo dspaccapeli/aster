@@ -72,16 +72,17 @@ otherwise the run fails. The best of N runs is reported.
 | `wordcount` | 2M words built with `core.Builder` into a `Map<str, i64>`: hashing, counted text, drops |
 | `stackpop` | A `Vec<i64>` of 5M filled, summed and drained with `pop`, 10 times: `Option<T>` returned from generic code |
 | `unwrap` | 30M rounds of `Result.unwrap_or` on a function's result and `Vec.get(i).unwrap_or(0)`: generic methods that take and return an enum |
-| `psort` | Parallel quicksort of 5M `i64` in place: `task.join` over `core.split_at` halves (Go: goroutines) |
-| `pipeline` | 2M jobs through bounded channels to 4 worker tasks and back to a collecting task (`std/sync`, `@aster/task`; Go: goroutines; Rust: threads) |
-| `spawn` | 100k tasks spawned and joined in batches of 1,000 (`@aster/task`; Go: goroutines; Rust: OS threads, having no tasks) |
-| `echo` | 500 TCP connections over loopback at once, 200 echo round trips each (`@aster/net` on `@aster/task`; Go: goroutines; Rust: OS threads) |
+| `pipeline` | 2M jobs through bounded channels to 4 worker threads and back to a collecting thread (`std/thread`, `std/sync`; Go: goroutines; Rust: threads) |
 
 Besides the best wall time, the runner prints the build time, the CPU time and the peak memory (RSS) of the best run.
 A kernel without a `main.c` or `main.rs` skips that language.
 
 All are micro-benchmarks: each stresses one thing, so read them as a map of where Aster is fast and where it is not, not
 as a single score.
+
+The kernels here use only `std`, so a change to the language never has to wait for another repository. `go test ./...`
+builds every one of them, without timing it, so they cannot go stale. Kernels that measure another package, such as
+`@aster/task`, belong in that package's repository.
 
 ## Reference numbers
 
@@ -151,7 +152,7 @@ columns are the same build.
 
 ### Apple M-series (before the current build profiles)
 
-Measured on an Apple M-series laptop (8 cores, Apple clang, Go 1.25, rustc 1.100). Best of 5 runs: wall time and peak RSS. Aster builds from an empty cache (compiling `std/` and `@aster/*` too); Go builds with its warm build cache.
+Measured on an Apple M-series laptop (8 cores, Apple clang, Go 1.25, rustc 1.100). Best of 5 runs: wall time and peak RSS. Aster builds from an empty cache (compiling `std/` too); Go builds with its warm build cache.
 
 | Build benchmark (9 packages) | Result |
 | :--- | :--- |
@@ -168,14 +169,10 @@ Measured on an Apple M-series laptop (8 cores, Apple clang, Go 1.25, rustc 1.100
 | `lcg` | 613 ms, 1.3 MB | 612 ms, 1.3 MB | 754 ms, 3.5 MB | 462 ms, 1.5 MB |
 | `sieve` | 221 ms, 49 MB | 193 ms, 49 MB | 204 ms, 52 MB | 215 ms, 49 MB |
 | `wordcount` | 241 ms, 14.1 MB | — | 149 ms, 16.1 MB | 149 ms, 11.5 MB |
-| `psort` | 135 ms, 40 MB | 133 ms, 40 MB | 110 ms, 44 MB | 127 ms, 40 MB |
-| `pipeline` | 362 ms, 1.6 MB | — | 274 ms, 3.8 MB | 413 ms, 1.7 MB |
-| `spawn` | 67 ms, 5.7 MB | — | 42 ms, 10.6 MB | 1,682 ms, 17.7 MB |
-| `echo` | 1,104 ms, 20.8 MB | — | 1,203 ms, 16.3 MB | 1,336 ms, 18.2 MB |
+| `pipeline` | 366 ms, 1.4 MB | — | 326 ms, 4.0 MB | 457 ms, 1.7 MB |
 
 Notes:
 - Scalar code (`fib`, `lcg`) matches C (`clang -O2`). Rust is ~25% faster on `lcg`, at opt-level 2 as at 3: its newer LLVM unrolls the loop and computes two steps of the recurrence independently, where clang keeps one serial multiply-add chain. A newer clang speeds up Aster and C alike.
-- `echo` is level with Go: `@aster/net`'s poller parks tasks the way Go parks goroutines.
-- `spawn` and `pipeline` use per-worker run queues with work stealing (Go's model) and lock-free bounded channels (Rust's model) with 128-byte cache-line padding. On one core Aster runs `pipeline` in 90 ms vs Go's 100 ms; on 8 cores Aster runs ahead of Rust.
+- `pipeline` was measured later than the other rows (M1 Pro, current build profiles, a machine in normal use), so compare it across its own row only. It uses OS threads and lock-free bounded channels (Rust's model) with 128-byte cache-line padding. Aster runs ahead of Rust and about 12% behind Go, and takes about 1.75× Go's CPU time.
 - `wordcount` uses `core.Builder.into_str` (zero-copy) and `Map.update` (single-lookup upsert with packed hash-tag slots), running ~240 ms on Apple M-series with lower RSS than Go.
 - Build times against Go and Rust on a large code base are under "Against Go and Rust" above; the scaling numbers once quoted here (Aster 2.3× faster than Rust on cold release builds) did not hold up when remeasured.
