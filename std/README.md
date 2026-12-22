@@ -25,7 +25,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `min<T: Ord>(sink a: T, sink b: T) -> T`, `max<T: Ord>(sink a: T, sink b: T) -> T` | Smaller / larger of two values |
 | `swap<T>(inout a: T, inout b: T)` | Swap two distinct mutable places of any type `T` without cloning or dropping |
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
-| `split_at<T>(inout s: Slice<T>, mid: usize, f: borrow fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
+| `split_at<T>(inout s: Slice<T>, mid: usize, f: inout fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`); your own type implements `core.Display` |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
 | `Own<T>` | Memory that one value owns, for types that manage their own storage (below) |
@@ -130,7 +130,7 @@ them in that order on every run.
 | :--- | :--- |
 | `Map<K, V>.new()`, `len`, `is_empty`, `clear` | An empty map does not allocate |
 | `insert(sink k: K, sink v: V)` | Adds `k`, or gives it the value `v` if it is there already |
-| `update(sink k: K, init, f)` | Single-lookup insert or update: runs `f(inout v)` if `k` is present, otherwise inserts `init()` |
+| `update(sink k: K, init: fn() -> V, f: fn(inout V))` | Single-lookup insert or update: runs `f(inout v)` if `k` is present, otherwise inserts `init()` |
 | `m[k]` | The value, to read or change (`m[k] += 1`). Panics if `k` is missing; `m[k] = v` does not add a key |
 | `contains(k)`, `remove(k) -> bool` | `remove` says whether `k` was there. The last entry takes the removed one's place |
 | `get(k) -> Option<V>` | A copy of the value, or `None`. Needs `V: Clone` |
@@ -150,7 +150,7 @@ OS threads on top of `pthread`.
 
 | Item | Description |
 | :--- | :--- |
-| `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. What it captures and returns must be `Sendable`. |
+| `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. What it captures and returns must be `Sendable`. |
 | `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result |
 | `Bound`, `Bound.new()` | A field for a type that must stay on the thread that made it, such as a window: `struct Window { id: i64, home: thread.Bound }` is not `Sendable`. `new` panics in a task, which can change threads |
 
@@ -161,9 +161,9 @@ and threads share through `std/sync`, whose waits park a task instead of blockin
 
 | Item | Description |
 | :--- | :--- |
-| `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(job))` |
+| `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(job))` |
 | `Task<T>.join(sink self) -> T` | Waits for the task and returns its result; dropping a `Task<T>` without joining lets it finish on its own and drops its result |
-| `join(f: @sendable borrow fn(), g: @sendable borrow fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
+| `join(f: @sendable inout fn(), g: @sendable inout fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done: `task.join(inout [a] \|\| { a += 1 }, inout [b] \|\| { b += 1 })`. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
 | `sleep(ms: i64)` | Waits `ms` milliseconds while other tasks run |
 | `yield()` | Lets other tasks run first |
 
@@ -195,18 +195,18 @@ move to threads with a `sink` capture, and what they share is freed with the las
 | Item | Description |
 | :--- | :--- |
 | `Mutex<T>.new(sink v: T)` | A value threads change one at a time |
-| `m.lock<R>(f: borrow fn(inout T) -> R) -> R` | Runs `f` with the lock held and returns its result: `m.lock(\|n\| { n += 1 })`, `let v = m.lock(\|n\| n)`. Locking it again inside `f` panics. |
-| `Shared<T>.new(sink v: T)`, `s.read<R>(f: borrow fn(T) -> R) -> R` | A value threads read and nobody changes |
+| `m.lock<R>(f: fn(inout T) -> R) -> R` | Runs `f` with the lock held and returns its result: `m.lock(\|n\| { n += 1 })`, `let v = m.lock(\|n\| n)`. Locking it again inside `f` panics. |
+| `Shared<T>.new(sink v: T)`, `s.read<R>(f: fn(T) -> R) -> R` | A value threads read and nobody changes |
 | `Atomic.new(v: i64)` | `load`, `store`, `add` (returns the new value), `compare_exchange(expected, desired) -> bool` |
 | `Receiver<T>.new(capacity)` | A bounded channel, seen from its receiving end |
 | `rx.sender() -> Sender<T>` | A sender for it; clone either end for more |
 | `tx.send(sink v: T) -> Option<T>` | Queues `v`, waiting while the channel is full; `Some(v)` gives it back if no receiver is left |
 | `rx.recv() -> Option<T>` | The next value, waiting for one; `None` once every sender is gone and the queue is empty |
-| `rx.each(f: borrow fn(sink T))` | Runs `f` on each value until the stream ends |
-| `select(body: borrow fn(inout Select)) -> bool` | Waits until one case named in `body` can run, runs it and returns `true`; `false` once every channel ended and there is no timeout. `body` may run several times, so it should only name cases. |
-| `s.recv<T>(rx: Receiver<T>, f: borrow fn(sink T))` | A case: a value from `rx` |
-| `s.send<T>(tx: Sender<T>, f: borrow fn() -> T)` | A case: sends the value returned by `f` once `tx` has room (`f` only runs if this case is chosen; pair with `Option.take()` for non-`@copy` values) |
-| `s.timeout(ms: u64, f: borrow fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
+| `rx.each(f: inout fn(sink T))` | Runs `f` on each value until the stream ends: `rx.each(inout [sum] \|n\| { sum += n })` |
+| `select(body: inout fn(inout Select)) -> bool` | Waits until one case named in `body` can run, runs it and returns `true`; `false` once every channel ended and there is no timeout. `body` may run several times, so it should only name cases. |
+| `s.recv<T>(rx: Receiver<T>, f: inout fn(sink T))` | A case: a value from `rx` |
+| `s.send<T>(tx: Sender<T>, f: inout fn() -> T)` | A case: sends the value returned by `f` once `tx` has room (`f` only runs if this case is chosen; pair with `Option.take()` for non-`@copy` values) |
+| `s.timeout(ms: u64, f: inout fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
 
 `core.drop(sink x: T)` drops a handle early, as in `core.drop(tx)` to end a stream.
 

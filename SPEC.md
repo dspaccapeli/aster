@@ -42,11 +42,11 @@ The principles behind these goals, and the decisions already settled, are listed
 ### 2.2 Keywords
 ```
 pub   import  struct  enum    trait   impl    fn      extern  unsafe
-let   var     inout   sink    borrow  owned   once    return
+let   var     inout   sink    borrow  return
 if    else    while   for     in      match   break   continue
 true  false   self    Self    as      const
 ```
-*(Note: `borrow` is used for user-defined container accessors and borrowing closure types (`borrow fn`, §3.5), alongside `owned`/`once`.)*
+`borrow` declares a container accessor (§4.6).
 
 **Operators**, from the tightest binding to the loosest. Binary operators group to the left:
 
@@ -72,7 +72,7 @@ Every arithmetic and bitwise operator has an assignment form: `+=` `-=` `*=` `/=
 Compiler-recognized attributes use `@name` or `@name(...)`:
 - `@copy` — marks a `struct` or `enum` as trivially copyable.
 - `@derive(Debug, Eq, Clone, Hash)` — generates standard trait implementations.
-- `@sendable` — before a closure type, says that what the closure captured may be used from another thread (§3.5, §6.3).
+- `@sendable` — before a callable type, says that the callable may be used from another thread (§3.5, §6.3).
 - `@because("reason")` — the reason an `unsafe impl Sendable` must give (§6.3).
 - `@same_thread("reason")` — on a function that gives a closure to C, says that C runs it on the calling thread (§4.7).
 - `@test` — marks a top-level zero-parameter `unit` function in a `*_test.aster` file as a test case run by `aster test`.
@@ -112,12 +112,13 @@ Param       = [ ParamMode ] ( "self" | Ident ":" Type ) ;
 ParamMode   = "inout" | "sink" ;                  (* none: a read-only borrow, §4.3 *)
 
 Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
-            | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
-            | [ "@sendable" ] ( "borrow" | "owned" | "once" ) "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ] ;   (* §3.5 *)
+            | [ "@sendable" ] [ ParamMode ] "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
+            | "extern" StringLit "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]   (* a C function pointer, §7.2 *)
+            | "(" Type ")" ;
 
 ClosureExpr = [ "[" [ Capture { "," Capture } ] "]" ]
               ( "|" [ ClosureParam { "," ClosureParam } ] "|" | "||" ) ( Expr | Block ) ;
-Capture     = [ "sink" ] Ident ;
+Capture     = [ "sink" ] ( Ident | "self" ) ;
 ClosureParam= Ident [ ":" Type ] ;
 
 Block       = "{" { Stmt } "}" ;                    (* no implicit result: a function returns with `return`, §5.0 *)
@@ -205,16 +206,10 @@ the same name hides them. The compiler knows them only for `?` (§5.2). Other na
 ### 3.3 User-Defined Types
 - **`struct`**: Named product type. Fields are private to the defining package unless marked `pub`.
 - **`enum`**: Tagged union. Each variant has either no payload or a single payload type (use a struct for multiple fields).
-- **Function pointers**: `fn(A, B) -> R`. Plain code pointers only; no environment capture. They use the function's own C convention, as C callbacks need, so generic code may keep and pass on a `fn(T) -> R` but not call it. Closures that capture variables have their own type, `borrow fn(A, B) -> R` (§3.5).
+- **Callables**: `fn(A, B) -> R`, `inout fn(A, B) -> R` and `sink fn(A, B) -> R` are closures and named functions (§3.5).
+  `extern "C" fn(A, B) -> R` is a bare C function pointer (§7.2).
 - A type cannot contain itself by value, directly or through other types (`struct N { next: Option<N> }`), because it would
   have no finite size. A recursive type holds the next value behind a `Ptr` (§3.6), which its owner allocates and frees.
-
-A `fn` value can be stored in a local, field or slice, passed, returned and called, including across packages
-(`pkg.name` is a value too). `extern` and `unsafe` functions cannot be used as values, nor can functions that take a
-`borrow fn`.
-
-> **Implementation note:** a `fn` type that mentions a type parameter can only be forwarded, not called.
-> (`thread.spawn` and `task.spawn` take `@sendable once fn() -> T` with `T: Sendable`, §3.5 and §6.3.)
 
 #### Generic structs and enums
 
@@ -309,7 +304,7 @@ elements, which only its holder knows.
 - `var x = expr` — mutable binding (can be reassigned and passed as `inout`).
 
 ### 4.2 Copy vs. Move
-- Primitives, function pointers, and types explicitly annotated `@copy` (whose fields are all `@copy`) are **Copy**: assignment and passing to a `sink` parameter copy bytes without invalidating the source.
+- Primitives, `extern "C" fn` pointers, and types explicitly annotated `@copy` (whose fields are all `@copy`) are **Copy**: assignment and passing to a `sink` parameter copy bytes without invalidating the source.
 - All other types are **Move-only**: assignment (`let b = a`) or passing to a `sink` parameter transfers ownership and marks the source `Moved`.
 - Because references cannot be stored in structs, **every move is a bitwise `memcpy`**.
 
@@ -329,7 +324,7 @@ Every parameter (including `self`) has one of three modes:
    ```
    A move-only argument is moved and the caller's variable becomes `Moved`; the callee is responsible for dropping it. A
    `@copy` argument is copied and a `str` shares its text, so the caller keeps using either. Ordinary, method, generic,
-   trait, function-value and closure calls all follow this rule, as does `Ptr<T>.write` (§3.6). A temporary moves into the
+   trait and callable calls all follow this rule, as does `Ptr<T>.write` (§3.6). A temporary moves into the
    call. Every rule of §4.4 and §4.5 still applies: only whole values move, a borrowed (plain or `inout`) parameter cannot
    be passed on to a `sink` parameter, one call cannot move a variable it also uses in another argument, and a variable
    cannot be moved in only one branch or out of a loop. Writing `sink` at a call site (`consume(sink buf)`) is an error
@@ -342,117 +337,198 @@ Every parameter (including `self`) has one of three modes:
    with visible effects (closing a file, releasing a lock, ending a channel's stream) therefore happens at a different
    point, so treat a parameter's mode as part of a function's interface.
 
-### 3.5 Closures
+### 3.5 Callables and Closures
 
-A closure is an anonymous function that may use variables of the scope it is written in. Aster has two
-forms, neither needing lifetimes: **scoped closures** (`borrow fn`), which borrow what they use for one
-call and cannot outlive it, and **owned closures** (`owned fn` / `once fn`), which own their captures so
-they can be stored, returned, or sent across threads.
-
-#### Scoped (non-escaping) closures
+A *callable* is a value that can be called: a closure, or a function used by name. A closure is written where it is used
+and lists the variables it takes along, its *captures*. There are no lifetimes: a closure that borrows a variable cannot
+outlive the call it is written in, and one that is kept owns everything it holds.
 
 ```sway
-fn count_where(xs: Slice<i32>, pred: borrow fn(i32) -> bool) -> i32 { ... }
+fn count_where(xs: Slice<i32>, pred: fn(i32) -> bool) -> i32 { ... }
 
-var total = 0
-for_each(xs, |x| { total += x })                  // borrows `total` mutably, for this call
-let n = count_where(xs, |x| x > limit)            // borrows `limit`, read-only
+let n = count_where(xs, [limit] |x| x > limit)            // reads `limit` during this call
+for_each(xs, inout [total] |x| { total += x })            // changes `total` during this call
+fn adder(n: i32) -> fn(i32) -> i32 { return [sink n] |x| x + n }     // owns a copy of n
+let h = thread.spawn([sink job] || work(job))             // owns job, on another thread
 ```
 
-**Syntax.** `|a, b| expr`, `|a| { statements }`, `|| expr`. Parameter types are optional and come from the
-expected `borrow fn(...)` type; parameter modes (`inout`/`sink`, or none for a read-only borrow) come from that type too and are not
-written on the closure. A block body returns with `return`; an expression body is the result (for a
-`unit` closure its value is discarded). `borrow fn(A, inout B) -> R` is the closure type; each parameter may
-carry a mode, and the return type may be omitted for `unit`.
+#### Callable types
 
-**Where closures may appear.**
-- A closure expression may only be written as a direct argument of a call whose parameter has a `borrow fn`
-  type. It cannot be bound to a variable, stored in a field or payload, returned, or placed in a literal.
-- A `borrow fn` type may only be the type of a parameter of a function or inherent method, and that parameter
-  must be a plain (read-only) parameter. It is not allowed in struct fields, enum payloads, return types,
-  `let` annotations, trait methods, or as a type argument. An `extern "C"` function may take one: calling it is unsafe
-  (§4.7), and the C side must not keep the closure past the call.
-- A closure-typed parameter may be **called** (`f(x)`) or passed straight on as an argument to another
-  call. It may not be copied into a variable, returned, or bound to a generic type parameter.
+The type says what a call does to what the closure holds, with the modes that `self` has in a method:
 
-**Captures.** A closure captures every variable of an enclosing scope that its body names, by reference.
-For exclusivity a capture is narrowed to the fields the body actually uses (`s.b`), not the whole variable. If the body assigns to a captured variable, or passes it as
-`inout` or as an `inout` receiver, the capture is a mutable borrow; otherwise it is a read-only borrow.
+| Type | A call | Like |
+| :--- | :--- | :--- |
+| `fn(A) -> R` | reads what the closure holds | `self` |
+| `inout fn(A) -> R` | may change it, and nothing else may use the callable meanwhile | `inout self` |
+| `sink fn(A) -> R` | uses the callable up, and may move out what it holds | `sink self` |
 
-**Exclusivity.** At the call that receives the closure, each capture counts as one more argument for the
-rule in §4.4: a mutable capture behaves like `inout x`, a read-only capture like `x`.
-- `apply(inout v, |x| x + v)` is an error: `v` is passed `inout` and captured.
-- `apply(inout v, |x| x + w)` is fine: `w` is a different variable.
-- `apply(inout s.a, |x| x + s.b)` is fine: the closure only touches `s.b`. `apply(inout s.a, |x| x + s.a)` and
-  `apply(inout s.a, |x| x + read(s))` (which uses all of `s`) are errors.
-This is the whole safety argument: while the call runs, nothing else can reach the captured variables.
+`-> R` may be left out for `unit`. Each parameter may have a mode of its own, which is about the argument:
+`fn(sink File)` can be called often and takes a file each time, `sink fn(File)` can be called once and reads one.
 
-**Ownership inside a closure.** The body is checked like a function body whose captured variables are
-borrowed: it may read and assign them, but it may not move a captured value out (`match sink`, return, or
-pass it to a `sink` parameter). Captures must be alive where the closure is created. The closure drops only its own
-parameters and locals; captured variables are dropped by their owner as usual. `return` leaves the
-closure, `break`/`continue` cannot cross its boundary, and `?` returns from the closure.
+`@sendable` before the type says that the callable may be used from another thread (see below). An
+`extern "C" fn(A) -> R` is not one of these: it is a bare C function pointer (§7.2).
 
-**Named functions.** A plain function whose parameter modes, types and return type are exactly those of the
-`borrow fn` type may be passed by name: `apply(v, double)`. `extern`, `unsafe` and generic functions cannot.
+**Parentheses.** A mode at the start of a parameter in a callable type belongs to the parameter, so `fn(sink fn())`
+takes ownership of an `fn()`. Parentheses say anything else:
 
-**Generic code.** A `borrow fn` type may mention the enclosing function's type parameters in its parameters
-(`fn for_each<T>(xs: Slice<T>, f: borrow fn(T))`), and closures may be written inside generic functions. At a call
-the closure's parameter types are taken from the type parameters already bound by the arguments before it,
-so the slice goes first: `for_each(xs, |x| ...)`. A `borrow fn` may return a type parameter
-(`fn lock<R>(self, f: borrow fn(inout T) -> R) -> R`): when no argument binds it, the closure's body does, from its
-expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `unit`. It may also return
-a type built from one (`Option<U>`), but not another `borrow fn`. Generic functions may return `T`, `Option<T>`, `Result<T, E>`, `Vec<T>`, `Ptr<T>`, etc. (only `Slice<T>` cannot be returned by any function).
-Closures that exist already and named functions may be passed to a generic `borrow fn(T)` parameter too, and fix its type
-parameters: `map_all(xs, double)`.
+| | |
+| :--- | :--- |
+| `fn(sink (fn()))`, or `fn(sink fn())` | is given an `fn` to keep |
+| `fn(sink (sink fn()))` | is given a `sink fn` to keep |
+| `fn((inout fn()))` | is lent an `inout fn` |
+| `fn(inout (fn()))`, or `fn(inout fn())` | may replace an `fn` |
 
-**Lowering.** The body becomes a `static` C function whose first parameter is an environment pointer. The
-environment is a stack struct in the creating function holding one pointer per captured variable. A closure
-value is `AsterClosure { fn, env }` (`runtime.h`). Every closure, borrowed or owned, is called by one C convention,
-`void fn(void* env, void* out_ret, void* param...)`, with a pointer to each argument and to storage for the result (`NULL`
-is allowed for `unit`). When supplied, the result storage is initialized even for `unit`. So generic code and code that
-knows the types can call each other's closures.
+#### Lent or owned
 
-#### Owned closures
+Where a callable type stands says who owns the callable:
 
-A closure that must outlive the call it is written in (a stored callback, a returned closure, work for another
-thread) **owns** its captures instead of borrowing them. Its capture list says how each one gets in:
+| | |
+| :--- | :--- |
+| `f: fn()` | lent for the call. May be called |
+| `f: inout fn()` | lent for the call, exclusively. May be called |
+| `sink f: fn()`, `sink f: inout fn()`, `sink f: sink fn()` | owned by the function |
+| `inout f: fn()`, and the same for the other two | the caller's variable or field, which may be replaced; an `inout fn` may be called, a `sink fn` may not |
+| `f: sink fn()` | the caller's, only to look at: a call would use it up. Take it with `sink f` instead |
+| Fields, payloads, elements, results, variables, type arguments | owned |
+
+A **lent** callable may be called and passed on to another parameter that is lent one. It may not be stored, returned,
+replaced, given to a `sink` or `inout` parameter, or bound to a type parameter, and a closure that is kept cannot
+capture it. This holds in every signature, also for a trait's methods and in callable types themselves.
+
+An **owned** callable is an ordinary move-only value, even if it holds nothing. Dropping it drops what it holds, once.
+It cannot be compared, copied or cloned.
+
+Calling an `inout fn` needs a callable that can change: a `var`, an `inout` parameter, or a field or element of one. A
+`sink fn` in a field cannot be called there, since that would move part of the struct; take it out first, for example
+with `Option.take()`.
 
 ```sway
-fn adder(n: i32) -> owned fn(i32) -> i32 { return [n] |x| x + n }      // copies n
-let job: once fn() -> i32 = [sink buf] || send(buf)                      // moves buf in
-struct Button { on_click: owned fn(i32) -> i32 }
-let h = thread.spawn([sink job] || work(job))
+fn counter() -> inout fn() -> i32 {
+    let n = 0
+    return [sink n] || {
+        n += 1                       // its own n, which lives as long as the closure
+        return n
+    }
+}
+var next = counter()                 // `let` could not be called
+next()                               // 1
+next()                               // 2
+
+struct Job { run: Option<sink fn()> }
+let run = job.run.take().unwrap()
+run()                                // `run` is moved
 ```
 
-- **Two types.** `owned fn(A) -> R` can be called any number of times. `once fn(A) -> R` is used up by its call. Both
-  are ordinary move-only values: they can be stored in fields, payloads and containers, returned, annotated on a
-  `let`, passed to a `sink` parameter, and bound to a type parameter. Dropping one drops what it captured.
-- **Capture list.** `[sink a, b]` before the parameters. `sink a` moves `a` in, so `a` cannot be used afterwards;
-  `b` copies a `@copy` value or a `str`. The list must name every variable the body uses; a closure that uses none
-  may leave it out (`thread.spawn(|| work())`). A slice or a `borrow fn` cannot be captured, since they only borrow.
-- **Expected type.** The closure is checked against an `owned fn` or `once fn` type from where it is written: a call
-  argument, field initializer, `return` or annotated `let`.
-- **Body.** A `once fn` owns its captures while it runs: it may move them out, and drops the rest. An `owned fn`
-  keeps them for its next call, so it may only read them; the error for a move suggests a `once fn`, and state
-  that changes between calls belongs in a `Mutex` or atomic it captures.
-- **Calls.** `f(x)` calls either kind; calling a `once fn` moves `f`, so it cannot be called twice, and one held in
-  a field cannot be called (that would move part of the struct). An `owned fn` can be lent where a `borrow fn` of
-  the same signature is expected; a `once fn` cannot, because the callee may call it again. A plain function can
-  be used where either type is expected.
-- **Other threads.** A closure's type does not show what it captured, so it says whether the closure may be used from
-  another thread: `@sendable once fn() -> T`, and likewise for `owned fn` and `borrow fn`. Everything that such a closure
-  captures must be `Sendable` (§6.3), whether its body uses it or not. A closure written where an `@sendable` one is
-  expected needs nothing extra. An `@sendable` closure can be used where the plain type is expected, but not the reverse,
-  and not through `inout`, where a plain one could be stored in its place.
-- **Lowering.** `AsterOwnedClosure { fn, env, drop_env }`: `env` is a heap block holding the captured values, and
-  `drop_env` drops them and frees it. A `once fn` body moves its captures out of `env` and frees it first.
-- **Generic code.** An owned closure may be written in a generic function or method and capture values of its type
-  parameters: `fn later<T>(sink x: T) -> once fn() -> i32 { return [sink x] || 1 }`. Its `env` then also holds the
-  function's descriptors and witness tables (§8.2). Those that generic code built on its stack are copied first, once per
-  type for the whole program, since the closure may outlive the call.
-  The types may mention them too, anywhere: `struct Lazy<T> { f: owned fn() -> T }`, `-> once fn() -> T`, and `Self` in a
-  trait's methods.
+A call writes `inout` for a lent `inout fn`, as for any `inout` parameter, and also before a closure written there:
+`repeat(10, inout [n] || { n += 1 })`, `repeat(10, inout next)`.
+
+#### Writing a closure
+
+`|a, b| expr`, `|a| { statements }`, `|| expr`, each with a capture list before it if it uses variables from around it.
+A block returns with `return`; an expression is the result, or is discarded for `unit`. `return` and `?` leave the
+closure, and `break` and `continue` cannot cross it.
+
+A closure is written where a callable type is expected: an argument, a field, a `return`, a variable with its type. The
+expected type gives the parameters their modes, and their types if they are left out.
+
+**Captures.** The list names every variable, parameter and `self` that the body uses. A closure that uses none has no
+list. Functions, constants and types need no capture.
+
+- `[x]` **borrows** `x`: the closure uses the variable itself, during the call it is written in. Only a closure that is
+  lent can do this.
+- `[sink x]` **takes** `x`, as a `sink` parameter does: a `@copy` value is copied, a `str` is shared, and anything else
+  moves. Changing it in the closure does not change the variable.
+- A lent closure may do both: `each(xs, inout [count, sink config] |x| ...)`. What it took is dropped right after the
+  call, also if it never ran, or if a later argument returned early with `?`.
+- A closure that is kept takes everything. It cannot take a slice or a lent callable, which only borrow.
+
+There is no `[inout x]`. How a body may use its captures follows from the type it is written for:
+
+| | Borrowed `[x]` | Taken `[sink x]` |
+| :--- | :--- | :--- |
+| `fn` | read | read |
+| `inout fn` | read, and changed if the variable can change | read, changed or replaced; each call sees what the last one left |
+| `sink fn` | | also moved out; what is left is dropped when the call ends |
+
+#### Exclusivity
+
+A lent closure is used together with the other arguments of its call, so each variable it borrowed counts as one more
+argument for the rule in §4.4: as `inout x` if the body changes it, else as `x`. Only the fields that the body uses
+count.
+
+- `apply(inout v, [v] |x| x + v)` is an error: `v` is passed `inout` and captured. `apply(inout v, [w] |x| x + w)` is
+  fine.
+- `apply(inout s.a, [s] |x| x + s.b)` is fine, since the closure only uses `s.b`.
+  `apply(inout s.a, [s] |x| x + read(s))`, which uses all of `s`, is an error.
+- Calling an `inout fn`, or lending it, changes it. So two closures of one call cannot both call the same one, however
+  deeply nested. Calling an `fn` only reads it, so they can.
+- A later argument cannot move or change what an earlier closure borrowed.
+
+This is the whole safety argument: while the call runs, nothing else can reach what the closure changes.
+
+#### Functions as callables
+
+The name of a function is a callable that holds nothing: `apply(v, double)`, `let f = pkg.double`. Its parameters, modes and
+result must be exactly those of the type. It is move-only like any other, but the name can be used again. `extern`,
+`unsafe` and generic functions and methods cannot be used this way; call them in a closure.
+
+#### Conversions
+
+| From | To | |
+| :--- | :--- | :--- |
+| `fn` | a lent `inout fn` | Yes, `inout f`. It need not be a `var`, since nothing changes |
+| `@sendable fn` and so on | the same without `@sendable` | Yes, lent or moved |
+| `fn`, `inout fn` | an owned `sink fn`, or `fn` an owned `inout fn` | No; wrap it: `[sink f] \|\| f()` |
+| `inout fn` | `fn` | No: its calls change what it holds |
+| `sink fn` | `fn`, `inout fn` | No: they may be called again |
+| lent | owned | No |
+
+None applies through an `inout` parameter, inside another type (`Vec<@sendable fn()>` is not a `Vec<fn()>`), or to the
+parameters and result of a callable type. There, types must be equal, or a callable of another kind could be put where
+the first one is expected.
+
+#### Other threads
+
+A callable's type does not show what it holds, so it says whether another thread may use it: `@sendable fn()`.
+Everything that such a closure captures, borrowed or taken, used or not, must be `Sendable` (§6.3). A closure written
+where an `@sendable` one is expected needs nothing extra.
+
+What several threads may do at once follows from the type. They can all run one `@sendable fn`, which only reads. An
+`@sendable inout fn` can be lent to one thread or moved to one, and exclusivity keeps the others out. A
+`@sendable sink fn` moves to the thread that runs it.
+
+```sway
+fn parallel(f: @sendable fn()) { task.join(inout [f] || f(), inout [f] || f()) }   // an error for `inout fn`
+```
+
+#### Generic code
+
+Callable types may mention type parameters anywhere: `f: fn(T)`, `struct Lazy<T> { f: fn() -> T }`, `Vec<inout fn(T)>`,
+and `Self` in a trait's methods. Closures may be written in generic functions and take values of their type parameters:
+`fn later<T>(sink x: T) -> sink fn() -> T { return [sink x] || x }`. An owned callable may itself be bound to a type
+parameter.
+
+At a call, a closure's parameter types come from the type parameters that the arguments before it have bound, so the
+slice goes first: `count_if(xs, |x| ...)`. A type parameter that is only in the result
+(`fn lock<R>(self, f: fn(inout T) -> R) -> R`) is given by the closure's expression or by its `return`s, which must
+agree; a closure that returns nothing binds it to `unit`. A function's name and an existing callable fix the type
+parameters that their types mention: `map_all(xs, double)`.
+
+#### Lowering
+
+The body becomes a `static` C function. Every callable is called by one C convention,
+`void fn(void* env, void* out_ret, void* param...)`, with a pointer to each argument and to storage for the result
+(`NULL` is allowed for `unit`). When supplied, the result storage is initialized even for `unit`. So generic code and
+code that knows the types can call each other's closures.
+
+- A lent callable is `AsterClosure { fn, env }` (`runtime.h`). `env` is a struct on the stack of the function that wrote
+  the closure, with a pointer to each borrowed variable and the value of each one taken.
+- An owned callable is `AsterOwnedClosure { fn, env, drop_env }`. `env` is one heap block with the values, and
+  `drop_env` drops them and frees it. Calling it allocates nothing. A `sink fn` moves its captures out of `env` and
+  frees it first. A closure that holds nothing, such as a function's name, has no `env`.
+- In generic code, `env` also holds the function's descriptors and witness tables (§8.2). For an owned one, those that
+  generic code built on its stack are copied first, once per type for the whole program, since the closure may outlive
+  the call.
 
 ---
 
@@ -466,10 +542,9 @@ Because references cannot be stored in variables/structs or returned from functi
   - `f(s.x, inout s.x)` — **Compile error** (aliasing `let` + `inout`).
   - `f(inout s, inout s.x)` — **Compile error** (prefix overlap).
   - `f(s, s)` — **OK** (both `let`).
-- A closure argument contributes one access per variable, or field of a variable, it captures (§3.5): `f(inout s, |x| s.n + x)` is an error, `f(inout s.a, |x| s.b + x)` is fine.
-- A `borrow fn` may change what it captured, so one thread at a time may run it. Passing a `borrow fn` parameter `f` on as an
-  `@sendable borrow fn`, or using it in an `@sendable` closure, counts as an `inout` access to `f`: `task.join(|| f(), || f())`
-  is an error. An `owned fn` only reads its captures, so it has no such limit.
+- A closure argument contributes one access per variable, or field of a variable, it captures (§3.5): `f(inout s, [s] |x| s.n + x)` is an error, `f(inout s.a, [s] |x| s.b + x)` is fine.
+- The callable that is called counts too, as an `inout` argument if it is an `inout fn` and as a read-only one if not:
+  `h.f(inout h)` is an error, and `h.f(inout h.n)` is fine.
 
 ### 4.5 Whole-Value Moves & Deterministic `Drop`
 - **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. (Reassigning or mutating the field in place is allowed; `core.swap(inout a, inout b)` replaces a field while keeping the old value.)
@@ -505,14 +580,14 @@ pub borrow as_slice(self) -> Slice<T> { ... }       // m.as_slice() (read-only v
 ### 4.7 `unsafe`
 The compiler cannot check what foreign code or a raw pointer operation does, so it makes the caller say that it
 takes responsibility:
-- Calling an `extern "C"` function, calling an `unsafe fn`, using one as a function value, and every `Ptr<T>`
+- Calling an `extern "C"` function, an `unsafe fn` or an `extern "C" fn` pointer, and every `Ptr<T>`
   operation except `Ptr<T>.null()` and `is_null()` are errors outside an *unsafe context*.
-- An unsafe context is an `unsafe { ... }` block or the body of an `unsafe fn` (and scoped closures written inside one; escaping `owned fn`/`once fn` closures must declare their own `unsafe` block).
+- An unsafe context is an `unsafe { ... }` block or the body of an `unsafe fn` (and closures lent to a call inside one; a closure that is kept needs an `unsafe` block of its own).
   An `unsafe fn` may be `pub`, may be an inherent method (not a trait or `Drop` method), and keeps its marker across packages; callers still need an
   unsafe context. Wrapping the call in `unsafe` in a *safe* `fn` is how a library offers a checked API over an unchecked one.
 - A `borrow` accessor (§4.6) may be `unsafe` too, and then every use of it needs an unsafe context.
-- **Closures given to C.** C may run a closure on a thread of its own, and the compiler cannot see whether it does. So a
-  closure that C gets, as an `extern "C"` parameter (also behind a `Ptr` or in a struct) or through `Ptr<T>.as_raw()`, must be
+- **Closures given to C.** C code that includes `runtime.h` can be lent a callable or given one. It may run it on a thread of its own,
+  and the compiler cannot see whether it does. So a closure that C gets, as an `extern "C"` parameter (also behind a `Ptr` or in a struct) or through `Ptr<T>.as_raw()`, must be
   `@sendable`, and a `T` that could be one needs a `Sendable` bound. This is what makes a function that starts threads say so
   in its own signature. If C only runs it on the calling thread, as `qsort` does, the function that gives it to C says why:
   `@same_thread("qsort calls cmp before it returns")`. For other data, C's use of it is the caller's responsibility.
@@ -643,12 +718,12 @@ built-in trait with no methods, which the compiler works out:
 
 | Type | `Sendable` |
 | :--- | :--- |
-| Numbers, `bool`, `str`, plain `fn` | Yes |
+| Numbers, `bool`, `str`, `extern "C" fn` | Yes |
 | `Ptr<T>`, `Ptr<unit>` included | No |
 | A struct or enum, `@copy` or not | If everything in it is, or if its package promises it (below) |
 | `Slice<T>` | If `T` is |
 | A type parameter `T` | If it has the bound: `T: Sendable` |
-| `borrow fn`, `owned fn`, `once fn` | If written `@sendable` (§3.5) |
+| `fn`, `inout fn`, `sink fn` | If written `@sendable` (§3.5) |
 
 It is required where a value gets to another thread: by `thread.spawn` and `@aster/task`'s `spawn` and `join`, and by
 `Shared<T>.new`, `Mutex<T>.new` and `Receiver<T>.new`. Only the constructors ask for it. If a `Shared<T>` exists, its `T` was
@@ -767,11 +842,17 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 - Aster generates a C wrapper that takes the Aster types and calls the function declared in the header. Clang and GCC
   reject wrong argument counts, many narrowing conversions and incompatible pointer types. The build does not verify
   that a linked binary matches its headers. Calls still require `unsafe`.
-- Function pointers (`fn(...)`) keep their native signatures. The C compiler checks compatibility with typed callback
-  parameters and return types, including parameter counts, parameter types and result types. An old-style C function
-  pointer such as `int (*)()` can match multiple signatures, and system headers can suppress the missing-prototype
-  warning. This applies to callbacks passed in or returned. Use fully prototyped callback types or a companion C
-  adapter, including when a C signature uses types Aster cannot express, such as a callback taking `const void*`.
+- `extern "C" fn(A) -> R` is a C function pointer, for callbacks that C takes or returns and for fields. It holds the
+  address of a function and nothing else, so it is `@copy`, can be compared with `==`, and is `Sendable`. Its parameters
+  and result are numbers, `bool`, `Ptr<T>` or another `extern "C" fn`, with no modes. The name of an Aster function with
+  that signature becomes one where the type is expected (`signal(2, on_int)`); a closure or another callable cannot, as
+  C would have nowhere to keep what it holds. Calling one is `unsafe`, like any call into C, and a closure can wrap it:
+  `[p] |x| { unsafe { return p(x) } }`.
+- The C compiler checks these pointers against the header, including parameter counts, parameter types and result types.
+  An old-style C function pointer such as `int (*)()` can match multiple signatures, and system headers can suppress the
+  missing-prototype warning. This applies to callbacks passed in or returned. Use fully prototyped callback types or a
+  companion C adapter, including when a C signature uses types Aster cannot express, such as a callback taking
+  `const void*`.
 - A variadic function or a macro can be declared with the arguments it is called with. C applies its usual variadic
   argument promotions, and the prototype checks the fixed arguments. Macro expansions are checked as C expressions.
   A macro alias can hide an unprototyped function, and system-header macros can suppress conversion diagnostics.
@@ -870,7 +951,7 @@ lives as `*.c`/`*.h` files inside its own package directory, and is compiled and
 
 Library packages add, in their own C files:
 - `std/thread`: `aster_thread_spawn_any` / `aster_thread_join_any` (`pthread`).
-  `thread.spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T>` moves the closure to the new thread,
+  `thread.spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> JoinHandle<T>` moves the closure to the new thread,
   which calls it (§3.5 and §6.3).
 - The blocks behind `std/sync`'s handles: each starts with an atomic count of handles (`aster_handle_retain`,
   `aster_handle_release`). A mutex block adds whether it is held, by whom, and a list of waiters; a channel block a
@@ -946,12 +1027,12 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `std/mem` | `unsafe fn` allocation wrappers over `Ptr<unit>` and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | `Vec<T>`, a growable array that owns its elements |
 | `std/map` | `Map<K, V>`, an insertion-ordered hash map (`Eq + Hash` keys) |
-| `std/thread` | OS threads: `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T>`; `Bound`, for types that stay on their thread (§6.3) |
+| `std/thread` | OS threads: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> JoinHandle<T>`; `Bound`, for types that stay on their thread (§6.3) |
 | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
 | `std/os`, `std/fs` | Arguments, environment, working directory, exit; files and directories |
 | `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) for `aster test` |
-| `@aster/task` | Tasks: `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
+| `@aster/task` | Tasks: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
 | `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |
 
 `@aster/task` ([dspaccapeli/aster-task](https://github.com/dspaccapeli/aster-task)) and `@aster/net` ([dspaccapeli/aster-net](https://github.com/dspaccapeli/aster-net)) are official external packages imported through `aster.pkg` (§7.1).
@@ -974,13 +1055,13 @@ let h = thread.spawn([sink t] || {
 let jobs = sync.Receiver<Job>.new(64)      // a bounded channel
 let tx = jobs.sender()
 tx.send(job)                               // waits while 64 are queued
-jobs.each(|job| run(job))                  // until every sender is gone
+jobs.each(inout |job| run(job))                // until every sender is gone
 ```
 
-- `Mutex<T>.lock<R>(self, f: borrow fn(inout T) -> R) -> R` runs `f` with the lock held. `f` cannot keep the value
+- `Mutex<T>.lock<R>(self, f: fn(inout T) -> R) -> R` runs `f` with the lock held. `f` cannot keep the value
   (it is `inout`, §3.2), so no guard outlives the lock. Locking the same mutex again inside `f` panics rather than
   deadlocks. A panic aborts (D2), so there is no poisoning.
-- `Shared<T>.read<R>(self, f: borrow fn(T) -> R) -> R` reads a value nobody changes.
+- `Shared<T>.read<R>(self, f: fn(T) -> R) -> R` reads a value nobody changes.
 - `Atomic` holds an `i64`: `load`, `store`, `add` (returns the new value), `compare_exchange`.
 - `Receiver<T>.new(capacity)` makes a channel; `sender()` adds a sender. `send(sink v: T) -> Option<T>` waits while the
   channel is full and gives `v` back, as `Some(v)`, if no receiver is left. `recv() -> Option<T>` waits for a value and
@@ -995,16 +1076,16 @@ jobs.each(|job| run(job))                  // until every sender is gone
   `body` should only call `s`'s methods. Each call tries a random case first, so no channel is starved.
 
 ```sway
-while sync.select(|s| {
-    s.recv(jobs, |job| run(job))
-    s.recv(quit, |q| { stop = true })
-    s.timeout(5000, || io.eprintln("idle"))
+while sync.select(inout [jobs, quit, stop] |s| {
+    s.recv(jobs, inout |job| run(job))
+    s.recv(quit, inout [stop] |q| { stop = true })
+    s.timeout(5000, inout || io.eprintln("idle"))
 }) { if stop { break } }
 ```
 
 ### 10.2 Fork-join
 
-`task.join(f: @sendable borrow fn(), g: @sendable borrow fn())` (in `@aster/task`) runs `f` here and `g` as a task,
+`task.join(f: @sendable inout fn(), g: @sendable inout fn())` (in `@aster/task`) runs `f` here and `g` as a task,
 and returns when both are done. Because neither outlives the call, they may borrow the caller's variables. The compiler
 checks their captures for `Sendable` (§6.3) and enforces exclusive access to overlapping places (§4.4). Results come back
 through captured variables.
@@ -1015,8 +1096,8 @@ fn scale(inout s: Slice<f64>, k: f64) {
         for i in 0..s.len() { s[i] *= k }
         return
     }
-    core.split_at(inout s, s.len() / 2, |lo, hi| {  // two halves that can be changed at the same time
-        task.join(|| scale(inout lo, k), || scale(inout hi, k))
+    core.split_at(inout s, s.len() / 2, inout [k] |lo, hi| {  // two halves that can be changed at the same time
+        task.join(inout [lo, k] || scale(inout lo, k), inout [hi, k] || scale(inout hi, k))
     })
 }
 scale(inout v.as_slice(), 2.0)
@@ -1035,7 +1116,7 @@ scale(inout v.as_slice(), 2.0)
 ### 10.3 Tasks
 
 `task.spawn(f)` starts `f` as a *task*: a lightweight thread, many of which run on one worker thread per CPU (D12).
-It takes the same `@sendable once fn() -> T` as `thread.spawn`, with `T: Sendable` and the same `sink` captures, and
+It takes the same `@sendable sink fn() -> T` as `thread.spawn`, with `T: Sendable` and the same `sink` captures, and
 returns a `Task<T>` whose `join` waits for the result. Tasks and threads follow the same rules and share through the same
 `std/sync` types, so which one runs a piece of code is a choice made where it starts, not a kind of function (no `async`, P5).
 
@@ -1043,7 +1124,7 @@ returns a `Task<T>` whose `join` waits for the result. Tasks and threads follow 
 let results = sync.Receiver<i64>.new(100)
 for i in 0..10000 {
     let tx = results.sender()
-    task.spawn([sink tx, i] || {
+    task.spawn([sink tx, sink i] || {
         tx.send(work(i))
         return 0
     })
