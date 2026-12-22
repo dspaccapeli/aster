@@ -82,12 +82,7 @@ as a single score.
 
 The kernels here use only `std`, so a change to the language never has to wait for another repository. `go test ./...`
 builds every one of them, without timing it, so they cannot go stale. Kernels that measure another package, such as
-`@aster/task`, belong in that package's repository. Laid out the same way, they run with this runner from an Aster
-checkout:
-
-```sh
-go run ./bench/runtimebench -kernels /path/to/package/bench/kernels
-```
+`@aster/task`, belong in that package's repository.
 
 ## Reference numbers
 
