@@ -58,7 +58,13 @@
 (visibility_modifier) @keyword.modifier
 
 ; Built-in & User Types
-(primitive_type) @type.builtin
+((named_type
+  !package
+  name: (identifier) @type.builtin)
+  (#any-of? @type.builtin
+    "unit" "bool" "str" "f32" "f64"
+    "i8" "i16" "i32" "i64" "isize"
+    "u8" "u16" "u32" "u64" "usize"))
 (self_type) @type.builtin
 (self) @variable.builtin
 

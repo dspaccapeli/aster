@@ -512,7 +512,7 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	}
 }
 
-// cReturnType is the C return type of a function that returns t: a void one returns nothing in C.
+// cReturnType is the C return type of a function that returns t: one that returns unit returns nothing in C.
 func (e *Emitter) cReturnType(t *types.Type, isExtern bool) string {
 	if t == types.Unit {
 		return "void"

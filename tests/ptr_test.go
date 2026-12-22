@@ -480,7 +480,7 @@ fn main() -> i32 {
     var s = lib.Cell<str>.new("text")
     s.cycle()
     io.println(s.swap(""))
-    var v = lib.Cell<unit>.new(io.print("void "))
+    var v = lib.Cell<unit>.new(io.print("unit "))
     v.cycle()
     let old = v.swap(io.println("again"))
     return 0
@@ -488,7 +488,7 @@ fn main() -> i32 {
 `,
 }
 
-const ptrStaticWant = "9\n-2-1true\ntrue\n9\ntrue\ntrue\n-3\ntext\nvoid again\n-4"
+const ptrStaticWant = "9\n-2-1true\ntrue\n9\ntrue\ntrue\n-3\ntext\nunit again\n-4"
 
 // opaquePtrProgram keeps C's memory behind Ptr<unit>: null and equality, a typed pointer that becomes opaque, in a
 // container and in generic code, and a typed pointer that C gives back for it.

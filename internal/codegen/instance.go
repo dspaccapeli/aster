@@ -258,7 +258,7 @@ func genericFnPtr(t *types.Type) bool {
 }
 
 // genericPtr reports whether t is a Ptr that mentions a type parameter. Its C type in generic code may point to an
-// erased struct (such as Holder<unit>*) or be void** (for Ptr<Ptr<T>> or inout Ptr<T>), differing from the caller's
+// erased struct (such as Holder_void*) or be void** (for Ptr<Ptr<T>> or inout Ptr<T>), differing from the caller's
 // concrete pointer type.
 func genericPtr(t *types.Type) bool {
 	return t.Kind == types.KindPtr && types.ContainsTypeParam(t)

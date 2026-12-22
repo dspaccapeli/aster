@@ -252,28 +252,9 @@ module.exports = grammar({
     // --- Types ---
 
     _type: $ => choice(
-      $.primitive_type,
       $.self_type,
       $.function_type,
       $.named_type,
-    ),
-
-    primitive_type: _ => choice(
-      'unit',
-      'bool',
-      'i8',
-      'i16',
-      'i32',
-      'i64',
-      'isize',
-      'u8',
-      'u16',
-      'u32',
-      'u64',
-      'usize',
-      'f32',
-      'f64',
-      'str',
     ),
 
     self_type: _ => 'Self',

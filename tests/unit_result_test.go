@@ -10,8 +10,8 @@ import (
 // unit is a type like any other (SPEC §3.1), with one value, which a call that returns nothing gives. These programs
 // use such values: as the T of a method that returns T, in return, and wherever else a value can go.
 
-// voidJoinProgram joins threads that return nothing, and drops the handles of others.
-const voidJoinProgram = `
+// unitJoinProgram joins threads that return nothing, and drops the handles of others.
+const unitJoinProgram = `
 import "std/io"
 import "std/sync"
 import "std/thread"
@@ -38,11 +38,11 @@ fn main() -> i32 {
 }
 `
 
-const voidJoinWant = "work\n50\n100\n"
+const unitJoinWant = "work\n50\n100\n"
 
-// voidMethodProgram does the same without threads, and also calls the method from generic code and with a T that is
+// unitMethodProgram does the same without threads, and also calls the method from generic code and with a T that is
 // not unit.
-const voidMethodProgram = `
+const unitMethodProgram = `
 import "std/io"
 
 struct Later<T> { f: owned fn() -> T }
@@ -67,7 +67,7 @@ fn main() -> i32 {
 }
 `
 
-const voidMethodWant = "work\nwork\nwork\n7\n"
+const unitMethodWant = "work\nwork\nwork\n7\n"
 
 // unitReturnProgram returns unit calls from functions that return nothing. The call runs before the function's values
 // are dropped, and a value moved into the call is dropped there.
@@ -123,7 +123,7 @@ fn main() {
 }
 `
 
-const voidReturnWant = `plain
+const unitReturnWant = `plain
 pending
 drop b
 drop a
@@ -222,7 +222,7 @@ fn main() -> i32 {
 }
 `
 
-const voidValueWant = `let
+const unitValueWant = `let
 assign
 reset
 local
@@ -290,16 +290,16 @@ fn main() -> i32 {
 
 const unitPointerWant = "false\n0\n0\nfalse\n0\n"
 
-var voidResultPrograms = []struct{ name, src, want string }{
-	{"join", voidJoinProgram, voidJoinWant},
-	{"method", voidMethodProgram, voidMethodWant},
-	{"return", unitReturnProgram, voidReturnWant},
-	{"value", unitValueProgram, voidValueWant},
+var unitResultPrograms = []struct{ name, src, want string }{
+	{"join", unitJoinProgram, unitJoinWant},
+	{"method", unitMethodProgram, unitMethodWant},
+	{"return", unitReturnProgram, unitReturnWant},
+	{"value", unitValueProgram, unitValueWant},
 	{"pointer", unitPointerProgram, unitPointerWant},
 }
 
 func TestUnitResults(t *testing.T) {
-	for _, p := range voidResultPrograms {
+	for _, p := range unitResultPrograms {
 		t.Run(p.name+"/dev", func(t *testing.T) {
 			code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": p.src}), "app")
 			if code != 0 || out != p.want {
@@ -324,7 +324,7 @@ func TestUnitResults(t *testing.T) {
 
 func TestUnitResultsUnderSanitizers(t *testing.T) {
 	for _, san := range requireSanitizers(t) {
-		for _, p := range voidResultPrograms {
+		for _, p := range unitResultPrograms {
 			t.Run(san+"/"+p.name, func(t *testing.T) {
 				code, out := runSanitized(t, sanitizedProgram(t, p.src, san))
 				if code != 0 || out != p.want {

@@ -39,7 +39,7 @@ typedef struct {
 
 /* A non-escaping closure: `fn` is the lifted body and `env` points at the creator's stack frame. Every closure is called
    as void fn(void* env, void* out_ret, void* param...), with a pointer to each argument and to storage for the result
-   (NULL is allowed for void). See SPEC §3.5. */
+   (NULL is allowed for unit). See SPEC §3.5. */
 typedef struct {
     void (*fn)(void);
     void* env;
@@ -54,8 +54,8 @@ typedef struct {
     void (*drop_env)(void*);
 } AsterOwnedClosure;
 
-/* A value of type void, wherever one is stored. C's own void is only the return type of a function that returns nothing,
-   what Ptr<void> points at, and what generic code calls a type it does not know. */
+/* A value of type unit, wherever one is stored. C's void is only the return type of a function that returns nothing,
+   what Ptr<unit> points at, and what generic code calls a type it does not know. */
 typedef uint8_t AsterUnit;
 
 /* Slice<T> as seen by generic code: the same {pointer, length} layout as every Slice<X>, with an
