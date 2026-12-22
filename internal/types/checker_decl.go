@@ -657,14 +657,6 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if t, ok := c.lookupNamedType(te.Name); ok {
 		return t
 	}
-	if te.Name == "rawptr" {
-		c.diags.Add(te.Span, "unknown type \"rawptr\": an untyped pointer is now written Ptr<unit>")
-		return Invalid
-	}
-	if te.Name == "void" {
-		c.diags.Add(te.Span, "unknown type \"void\": the unit type is now written unit")
-		return Invalid
-	}
 	c.diags.Add(te.Span, "unknown type %q", te.Name)
 	return Invalid
 }

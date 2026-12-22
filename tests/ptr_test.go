@@ -243,8 +243,6 @@ fn main() -> i32 { return 0 }`, `Ptr<T>.alloc() is unsafe`},
     let p = ptr_null()
     return 0
 }`, `it is now written Ptr<T>.null()`},
-		{"rawptr", `fn f(p: rawptr) {}
-fn main() -> i32 { return 0 }`, `an untyped pointer is now written Ptr<unit>`},
 		{"read is for copy types only", `struct R { id: i32 }
 impl Drop for R {
     fn drop(inout self) {}
@@ -568,14 +566,5 @@ func TestPtrAllocOverflowPanics(t *testing.T) {
 				t.Fatalf("exit %d, output %q, want a panic with %q", code, out, want)
 			}
 		})
-	}
-}
-
-func TestOldVoidTypeSpelling(t *testing.T) {
-	for _, src := range []string{"fn f() -> void {}", "fn f(p: Ptr<void>) {}", "fn f(x: Option<void>) {}"} {
-		_, diagText, err := checkSource(t, src+"\nfn main() -> i32 { return 0 }")
-		if err == nil || !strings.Contains(diagText, "the unit type is now written unit") {
-			t.Errorf("%s: want the rename diagnostic, got %q", src, diagText)
-		}
 	}
 }
