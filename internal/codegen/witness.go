@@ -156,7 +156,7 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 		e.line("switch ((%s).tag) {", a)
 		e.indent++
 		for i, v := range t.Variants {
-			if v.Payload == nil || v.Payload == types.Void {
+			if v.Payload == nil || v.Payload == types.Unit {
 				e.line("case %d: return true;", i)
 				continue
 			}
@@ -205,7 +205,7 @@ func (e *Emitter) emitSynthClone(t *types.Type) {
 		e.line("switch ((%s).tag) {", a)
 		e.indent++
 		for i, v := range t.Variants {
-			if v.Payload == nil || v.Payload == types.Void {
+			if v.Payload == nil || v.Payload == types.Unit {
 				e.line("case %d: return (%s){ .tag = %d };", i, e.cType(t, false), i)
 				continue
 			}
@@ -264,7 +264,7 @@ func (e *Emitter) emitSynthDebug(t *types.Type) {
 		e.line("switch ((%s).tag) {", a)
 		e.indent++
 		for i, v := range t.Variants {
-			if v.Payload == nil || v.Payload == types.Void {
+			if v.Payload == nil || v.Payload == types.Unit {
 				e.line("case %d: printf(\"%s.%s\"); break;", i, t.Name, v.Name)
 			} else {
 				impl := e.checked.LookupTraitImpl("Debug", v.Payload)
@@ -286,7 +286,7 @@ func (e *Emitter) emitSynthDebug(t *types.Type) {
 func (e *Emitter) emitWitnessInstances(exportPub bool) {
 	// 1. Descriptors: of the types with impls here (an exported type's is exported), and of the type arguments of calls.
 	emitTI := func(t *types.Type) {
-		if t != nil && !types.ContainsTypeParam(t) && t.Kind != types.KindVoid && t.Kind != types.KindInvalid {
+		if t != nil && !types.ContainsTypeParam(t) && t.Kind != types.KindUnit && t.Kind != types.KindInvalid {
 			e.needTI(t, exportPub)
 		}
 	}
@@ -380,7 +380,7 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl, linkage string) {
 		if tm.Return == types.SelfType {
 			e.line("%s _r = %s;", ct, callStr)
 			e.line("memcpy(out_ret, &_r, sizeof(%s));", ct)
-		} else if tm.Return == types.Void {
+		} else if tm.Return == types.Unit {
 			e.line("%s;", callStr)
 		} else {
 			e.line("return %s;", callStr)
@@ -429,7 +429,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 		if t.HasPayloads() {
 			e.line("switch ((%s).tag) {", a)
 			for i, v := range t.Variants {
-				if v.Payload != nil && v.Payload != types.Void {
+				if v.Payload != nil && v.Payload != types.Unit {
 					e.line("case %d: h = aster_hash_mix(h, %s); break;", i, part(v.Payload, fmt.Sprintf("(%s).%s", a, MangleField(v.Name))))
 				}
 			}
@@ -454,8 +454,8 @@ func (e *Emitter) needTI(t *types.Type, exportPub bool) string {
 		return "(&aster_ti_closure)"
 	case types.KindOwnedFn:
 		return "(&aster_ti_owned_fn)"
-	case types.KindVoid:
-		return "(&aster_ti_void)"
+	case types.KindUnit:
+		return "(&aster_ti_unit)"
 	}
 	name := MangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)
 	if t.PkgPath != "" && t.PkgPath != e.pkgName || e.tiDone[name] {

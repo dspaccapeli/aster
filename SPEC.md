@@ -44,7 +44,7 @@ The principles behind these goals, and the decisions already settled, are listed
 pub   import  struct  enum    trait   impl    fn      extern  unsafe
 let   var     inout   sink    borrow  owned   once    return
 if    else    while   for     in      match   break   continue
-true  false   void    self    Self    as      const
+true  false   self    Self    as      const
 ```
 *(Note: `borrow` is used for user-defined container accessors and borrowing closure types (`borrow fn`, §3.5), alongside `owned`/`once`.)*
 
@@ -75,7 +75,7 @@ Compiler-recognized attributes use `@name` or `@name(...)`:
 - `@sendable` — before a closure type, says that what the closure captured may be used from another thread (§3.5, §6.3).
 - `@because("reason")` — the reason an `unsafe impl Sendable` must give (§6.3).
 - `@same_thread("reason")` — on a function that gives a closure to C, says that C runs it on the calling thread (§4.7).
-- `@test` — marks a top-level zero-parameter `void` function in a `*_test.aster` file as a test case run by `aster test`.
+- `@test` — marks a top-level zero-parameter `unit` function in a `*_test.aster` file as a test case run by `aster test`.
 
 ### 2.4 Core Grammar (EBNF)
 
@@ -113,8 +113,7 @@ ParamMode   = "inout" | "sink" ;                  (* none: a read-only borrow, �
 
 Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
             | "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]
-            | [ "@sendable" ] ( "borrow" | "owned" | "once" ) "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
-            | "void" ;
+            | [ "@sendable" ] ( "borrow" | "owned" | "once" ) "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *) ;
 
 ClosureExpr = [ "[" [ Capture { "," Capture } ] "]" ]
               ( "|" [ ClosureParam { "," ClosureParam } ] "|" | "||" ) ( Expr | Block ) ;
@@ -150,11 +149,11 @@ Pattern     = "_"
 - Signed integers: `i8`, `i16`, `i32`, `i64`, `isize`
 - Unsigned integers: `u8`, `u16`, `u32`, `u64`, `usize`
 - Floating point: `f32`, `f64`
-- `void` (unit type). It has one value, which a call that returns nothing gives, and it can be stored, passed and used as
-  a type argument like any other: `let x = work()`, `Option<void>`. It takes 1 byte, so every type has size `>= 1`.
+- `unit` (the unit type). It has one value, which a call that returns nothing gives, and it can be stored, passed and used as
+  a type argument like any other: `let x = work()`, `Option<unit>`. It takes 1 byte, so every type has size `>= 1`.
 - `Ptr<T>`: an unchecked typed pointer, also `@copy`, the primitive that library types such as vectors are built from.
   Allocating, initialising, dropping and freeing what it points at is entirely the holder's job, so every
-  operation except `null()` and `is_null()` needs an unsafe context (§4.7). `Ptr<void>` is an opaque pointer, C's `void*`.
+  operation except `null()` and `is_null()` needs an unsafe context (§4.7). `Ptr<unit>` is an opaque pointer, C's `void*`.
   See §3.6.
 
 No implicit numeric coercions. Explicit casts use `expr as Type`.
@@ -273,8 +272,8 @@ For a value `p: Ptr<T>`:
 | `p.copy_from(src, n)` | `memmove` of `n` elements |
 | `p.as_slice(n)` | the `n` elements at `p` as a `Slice<T>`, to pass to a call (also `inout`) or return from a `borrow` accessor |
 | `p.as_str(n)` | for a `Ptr<u8>`: `n` bytes as a `str` with no count. They must be UTF-8, followed by a zero byte (C functions take a `str` as a C string), and last as long as the `str` and its copies |
-| `p.as_raw()` | the same address as a `Ptr<void>`. A `T` that is or could be a closure must be `Sendable` (§4.7) |
-| `p.type_info()` | `T`'s descriptor (§8.2) as a `Ptr<void>`, for native C code that moves or drops elements |
+| `p.as_raw()` | the same address as a `Ptr<unit>`. A `T` that is or could be a closure must be `Sendable` (§4.7) |
+| `p.type_info()` | `T`'s descriptor (§8.2) as a `Ptr<unit>`, for native C code that moves or drops elements |
 | `p.is_null()` | safe; compare with null |
 
 `alloc` and `realloc` panic if the size in bytes does not fit. `==` and `!=` compare the addresses of two pointers of one type.
@@ -284,17 +283,17 @@ serves every element type. `Ptr<T>` may be stored in structs (it is not a borrow
 There is no ownership or lifetime tracking: a library type built on it must implement `Drop` itself (see the
 `IntVec` and `TagVec` examples in `tests/ptr_test.go`), and is not `Sendable` (§6.3).
 
-**`Ptr<void>`** is an opaque pointer: C's `void*`, to something whose type is not known. It is for `extern "C"` code and
+**`Ptr<unit>`** is an opaque pointer: C's `void*`, to something whose type is not known. It is for `extern "C"` code and
 the runtime-backed parts of the standard library.
-- It can be copied, stored, passed and returned. `Ptr<void>.null()`, `is_null()`, `==` and `!=` work on it, all of them safe.
-- It has none of the other operations, although a `void` value takes a byte (§3.1): there is no element to allocate, reach,
+- It can be copied, stored, passed and returned. `Ptr<unit>.null()`, `is_null()`, `==` and `!=` work on it, all of them safe.
+- It has none of the other operations, although a `unit` value takes a byte (§3.1): there is no element to allocate, reach,
   move, drop or view. Nor does `free()` work on it, since how the memory was allocated is not known either. Free it
   with the function that goes with it, such as `mem.free` for `mem.alloc`.
 - `p.as_raw()` makes one from a typed pointer, and nothing in Aster turns it back into one. No conversion is implicit.
 - Like every pointer, it is not `Sendable`.
 
-These rules are for code that writes `Ptr<void>` as a type. Generic code on a `Ptr<T>` that is used with `T = void`, as in
-`Vec<void>`, stores `void` values like any others.
+These rules are for code that writes `Ptr<unit>` as a type. Generic code on a `Ptr<T>` that is used with `T = unit`, as in
+`Vec<unit>`, stores `unit` values like any others.
 
 **`core.Own<T>`** is the pointer to use for memory that one value owns, as `Vec` does. It is an ordinary type of `std/core`
 over a `Ptr<T>`. Everything that changes what it points at takes `inout self`, so a method that takes plain `self` cannot
@@ -363,8 +362,8 @@ let n = count_where(xs, |x| x > limit)            // borrows `limit`, read-only
 **Syntax.** `|a, b| expr`, `|a| { statements }`, `|| expr`. Parameter types are optional and come from the
 expected `borrow fn(...)` type; parameter modes (`inout`/`sink`, or none for a read-only borrow) come from that type too and are not
 written on the closure. A block body returns with `return`; an expression body is the result (for a
-`void` closure its value is discarded). `borrow fn(A, inout B) -> R` is the closure type; each parameter may
-carry a mode, and the return type may be omitted for `void`.
+`unit` closure its value is discarded). `borrow fn(A, inout B) -> R` is the closure type; each parameter may
+carry a mode, and the return type may be omitted for `unit`.
 
 **Where closures may appear.**
 - A closure expression may only be written as a direct argument of a call whose parameter has a `borrow fn`
@@ -402,7 +401,7 @@ closure, `break`/`continue` cannot cross its boundary, and `?` returns from the 
 the closure's parameter types are taken from the type parameters already bound by the arguments before it,
 so the slice goes first: `for_each(xs, |x| ...)`. A `borrow fn` may return a type parameter
 (`fn lock<R>(self, f: borrow fn(inout T) -> R) -> R`): when no argument binds it, the closure's body does, from its
-expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `void`. It may also return
+expression or from its `return`s, which must agree, and a closure that returns nothing binds it to `unit`. It may also return
 a type built from one (`Option<U>`), but not another `borrow fn`. Generic functions may return `T`, `Option<T>`, `Result<T, E>`, `Vec<T>`, `Ptr<T>`, etc. (only `Slice<T>` cannot be returned by any function).
 Closures that exist already and named functions may be passed to a generic `borrow fn(T)` parameter too, and fix its type
 parameters: `map_all(xs, double)`.
@@ -411,7 +410,7 @@ parameters: `map_all(xs, double)`.
 environment is a stack struct in the creating function holding one pointer per captured variable. A closure
 value is `AsterClosure { fn, env }` (`runtime.h`). Every closure, borrowed or owned, is called by one C convention,
 `void fn(void* env, void* out_ret, void* param...)`, with a pointer to each argument and to storage for the result (`NULL`
-is allowed for `void`). When supplied, the result storage is initialized even for `void`. So generic code and code that
+is allowed for `unit`). When supplied, the result storage is initialized even for `unit`. So generic code and code that
 knows the types can call each other's closures.
 
 #### Owned closures
@@ -645,7 +644,7 @@ built-in trait with no methods, which the compiler works out:
 | Type | `Sendable` |
 | :--- | :--- |
 | Numbers, `bool`, `str`, plain `fn` | Yes |
-| `Ptr<T>`, `Ptr<void>` included | No |
+| `Ptr<T>`, `Ptr<unit>` included | No |
 | A struct or enum, `@copy` or not | If everything in it is, or if its package promises it (below) |
 | `Slice<T>` | If `T` is |
 | A type parameter `T` | If it has the bound: `T: Sendable` |
@@ -739,7 +738,7 @@ allow_unsafe = ["@aster/task"]
 ### 7.2 Calling C
 
 ```rust
-extern "C" fn sqlite3_open(path: str, out: Ptr<Ptr<void>>) -> i32
+extern "C" fn sqlite3_open(path: str, out: Ptr<Ptr<unit>>) -> i32
 ```
 
 An ordinary `extern "C"` function needs a C prototype. Use `f(void)` for a function with no arguments. In C11, `f()`
@@ -779,14 +778,14 @@ so the compiler checks the definition too. Keep private headers in a subdirector
   Use a fully prototyped C adapter when a macro requires stronger checks or when the types of arguments passed
   through `...` depend on a format string or another value.
 - `str` is passed as a `const char*`. Nonempty, non-generic `@copy` structs with primitive fields (numbers, `bool` and
-  `Ptr<void>`) can be passed and returned by value. The C wrapper copies fields by name between the Aster struct and a C
+  `Ptr<unit>`) can be passed and returned by value. The C wrapper copies fields by name between the Aster struct and a C
   type of the same name. The C compiler handles field order, padding and alignment, and diagnoses missing fields and
   incompatible conversions. Extra C fields are zero-initialized when passing a value and ignored when returning one.
   The caller is responsible for ensuring that omitted fields can safely be zero.
 - For pointers to C structs, use an empty Aster struct as an opaque handle or a companion C adapter. Nested structs,
   enums, `Slice` and generic structs by value require a C adapter.
 - With ordinary pointer and integer conversions the checks permit differences in signedness and `const`. They also
-  leave the target types of `Ptr<void>`, pointers to pointers and pointers to 64-bit integers or `isize`/`usize` unchecked.
+  leave the target types of `Ptr<unit>`, pointers to pointers and pointers to 64-bit integers or `isize`/`usize` unchecked.
   Function pointers passed through those unchecked pointer types can bypass signature validation.
 - A package rebuilds when a file included by its wrappers or companion C files changes. Aster controls the compiler's
   ordinary make dependency flags. If dependency data is missing or unreliable, including when a library directly
@@ -813,10 +812,10 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 | Aster Type | C11 Representation |
 | :--- | :--- |
 | `i32`, `u64`, `bool`, `f64` | `int32_t`, `uint64_t`, `bool`, `double` |
-| `void` | `AsterVoid`, a `uint8_t`, wherever a value is stored; C's `void` as a function's return type |
+| `unit` | `AsterUnit`, a `uint8_t`, wherever a value is stored; C's `void` as a function's return type |
 | `Slice<T>` | `typedef struct { T* ptr; size_t len; } aster_Slice_<T>;`, one shared definition per element type, guarded so every package header can emit it (and `Option`/`Result` likewise). Generic code sees `aster_Slice_void`, the same layout with an untyped pointer. |
 | `Ptr<T>` | `T*` (`void*` in generic code) |
-| `Ptr<void>` | `void*` |
+| `Ptr<unit>` | `void*` |
 | `struct Point { x: f64, y: f64 }` | `typedef struct { double x; double y; } pkg_Point;` |
 | `enum Res { Ok(i32), Err(u8) }` | `typedef struct { uint32_t tag; union { int32_t Ok; uint8_t Err; }; } pkg_Res;` |
 | `let x: T` param | `const T* x` (or `T x` if `@copy` or `str`) |
@@ -944,7 +943,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `Builder`, `Own<T>` (§3.6). `Drop` and `Sendable` are compiler built-ins; `Eq`, `Clone`, `Debug`, `Hash` come from `@derive` or an `impl`. |
 | `std/text` | Searching, trimming, splitting, joining and replacing over `str`; number parsing |
 | `std/io` | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line`; the `Reader` and `Writer` traits |
-| `std/mem` | `unsafe fn` allocation wrappers over `Ptr<void>` and `Buffer`, an owned, bounds-checked byte buffer |
+| `std/mem` | `unsafe fn` allocation wrappers over `Ptr<unit>` and `Buffer`, an owned, bounds-checked byte buffer |
 | `std/vec` | `Vec<T>`, a growable array that owns its elements |
 | `std/map` | `Map<K, V>`, an insertion-ordered hash map (`Eq + Hash` keys) |
 | `std/thread` | OS threads: `spawn<T: Sendable>(sink f: @sendable once fn() -> T) -> JoinHandle<T>`; `Bound`, for types that stay on their thread (§6.3) |

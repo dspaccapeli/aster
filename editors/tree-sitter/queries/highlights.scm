@@ -8,7 +8,6 @@
 (integer_literal) @number
 (float_literal) @number.float
 (boolean_literal) @boolean
-(void_literal) @constant.builtin
 
 ; Attributes
 (attribute

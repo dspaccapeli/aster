@@ -105,7 +105,7 @@ func TestKeywordsAndIdentifiers(t *testing.T) {
 	for word, kind := range map[string]lexer.Kind{
 		"fn": lexer.KwFn, "let": lexer.KwLet, "var": lexer.KwVar, "inout": lexer.KwInout,
 		"sink": lexer.KwSink, "self": lexer.KwSelf, "Self": lexer.KwSelfType, "match": lexer.KwMatch,
-		"true": lexer.KwTrue, "false": lexer.KwFalse, "as": lexer.KwAs, "void": lexer.KwVoid,
+		"true": lexer.KwTrue, "false": lexer.KwFalse, "as": lexer.KwAs,
 	} {
 		if toks, _ := scan(word); toks[0].Kind != kind {
 			t.Errorf("%q lexed as %v, want %v", word, toks[0].Kind, kind)

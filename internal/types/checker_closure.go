@@ -127,18 +127,18 @@ func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *L
 		if ret == inferReturn {
 			ret = ctx.returned
 			if ret == nil {
-				ret = Void
+				ret = Unit
 			}
 			c.curFn.Return = ret
 		}
-		if ret != Void && ret != Invalid && !c.cannotFallThrough(e.Body) {
+		if ret != Unit && ret != Invalid && !c.cannotFallThrough(e.Body) {
 			c.diags.Add(e.Span, "closure returns %s, but it can reach its end without returning: add a `return` or `panic`", ret)
 		}
 	} else if ret == inferReturn {
 		ret = c.checkExpr(e.RHS, nil)
 	} else {
 		bt := c.checkExpr(e.RHS, ret)
-		if ret != Void && ret != Invalid && bt != Invalid && bt != ret {
+		if ret != Unit && ret != Invalid && bt != Invalid && bt != ret {
 			c.diags.Add(c.file.Exprs[e.RHS].Span, "closure body has type %s, but the expected type %s returns %s", bt, expected, ret)
 		}
 	}
@@ -327,7 +327,7 @@ func (c *Checker) noteFieldChain(eid ast.ExprID) {
 // inferReturn checks a `return` in a closure whose return type comes from its body: the first `return` decides it, and
 // the others must agree.
 func (c *Checker) inferReturn(s ast.Stmt) {
-	got := Void
+	got := Unit
 	if s.Expr != ast.NoExpr {
 		got = c.checkExpr(s.Expr, nil)
 	}

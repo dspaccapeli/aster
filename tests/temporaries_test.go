@@ -108,7 +108,7 @@ fn main() -> i32 { return g() - 1 }`},
 		{"closure result", "1.", `fn main() -> i32 { let n = ap(|| pk(mk(1)))
  dot()
  return 0 }`},
-		{"void closure", "1.", `fn main() -> i32 { apv(|| pk(mk(1)))
+		{"unit closure", "1.", `fn main() -> i32 { apv(|| pk(mk(1)))
  dot()
  return 0 }`},
 		{"sink argument", "1.", `fn main() -> i32 { let n = eat(mk(1), 2)

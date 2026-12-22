@@ -1,42 +1,42 @@
 // std/mem: allocation wrappers.
 //
-// Layer 1: thin `Ptr<void>` wrappers over the runtime allocator (`alloc`, `realloc`, `free`, ...).
+// Layer 1: thin `Ptr<unit>` wrappers over the runtime allocator (`alloc`, `realloc`, `free`, ...).
 //          These are unchecked, like C: the caller owns the pointer and must free it.
 // Layer 2: `Buffer`, an owned, bounds-checked, zero-initialized byte buffer that frees itself
 //          in `Drop`. Prefer it over raw pointers.
 
 import "std/core"
 
-extern "C" fn aster_alloc(size: usize) -> Ptr<void>
-extern "C" fn aster_realloc(p: Ptr<void>, size: usize) -> Ptr<void>
-extern "C" fn aster_free(p: Ptr<void>)
-extern "C" fn aster_mem_alloc_zeroed(size: usize) -> Ptr<void>
-extern "C" fn aster_mem_copy(dst: Ptr<void>, src: Ptr<void>, n: usize)
-extern "C" fn aster_mem_set(dst: Ptr<void>, v: u8, n: usize)
+extern "C" fn aster_alloc(size: usize) -> Ptr<unit>
+extern "C" fn aster_realloc(p: Ptr<unit>, size: usize) -> Ptr<unit>
+extern "C" fn aster_free(p: Ptr<unit>)
+extern "C" fn aster_mem_alloc_zeroed(size: usize) -> Ptr<unit>
+extern "C" fn aster_mem_copy(dst: Ptr<unit>, src: Ptr<unit>, n: usize)
+extern "C" fn aster_mem_set(dst: Ptr<unit>, v: u8, n: usize)
 
 // --- Layer 1: raw allocation ---
 
-pub unsafe fn alloc(size: usize) -> Ptr<void> {
+pub unsafe fn alloc(size: usize) -> Ptr<unit> {
     return aster_alloc(size)
 }
 
-pub unsafe fn alloc_zeroed(size: usize) -> Ptr<void> {
+pub unsafe fn alloc_zeroed(size: usize) -> Ptr<unit> {
     return aster_mem_alloc_zeroed(size)
 }
 
-pub unsafe fn realloc(p: Ptr<void>, size: usize) -> Ptr<void> {
+pub unsafe fn realloc(p: Ptr<unit>, size: usize) -> Ptr<unit> {
     return aster_realloc(p, size)
 }
 
-pub unsafe fn free(p: Ptr<void>) {
+pub unsafe fn free(p: Ptr<unit>) {
     aster_free(p)
 }
 
-pub unsafe fn copy(dst: Ptr<void>, src: Ptr<void>, n: usize) {
+pub unsafe fn copy(dst: Ptr<unit>, src: Ptr<unit>, n: usize) {
     aster_mem_copy(dst, src, n)
 }
 
-pub unsafe fn fill(dst: Ptr<void>, v: u8, n: usize) {
+pub unsafe fn fill(dst: Ptr<unit>, v: u8, n: usize) {
     aster_mem_set(dst, v, n)
 }
 
