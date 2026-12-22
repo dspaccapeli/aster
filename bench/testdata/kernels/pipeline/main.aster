@@ -1,8 +1,8 @@
-// A producer feeds 2M jobs through a bounded channel to 4 worker tasks, which send results back to a collecting task.
+// A producer feeds 2M jobs through a bounded channel to 4 worker threads, which send results back to a collecting thread.
 import "std/core"
 import "std/io"
 import "std/sync"
-import "@aster/task"
+import "std/thread"
 
 fn main() -> i32 {
     let jobs = sync.Receiver<i64>.new(256)
@@ -10,20 +10,20 @@ fn main() -> i32 {
     for w in 0..4 {
         let rx = jobs.clone()
         let tx = results.sender()
-        task.spawn([sink rx, sink tx] || {
+        thread.spawn([sink rx, sink tx] || {
             rx.each(|n| { tx.send((n * n) % 1000003) })
             return 0
         })
     }
     let submit = jobs.sender()
     core.drop(jobs)
-    task.spawn([sink submit] || {
+    thread.spawn([sink submit] || {
         for i in 0..2000000 { submit.send(i as i64) }
         return 0
     })
     let totals = sync.Receiver<i64>.new(2)
     let report = totals.sender()
-    let collector = task.spawn([sink results, sink report] || {
+    let collector = thread.spawn([sink results, sink report] || {
         var total: i64 = 0
         var count: i64 = 0
         results.each(|r| {

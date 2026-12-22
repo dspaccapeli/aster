@@ -3,12 +3,15 @@
 //
 // Usage (from the repository root):
 //
-//	go run ./bench/runtimebench [-runs 5] [-dev] [kernel ...]
+//	go run ./bench/runtimebench [-runs 5] [-dev] [-kernels dir] [kernel ...]
 //
 // With -dev, Aster's dev build (`aster build` without --release) is measured as well, to show what the dev profile
 // costs at run time.
 //
-// Each kernel lives in bench/testdata/kernels/<name>/ as main.aster, main.c, main.go and main.rs. Languages
+// The kernels here use only std, so that no other repository can break them. A package measures itself with its own
+// kernels, kept in its repository and run from here with -kernels.
+//
+// Each kernel lives in <kernels>/<name>/ as main.aster, main.c, main.go and main.rs. Languages
 // whose toolchain is not installed, or that a kernel has no source for, are skipped. For each it reports the build
 // time (one build, from scratch for Aster), the best wall time of the runs, the CPU time and peak memory (RSS) of
 // that run. All implementations must print the same output;
@@ -23,7 +26,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"syscall"
 	"time"
 
@@ -46,21 +48,15 @@ type result struct {
 func main() {
 	runs := flag.Int("runs", 5, "timed runs per binary; the best one is reported")
 	dev := flag.Bool("dev", false, "also measure Aster's dev build")
+	kernelsRoot := flag.String("kernels", filepath.Join("bench", "testdata", "kernels"), "directory with one subdirectory per kernel")
 	flag.Parse()
 
-	kernelsRoot := filepath.Join("bench", "testdata", "kernels")
 	names := flag.Args()
 	if len(names) == 0 {
-		entries, err := os.ReadDir(kernelsRoot)
-		if err != nil {
-			fatal("run from the repository root: %v", err)
+		var err error
+		if names, err = kernelNames(*kernelsRoot); err != nil {
+			fatal("%v (run from the repository root, or say where the kernels are with -kernels)", err)
 		}
-		for _, e := range entries {
-			if e.IsDir() && e.Name()[0] != '.' {
-				names = append(names, e.Name())
-			}
-		}
-		sort.Strings(names)
 	}
 
 	tmp, err := os.MkdirTemp("", "aster-runtimebench-*")
@@ -72,7 +68,7 @@ func main() {
 	impls := implementations(*dev)
 	failed := false
 	for _, name := range names {
-		dir := filepath.Join(kernelsRoot, name)
+		dir := filepath.Join(*kernelsRoot, name)
 		fmt.Printf("\n%s (best of %d)\n", name, *runs)
 		fmt.Printf("  %-6s %10s %10s %10s %10s %8s\n", "", "build", "run", "cpu", "peak RSS", "run vs")
 		var refOut string
@@ -118,6 +114,24 @@ func main() {
 	if failed {
 		os.Exit(1)
 	}
+}
+
+// kernelNames lists the kernels in root, in alphabetical order.
+func kernelNames(root string) ([]string, error) {
+	entries, err := os.ReadDir(root) // sorted by name
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() && e.Name()[0] != '.' {
+			names = append(names, e.Name())
+		}
+	}
+	if len(names) == 0 {
+		return nil, fmt.Errorf("no kernels in %s", root)
+	}
+	return names, nil
 }
 
 var errSkip = fmt.Errorf("skip")
