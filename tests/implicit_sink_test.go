@@ -71,7 +71,7 @@ func TestImplicitSinkRuns(t *testing.T) {
  dot()`},
 		{"Ptr.write", ".1", `let r = mk(1)
  unsafe {
-     let p: Ptr<R> = ptr_alloc(1)
+     let p = Ptr<R>.alloc(1)
      p.write(r)
      dot()
      p.drop_in_place()

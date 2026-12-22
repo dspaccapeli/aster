@@ -6,7 +6,7 @@ Some names you might expect to find here are built into the compiler instead:
 
 | Name | Where it lives |
 | :--- | :--- |
-| `Slice<T>`, `str`, `rawptr`, `Ptr<T>`, primitives | Built-in types. `Slice<T>` has `.len()`, `.get(i) -> Option<T>` (for `T: Clone`), and unsafe `.as_ptr()`. `Ptr<T>` and its operations (`ptr_alloc`, `ptr_mut`, `.add`, `.take`, ...) need `unsafe`, see SPEC §3.6 |
+| `Slice<T>`, `str`, `Ptr<T>`, primitives | Built-in types. `Slice<T>` has `.len()`, `.get(i) -> Option<T>` (for `T: Clone`), and unsafe `.as_ptr()`. `Ptr<T>` is an unchecked pointer: `Ptr<T>.alloc(n)`, `ptr_mut(inout x)`, `.add`, `.take` and the like need `unsafe`; `Ptr<T>.null()` and `.is_null()` do not. `Ptr<void>` is an opaque one, C's `void*`. See SPEC §3.6 |
 | `panic(msg)` | Compiler intrinsic, lowers to `aster_panic` |
 | `Drop` | Special-cased trait; `impl Drop for T` schedules `drop` at scope exit |
 | `Sendable` | Built-in trait that the compiler works out: whether a value may be used from another thread (SPEC §6.3) |
@@ -139,7 +139,7 @@ them in that order on every run.
 
 ## `std/mem`
 
-- Layer 1, unchecked and C-like: `alloc`, `alloc_zeroed`, `realloc`, `free`, `copy`, `fill` over `rawptr`. These are
+- Layer 1, unchecked and C-like: `alloc`, `alloc_zeroed`, `realloc`, `free`, `copy`, `fill` over `Ptr<void>`. These are
   `unsafe fn`s: calling one needs an `unsafe` block.
 - Layer 2, safe: `Buffer`, an owned, zero-initialized, bounds-checked byte buffer that frees itself in
   `Drop`. Create it with `new_buffer(size)`. Methods: `len`, `get`, `set`, `fill`, `resize`, `copy_from`.

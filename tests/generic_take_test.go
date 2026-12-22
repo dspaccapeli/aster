@@ -129,65 +129,65 @@ fn take_let_write<T>(p: Ptr<T>, sink y: T, f: borrow fn(T) -> str) {
 
 fn main() -> i32 {
     unsafe {
-        let a: Ptr<Res> = ptr_alloc(1)
+        let a = Ptr<Res>.alloc(1)
         a.write(res("a"))
         take_arg_free(a, name_of)
 
-        let b: Ptr<Res> = ptr_alloc(1)
+        let b = Ptr<Res>.alloc(1)
         b.write(res("b-old"))
         take_arg_write(b, res("b-new"), name_of)
         io.println(name_of(b.take()))
         b.free()
 
-        let c: Ptr<mem.Buffer> = ptr_alloc(1)
+        let c = Ptr<mem.Buffer>.alloc(1)
         c.write(mem.new_buffer(42))
         if take_arg_count(c, blen) != 42 { return 1 }
 
-        let d: Ptr<Res> = ptr_alloc(1)
+        let d = Ptr<Res>.alloc(1)
         d.write(res("d"))
         take_let_free(d, name_of)
 
-        let e: Ptr<Res> = ptr_alloc(1)
+        let e = Ptr<Res>.alloc(1)
         e.write(res("e-old"))
         take_let_write(e, res("e-new"), name_of)
         io.println(name_of(e.take()))
         e.free()
 
-        let g: Ptr<Res> = ptr_alloc(1)
+        let g = Ptr<Res>.alloc(1)
         g.write(res("g"))
         take_arg_borrowed(g, name_of)
         io.println("after g")
 
         var v = vec.Vec<Res>.new()
         v.push(res("h-old"))
-        let h: Ptr<Res> = ptr_alloc(1)
+        let h = Ptr<Res>.alloc(1)
         h.write(res("h-new"))
         assign_elem(inout v, h)
         io.println(v[0].name)
 
-        let slot: Ptr<Res> = ptr_alloc(1)
-        let hp: Ptr<Holder<Res>> = ptr_alloc(1)
+        let slot = Ptr<Res>.alloc(1)
+        let hp = Ptr<Holder<Res>>.alloc(1)
         hp.write(Holder<Res> { ptr: slot })
         write_through(hp, res("i"))
         io.println(name_of(slot.take()))
         slot.free()
 
-        let j: Ptr<Res> = ptr_alloc(1)
+        let j = Ptr<Res>.alloc(1)
         j.write(res("j-old"))
         io.println(name_of(take_after_rewrite(j, res("j-new"))))
         j.free()
 
-        let k: Ptr<Res> = ptr_alloc(1)
+        let k = Ptr<Res>.alloc(1)
         k.write(res("k"))
         io.println(name_of(take_in_closure(k)))
         k.free()
 
-        let l: Ptr<Option<Res>> = ptr_alloc(1)
+        let l = Ptr<Option<Res>>.alloc(1)
         l.write(Option.Some(res("l")))
         match take_try(l) { Option.Some(r) => { io.println(r.name) }, Option.None => {} }
         l.free()
 
-        let m: Ptr<Res> = ptr_alloc(1)
+        let m = Ptr<Res>.alloc(1)
         m.write(res("m-new"))
         take_assign(res("m-old"), m, name_of)
     }
@@ -265,16 +265,16 @@ fn swap_holder<T>(inout a: Ptr<Holder<T>>, inout b: Ptr<Holder<T>>) {
 
 fn main() -> i32 {
     unsafe {
-        var a: Ptr<i32> = ptr_alloc(1)
-        var b: Ptr<i32> = ptr_alloc(1)
+        var a = Ptr<i32>.alloc(1)
+        var b = Ptr<i32>.alloc(1)
         a.write(10)
         b.write(20)
 
         swap_ptr(inout a, inout b)
         if a.read() != 20 || b.read() != 10 { return 1 }
 
-        var h1: Ptr<Holder<i32>> = ptr_alloc(1)
-        var h2: Ptr<Holder<i32>> = ptr_alloc(1)
+        var h1 = Ptr<Holder<i32>>.alloc(1)
+        var h2 = Ptr<Holder<i32>>.alloc(1)
         h1.write(Holder<i32> { ptr: a })
         h2.write(Holder<i32> { ptr: b })
 
@@ -285,7 +285,7 @@ fn main() -> i32 {
 
         swap_holder(inout h1, inout h2)
 
-        let pp: Ptr<Ptr<i32>> = ptr_alloc(1)
+        let pp = Ptr<Ptr<i32>>.alloc(1)
         pp.write(a)
         let pp_back: Ptr<Ptr<i32>> = id_pp(pp)
         if pp_back.read().read() != 20 { return 4 }

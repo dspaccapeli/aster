@@ -125,7 +125,7 @@ fn run(inout y: Ptr<Pair>, f: borrow fn()) { f() }
 	t.Run("bag[0].a vs inout bag.items rejected", func(t *testing.T) {
 		src := prelude + `
 fn main() -> i32 {
-    var bag = Bag { items: ptr_null(), other: 0 }
+    var bag = Bag { items: Ptr<Pair>.null(), other: 0 }
     touch(bag[0].a, inout bag.items)
     return 0
 }`
@@ -138,7 +138,7 @@ fn main() -> i32 {
 	t.Run("bag.as_slice()[0].a vs inout bag.items rejected", func(t *testing.T) {
 		src := prelude + `
 fn main() -> i32 {
-    var bag = Bag { items: ptr_null(), other: 0 }
+    var bag = Bag { items: Ptr<Pair>.null(), other: 0 }
     touch(bag.as_slice()[0].a, inout bag.items)
     return 0
 }`
@@ -151,7 +151,7 @@ fn main() -> i32 {
 	t.Run("closure reading bag[0].a vs inout bag.items rejected", func(t *testing.T) {
 		src := prelude + `
 fn main() -> i32 {
-    var bag = Bag { items: ptr_null(), other: 0 }
+    var bag = Bag { items: Ptr<Pair>.null(), other: 0 }
     run(inout bag.items, || { let _ = bag[0].a })
     return 0
 }`
@@ -164,7 +164,7 @@ fn main() -> i32 {
 	t.Run("disjoint field before index still accepted", func(t *testing.T) {
 		src := prelude + `
 fn main() -> i32 {
-    var w = Wrap { bag: Bag { items: ptr_null(), other: 0 }, other: 1 }
+    var w = Wrap { bag: Bag { items: Ptr<Pair>.null(), other: 0 }, other: 1 }
     touch_other(w.bag[0].a, inout w.other)
     return 0
 }`

@@ -28,7 +28,6 @@ const (
 	KindF32
 	KindF64
 	KindStr
-	KindRawPtr
 	KindStruct
 	KindEnum
 	KindSlice
@@ -188,27 +187,25 @@ var (
 	F32      = &Type{Kind: KindF32, Name: "f32", IsCopy: true}
 	F64      = &Type{Kind: KindF64, Name: "f64", IsCopy: true}
 	Str      = &Type{Kind: KindStr, Name: "str"} // counted: copying it adds to the count, see runtime.h
-	RawPtr   = &Type{Kind: KindRawPtr, Name: "rawptr", IsCopy: true}
 	SelfType = &Type{Kind: KindSelf, Name: "Self"}
 )
 
 var primitives = map[string]*Type{
-	"void":   Void,
-	"bool":   Bool,
-	"i8":     I8,
-	"i16":    I16,
-	"i32":    I32,
-	"i64":    I64,
-	"isize":  Isize,
-	"u8":     U8,
-	"u16":    U16,
-	"u32":    U32,
-	"u64":    U64,
-	"usize":  Usize,
-	"f32":    F32,
-	"f64":    F64,
-	"str":    Str,
-	"rawptr": RawPtr,
+	"void":  Void,
+	"bool":  Bool,
+	"i8":    I8,
+	"i16":   I16,
+	"i32":   I32,
+	"i64":   I64,
+	"isize": Isize,
+	"u8":    U8,
+	"u16":   U16,
+	"u32":   U32,
+	"u64":   U64,
+	"usize": Usize,
+	"f32":   F32,
+	"f64":   F64,
+	"str":   Str,
 }
 
 func LookupPrimitive(name string) *Type {

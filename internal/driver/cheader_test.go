@@ -29,30 +29,30 @@ void variadic(int count, ...);
 // An extern "C" declaration that does not fit the header is an error at its own line.
 func TestExternIsCheckedAgainstHeader(t *testing.T) {
 	cases := []struct{ name, decl, wantErr string }{
-		{"correct", `extern "C" fn image_resize(image: rawptr, width: i32, height: i32) -> i32`, ""},
-		{"result ignored", `extern "C" fn image_resize(image: rawptr, width: i32, height: i32)`, ""},
-		{"wider argument is converted", `extern "C" fn image_seek(image: rawptr, offset: i32)`, ""},
-		{"pointers to numbers", `extern "C" fn image_size(image: rawptr, width: Ptr<i32>, bytes: Ptr<i64>)`, ""},
+		{"correct", `extern "C" fn image_resize(image: Ptr<void>, width: i32, height: i32) -> i32`, ""},
+		{"result ignored", `extern "C" fn image_resize(image: Ptr<void>, width: i32, height: i32)`, ""},
+		{"wider argument is converted", `extern "C" fn image_seek(image: Ptr<void>, offset: i32)`, ""},
+		{"pointers to numbers", `extern "C" fn image_size(image: Ptr<void>, width: Ptr<i32>, bytes: Ptr<i64>)`, ""},
 		{"handle", "struct Image {}\n" + `extern "C" fn image_bytes(image: Ptr<Image>) -> i64`, ""},
-		{"missing parameter", `extern "C" fn image_resize(image: rawptr, width: i32) -> i32`, "too few arguments"},
-		{"extra parameter", `extern "C" fn image_resize(image: rawptr, a: i32, b: i32, c: i32) -> i32`, "too many arguments"},
+		{"missing parameter", `extern "C" fn image_resize(image: Ptr<void>, width: i32) -> i32`, "too few arguments"},
+		{"extra parameter", `extern "C" fn image_resize(image: Ptr<void>, a: i32, b: i32, c: i32) -> i32`, "too many arguments"},
 		{"number for a pointer", `extern "C" fn image_bytes(image: i64) -> i64`, "pointer"},
-		{"argument loses bits", `extern "C" fn image_resize(image: rawptr, width: i64, height: i32) -> i32`, "conversion"},
-		{"argument loses a fraction", `extern "C" fn image_resize(image: rawptr, width: f64, height: i32) -> i32`, "conversion"},
-		{"result loses bits", `extern "C" fn image_bytes(image: rawptr) -> i32`, "conversion"},
-		{"no result", `extern "C" fn image_seek(image: rawptr, offset: i64) -> i32`, "void"},
+		{"argument loses bits", `extern "C" fn image_resize(image: Ptr<void>, width: i64, height: i32) -> i32`, "conversion"},
+		{"argument loses a fraction", `extern "C" fn image_resize(image: Ptr<void>, width: f64, height: i32) -> i32`, "conversion"},
+		{"result loses bits", `extern "C" fn image_bytes(image: Ptr<void>) -> i32`, "conversion"},
+		{"no result", `extern "C" fn image_seek(image: Ptr<void>, offset: i64) -> i32`, "void"},
 		{"number result for a pointer", `extern "C" fn image_open(path: str) -> i64`, "pointer"},
-		{"pointer to another type", `extern "C" fn image_size(image: rawptr, width: Ptr<f64>, bytes: Ptr<i64>)`, "pointer"},
-		{"unknown function", `extern "C" fn image_resise(image: rawptr) -> i32`, "a C header must declare"},
+		{"pointer to another type", `extern "C" fn image_size(image: Ptr<void>, width: Ptr<f64>, bytes: Ptr<i64>)`, "pointer"},
+		{"unknown function", `extern "C" fn image_resise(image: Ptr<void>) -> i32`, "a C header must declare"},
 		{"struct", "@copy struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, ""},
 		{"struct with fields swapped", "@copy struct Point { y: f64, x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, ""},
 		{"struct with narrowing field", "@copy struct Point { x: i64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "conversion"},
 		{"struct with extra C field", "@copy struct Point { x: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, ""},
 		{"struct with missing C field", "@copy struct Point { x: f64, z: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "z"},
 		{"returned struct with missing C field", "@copy struct Point { z: f64 }\n" + `extern "C" fn get_point() -> Point`, "z"},
-		{"pointer field", "@copy struct Buffer { data: rawptr, size: i64 }\n" + `extern "C" fn inspect(buf: Buffer)`, ""},
+		{"pointer field", "@copy struct Buffer { data: Ptr<void>, size: i64 }\n" + `extern "C" fn inspect(buf: Buffer)`, ""},
 		{"integer for pointer field", "@copy struct Buffer { data: usize, size: i64 }\n" + `extern "C" fn inspect(buf: Buffer)`, "pointer"},
-		{"pointer for integer field", "@copy struct Buffer { data: rawptr, size: rawptr }\n" + `extern "C" fn inspect(buf: Buffer)`, "pointer"},
+		{"pointer for integer field", "@copy struct Buffer { data: Ptr<void>, size: Ptr<void> }\n" + `extern "C" fn inspect(buf: Buffer)`, "pointer"},
 		{"pointer to nonempty struct", "@copy struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_scale(p: Ptr<Point>)`, "C has no type like"},
 		{"returned pointer to nonempty struct", "@copy struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_ptr() -> Ptr<Point>`, "C has no type like"},
 		{"pointer to pointer to nonempty struct", "@copy struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_ptr(p: Ptr<Ptr<Point>>)`, "C has no type like"},
@@ -65,9 +65,9 @@ func TestExternIsCheckedAgainstHeader(t *testing.T) {
 		{"callback result type", `extern "C" fn set_callback(cb: fn(i32) -> i64)`, "incompatible"},
 		{"returned callback", `extern "C" fn get_callback() -> fn(i32) -> i32`, ""},
 		{"returned callback mismatch", `extern "C" fn get_callback() -> fn(f64) -> i32`, "incompatible"},
-		{"callback with const parameters", `extern "C" fn qsort(base: rawptr, n: usize, size: usize, cmp: fn(rawptr, rawptr) -> i32)`, "incompatible"},
+		{"callback with const parameters", `extern "C" fn qsort(base: Ptr<void>, n: usize, size: usize, cmp: fn(Ptr<void>, Ptr<void>) -> i32)`, "incompatible"},
 		{"variadic fixed argument missing", `extern "C" fn variadic()`, "too few arguments"},
-		{"variadic fixed argument mismatch", `extern "C" fn variadic(count: rawptr, value: i32)`, "pointer"},
+		{"variadic fixed argument mismatch", `extern "C" fn variadic(count: Ptr<void>, value: i32)`, "pointer"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,7 +189,7 @@ fn main() -> i32 {
     unsafe {
         io.println(geo.wide(-5))
         io.println(getenv("ASTER_SURELY_NOT_SET").is_null())
-        let buf: Ptr<u8> = ptr_alloc(16)
+        let buf = Ptr<u8>.alloc(16)
         let n = snprintf(buf, 16, "%d %.1f", 42, 1.5)
         io.println(buf.as_str(n as usize))
         io.println(apply(add_one, 6))
@@ -220,7 +220,7 @@ func TestImportedExternIsUnsafe(t *testing.T) {
 
 func TestPublicNativeExtern(t *testing.T) {
 	root := writeProject(t, map[string]string{
-		"low/low.aster":  "pub extern \"C\" fn aster_native_probe(inout x: i32)\npub extern \"C\" fn aster_alloc(size: usize) -> rawptr\npub extern \"C\" fn aster_free(p: rawptr)\n",
+		"low/low.aster":  "pub extern \"C\" fn aster_native_probe(inout x: i32)\npub extern \"C\" fn aster_alloc(size: usize) -> Ptr<void>\npub extern \"C\" fn aster_free(p: Ptr<void>)\n",
 		"low/probe.c":    "#include \"runtime.h\"\nvoid aster_native_probe(int32_t* x) { *x += 1; }\n",
 		"app/main.aster": "import \"low\"\nfn main() -> i32 { var x = 41; unsafe { low.aster_native_probe(inout x); let p = low.aster_alloc(1); low.aster_free(p) }; return x - 42 }\n",
 	})

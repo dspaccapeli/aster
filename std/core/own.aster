@@ -27,7 +27,7 @@ impl<T> Drop for Own<T> {
 impl<T> Own<T> {
     // No memory yet.
     pub fn empty() -> Own<T> {
-        return Own<T> { p: ptr_null() }
+        return Own<T> { p: Ptr<T>.null() }
     }
 
     // Makes room for n elements, keeping those that still fit. The new ones are uninitialized.

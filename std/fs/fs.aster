@@ -189,7 +189,7 @@ impl File {
             cap = MAX_READ_CHUNK
         }
         unsafe {
-            let buf: Ptr<u8> = ptr_alloc(cap)
+            let buf = Ptr<u8>.alloc(cap)
             let n = aster_fs_read(self.fd, buf, cap)
             var s = ""
             if n > 0 {

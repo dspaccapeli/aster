@@ -48,7 +48,7 @@ func TestSliceRejections(t *testing.T) {
 		{"in a Result", "fn f(x: Result<i32, Slice<i32>>) {}\n" + body(""), borrowed},
 		{"in an enum", "enum E { A(Slice<i32>) }\n" + body(""), borrowed},
 		{"in a generic struct", body("let b = B<Slice<i32>> { v: [1] }"), borrowed},
-		{"behind a Ptr", body("let p: Ptr<Slice<i32>> = ptr_null()"), borrowed},
+		{"behind a Ptr", body("let p = Ptr<Slice<i32>>.null()"), borrowed},
 		{"in a slice", body("let n = [[1], [2]]"), borrowed},
 		{"as a type argument", body(ints + "let n = id(s)"), borrowed},
 		{"copied", body(ints + "var t = s"), "cannot be copied into another variable"},

@@ -125,7 +125,7 @@ func TestSameNamedTypesAreNotInterchangeable(t *testing.T) {
 		{"borrow fn", `fn fwd(f: borrow fn(a.Pt) -> i32) -> i32 { return b.each(f) }
 fn main() -> i32 { return fwd(|v| v.x) }`, "has type borrow fn(a.Pt) -> i32, expected borrow fn(b.Pt) -> i32"},
 		{"ptr", `fn main() -> i32 {
-    let s: Ptr<a.Pt> = ptr_null()
+    let s = Ptr<a.Pt>.null()
     let t: Ptr<b.Pt> = s
     return 0
 }`, "type Ptr<b.Pt> with value of type Ptr<a.Pt>"},

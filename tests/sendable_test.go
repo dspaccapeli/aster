@@ -25,7 +25,7 @@ impl Tally {
 }
 fn tally() -> Tally {
     unsafe {
-        let p: Ptr<i64> = ptr_alloc(1)
+        let p = Ptr<i64>.alloc(1)
         p.write(0)
         return Tally { cell: p }
     }
@@ -51,7 +51,7 @@ func TestSendableRejections(t *testing.T) {
 		{"in a channel", m(`let s = sync.Receiver<Tally>.new(4)`), tallyWhy},
 		{"a @copy type", sendableHead + `@copy struct Handle { p: Ptr<i64> }
 fn main() -> i32 {
-    unsafe { let s = sync.Shared<Handle>.new(Handle { p: ptr_null() }) }
+    unsafe { let s = sync.Shared<Handle>.new(Handle { p: Ptr<i64>.null() }) }
     return 0
 }`, `Handle is not Sendable: its part "p" is a Ptr<i64>`},
 		{"a closure in a struct", sendableHead + `struct Hook { f: owned fn() -> i64 }
@@ -67,7 +67,7 @@ fn f(sink t: Tree) { let s = sync.Shared<Tree>.new(t) }
 fn main() -> i32 { return 0 }`, `Tree is not Sendable: its part "count.cell"`},
 		{"recursive generic type with a late pointer field", sendableHead + `struct Node<T> { next: Option<sync.Shared<Node<T>>>, p: Ptr<T> }
 fn main() -> i32 {
-    let node = Node<i64> { next: Option.None, p: ptr_null() }
+    let node = Node<i64> { next: Option.None, p: Ptr<i64>.null() }
     let s = sync.Shared<Node<i64>>.new(node)
     return 0
 }`, `Node<i64> is not Sendable: its part "p" is a Ptr<i64>`},
@@ -77,7 +77,7 @@ fn main() -> i32 {
     let t = thread.spawn([sink x] || { x.bump()
         return 0 })
     t.join()`), `this closure may run on another thread, so it cannot use "x": ` + tallyWhy},
-		{"a captured raw pointer", m(`let p: Ptr<i64> = ptr_null()
+		{"a captured raw pointer", m(`let p = Ptr<i64>.null()
     let t = thread.spawn([p] || { unsafe { p.write(1) }
         return 0 })
     t.join()`), `it is a raw pointer`},
@@ -132,7 +132,7 @@ struct Box<T> { value: T }
 impl<T: Sendable> Work for Box<T> { fn work(self) -> i64 { return 1 } }
 fn run<T: Work>(v: T) -> i64 { return v.work() }
 fn main() -> i32 {
-    let b = Box<Ptr<i64>> { value: ptr_null() }
+    let b = Box<Ptr<i64>> { value: Ptr<i64>.null() }
     let n = run(b)
     return 0
 }`, `type Box<Ptr<i64>> does not implement trait "Work" required by "run"`},
@@ -184,9 +184,9 @@ fn main() -> i32 { return 0 }`, `must be @sendable`},
 		{"an extern with one inside a struct", `struct Job { f: owned fn() }
 extern "C" fn run(j: Ptr<Job>)
 fn main() -> i32 { return 0 }`, `must be @sendable`},
-		{"as_raw on a closure", `unsafe fn f(p: Ptr<once fn() -> i32>) -> rawptr { return p.as_raw() }
+		{"as_raw on a closure", `unsafe fn f(p: Ptr<once fn() -> i32>) -> Ptr<void> { return p.as_raw() }
 fn main() -> i32 { return 0 }`, `Ptr<once fn() -> i32>.as_raw(): C may use it on another thread`},
-		{"as_raw on what may be a closure", `unsafe fn f<T>(p: Ptr<T>) -> rawptr { return p.as_raw() }
+		{"as_raw on what may be a closure", `unsafe fn f<T>(p: Ptr<T>) -> Ptr<void> { return p.as_raw() }
 fn main() -> i32 { return 0 }`, `T needs a Sendable bound`},
 		{"@same_thread without a reason", `@same_thread
 extern "C" fn run(f: borrow fn())
@@ -217,7 +217,10 @@ fn main() -> i32 { return 0 }`, `duplicate impl of Sendable for Tally`},
 unsafe impl Sendable for thread.Bound {}
 fn main() -> i32 { return 0 }`, `coherence violation`},
 		{"a vouch for a pointer", `@because("trust me")
-unsafe impl Sendable for rawptr {}
+unsafe impl Sendable for Ptr<void> {}
+fn main() -> i32 { return 0 }`, `impl target type "Ptr" not found`},
+		{"a vouch for a built-in type", `@because("trust me")
+unsafe impl Sendable for i32 {}
 fn main() -> i32 { return 0 }`, `only for its own structs and enums`},
 		{"a vouch with another bound", sendableHead + `struct Cell<T> { p: Ptr<T> }
 @because("x")
@@ -342,7 +345,7 @@ fn main() -> i32 {
     rx.each(|msg| button.click())
     worker.join()
 
-    let p = Pair { n: 5, raw: ptr_null() }
+    let p = Pair { n: 5, raw: Ptr<i64>.null() }
     both(|| io.println(p.n), || {})                   // uses only p.n
 
     var runs: i64 = 0
@@ -389,13 +392,13 @@ func TestSendableAcrossPackages(t *testing.T) {
 		"lib/lib.aster": `import "std/core"
 struct Hidden { p: Ptr<i64> }
 pub struct Raw { h: Hidden }
-pub fn raw() -> Raw { unsafe { return Raw { h: Hidden { p: ptr_null() } } } }
+pub fn raw() -> Raw { unsafe { return Raw { h: Hidden { p: Ptr<i64>.null() } } } }
 pub struct Job { f: owned fn() -> i64 }
 pub fn job() -> Job { return Job { f: || 1 } }
 pub struct Cell<T> { p: Ptr<T> }
 @because("only inout self methods write through p")
 unsafe impl<T: Sendable> Sendable for Cell<T> {}
-pub fn cell<T>(like: T) -> Cell<T> { return Cell<T> { p: ptr_null() } }
+pub fn cell<T>(like: T) -> Cell<T> { return Cell<T> { p: Ptr<T>.null() } }
 pub struct Plain { pub n: i64, o: core.Own<i64> }
 pub fn plain() -> Plain { return Plain { n: 4, o: core.Own<i64>.empty() } }
 pub fn run(f: @sendable borrow fn() -> i64) -> i64 { return f() }
@@ -447,14 +450,14 @@ func TestSameThreadClosureForC(t *testing.T) {
 @same_thread("apply_twice calls f before it returns, and starts no thread")
 extern "C" fn apply_twice(f: borrow fn())
 
-extern "C" fn keep_handler(f: rawptr)
+extern "C" fn keep_handler(f: Ptr<void>)
 
 fn noop() {}
 
 @same_thread("the event loop calls handlers on the thread that runs it")
 fn on_event(sink f: owned fn()) {
     unsafe {
-        let p: Ptr<owned fn()> = ptr_alloc(1)
+        let p = Ptr<owned fn()>.alloc(1)
         p.write(f)
         keep_handler(p.as_raw())
         p.drop_in_place()

@@ -446,7 +446,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 // package is exported; that of an imported type is declared by its package's header.
 func (e *Emitter) needTI(t *types.Type, exportPub bool) string {
 	switch t.Kind {
-	case types.KindPtr, types.KindFn, types.KindRawPtr:
+	case types.KindPtr, types.KindFn:
 		return "(&aster_ti_ptr)"
 	case types.KindSlice:
 		return "(&aster_ti_slice)"

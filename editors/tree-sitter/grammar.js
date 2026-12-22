@@ -275,7 +275,6 @@ module.exports = grammar({
       'f32',
       'f64',
       'str',
-      'rawptr',
     ),
 
     self_type: _ => 'Self',

@@ -2,11 +2,11 @@
 
 import "std/vec"
 
-extern "C" fn aster_chan_retain_block(raw: rawptr)
-extern "C" fn aster_chan_release_block(raw: rawptr)
+extern "C" fn aster_chan_retain_block(raw: Ptr<void>)
+extern "C" fn aster_chan_release_block(raw: Ptr<void>)
 extern "C" fn aster_now_ms() -> i64
 extern "C" fn aster_select_seed() -> u64
-extern "C" fn aster_select_wait(recv_chans: Ptr<rawptr>, n_recv: usize, send_chans: Ptr<rawptr>, n_send: usize, deadline: i64)
+extern "C" fn aster_select_wait(recv_chans: Ptr<Ptr<void>>, n_recv: usize, send_chans: Ptr<Ptr<void>>, n_send: usize, deadline: i64)
 
 enum Polled<T> {
     Value(T),
@@ -38,8 +38,8 @@ pub struct Select {
     pass: i32, // 0: the cases from start on; 1: the ones before it
     done: bool,
     live: usize, // channels that may still give a value
-    chans: vec.Vec<rawptr>,
-    send_chans: vec.Vec<rawptr>,
+    chans: vec.Vec<Ptr<void>>,
+    send_chans: vec.Vec<Ptr<void>>,
     began: i64,
     deadline: i64, // the earliest timeout, or -1
     timeout_case: usize,
@@ -64,8 +64,8 @@ pub fn select(body: borrow fn(inout Select)) -> bool {
         pass: 0,
         done: false,
         live: 0,
-        chans: vec.Vec<rawptr>.new(),
-        send_chans: vec.Vec<rawptr>.new(),
+        chans: vec.Vec<Ptr<void>>.new(),
+        send_chans: vec.Vec<Ptr<void>>.new(),
         began: 0,
         deadline: -1,
         timeout_case: 0,
