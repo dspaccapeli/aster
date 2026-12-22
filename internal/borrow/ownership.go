@@ -414,7 +414,7 @@ func unitArm(t *types.Type, armIndices []int, i int) bool {
 		return false
 	}
 	p := t.Variants[armIndices[i]].Payload
-	return p == nil || p == types.Void
+	return p == nil || p == types.Unit
 }
 
 func (c *checker) checkAssign(sid ast.StmtID, s ast.Stmt) {
@@ -709,7 +709,7 @@ func (c *checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, info *types.Lambda
 		}
 	} else {
 		c.fullExpr(ast.NoStmt, func() {
-			if info.Type.FnReturn == types.Void {
+			if info.Type.FnReturn == types.Unit {
 				c.checkRead(e.RHS)
 			} else {
 				c.checkValueUse(e.RHS)

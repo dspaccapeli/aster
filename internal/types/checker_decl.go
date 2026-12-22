@@ -36,7 +36,7 @@ func (c *Checker) registerTrait(d ast.Decl) {
 		if len(params) == 0 || !params[0].IsSelf {
 			c.diags.Add(md.Span, "trait method %s.%s must take self as its first parameter", d.Name, md.Name)
 		}
-		ret := Void
+		ret := Unit
 		if md.ReturnType != ast.NoType {
 			ret = c.noSlice(c.resolveType(md.ReturnType), c.file.Types[md.ReturnType].Span, "be returned")
 		}
@@ -187,11 +187,11 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		}
 		params = append(params, ParamInfo{Mode: p.Mode, Name: p.Name, Type: pt, Span: p.Span})
 	}
-	ret := Void
+	ret := Unit
 	if d.ReturnType != ast.NoType {
 		ret = c.noSlice(c.resolveType(d.ReturnType), c.file.Types[d.ReturnType].Span, "be returned")
 		if foreign && ret == Str {
-			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or Ptr<void> and convert", d.Name)
+			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q cannot return str directly; return Ptr<u8> or Ptr<unit> and convert", d.Name)
 		}
 		if foreign && !hasCType(ret) {
 			c.diags.Add(c.file.Types[d.ReturnType].Span, "extern \"C\" function %q: C has no type like %s; use a companion C adapter", d.Name, ret)
@@ -224,7 +224,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		if len(params) > 0 {
 			c.diags.Add(d.Span, "@test function %q cannot take parameters", d.Name)
 		}
-		if ret != Void {
+		if ret != Unit {
 			c.diags.Add(d.Span, "@test function %q cannot return a value", d.Name)
 		}
 		if d.Unsafe {
@@ -420,7 +420,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				Span:   p.Span,
 			})
 		}
-		ret := Void
+		ret := Unit
 		if md.ReturnType != ast.NoType {
 			ret = c.resolveType(md.ReturnType)
 			if !md.Borrow {
@@ -493,7 +493,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				c.diags.Add(md.Span, "Drop trait only defines method 'drop', got %q", md.Name)
 				continue
 			}
-			if len(params) != 1 || !params[0].IsSelf || params[0].Mode != ast.ModeInout || ret != Void {
+			if len(params) != 1 || !params[0].IsSelf || params[0].Mode != ast.ModeInout || ret != Unit {
 				c.diags.Add(md.Span, "Drop.drop must have signature fn drop(inout self)")
 				continue
 			}
@@ -577,7 +577,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 
 func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if tid == ast.NoType {
-		return Void
+		return Unit
 	}
 	te := c.file.Types[tid]
 	if te.Kind == ast.TypeOwned || te.Kind == ast.TypeOnce {
@@ -657,10 +657,6 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if t, ok := c.lookupNamedType(te.Name); ok {
 		return t
 	}
-	if te.Name == "rawptr" {
-		c.diags.Add(te.Span, "unknown type \"rawptr\": an untyped pointer is now written Ptr<void>")
-		return Invalid
-	}
 	c.diags.Add(te.Span, "unknown type %q", te.Name)
 	return Invalid
 }
@@ -712,7 +708,7 @@ func (c *Checker) resolveFnParts(te ast.TypeExpr) ([]ParamInfo, *Type) {
 		params = append(params, ParamInfo{Mode: mode, Type: c.resolveType(a)})
 	}
 	if te.ReturnType == ast.NoType {
-		return params, Void
+		return params, Unit
 	}
 	return params, c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
 }

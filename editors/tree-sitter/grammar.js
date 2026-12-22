@@ -48,7 +48,6 @@ module.exports = grammar({
     [$._expression, $.named_type],
     [$._expression, $.named_type, $.struct_literal],
     [$._expression, $.struct_literal],
-    [$.primitive_type, $.void_literal],
     [$.capture_list, $.slice_literal],
     [$._expression, $.capture_item],
     [$.binary_expression, $.call_expression, $.field_expression],
@@ -253,28 +252,9 @@ module.exports = grammar({
     // --- Types ---
 
     _type: $ => choice(
-      $.primitive_type,
       $.self_type,
       $.function_type,
       $.named_type,
-    ),
-
-    primitive_type: _ => choice(
-      'void',
-      'bool',
-      'i8',
-      'i16',
-      'i32',
-      'i64',
-      'isize',
-      'u8',
-      'u16',
-      'u32',
-      'u64',
-      'usize',
-      'f32',
-      'f64',
-      'str',
     ),
 
     self_type: _ => 'Self',
@@ -432,7 +412,6 @@ module.exports = grammar({
       $.float_literal,
       $.string_literal,
       $.boolean_literal,
-      $.void_literal,
       $.self,
       $.identifier,
       $.parenthesized_expression,
@@ -582,8 +561,6 @@ module.exports = grammar({
     self: _ => 'self',
 
     boolean_literal: _ => choice('true', 'false'),
-
-    void_literal: _ => 'void',
 
     integer_literal: _ => token(choice(
       /0[xX][0-9a-fA-F][0-9a-fA-F_]*(i8|i16|i32|i64|isize|u8|u16|u32|u64|usize)?/,

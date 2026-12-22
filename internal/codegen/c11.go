@@ -295,7 +295,7 @@ func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, d
 			c.line("aster_argc = argc;")
 			c.line("aster_argv = argv;")
 			c.line("aster_hash_init();")
-			if mainSig.Return == types.Void {
+			if mainSig.Return == types.Unit {
 				c.line("%s();", mangled)
 				c.line("return 0;")
 			} else {
@@ -447,8 +447,8 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 		return "void"
 	}
 	switch t.Kind {
-	case types.KindVoid:
-		return "AsterVoid" // a value like any other; as a function's return type see cReturnType
+	case types.KindUnit:
+		return "AsterUnit" // a value like any other; as a function's return type see cReturnType
 	case types.KindBool:
 		return "bool"
 	case types.KindI8:
@@ -489,8 +489,8 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	case types.KindSlice:
 		return MangleSliceType(e.cType(t.Elem, false))
 	case types.KindPtr:
-		if t.Elem.Kind == types.KindVoid {
-			return "void*" // an opaque pointer, not one to an AsterVoid
+		if t.Elem.Kind == types.KindUnit {
+			return "void*" // an opaque pointer, not one to an AsterUnit
 		}
 		return e.cType(t.Elem, false) + "*"
 	case types.KindStruct, types.KindEnum:
@@ -512,9 +512,9 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	}
 }
 
-// cReturnType is the C return type of a function that returns t: a void one returns nothing in C.
+// cReturnType is the C return type of a function that returns t: one that returns unit returns nothing in C.
 func (e *Emitter) cReturnType(t *types.Type, isExtern bool) string {
-	if t == types.Void {
+	if t == types.Unit {
 		return "void"
 	}
 	return e.cType(t, isExtern)
@@ -658,7 +658,7 @@ func (e *Emitter) emitFile() {
 		e.line("aster_argc = argc;")
 		e.line("aster_argv = argv;")
 		e.line("aster_hash_init();")
-		if mainSig.Return == types.Void {
+		if mainSig.Return == types.Unit {
 			e.line("%s();", mangled)
 			e.line("return 0;")
 		} else {
@@ -1034,7 +1034,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			e.line("memcpy(out_ret, %s, %s->size);", val, e.typeInfoExpr(e.curFn.Return))
 			e.emitDropOps(earlyDrops)
 			e.line("return;")
-		} else if e.curFn.Return == types.Void {
+		} else if e.curFn.Return == types.Unit {
 			val := e.renderEffect(s.Expr)
 			e.flushPreStmts()
 			e.line("(void)(%s);", val)
@@ -1383,7 +1383,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 }
 
 // unitVariant reports whether v has no payload that could need dropping.
-func unitVariant(v types.VariantInfo) bool { return v.Payload == nil || v.Payload == types.Void }
+func unitVariant(v types.VariantInfo) bool { return v.Payload == nil || v.Payload == types.Unit }
 
 // bindsPayload reports whether a pattern names its payload.
 func bindsPayload(pat ast.Pattern) bool {
@@ -1454,13 +1454,13 @@ func (e *Emitter) renderEffect(eid ast.ExprID) string {
 
 // isVoidCall reports whether eid is a call that returns nothing, which has no value in C.
 func (e *Emitter) isVoidCall(eid ast.ExprID) bool {
-	return e.file.Exprs[eid].Kind == ast.ExprCall && e.checked.ExprTypes[eid] == types.Void
+	return e.file.Exprs[eid].Kind == ast.ExprCall && e.checked.ExprTypes[eid] == types.Unit
 }
 
 func (e *Emitter) renderExpr(eid ast.ExprID) string {
 	val := e.renderValue(eid)
 	if e.isVoidCall(eid) {
-		return fmt.Sprintf("((void)(%s), (AsterVoid)0)", val)
+		return fmt.Sprintf("((void)(%s), (AsterUnit)0)", val)
 	}
 	if e.drops.Copies[eid] {
 		val = fmt.Sprintf("aster_str_retain(%s)", val)

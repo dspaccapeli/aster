@@ -62,7 +62,7 @@ func (p *Parser) parseType() ast.TypeID {
 			ReturnType: ret,
 		})
 	}
-	if tok.Kind == lexer.Ident || tok.Kind == lexer.KwVoid || tok.Kind == lexer.KwSelfType {
+	if tok.Kind == lexer.Ident || tok.Kind == lexer.KwSelfType {
 		p.advance()
 		pkgQual := ""
 		typeName := tok.Text

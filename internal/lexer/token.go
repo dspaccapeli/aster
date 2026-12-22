@@ -46,7 +46,6 @@ const (
 	KwAs
 	KwTrue
 	KwFalse
-	KwVoid
 	KwConst
 
 	// Operators
@@ -129,7 +128,6 @@ var keywords = map[string]Kind{
 	"as":       KwAs,
 	"true":     KwTrue,
 	"false":    KwFalse,
-	"void":     KwVoid,
 	"const":    KwConst,
 }
 
@@ -143,7 +141,7 @@ func LookupKeyword(ident string) Kind {
 // CanEndStmt reports whether a newline after this token inserts a synthetic Semi.
 func (k Kind) CanEndStmt() bool {
 	switch k {
-	case Ident, IntLit, FloatLit, StrLit, KwTrue, KwFalse, KwVoid, KwSelf, KwSelfType,
+	case Ident, IntLit, FloatLit, StrLit, KwTrue, KwFalse, KwSelf, KwSelfType,
 		KwReturn, KwBreak, KwContinue,
 		RParen, RBrace, RBracket, Question:
 		return true
@@ -228,8 +226,6 @@ func (k Kind) String() string {
 		return "true"
 	case KwFalse:
 		return "false"
-	case KwVoid:
-		return "void"
 	case KwConst:
 		return "const"
 	case Plus:

@@ -54,7 +54,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 		})
 	}
 	c.checkStmt(d.Body)
-	if sig.Return != Void && sig.Return != Invalid && !c.cannotFallThrough(d.Body) {
+	if sig.Return != Unit && sig.Return != Invalid && !c.cannotFallThrough(d.Body) {
 		c.diags.Add(d.Span, "function %q returns %s, but it can reach its end without returning: add a `return` or `panic`", d.Name, sig.Return)
 	}
 	c.popScope()
@@ -142,7 +142,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			return
 		}
 		if s.Expr == ast.NoExpr {
-			if c.curFn.Return != Void && c.curFn.Return != Invalid {
+			if c.curFn.Return != Unit && c.curFn.Return != Invalid {
 				c.diags.Add(s.Span, "missing return value of type %s", c.curFn.Return)
 			}
 			return

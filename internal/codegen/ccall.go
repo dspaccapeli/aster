@@ -124,7 +124,7 @@ func (e *Emitter) emitCCall(sig *types.FnSig) {
 	ret := e.cReturnType(sig.Return, true)
 	var body string
 	switch t := sig.Return; {
-	case t == nil || t.Kind == types.KindVoid:
+	case t == nil || t.Kind == types.KindUnit:
 		body = "(void)" + call + ";"
 	case t.Kind == types.KindStruct:
 		body = fmt.Sprintf("%s c = %s; return %s;", t.Name, call, convertCStruct(t, ret, "c", false))

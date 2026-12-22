@@ -10,15 +10,15 @@ import (
 // responsible for allocating, initialising, dropping and freeing what it points at. Every
 // operation except null and is_null therefore requires an unsafe context.
 //
-// Ptr<void> is C's void*: a pointer to something whose type is not known. Although a void value takes a byte, there is
-// no element to allocate, move or count, so code that writes the type Ptr<void> can only make a null one, test it,
-// compare it and pass it on. Generic code on a Ptr<T> does not know that its T is void, and handles void values.
+// Ptr<unit> is C's void*: a pointer to something whose type is not known. Although a unit value takes a byte, there is
+// no element to allocate, move or count, so code that writes the type Ptr<unit> can only make a null one, test it,
+// compare it and pass it on. Generic code on a Ptr<T> does not know that its T is unit, and handles unit values.
 
-// isOpaquePtr reports whether t is Ptr<void>.
-func (t *Type) isOpaquePtr() bool { return t.Kind == KindPtr && t.Elem.Kind == KindVoid }
+// isOpaquePtr reports whether t is Ptr<unit>.
+func (t *Type) isOpaquePtr() bool { return t.Kind == KindPtr && t.Elem.Kind == KindUnit }
 
 func (c *Checker) noElements(op string, span diag.Span) *Type {
-	c.diags.Add(span, "%s is not available on Ptr<void>, an opaque pointer: nothing is known about what it points at or how that was allocated", op)
+	c.diags.Add(span, "%s is not available on Ptr<unit>, an opaque pointer: nothing is known about what it points at or how that was allocated", op)
 	return Invalid
 }
 
@@ -76,7 +76,7 @@ func (c *Checker) checkPtrMethod(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt
 	elem := pt.Elem
 	let := func(t *Type) ParamInfo { return ParamInfo{Mode: ast.ModeLet, Type: t} }
 	var params []ParamInfo
-	ret := Void
+	ret := Unit
 	safe := false
 	switch callee.Text {
 	case "add":
@@ -110,9 +110,9 @@ func (c *Checker) checkPtrMethod(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt
 		if !c.curSameThread {
 			c.requireSendableForC(elem, callee.Span, pt.String()+".as_raw()")
 		}
-		ret = c.checked.InternPtr(Void)
+		ret = c.checked.InternPtr(Unit)
 	case "type_info":
-		ret = c.checked.InternPtr(Void)
+		ret = c.checked.InternPtr(Unit)
 	default:
 		c.diags.Add(callee.Span, "type %s has no method %q", pt, callee.Text)
 		return Invalid

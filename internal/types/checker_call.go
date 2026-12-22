@@ -10,17 +10,17 @@ import (
 func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	callee := c.file.Exprs[e.LHS]
 
-	// Built-in `panic(msg: str) -> void`.
+	// Built-in `panic(msg: str) -> unit`.
 	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 		if len(e.Args) != 1 {
 			c.diags.Add(e.Span, "panic expects 1 argument (str), got %d", len(e.Args))
-			return Void
+			return Unit
 		}
 		at := c.checkExpr(e.Args[0], Str)
 		if at != Invalid && at != Str {
 			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "panic expects str, got %s", at)
 		}
-		return Void
+		return Unit
 	}
 
 	// Built-in `ptr_mut(inout x)`: the pointer to a place.

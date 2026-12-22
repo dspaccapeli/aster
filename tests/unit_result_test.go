@@ -7,11 +7,11 @@ import (
 	"aster-lang/internal/driver"
 )
 
-// void is a type like any other (SPEC §3.1), with one value, which a call that returns nothing gives. These programs
+// unit is a type like any other (SPEC §3.1), with one value, which a call that returns nothing gives. These programs
 // use such values: as the T of a method that returns T, in return, and wherever else a value can go.
 
-// voidJoinProgram joins threads that return nothing, and drops the handles of others.
-const voidJoinProgram = `
+// unitJoinProgram joins threads that return nothing, and drops the handles of others.
+const unitJoinProgram = `
 import "std/io"
 import "std/sync"
 import "std/thread"
@@ -38,11 +38,11 @@ fn main() -> i32 {
 }
 `
 
-const voidJoinWant = "work\n50\n100\n"
+const unitJoinWant = "work\n50\n100\n"
 
-// voidMethodProgram does the same without threads, and also calls the method from generic code and with a T that is
-// not void.
-const voidMethodProgram = `
+// unitMethodProgram does the same without threads, and also calls the method from generic code and with a T that is
+// not unit.
+const unitMethodProgram = `
 import "std/io"
 
 struct Later<T> { f: owned fn() -> T }
@@ -67,11 +67,11 @@ fn main() -> i32 {
 }
 `
 
-const voidMethodWant = "work\nwork\nwork\n7\n"
+const unitMethodWant = "work\nwork\nwork\n7\n"
 
-// voidReturnProgram returns void calls from functions that return nothing. The call runs before the function's values
+// unitReturnProgram returns unit calls from functions that return nothing. The call runs before the function's values
 // are dropped, and a value moved into the call is dropped there.
-const voidReturnProgram = `
+const unitReturnProgram = `
 import "std/io"
 
 struct Res { name: str }
@@ -123,7 +123,7 @@ fn main() {
 }
 `
 
-const voidReturnWant = `plain
+const unitReturnWant = `plain
 pending
 drop b
 drop a
@@ -141,15 +141,15 @@ main
 drop g
 `
 
-// voidValueProgram stores and passes void values, in code that knows the type and in generic code, which must agree on
+// unitValueProgram stores and passes unit values, in code that knows the type and in generic code, which must agree on
 // their size. Every call that gives one still runs, once and in order.
-const voidValueProgram = `
+const unitValueProgram = `
 import "std/io"
 import "std/vec"
 
-struct Pair { a: void, b: i32 }
+struct Pair { a: unit, b: i32 }
 struct Box<T> { a: T, b: i32 }
-enum Event { Done(void), Count(i64) }
+enum Event { Done(unit), Count(i64) }
 trait Go { fn go(self) }
 struct Car { id: i32 }
 impl Go for Car { fn go(self) { io.println(self.id) } }
@@ -163,11 +163,11 @@ fn box<T>(sink a: T) -> Box<T> { return Box<T> { a: a, b: 5 } }
 fn wrap<T>(sink f: owned fn() -> T) -> owned fn() -> T { return [sink f] || f() }
 fn go<T: Go>(x: T) { let r = x.go(); return r }
 
-fn middle(a: void, b: i32, sink c: void) -> i32 { return b }
-fn reset(inout x: void) { x = say("reset") }
+fn middle(a: unit, b: i32, sink c: unit) -> i32 { return b }
+fn reset(inout x: unit) { x = say("reset") }
 fn local() { let x = say("local"); return x }
 
-fn check(ok: bool) -> Result<void, str> {
+fn check(ok: bool) -> Result<unit, str> {
     if ok { return Result.Ok(say("check")) }
     return Result.Err("bad")
 }
@@ -180,7 +180,7 @@ fn twice(ok: bool) -> Result<i32, str> {
 fn main() -> i32 {
     var x = say("let")
     x = say("assign")
-    let y: void = x
+    let y: unit = x
     reset(inout x)
     local()
     io.println(middle(say("first"), n(2), say("third")))
@@ -206,7 +206,7 @@ fn main() -> i32 {
     let s = [say("s0"), say("s1")]
     let s1 = s[1]
     for e in s { io.println("each") }
-    var v: vec.Vec<void> = vec.Vec.new()
+    var v: vec.Vec<unit> = vec.Vec.new()
     v.push(say("push"))
     v.push(z)
     let element = v[0]
@@ -216,13 +216,13 @@ fn main() -> i32 {
 
     let f = wrap(|| { say("wrapped") })
     let r = f()
-    let g: owned fn() -> void = [r] || r
+    let g: owned fn() -> unit = [r] || r
     g()
     return 0
 }
 `
 
-const voidValueWant = `let
+const unitValueWant = `let
 assign
 reset
 local
@@ -254,18 +254,18 @@ pop
 wrapped
 `
 
-// voidPointerProgram uses Ptr<void> for C's void*: as a parameter, a result, a callback's parameter and behind another
+// unitPointerProgram uses Ptr<unit> for C's void*: as a parameter, a result, a callback's parameter and behind another
 // pointer. Each declaration is checked against the C header, which rejects a pointer to any other type.
-const voidPointerProgram = `
+const unitPointerProgram = `
 import "std/io"
 
-extern "C" fn tmpfile() -> Ptr<void>
-extern "C" fn fclose(p: Ptr<void>) -> i32
-extern "C" fn posix_memalign(out: Ptr<Ptr<void>>, align: usize, size: usize) -> i32
-extern "C" fn free(p: Ptr<void>)
-extern "C" fn pthread_key_create(key: Ptr<u64>, f: fn(Ptr<void>) -> void) -> i32
+extern "C" fn tmpfile() -> Ptr<unit>
+extern "C" fn fclose(p: Ptr<unit>) -> i32
+extern "C" fn posix_memalign(out: Ptr<Ptr<unit>>, align: usize, size: usize) -> i32
+extern "C" fn free(p: Ptr<unit>)
+extern "C" fn pthread_key_create(key: Ptr<u64>, f: fn(Ptr<unit>) -> unit) -> i32
 
-fn done(p: Ptr<void>) {}
+fn done(p: Ptr<unit>) {}
 
 fn main() -> i32 {
     unsafe {
@@ -273,7 +273,7 @@ fn main() -> i32 {
         io.println(file.is_null())
         io.println(fclose(file))
 
-        let out = Ptr<Ptr<void>>.alloc(1)
+        let out = Ptr<Ptr<unit>>.alloc(1)
         io.println(posix_memalign(out, 64, 64))
         let block = out.read()
         io.println(block.is_null())
@@ -288,18 +288,18 @@ fn main() -> i32 {
 }
 `
 
-const voidPointerWant = "false\n0\n0\nfalse\n0\n"
+const unitPointerWant = "false\n0\n0\nfalse\n0\n"
 
-var voidResultPrograms = []struct{ name, src, want string }{
-	{"join", voidJoinProgram, voidJoinWant},
-	{"method", voidMethodProgram, voidMethodWant},
-	{"return", voidReturnProgram, voidReturnWant},
-	{"value", voidValueProgram, voidValueWant},
-	{"pointer", voidPointerProgram, voidPointerWant},
+var unitResultPrograms = []struct{ name, src, want string }{
+	{"join", unitJoinProgram, unitJoinWant},
+	{"method", unitMethodProgram, unitMethodWant},
+	{"return", unitReturnProgram, unitReturnWant},
+	{"value", unitValueProgram, unitValueWant},
+	{"pointer", unitPointerProgram, unitPointerWant},
 }
 
-func TestVoidResults(t *testing.T) {
-	for _, p := range voidResultPrograms {
+func TestUnitResults(t *testing.T) {
+	for _, p := range unitResultPrograms {
 		t.Run(p.name+"/dev", func(t *testing.T) {
 			code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": p.src}), "app")
 			if code != 0 || out != p.want {
@@ -322,9 +322,9 @@ func TestVoidResults(t *testing.T) {
 	}
 }
 
-func TestVoidResultsUnderSanitizers(t *testing.T) {
+func TestUnitResultsUnderSanitizers(t *testing.T) {
 	for _, san := range requireSanitizers(t) {
-		for _, p := range voidResultPrograms {
+		for _, p := range unitResultPrograms {
 			t.Run(san+"/"+p.name, func(t *testing.T) {
 				code, out := runSanitized(t, sanitizedProgram(t, p.src, san))
 				if code != 0 || out != p.want {

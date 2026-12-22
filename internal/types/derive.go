@@ -41,7 +41,7 @@ func (c *Checker) registerBuiltinTraits() {
 				Params: []ParamInfo{
 					{Mode: ast.ModeLet, IsSelf: true, Name: "self", Type: SelfType},
 				},
-				Return: Void,
+				Return: Unit,
 			},
 		},
 	}
