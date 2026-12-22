@@ -209,6 +209,8 @@ fn main() -> i32 {
     var v: vec.Vec<void> = vec.Vec.new()
     v.push(say("push"))
     v.push(z)
+    let element = v[0]
+    v[0] = say("set")
     match v.pop() { Option.Some(e) => { io.println("pop") } Option.None => { io.println("empty") } }
     io.println(v.len())
 
@@ -246,6 +248,7 @@ s1
 each
 each
 push
+set
 pop
 1
 wrapped

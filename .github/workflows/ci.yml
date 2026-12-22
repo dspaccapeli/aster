@@ -59,7 +59,7 @@ jobs:
       - name: Sanitizers (clang ASan, TSan, UBSan)
         env:
           ASTER_TEST_SANITIZERS: "1"
-        run: go test ./tests -run 'TestSanitizer|TestHardening|TestRuntimeParkerHookContract|TestAsterTest|TestBorrowClosureInsideGenericOnceFn'
+        run: go test ./tests -run 'TestSanitizer|TestHardening|TestRuntimeParkerHookContract|TestAsterTest|TestBorrowClosureInsideGenericOnceFn|TestVoidResultsUnderSanitizers'
 
   tree-sitter:
     name: Tree-sitter grammar

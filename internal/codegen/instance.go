@@ -539,7 +539,6 @@ func (e *Emitter) derivedBody(tm *types.Template, gi *types.GenericImpl, g *type
 			return
 		}
 		for i, v := range t.Variants {
-			// void has no Eq, Hash or Debug and @derive rejects it, so a void payload never reaches this derived body.
 			if v.Payload != nil && v.Payload != types.Void {
 				each(i, v.Payload, payload, v.Name)
 			}
@@ -612,7 +611,6 @@ func (e *Emitter) derivedBody(tm *types.Template, gi *types.GenericImpl, g *type
 		}
 		e.line("switch (%s) {", tag(self))
 		for i, v := range t.Variants {
-			// void has no Eq, Hash or Debug and @derive rejects it, so a void payload never reaches this derived body.
 			if v.Payload == nil || v.Payload == types.Void {
 				e.line("case %d: printf(\"%s.%s\"); break;", i, tm.Name, v.Name)
 				continue

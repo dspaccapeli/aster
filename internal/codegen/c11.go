@@ -1617,7 +1617,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			parts := e.renderOrdered([]ast.ExprID{ex.LHS, ex.RHS}, func(i int) (string, string) {
 				return e.renderCallArg([]ast.ExprID{ex.LHS, ex.RHS}[i], sig.Params[i], false), e.cParamType(sig.Params[i], false)
 			})
-			return fmt.Sprintf("(*%s(%s, %s, %s))", e.fnCSymbol(sig), parts[0], parts[1], e.panicLoc(eid))
+			return fmt.Sprintf("(*(%s*)%s(%s, %s, %s))", e.cType(sig.PlaceType, false), e.fnCSymbol(sig), parts[0], parts[1], e.panicLoc(eid))
 		}
 		recvT := e.checked.ExprTypes[ex.LHS]
 		if recvT == types.Str && e.file.Exprs[ex.RHS].Kind == ast.ExprRange {

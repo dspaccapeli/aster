@@ -26,7 +26,7 @@ const (
 //	void fn(void* env, void* out_ret, [const] void* param...)
 //
 // Each argument is a pointer to the value; that of a sink parameter is moved out by the closure. The result is written
-// to out_ret, storage of the result's size that the caller provides, or NULL for a closure that returns nothing.
+// to out_ret, storage of the result's size that the caller provides. For void, out_ret may be NULL.
 
 func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 	ret := ct.FnReturn
@@ -253,7 +253,7 @@ func (e *Emitter) emitLambdaFn(fnName, envType string, info *types.LambdaInfo, h
 	e.line("static void %s(%s) {", fnName, strings.Join(params, ", "))
 	e.indent++
 	if ret == types.Void {
-		e.line("(void)out_ret;")
+		e.line("if (out_ret) *(AsterVoid*)out_ret = 0;")
 	} else if ret.Kind == types.KindTypeParam {
 		// This closure is written once for every T. A caller that knows T to be void passes no result storage (NULL),
 		// as for any closure that returns nothing, so give the write a place to go. Without it that call crashes.
@@ -295,7 +295,7 @@ func (e *Emitter) renderFnAsClosure(sig *types.FnSig, t *types.Type) string {
 	params, prologue := e.closureParams(ps)
 	call := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
 	if sig.Return == types.Void {
-		prologue = append(prologue, "(void)out_ret;", call+";")
+		prologue = append(prologue, "if (out_ret) *(AsterVoid*)out_ret = 0;", call+";")
 	} else {
 		prologue = append(prologue, fmt.Sprintf("*(%s*)out_ret = %s;", e.cType(sig.Return, false), call))
 	}

@@ -367,7 +367,8 @@ parameters: `map_all(xs, double)`.
 environment is a stack struct in the creating function holding one pointer per captured variable. A closure
 value is `AsterClosure { fn, env }` (`runtime.h`). Every closure, borrowed or owned, is called by one C convention,
 `void fn(void* env, void* out_ret, void* param...)`, with a pointer to each argument and to storage for the result (`NULL`
-if there is none). So generic code and code that knows the types can call each other's closures.
+is allowed for `void`). When supplied, the result storage is initialized even for `void`. So generic code and code that
+knows the types can call each other's closures.
 
 #### Owned closures
 
