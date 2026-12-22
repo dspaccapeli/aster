@@ -13,7 +13,7 @@ import "std/time"
 fn main() -> i32 {
     var total = 0
     for i in 0..100 {
-        let h = thread.spawn([i] || { return i })
+        let h = thread.spawn([sink i] || { return i })
         total += h.join()
     }
     io.println(total)

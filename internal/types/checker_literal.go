@@ -204,7 +204,7 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 			return Invalid
 		}
 		switch {
-		case lt.IsNumeric(), lt == Bool, lt == Str, lt.Kind == KindPtr, lt.Kind == KindFn:
+		case lt.IsNumeric(), lt == Bool, lt == Str, lt.Kind == KindPtr, lt.Kind == KindCFn:
 			return Bool
 		case lt.Kind == KindTypeParam:
 			eqTrait := c.checked.Traits["Eq"]

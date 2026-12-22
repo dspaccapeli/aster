@@ -68,7 +68,7 @@ func (c *Cloner) Type(id TypeID) TypeID {
 		t.Args = args
 	}
 	t.ParamModes = append([]ParamMode(nil), t.ParamModes...)
-	if t.Kind == TypeFn || t.Kind == TypeClosure || t.Kind == TypeOwned || t.Kind == TypeOnce {
+	if t.Kind == TypeFn || t.Kind == TypeCFn {
 		t.ReturnType = c.Type(t.ReturnType)
 	}
 	return c.Dst.AddType(t)

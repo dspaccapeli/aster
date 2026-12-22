@@ -45,9 +45,9 @@ typedef struct {
     void* env;
 } AsterClosure;
 
-/* A closure that owns its captures (`owned fn` or `once fn`): `env` is a heap block holding them, or NULL if there
-   are none, and `drop_env` drops them and frees it. A once fn's body takes the captures and frees `env` itself, so
-   calling one uses it up. The first two fields match AsterClosure, so an owned fn can be lent as a borrow fn. */
+/* A callable value (`fn`, `inout fn` or `sink fn`), which owns its captures: `env` is a heap block holding them, or
+   NULL if there are none, and `drop_env` drops them and frees it. The body of a sink fn takes the captures and frees
+   `env` itself, so calling one uses it up. The first two fields match AsterClosure, so the others can be lent. */
 typedef struct {
     void (*fn)(void);
     void* env;

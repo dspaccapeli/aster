@@ -1,25 +1,30 @@
 package types
 
 import (
+	"strconv"
+	"strings"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 )
 
-// Closures (SPEC §3.5): `|a, b| expr` or `|a| { stmts }`. A closure may only appear as a direct
-// call argument whose parameter has a borrow fn(...) -> R type. It borrows the variables it uses from the
-// enclosing scopes ("captures") for the duration of that one call, so it cannot be stored, returned
-// or copied, and no lifetimes are needed.
+// Callables (SPEC §3.5). A closure, `[a, sink b] |x| expr`, lists every variable it uses from around it. Checked against a
+// scoped view it may borrow them: the environment lives on the caller's stack for the one call it is passed to, and no
+// lifetimes are needed because a view cannot be stored, returned or copied. Checked against a callable value it must
+// own them all, and is then a value like any other. How the callable is called, Type.Invoke, says what its body may do
+// with its captures, as the mode of self does for a method: read them, change them, or use them up.
 
 type lambdaCtx struct {
-	base     int // scopes[:base] are outside this lambda
+	base     int // scopes[:base] are outside this closure
 	info     *LambdaInfo
 	byName   map[string]*Capture
-	returned *Type // with an inferred return type: what the first `return` gave
+	missing  []*Capture // what the body uses without listing it, taken as borrowed so that the rest can be checked
+	returned *Type      // with an inferred return type: what the first `return` gave
 }
 
 // inferReturn stands for the return type of a closure that a call infers from the closure's body, as in
-// `m.lock(|c| c.len())` for `lock<R>(self, f: borrow fn(inout T) -> R) -> R`.
-var inferReturn = &Type{Kind: KindInvalid, Name: "<inferred>"}
+// `m.lock(inout |c| c.len())` for `lock<R>(self, f: inout fn(inout T) -> R) -> R`.
+var inferReturn = &Type{Kind: KindInvalid, Name: "_"}
 
 func (c *Checker) resolveLocal(name string) (localVar, int, bool) {
 	for i := len(c.scopes) - 1; i >= 0; i-- {
@@ -30,10 +35,14 @@ func (c *Checker) resolveLocal(name string) (localVar, int, bool) {
 	return localVar{}, -1, false
 }
 
-// noteCapture records a use of the variable `name`, declared in scope idx, as a capture of every
-// enclosing lambda it is declared outside of. It reports whether the innermost lambda captures it.
-func (c *Checker) noteCapture(name string, v localVar, idx int, write bool, fields []string) bool {
-	captured := false
+// noteCapture records that the code being checked uses variable v, declared as `name` in scope idx, with every enclosing
+// closure that it is declared outside of. A nil use only requires them to list it. The result is the capture through
+// which this code reaches v, or nil if v is a variable of its own.
+func (c *Checker) noteCapture(name string, v localVar, idx int, use *CaptureUse, span diag.Span) *Capture {
+	reached := v.owned
+	if reached != nil && use != nil && use.Written {
+		reached.noteWrite(span)
+	}
 	for li := len(c.lambdas) - 1; li >= 0; li-- {
 		ctx := c.lambdas[li]
 		if idx >= ctx.base {
@@ -41,63 +50,162 @@ func (c *Checker) noteCapture(name string, v localVar, idx int, write bool, fiel
 		}
 		cp := ctx.byName[name]
 		if cp == nil {
-			cp = &Capture{
-				Name:             name,
-				Type:             v.typ,
-				FromOuterCapture: li > 0 && idx < c.lambdas[li-1].base,
-			}
+			cp = &Capture{Name: name, Type: v.typ, Span: span}
 			ctx.byName[name] = cp
-			ctx.info.Captures = append(ctx.info.Captures, cp)
+			ctx.missing = append(ctx.missing, cp)
 		}
-		if write {
-			cp.Written = true
+		if use != nil {
+			cp.noteUse(use.Fields, use.Written)
+			if use.Written {
+				cp.noteWrite(span)
+			}
 		}
-		cp.noteUse(fields, write)
 		if li == len(c.lambdas)-1 {
-			captured = true
+			reached = cp
 		}
 	}
-	return captured
+	return reached
 }
 
-func (c *Checker) checkClosureParamMode(p ast.Param, t *Type) {
-	if t != nil && t.Kind == KindClosure && p.Mode != ast.ModeLet {
-		c.diags.Add(p.Span, "closure parameter %q must be a plain (read-only) parameter", p.Name)
-	}
-}
-
+// checkLambda checks a closure expression against the callable type expected where it is written.
 func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
-	if e.Owned || (expected != nil && expected.Kind == KindOwnedFn) {
-		return c.checkOwnedLambda(eid, e, expected)
-	}
-	if !c.argOK[eid] {
-		c.diags.Add(e.Span, "a closure can only be passed directly as a function argument; it cannot be stored, returned or bound to a variable")
+	switch {
+	case expected == Invalid:
 		return Invalid
-	}
-	if expected == nil || expected.Kind != KindClosure {
-		c.diags.Add(e.Span, "a closure can only be passed where a parameter has a borrow fn(...) type")
+	case expected == nil || expected.Kind == KindTypeParam:
+		c.diags.Add(e.Span, "the type of this closure is not known here: pass it where a parameter has a callable type, or write the type, as in `let f: fn(i32) -> i32 = ...`")
 		return Invalid
-	}
-	info := c.checkLambdaBody(eid, e, expected)
-	if info == nil {
+	case expected.Kind == KindCFn:
+		c.diags.Add(e.Span, "%s is a bare C function pointer, which a closure cannot become: pass the name of a function", expected)
 		return Invalid
-	}
-	if expected.Sendable {
-		c.checkCapturesSendable(info, e.Span)
-	}
-	return info.Type
-}
-
-// checkLambdaBody checks a closure's parameters and body against its expected type, recording its captures.
-func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *LambdaInfo {
-	if len(e.LParams) != len(expected.FnParams) {
+	case !expected.isCallable():
+		c.diags.Add(e.Span, "a %s is expected here, not a closure", expected)
+		return Invalid
+	case len(e.LParams) != len(expected.FnParams):
 		c.diags.Add(e.Span, "closure takes %d parameter(s), but the expected type %s has %d", len(e.LParams), expected, len(expected.FnParams))
-		return nil
+		return Invalid
 	}
-	ret := expected.FnReturn
 
 	info := &LambdaInfo{Type: expected}
 	ctx := &lambdaCtx{base: len(c.scopes), info: info, byName: make(map[string]*Capture)}
+	type source struct {
+		v   localVar
+		idx int
+	}
+	sources := make(map[*Capture]source)
+	valid := true
+	for _, lc := range e.Captures {
+		v, idx, found := c.resolveLocal(lc.Name)
+		if !found {
+			c.unknownCapture(lc)
+			valid = false
+			continue
+		}
+		if ctx.byName[lc.Name] != nil {
+			c.diags.Add(lc.Span, "%q is listed twice", lc.Name)
+			valid = false
+			continue
+		}
+		if !c.checkCapture(lc, v.typ, expected) {
+			valid = false
+		}
+		cp := &Capture{Name: lc.Name, Type: v.typ, Sink: lc.Sink, Span: lc.Span}
+		var use *CaptureUse
+		if lc.Sink {
+			use = &CaptureUse{} // the closure takes it, or a copy of it, as it is made
+		}
+		cp.Outer = c.noteCapture(lc.Name, v, idx, use, lc.Span)
+		ctx.byName[lc.Name] = cp
+		info.Captures = append(info.Captures, cp)
+		sources[cp] = source{v, idx}
+	}
+
+	valid = c.checkLambdaBody(e, expected, ctx) && valid
+
+	for _, cp := range info.Captures {
+		if !cp.Sink && len(cp.Uses) == 0 {
+			// Listed but not used: it is borrowed all the same.
+			cp.noteUse(nil, false)
+			s := sources[cp]
+			c.noteCapture(cp.Name, s.v, s.idx, &CaptureUse{}, cp.Span)
+		}
+		if cp.Written && expected.Invoke == ast.ModeLet {
+			c.diags.Add(cp.WrittenAt, "this closure is called as a `fn`, which only reads what it captured, but here it changes %q; only an `inout fn` can", cp.Name)
+			valid = false
+		}
+		if expected.Sendable {
+			c.requireSendable(cp.Type, cp.Span, "this closure may run on another thread, so it cannot capture "+strconv.Quote(cp.Name))
+		}
+	}
+	if len(ctx.missing) > 0 {
+		c.missingCaptures(e, expected, ctx)
+		valid = false
+	}
+	if !valid {
+		return Invalid
+	}
+	c.checked.Lambdas[eid] = info
+	return info.Type
+}
+
+func (c *Checker) unknownCapture(lc ast.LambdaCapture) {
+	_, isFn := c.lookupFn(lc.Name)
+	if _, isConst := c.lookupConst(lc.Name, lc.Span); isFn || isConst {
+		c.diags.Add(lc.Span, "%q is not a variable, so a closure uses it without capturing it: leave it out of the list", lc.Name)
+		return
+	}
+	c.diags.Add(lc.Span, "undefined variable %q in capture list", lc.Name)
+}
+
+// checkCapture reports a variable of type t that a closure of type `as` cannot capture the way lc says.
+func (c *Checker) checkCapture(lc ast.LambdaCapture, t, as *Type) bool {
+	owner := as.Kind == KindFnValue
+	switch {
+	case t.Kind == KindSlice && (owner || lc.Sink):
+		c.diags.Add(lc.Span, "a closure cannot own the slice %q: a slice only borrows its elements", lc.Name)
+	case t.Kind == KindFnView && (owner || lc.Sink):
+		c.diags.Add(lc.Span, "a closure cannot own %q: it is only lent to this function, for the call", lc.Name)
+	case owner && !lc.Sink:
+		c.diags.Add(lc.Span, "`[%s]` only borrows %q, but this closure is kept as %s and must own what it captures: write `[sink %s]`", lc.Name, lc.Name, as, lc.Name)
+	default:
+		return true
+	}
+	return false
+}
+
+// missingCaptures reports the variables that a closure uses but does not list, with the list that it needs.
+func (c *Checker) missingCaptures(e ast.Expr, expected *Type, ctx *lambdaCtx) {
+	var names, list []string
+	for _, lc := range e.Captures {
+		if lc.Sink {
+			list = append(list, "sink "+lc.Name)
+		} else {
+			list = append(list, lc.Name)
+		}
+	}
+	for _, cp := range ctx.missing {
+		names = append(names, strconv.Quote(cp.Name))
+		if expected.Kind == KindFnValue {
+			list = append(list, "sink "+cp.Name)
+		} else {
+			list = append(list, cp.Name)
+		}
+	}
+	how := "`" + ctx.missing[0].Name + "` borrows it for this call, `sink " + ctx.missing[0].Name + "` takes it"
+	if expected.Kind == KindFnValue {
+		how = "it is kept as " + expected.String() + ", so it must own what it uses"
+	}
+	last := len(names) - 1
+	if last > 0 {
+		names = []string{strings.Join(names[:last], ", "), names[last]}
+	}
+	c.diags.Add(e.Span, "this closure uses %s without capturing it: write `[%s] |...|` (%s)", strings.Join(names, " and "), strings.Join(list, ", "), how)
+}
+
+// checkLambdaBody checks a closure's parameters and body against the type expected of it, with the captures in ctx, and
+// reports whether its type could be told.
+func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bool {
+	info, ret := ctx.info, expected.FnReturn
 	c.lambdas = append(c.lambdas, ctx)
 	savedFn, savedLoop, savedUnsafe := c.curFn, c.loopDepth, c.unsafeDepth
 	c.curFn = &FnSig{Name: "<closure>", Params: expected.FnParams, Return: ret}
@@ -105,20 +213,35 @@ func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *L
 		c.curFn.TypeParams = savedFn.TypeParams
 	}
 	c.loopDepth = 0
-	if expected.Kind == KindOwnedFn {
-		// An owned/once closure can escape the unsafe block that created it, so its body must declare its own unsafe.
+	if expected.Kind == KindFnValue {
+		// The closure can leave the unsafe block that made it, so its body must declare its own unsafe.
 		c.unsafeDepth = 0
 	}
 	c.pushScope()
+	defer func() {
+		c.popScope()
+		c.curFn, c.loopDepth, c.unsafeDepth = savedFn, savedLoop, savedUnsafe
+		c.lambdas = c.lambdas[:len(c.lambdas)-1]
+	}()
 
+	// What the closure owns are variables of its own, which can change if a call has the environment to itself.
+	for _, cp := range info.Captures {
+		if cp.Sink {
+			c.defineVar(cp.Name, localVar{typ: cp.Type, mutable: expected.Invoke != ast.ModeLet, span: cp.Span, owned: cp})
+		}
+	}
 	for i, lp := range e.LParams {
 		want := expected.FnParams[i]
 		if lp.Type != ast.NoType {
-			if got := c.resolveType(lp.Type); got != Invalid && got != want.Type {
+			if got := c.resolveParamType(lp.Type, want.Mode); got != Invalid && got != want.Type {
 				c.diags.Add(lp.Span, "closure parameter %q has type %s, but the expected type %s has %s", lp.Name, got, expected, want.Type)
 			}
 		}
 		info.Params = append(info.Params, ParamInfo{Mode: want.Mode, Name: lp.Name, Type: want.Type, Span: lp.Span})
+		if ctx.byName[lp.Name] != nil {
+			c.diags.Add(lp.Span, "closure parameter %q hides the capture of the same name", lp.Name)
+			continue
+		}
 		c.defineVar(lp.Name, localVar{typ: want.Type, mutable: want.Mode == ast.ModeInout, span: lp.Span})
 	}
 
@@ -144,122 +267,77 @@ func (c *Checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, expected *Type) *L
 	}
 	if expected.FnReturn == inferReturn {
 		if ret == Invalid {
-			c.popScope()
-			c.curFn, c.loopDepth, c.unsafeDepth = savedFn, savedLoop, savedUnsafe
-			c.lambdas = c.lambdas[:len(c.lambdas)-1]
-			return nil
+			return false
 		}
 		info.Type = c.checked.internLike(expected, expected.FnParams, ret)
 	}
-
-	c.popScope()
-	c.curFn, c.loopDepth, c.unsafeDepth = savedFn, savedLoop, savedUnsafe
-	c.lambdas = c.lambdas[:len(c.lambdas)-1]
-	c.checked.Lambdas[eid] = info
-	return info
+	return true
 }
 
-// checkOwnedLambda checks a closure that owns its captures, `[sink a, b] |x| body`, against an owned fn or once fn
-// type. Its capture list says how each variable it uses gets into it: moved with `sink`, or copied. It can then be
-// stored, returned and moved like any other value. A closure that captures nothing may leave the list out.
-func (c *Checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
-	if expected == nil || expected.Kind != KindOwnedFn {
-		if expected != nil && expected.Kind == KindClosure {
-			c.diags.Add(e.Span, "a closure with a capture list owns its captures, but a %s is expected here: leave the list out", expected)
-		} else {
-			c.diags.Add(e.Span, "a closure with a capture list needs a known owned fn or once fn type here, such as `let f: owned fn(i32) -> i32 = ...`")
-		}
-		return Invalid
-	}
-	type listed struct {
-		cap  ast.LambdaCapture
-		v    localVar
-		used bool
-	}
-	byName := map[string]*listed{}
-	var list []OwnedCapture
-	for _, lc := range e.Captures {
-		v, idx, ok := c.resolveLocal(lc.Name)
-		switch {
-		case !ok:
-			c.diags.Add(lc.Span, "undefined variable %q in capture list", lc.Name)
-			return Invalid
-		case byName[lc.Name] != nil:
-			c.diags.Add(lc.Span, "%q is listed twice", lc.Name)
-			return Invalid
-		case len(c.lambdas) > 0 && idx < c.lambdas[len(c.lambdas)-1].base:
-			c.diags.Add(lc.Span, "an owned closure cannot capture %q, which the enclosing closure only borrows", lc.Name)
-			return Invalid
-		case v.typ.Kind == KindSlice:
-			c.diags.Add(lc.Span, "an owned closure cannot capture the slice %q: a slice only borrows its elements", lc.Name)
-			return Invalid
-		case v.typ.Kind == KindClosure:
-			c.diags.Add(lc.Span, "an owned closure cannot capture %q: a borrow fn is only borrowed for the call it is passed to", lc.Name)
-			return Invalid
-		case !lc.Sink && !v.typ.IsCopy && v.typ.Kind != KindStr:
-			c.diags.Add(lc.Span, "%q is not @copy: write `sink %s` to move it into the closure", lc.Name, lc.Name)
-			return Invalid
-		}
-		byName[lc.Name] = &listed{cap: lc, v: v}
-		list = append(list, OwnedCapture{Name: lc.Name, Type: v.typ, Sink: lc.Sink})
-	}
-	info := c.checkLambdaBody(eid, e, expected)
-	if info == nil {
-		return Invalid
-	}
-	info.Owned, info.List = true, list
-	if expected.Sendable {
-		c.checkCapturesSendable(info, e.Span)
-	}
-	for _, cp := range info.Captures {
-		if byName[cp.Name] == nil {
-			if e.Owned {
-				c.diags.Add(e.Span, "the closure uses %q: add it to its capture list, as `%s` to copy it or `sink %s` to move it", cp.Name, cp.Name, cp.Name)
-			} else {
-				c.diags.Add(e.Span, "this closure is kept as %s, so it must say how it captures %q: write `[sink %s] |...|`, or `[%s]` to copy it", expected, cp.Name, cp.Name, cp.Name)
-			}
-			continue
-		}
-		if cp.Written && !expected.Once {
-			c.diags.Add(e.Span, "an owned fn cannot change what it captured (%q): its next call would see the change; use a once fn", cp.Name)
-		}
-	}
-	return info.Type
-}
-
-// checkNamedFnAsClosure accepts the name of a plain function where a borrow fn(...) -> R parameter is
-// expected. The function must have exactly the parameter modes, types and return type of the borrow fn type.
-// A named function captures nothing, so it needs no environment.
-func (c *Checker) checkNamedFnAsClosure(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type) *Type {
+// namedFn is the type of a function used by its name as a value: a callable that captures nothing, or a C function
+// pointer where one is expected. The function must have exactly the parameters and result of the expected type.
+func (c *Checker) namedFn(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type) *Type {
 	if sig.IsExtern || sig.Unsafe {
-		c.diags.Add(e.Span, "unsafe function %q cannot be passed as a closure", e.Text)
+		// It could be called later from safe code, which would lose the marker.
+		c.diags.Add(e.Span, "unsafe function %q cannot be used as a value: call it from a function or closure that says why that is safe", e.Text)
 		return Invalid
 	}
-	mismatch := len(sig.Params) != len(expected.FnParams) || sig.Return != expected.FnReturn
-	for i := 0; !mismatch && i < len(sig.Params); i++ {
-		p, w := sig.Params[i], expected.FnParams[i]
-		mismatch = p.Type != w.Type || p.Mode != w.Mode
+	own := c.checked.InternFn(KindFnValue, ast.ModeLet, false, sig.Params, sig.Return)
+	if expected == nil || !expected.isCallable() && expected.Kind != KindCFn {
+		c.checked.NamedCallables[eid] = sig
+		return own
 	}
-	if mismatch {
-		c.diags.Add(e.Span, "function %q does not match the expected type %s", e.Text, expected)
+	if c.checked.InternFn(KindFnValue, ast.ModeLet, false, expected.FnParams, expected.FnReturn) != own {
+		c.diags.Add(e.Span, "function %q is %s, but %s is expected", e.Text, own, expected)
 		return Invalid
 	}
-	c.checked.FnClosureExprs[eid] = sig
+	if expected.Kind == KindCFn {
+		c.checked.CFnPointers[eid] = sig
+	} else {
+		c.checked.NamedCallables[eid] = sig
+	}
 	return expected
 }
 
-// ownedAsScoped accepts an owned fn where a borrow fn of the same signature is expected: the callee borrows it for
-// the call. A once fn cannot be, since the callee may call it more than once.
-func (c *Checker) ownedAsScoped(a ast.ExprID, got, want *Type, span diag.Span) *Type {
-	if got.Once {
-		c.diags.Add(span, "a once fn cannot be passed as a %s, which may be called more than once", want)
+// lend checks that callable got, passed for a parameter that is a scoped view like pt, may be called the way pt is, and
+// returns the view with got's signature that the callee is lent. Whether that is pt is for the caller to compare.
+func (c *Checker) lend(a ast.ExprID, got, pt *Type) *Type {
+	span := c.file.Exprs[a].Span
+	switch {
+	case got.Invoke == ast.ModeSink:
+		c.diags.Add(span, "a sink fn is used up by its call, so it cannot be passed as %s, which may be called more than once", pt)
 		return Invalid
-	}
-	if want.Sendable && !got.Sendable || c.checked.internClosureKind(got.FnParams, got.FnReturn, KindClosure, false, want.Sendable) != want {
+	case got.Invoke == ast.ModeInout && pt.Invoke == ast.ModeLet:
+		c.diags.Add(span, "an inout fn changes what it captured when it is called, so it cannot be passed as %s, whose calls only read", pt)
+		return Invalid
+	case pt.Sendable && !got.Sendable:
 		return got // reported as a type mismatch
 	}
-	c.checked.OwnedAsScoped[a] = true
-	return want
+	if got.Kind == KindFnValue {
+		c.checked.Lent[a] = true
+	}
+	if got.Invoke == ast.ModeInout && c.checked.Lambdas[a] == nil && c.checked.NamedCallables[a] == nil {
+		c.checkExclusive(a)
+	}
+	return c.checked.InternFn(KindFnView, pt.Invoke, pt.Sendable, got.FnParams, got.FnReturn)
+}
+
+// checkExclusive checks that the inout fn at eid may be called, or lent to be: that changes what it captured, so it must
+// be a view, whose holder has it to itself, or in a place that can change.
+func (c *Checker) checkExclusive(eid ast.ExprID) {
+	if e := c.file.Exprs[eid]; e.Kind == ast.ExprIdent {
+		if v, idx, ok := c.resolveLocal(e.Text); ok && v.typ.Kind == KindFnView {
+			c.noteCapture(e.Text, v, idx, &CaptureUse{Written: true}, e.Span)
+			return
+		}
+	}
+	c.checkAssignableAt(eid, nil, true)
+}
+
+func (cp *Capture) noteWrite(span diag.Span) {
+	if !cp.Written {
+		cp.Written, cp.WrittenAt = true, span
+	}
 }
 
 // noteUse records a use of the capture, merging it with an identical earlier one.

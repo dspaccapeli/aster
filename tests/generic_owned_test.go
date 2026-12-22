@@ -23,8 +23,8 @@ impl core.Display for Res {
     fn write(self, inout b: core.Builder) { b.push(self.name) }
 }
 
-// An owned fn keeps a T for every call, and returns to code that knows nothing of T.
-fn shower<T: core.Display>(sink x: T) -> owned fn(i32) -> i32 {
+// A kept fn holds a T for every call, and returns to code that knows nothing of T.
+fn shower<T: core.Display>(sink x: T) -> fn(i32) -> i32 {
     return [sink x] |n| {
         io.print(x)
         io.print(" ")
@@ -33,22 +33,22 @@ fn shower<T: core.Display>(sink x: T) -> owned fn(i32) -> i32 {
     }
 }
 
-// A once fn moves its T out, or drops it at the end.
+// A sink fn moves its T out, or drops it at the end.
 fn pass<T>(sink x: T) -> T { return x }
-fn consumer<T: core.Display>(sink x: T) -> once fn() -> i32 {
+fn consumer<T: core.Display>(sink x: T) -> sink fn() -> i32 {
     return [sink x] || {
         let y = pass(x)
         io.println(y)
         return 3
     }
 }
-fn holder<T>(sink x: T) -> once fn() -> i32 {
+fn holder<T>(sink x: T) -> sink fn() -> i32 {
     return [sink x] || 7
 }
 
 // Parts whose layout depends on T, between parts that do not.
-fn mixed<T: core.Display>(sink a: Option<T>, n: i64, sink b: T, s: str) -> once fn() -> i64 {
-    return [sink a, n, sink b, s] || {
+fn mixed<T: core.Display>(sink a: Option<T>, n: i64, sink b: T, s: str) -> sink fn() -> i64 {
+    return [sink a, sink n, sink b, sink s] || {
         match sink a {
             Option.Some(v) => { io.println(v) }
             Option.None => { io.println("none") }
@@ -61,7 +61,7 @@ fn mixed<T: core.Display>(sink a: Option<T>, n: i64, sink b: T, s: str) -> once 
 
 // No captures, but the body needs T.
 fn width<T: core.Display + Clone>(x: T) -> i32 {
-    let f: owned fn(T) -> i32 = |v| {
+    let f: fn(T) -> i32 = |v| {
         let c = v.clone()
         io.println(c)
         return 1
@@ -74,10 +74,10 @@ fn in_thread<T: Sendable>(sink x: T) -> T {
     let h = thread.spawn([sink x] || x)
     return h.join()
 }
-fn nested<T: core.Display>(sink x: T) -> once fn() -> i32 {
+fn nested<T: core.Display>(sink x: T) -> sink fn() -> i32 {
     return [sink x] || {
         let y = x
-        let inner: owned fn() -> i32 = [sink y] || {
+        let inner: fn() -> i32 = [sink y] || {
             io.println(y)
             return 5
         }
@@ -86,10 +86,10 @@ fn nested<T: core.Display>(sink x: T) -> once fn() -> i32 {
 }
 
 // Here Option<T>'s descriptor and its Display table are built on the stack of a call that is over when the closure runs.
-fn deep<T: core.Display>(sink x: T) -> owned fn(i32) -> i32 {
+fn deep<T: core.Display>(sink x: T) -> fn(i32) -> i32 {
     return shower(Option.Some(Option.Some(x)))
 }
-fn start<T: Sendable>(sink f: @sendable once fn() -> Option<T>) {
+fn start<T: Sendable>(sink f: @sendable sink fn() -> Option<T>) {
     let h = thread.spawn(f)                       // detached, so the thread drops the result
 }
 fn clobber(n: i32) -> i32 {
@@ -99,7 +99,7 @@ fn clobber(n: i32) -> i32 {
 
 struct Cell<T> { v: T }
 impl<T: core.Display> Cell<T> {
-    fn into_printer(sink self) -> once fn() {
+    fn into_printer(sink self) -> sink fn() {
         let me = self
         return [sink me] || io.println(me.v)
     }
@@ -120,7 +120,7 @@ fn main() -> i32 {
     io.println(in_thread(41))
     io.println(nested(Res { name: "h" })())
     Cell<Res> { v: Res { name: "i" } }.into_printer()()
-    var fs: vec.Vec<once fn() -> i32> = vec.Vec.new()
+    var fs: vec.Vec<sink fn() -> i32> = vec.Vec.new()
     fs.push(holder(1))
     fs.push(nested(Option.Some(2)))
     while true {
@@ -205,10 +205,10 @@ const genericMethodClosures = `
 import "std/io"
 struct Reg<T> { v: T }
 impl<T> Reg<T> {
-    fn put(inout self, sink v: T, sink f: once fn(T, i64) -> i64) -> i64 { return f(v, 2) }
-    fn lazy(self, sink f: once fn() -> Option<T>) -> bool { match f() { Option.Some(x) => return true
+    fn put(inout self, sink v: T, sink f: sink fn(T, i64) -> i64) -> i64 { return f(v, 2) }
+    fn lazy(self, sink f: sink fn() -> Option<T>) -> bool { match f() { Option.Some(x) => return true
       Option.None => return false } }
-    fn each(self, f: owned fn(T) -> T) -> T { let a = f(self.v)
+    fn each(self, f: fn(T) -> T) -> T { let a = f(self.v)
       return f(a) }
 }
 struct R { s: str }
@@ -239,7 +239,7 @@ func TestOwnedClosuresToGenericMethods(t *testing.T) {
 	}
 }
 
-// A borrow fn nested inside a generic once fn capturing an opaque T must read T from the moved local, not the freed env.
+// A scoped closure nested inside a generic sink fn capturing an opaque T must read T from the moved local, not the freed env.
 const borrowInsideGenericOnce = `
 import "std/io"
 trait Label {
@@ -255,10 +255,10 @@ impl Drop for Boxed {
 impl Label for Boxed {
     fn label(self) -> str { return self.name }
 }
-fn run_borrow(f: borrow fn() -> str) -> str { return f() }
-fn make_once<T: Label>(sink x: T) -> once fn() -> str {
+fn run_borrow(f: fn() -> str) -> str { return f() }
+fn make_once<T: Label>(sink x: T) -> sink fn() -> str {
     return [sink x] || {
-        return run_borrow(|| x.label())
+        return run_borrow([x] || x.label())
     }
 }
 fn main() -> i32 {
@@ -268,7 +268,7 @@ fn main() -> i32 {
 }
 `
 
-func TestBorrowClosureInsideGenericOnceFn(t *testing.T) {
+func TestScopedClosureInsideGenericSinkFn(t *testing.T) {
 	const want = "drop ok\nok\n"
 	for _, san := range []string{"", "address"} {
 		code, out := runSanitized(t, sanitizedProgram(t, borrowInsideGenericOnce, san))

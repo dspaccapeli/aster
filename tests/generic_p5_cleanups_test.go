@@ -12,7 +12,7 @@ fn add1(x: i32) -> i32 { return x + 1 }
 fn mul2(x: i32) -> i32 { return x * 2 }
 
 fn id<T>(sink x: T) -> T { return x }
-fn pick_first<T>(a: T, b: T, f: borrow fn(T) -> i32) -> i32 { return f(a) }
+fn pick_first<T>(a: T, b: T, f: fn(T) -> i32) -> i32 { return f(a) }
 
 fn main() -> i32 {
     let f1 = id(add1)
@@ -25,8 +25,9 @@ fn main() -> i32 {
     var fns = vec.Vec<fn(i32) -> i32>.new()
     fns.push(add1)
     fns.push(mul2)
-    let g0 = fns[0]
-    let g1 = fns[1]
+    io.println(fns[0](fns[1](10)))
+    let g1 = fns.pop().unwrap()
+    let g0 = fns.pop().unwrap()
     io.println(g0(g1(10)))
 
     // let parameter of type T receiving a named function directly (must not take &fn_sym).
@@ -37,7 +38,7 @@ fn main() -> i32 {
 `
 
 func TestPlainFnValueForTypeParam(t *testing.T) {
-	const want = "42\n42\n21\n10\n"
+	const want = "42\n42\n21\n21\n10\n"
 	for _, san := range []string{"", "address"} {
 		code, out := runSanitized(t, sanitizedProgram(t, fnAsTypeParamProgram, san))
 		if code != 0 || out != want {

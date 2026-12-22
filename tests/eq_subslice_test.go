@@ -122,7 +122,7 @@ fn count_elems<T>(xs: Slice<T>, lo: usize, hi: usize) -> usize {
 
 fn swap_ends<T>(inout xs: Slice<T>) {
     if xs.len() >= 2 {
-        core.split_at(inout xs, 1, |left, right| {
+        core.split_at(inout xs, 1, inout |left, right| {
             core.swap(inout left[0], inout right[right.len() - 1])
         })
     }

@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/lexer"
@@ -57,7 +58,7 @@ func (e *Emitter) calls(id ast.ExprID) bool {
 func (e *Emitter) readsVar(id ast.ExprID) bool {
 	return e.file.AnyExpr(id, func(id ast.ExprID, x ast.Expr) bool {
 		t := e.checked.ExprTypes[id]
-		return x.Kind == ast.ExprIdent && t != nil && t.Kind != types.KindFn && t.Kind != types.KindClosure
+		return x.Kind == ast.ExprIdent && t != nil && t.Kind != types.KindCFn && t.Kind != types.KindFnView
 	})
 }
 
@@ -66,7 +67,8 @@ func (e *Emitter) mayWrite(id ast.ExprID) bool {
 	return e.file.AnyExpr(id, func(id ast.ExprID, x ast.Expr) bool {
 		switch x.Kind {
 		case ast.ExprLambda:
-			return true
+			info := e.checked.Lambdas[id]
+			return slices.ContainsFunc(info.Captures, func(cp *types.Capture) bool { return cp.Written && !cp.Sink })
 		case ast.ExprCall:
 			for _, m := range x.ArgModes {
 				if m == ast.ModeInout {
@@ -79,8 +81,8 @@ func (e *Emitter) mayWrite(id ast.ExprID) bool {
 			if ref, ok := e.checked.TraitMethodCalls[id]; ok {
 				return ref.Method.Params[0].Mode == ast.ModeInout
 			}
-			_, closure := e.checked.ClosureCalls[id]
-			return closure // it may write what the closure calling it has captured
+			ct := e.checked.CallableCalls[id]
+			return ct != nil && ct.Invoke == ast.ModeInout // it may change what this closure has captured as well
 		case ast.ExprIndex:
 			sig := e.checked.BorrowIndex[id]
 			return sig != nil && sig.Params[0].Mode == ast.ModeInout

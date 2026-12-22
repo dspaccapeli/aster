@@ -1,6 +1,6 @@
 @because("only one thread holds it")
 unsafe impl<T> Sendable for Lock<T> {}
 @same_thread("it returns first")
-extern "C" fn run(f: borrow fn())
-fn f(a: @sendable once fn() -> i32, b: once fn() -> i32) { let v = Vec<@sendable owned fn()>.new() }
+extern "C" fn run(f: inout fn())
+fn f(a: @sendable sink fn() -> i32, b: sink fn() -> i32) { let v = Vec<@sendable inout fn(extern "C" fn())>.new() }
 impl Own { pub unsafe borrow [i: usize](self) -> T { return self.p } }

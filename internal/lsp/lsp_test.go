@@ -318,7 +318,7 @@ func TestHoverInferredTypesAndSignatures(t *testing.T) {
 		"    give(1, || 2)",
 		"}",
 		"",
-		"fn give<T: Eq + Sendable>(x: T, sink f: @sendable once fn() -> T) {}",
+		"fn give<T: Eq + Sendable>(x: T, sink f: @sendable sink fn() -> T) {}",
 	}, "\n") + "\n"
 
 	dir := t.TempDir()
@@ -370,7 +370,7 @@ func TestHoverInferredTypesAndSignatures(t *testing.T) {
 		t.Fatalf("hover on `s` arg: got %+v, want i32", h)
 	}
 	// Line 19: "    give(1, || 2)" -> hover on `give` (char 5)
-	if h := hoverAt(19, 5); h == nil || !strings.Contains(h.Contents.Value, "fn give<T: Eq + Sendable>(x: T, sink f: @sendable once fn() -> T)") {
+	if h := hoverAt(19, 5); h == nil || !strings.Contains(h.Contents.Value, "fn give<T: Eq + Sendable>(x: T, sink f: @sendable sink fn() -> T)") {
 		t.Fatalf("hover on `give` call: got %+v, want its Sendable bound and @sendable closure", h)
 	}
 	// Empty line 4 -> null

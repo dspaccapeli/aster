@@ -30,10 +30,10 @@ fn main() -> i32 {
     // must not wrap negative or fire prematurely.
     var got: i32 = 0
     var timed_out = false
-    let ok = sync.select(|s| {
-        s.recv(make_rx(), |v| { got = v })
-        s.recv(real_rx, |v| { got = v })
-        s.timeout(18446744073709551615, || { timed_out = true })
+    let ok = sync.select(inout [got, real_rx, timed_out] |s| {
+        s.recv(make_rx(), inout [got] |v| { got = v })
+        s.recv(real_rx, inout [got] |v| { got = v })
+        s.timeout(18446744073709551615, inout [timed_out] || { timed_out = true })
     })
     let joined = t.join()
     if ok && !timed_out && got == 77 && joined == 0 {
@@ -98,7 +98,7 @@ fn main() -> i32 {
     // 1. core.split_at on an empty Vec exercises Ptr.add(0) on NULL.
     var empty = vec.Vec<i64>.new()
     var split_ok = false
-    core.split_at(inout empty.as_slice(), 0, |a, b| {
+    core.split_at(inout empty.as_slice(), 0, inout [split_ok] |a, b| {
         if a.len() == 0 && b.len() == 0 {
             split_ok = true
         }

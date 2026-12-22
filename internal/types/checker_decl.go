@@ -2,7 +2,6 @@ package types
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -29,7 +28,7 @@ func (c *Checker) registerTrait(d ast.Decl) {
 			if p.IsSelf {
 				pt = SelfType
 			} else {
-				pt = c.resolveType(p.Type)
+				pt = c.resolveParamType(p.Type, p.Mode)
 			}
 			params = append(params, ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt, Span: p.Span})
 		}
@@ -171,11 +170,8 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.diags.Add(p.Span, "'self' parameter is only allowed in impl methods")
 			continue
 		}
-		// An extern "C" function may take a borrow fn too: calling it is unsafe, and the C side must not keep it.
-		c.allowClosureType = true
-		pt := c.resolveType(p.Type)
-		c.allowClosureType = false
-		c.checkClosureParamMode(p, pt)
+		// An extern "C" function may take a scoped callable too: calling it is unsafe, and the C side must not keep it.
+		pt := c.resolveParamType(p.Type, p.Mode)
 		if d.Kind == ast.DeclExternFn && !sameThread {
 			c.requireSendableForC(pt, p.Span, fmt.Sprintf("extern %q parameter %q", d.ABI, p.Name))
 		}
@@ -404,10 +400,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			if p.IsSelf {
 				pt = target
 			} else {
-				c.allowClosureType = d.TraitName == ""
-				pt = c.resolveType(p.Type)
-				c.allowClosureType = false
-				c.checkClosureParamMode(p, pt)
+				pt = c.resolveParamType(p.Type, p.Mode)
 				if pt == SelfType {
 					pt = target
 				}
@@ -575,29 +568,24 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 	}
 }
 
+// resolveParamType resolves the type of a parameter taken by the given mode, of a function, a method or a function type.
+// This is the one place where a callable type means a scoped view: `f: fn()` and `f: inout fn()` are lent for the call.
+// Everywhere else, and for `sink f` and `inout f`, it is a value with an owner.
+func (c *Checker) resolveParamType(tid ast.TypeID, mode ast.ParamMode) *Type {
+	t := c.resolveType(tid)
+	if t.Kind == KindFnValue && scopedParam(mode, t.Invoke) {
+		return c.checked.InternFn(KindFnView, t.Invoke, t.Sendable, t.FnParams, t.FnReturn)
+	}
+	return t
+}
+
 func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if tid == ast.NoType {
 		return Unit
 	}
 	te := c.file.Types[tid]
-	if te.Kind == ast.TypeOwned || te.Kind == ast.TypeOnce {
-		return c.resolveOwnedFnType(te)
-	}
-	if te.Kind == ast.TypeClosure {
-		if !c.allowClosureType {
-			c.diags.Add(te.Span, "borrow fn(...) closure types are only allowed as parameter types of functions and inherent methods")
-			return Invalid
-		}
-		c.allowClosureType = false // closures cannot take closures
-		defer func() { c.allowClosureType = false }()
-		params, ret := c.resolveFnParts(te)
-		if ret == Invalid || slices.ContainsFunc(params, func(p ParamInfo) bool { return p.Type == Invalid }) {
-			return Invalid
-		}
-		return c.checked.internClosureKind(params, ret, KindClosure, false, te.Sendable)
-	}
-	if te.Kind == ast.TypeFn {
-		return c.checked.InternFn(c.resolveFnParts(te))
+	if te.Kind == ast.TypeFn || te.Kind == ast.TypeCFn {
+		return c.resolveFnType(te)
 	}
 	switch te.Name {
 	case "Slice":
@@ -684,33 +672,49 @@ func (c *Checker) resolveInstance(tm *Template, te ast.TypeExpr) *Type {
 	return c.instantiate(tm, args, te.Span)
 }
 
-// resolveOwnedFnType resolves `owned fn(A) -> R` or `once fn(A) -> R`: the type of a closure that owns its captures,
-// which can be stored, returned and moved like any value.
-func (c *Checker) resolveOwnedFnType(te ast.TypeExpr) *Type {
-	saved := c.allowClosureType
-	c.allowClosureType = false // its parameters cannot be borrow fn types: it is not called right away
-	defer func() { c.allowClosureType = saved }()
-	params, ret := c.resolveFnParts(te)
-	if ret == Invalid || slices.ContainsFunc(params, func(p ParamInfo) bool { return p.Type == Invalid }) {
+// resolveFnType resolves a function type to a callable value, or to a C function pointer.
+func (c *Checker) resolveFnType(te ast.TypeExpr) *Type {
+	params := make([]ParamInfo, 0, len(te.Args))
+	valid := true
+	for i, a := range te.Args {
+		p := ParamInfo{Mode: te.ParamModes[i], Type: c.resolveParamType(a, te.ParamModes[i])}
+		valid = valid && p.Type != Invalid
+		params = append(params, p)
+	}
+	ret := Unit
+	if te.ReturnType != ast.NoType {
+		ret = c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
+	}
+	if !valid || ret == Invalid {
 		return Invalid
 	}
-	return c.checked.internClosureKind(params, ret, KindOwnedFn, te.Kind == ast.TypeOnce, te.Sendable)
+	if te.Kind == ast.TypeFn {
+		return c.checked.InternFn(KindFnValue, te.Invoke, te.Sendable, params, ret)
+	}
+	for i, p := range params {
+		if p.Mode != ast.ModeLet {
+			c.diags.Add(c.file.Types[te.Args[i]].Span, "an extern \"C\" fn parameter cannot be %s: C knows no modes; pass a Ptr<T> to let C change a value", p.Mode)
+			valid = false
+		} else if !passesThroughC(p.Type) {
+			c.diags.Add(c.file.Types[te.Args[i]].Span, "an extern \"C\" fn cannot take %s: use numbers, bool, Ptr<T> or another extern \"C\" fn", p.Type)
+			valid = false
+		}
+	}
+	if ret != Unit && !passesThroughC(ret) {
+		c.diags.Add(c.file.Types[te.ReturnType].Span, "an extern \"C\" fn cannot return %s: use numbers, bool, Ptr<T> or another extern \"C\" fn", ret)
+		valid = false
+	}
+	if !valid {
+		return Invalid
+	}
+	return c.checked.InternFn(KindCFn, ast.ModeLet, false, params, ret)
 }
 
-// resolveFnParts resolves the parameters and the return type of a function or closure type.
-func (c *Checker) resolveFnParts(te ast.TypeExpr) ([]ParamInfo, *Type) {
-	params := make([]ParamInfo, 0, len(te.Args))
-	for i, a := range te.Args {
-		mode := ast.ModeLet
-		if i < len(te.ParamModes) {
-			mode = te.ParamModes[i]
-		}
-		params = append(params, ParamInfo{Mode: mode, Type: c.resolveType(a)})
-	}
-	if te.ReturnType == ast.NoType {
-		return params, Unit
-	}
-	return params, c.noSlice(c.resolveType(te.ReturnType), te.Span, "be returned")
+// passesThroughC reports whether t is the same type in a C function pointer's signature as in Aster's, so that an Aster
+// function can be called through it without a conversion. A str or a struct passed by value is not: a call to a foreign
+// function converts those one by one.
+func passesThroughC(t *Type) bool {
+	return t.IsNumeric() || t == Bool || t.Kind == KindCFn || t.Kind == KindPtr && !ContainsTypeParam(t) && hasCType(t)
 }
 
 // hasCType reports whether a C library's function can take or return a t.

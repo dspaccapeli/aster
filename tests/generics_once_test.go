@@ -320,12 +320,12 @@ struct Bag<T> { items: vec.Vec<T>, k: i32 }
 impl<T> Bag<T> {
     fn new() -> Bag<T> { return Bag<T> { items: vec.Vec.new(), k: 3 } }
     fn add(inout self, sink x: T) { self.items.push(x) }
-    fn sum(self, f: borrow fn(T) -> i32) -> i32 {
+    fn sum(self, f: fn(T) -> i32) -> i32 {
         var s = 0
         for x in self.items { s += f(x) * self.k }
         return s
     }
-    fn sum2(self, f: borrow fn(T) -> i32) -> i32 { return self.sum(f) + self.sum(|x| 1) }
+    fn sum2(self, f: fn(T) -> i32) -> i32 { return self.sum(f) + self.sum(|x| 1) }
 }
 struct P { a: i32, name: str }
 fn main() -> i32 {
@@ -333,7 +333,7 @@ fn main() -> i32 {
     b.add(P { a: 2, name: "x" })
     b.add(P { a: 5, name: "y" })
     let base = 10
-    return b.sum(|p| p.a + base) - 51 + b.sum2(|p| p.a)
+    return b.sum([base] |p| p.a + base) - 51 + b.sum2(|p| p.a)
 }
 `)
 	if code != 57 {

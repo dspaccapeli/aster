@@ -26,7 +26,7 @@ fn text(s: str) -> str { var b = core.Builder.new()
  b.push(s)
  return b.to_str() }
 fn dot() { io.print(".") }
-fn total<T>(xs: Slice<T>, f: borrow fn(T) -> i32) -> i32 { var s = 0
+fn total<T>(xs: Slice<T>, f: fn(T) -> i32) -> i32 { var s = 0
  for x in xs { s += f(x) }
  return s }
 fn first_over(v: vec.Vec<R>, n: i32) -> i32 { for r in v { if r.id > n { return r.id } }

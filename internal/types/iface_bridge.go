@@ -154,32 +154,34 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 		}
 
 		var resolveIfaceType func(name string, tparams map[string]*Type) *Type
+		// resolveIfaceParam resolves the type of a parameter, as Checker.resolveParamType does for source.
+		resolveIfaceParam := func(mode ast.ParamMode, name string, tparams map[string]*Type) *Type {
+			t := resolveIfaceType(name, tparams)
+			if t.Kind == KindFnValue && scopedParam(mode, t.Invoke) {
+				return c.checked.InternFn(KindFnView, t.Invoke, t.Sendable, t.FnParams, t.FnReturn)
+			}
+			return t
+		}
 		resolveIfaceType = func(name string, tparams map[string]*Type) *Type {
-			plainName, sendable := strings.CutPrefix(name, "@sendable ")
-			scopedName, scoped := strings.CutPrefix(plainName, "borrow ")
-			ownedName, owned := strings.CutPrefix(scopedName, "owned ")
-			onceName, once := strings.CutPrefix(ownedName, "once ")
-			if inner, retName, ok := splitFnName(onceName); ok {
+			if inner, ok := strings.CutPrefix(name, "("); ok {
+				return resolveIfaceType(strings.TrimSuffix(inner, ")"), tparams)
+			}
+			fnName, isC := strings.CutPrefix(name, `extern "C" `)
+			fnName, sendable := strings.CutPrefix(fnName, "@sendable ")
+			invoke, fnName := cutMode(fnName)
+			if inner, retName, ok := splitFnName(fnName); ok {
 				var params []ParamInfo
 				if strings.TrimSpace(inner) != "" {
 					for _, part := range splitTypeArgs(inner) {
-						mode := ast.ModeLet
-						if rest, ok := strings.CutPrefix(part, "sink "); ok {
-							mode, part = ast.ModeSink, rest
-						} else if rest, ok := strings.CutPrefix(part, "inout "); ok {
-							mode, part = ast.ModeInout, rest
-						}
-						params = append(params, ParamInfo{Mode: mode, Type: resolveIfaceType(part, tparams)})
+						mode, part := cutMode(part)
+						params = append(params, ParamInfo{Mode: mode, Type: resolveIfaceParam(mode, part, tparams)})
 					}
 				}
-				ret := resolveIfaceType(retName, tparams)
-				if scoped {
-					return c.checked.internClosureKind(params, ret, KindClosure, false, sendable)
+				kind := KindFnValue
+				if isC {
+					kind = KindCFn
 				}
-				if owned || once {
-					return c.checked.internClosureKind(params, ret, KindOwnedFn, once, sendable)
-				}
-				return c.checked.InternFn(params, ret)
+				return c.checked.InternFn(kind, invoke, sendable, params, resolveIfaceType(retName, tparams))
 			}
 			if name == "Self" {
 				return SelfType
@@ -251,7 +253,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 			}
 			params := make([]ParamInfo, 0, len(fi.Params))
 			for _, p := range fi.Params {
-				pt := resolveIfaceType(p.Type, tpMap)
+				pt := resolveIfaceParam(p.Mode, p.Type, tpMap)
 				if p.IsSelf && owner != nil {
 					pt = owner
 				}
@@ -536,6 +538,16 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 	}
 
 	return iface
+}
+
+// cutMode takes a leading `inout ` or `sink ` off a type's name: the mode of a parameter, or how a callable is called.
+func cutMode(s string) (ast.ParamMode, string) {
+	for _, m := range []ast.ParamMode{ast.ModeInout, ast.ModeSink} {
+		if rest, ok := strings.CutPrefix(s, m.String()+" "); ok {
+			return m, rest
+		}
+	}
+	return ast.ModeLet, s
 }
 
 // splitTypeArgs splits "A, Result<B, C>" at the top-level commas.

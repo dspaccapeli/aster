@@ -67,7 +67,7 @@ fn main() -> i32 {
         let tx = results.sender()
         workers.push(thread.spawn([sink rx, sink tx] || {
             var handled = 0
-            rx.each(|job| {
+            rx.each(inout [tx, handled] |job| {
                 tx.send(job.n * job.n)
                 handled += 1
             })
@@ -80,7 +80,7 @@ fn main() -> i32 {
     }
     core.drop(submit) // the workers' streams end, and so does results once they are gone
     var total: i64 = 0
-    results.each(|sq| { total += sq })
+    results.each(inout [total] |sq| { total += sq })
     io.println(total)
     io.println(join_all(workers))
 
@@ -147,7 +147,7 @@ func TestSyncRelockPanics(t *testing.T) {
 import "std/sync"
 fn main() -> i32 {
     let m = sync.Mutex<i32>.new(1)
-    return m.lock(|a| m.lock(|b| b))
+    return m.lock([m] |a| m.lock(|b| b))
 }
 `})
 	bin := root + "/bin"
@@ -167,12 +167,12 @@ func TestClosureReturnInference(t *testing.T) {
 	code, out := buildAndRun(t, `
 struct Box<T> { v: T, }
 impl<T> Box<T> {
-    fn with<R>(inout self, f: borrow fn(inout T) -> R) -> R {
+    fn with<R>(inout self, f: fn(inout T) -> R) -> R {
         let r = f(inout self.v)
         return r
     }
 }
-fn apply<T, R>(inout x: T, f: borrow fn(inout T) -> R) -> R { return f(inout x) }
+fn apply<T, R>(inout x: T, f: fn(inout T) -> R) -> R { return f(inout x) }
 fn inner<T>(inout b: Box<T>) -> i32 { return b.with(|v| 3) }
 fn main() -> i32 {
     var b = Box<i32> { v: 1 }
@@ -198,7 +198,7 @@ fn main() -> i32 {
 }
 
 func TestClosureReturnInferenceErrors(t *testing.T) {
-	const pre = "fn apply<R>(x: i32, f: borrow fn(i32) -> R) -> R { return f(x) }\n"
+	const pre = "fn apply<R>(x: i32, f: fn(i32) -> R) -> R { return f(x) }\n"
 	cases := []struct{ name, src, want string }{
 		{"returns that disagree", `fn main() -> i32 {
     let r = apply(1, |x| {

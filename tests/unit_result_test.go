@@ -45,8 +45,8 @@ const unitJoinWant = "work\n50\n100\n"
 const unitMethodProgram = `
 import "std/io"
 
-struct Later<T> { f: owned fn() -> T }
-fn later<T>(sink f: owned fn() -> T) -> Later<T> { return Later<T> { f: f } }
+struct Later<T> { f: fn() -> T }
+fn later<T>(sink f: fn() -> T) -> Later<T> { return Later<T> { f: f } }
 impl<T> Later<T> {
     fn run(self) -> T { return self.f() }
     fn twice(self) -> T {
@@ -86,7 +86,7 @@ impl Res {
 }
 
 fn say(s: str) { io.println(s) }
-fn call<T>(f: borrow fn() -> T) -> T { return f() }
+fn call<T>(f: fn() -> T) -> T { return f() }
 
 fn plain() { return say("plain") }
 fn pending() {
@@ -158,9 +158,9 @@ fn say(s: str) { io.println(s) }
 fn n(i: i32) -> i32 { io.println(i); return i }
 
 fn id<T>(sink x: T) -> T { return x }
-fn some<T>(f: borrow fn() -> T) -> Option<T> { return Option.Some(f()) }
+fn some<T>(f: fn() -> T) -> Option<T> { return Option.Some(f()) }
 fn box<T>(sink a: T) -> Box<T> { return Box<T> { a: a, b: 5 } }
-fn wrap<T>(sink f: owned fn() -> T) -> owned fn() -> T { return [sink f] || f() }
+fn wrap<T>(sink f: fn() -> T) -> fn() -> T { return [sink f] || f() }
 fn go<T: Go>(x: T) { let r = x.go(); return r }
 
 fn middle(a: unit, b: i32, sink c: unit) -> i32 { return b }
@@ -216,7 +216,7 @@ fn main() -> i32 {
 
     let f = wrap(|| { say("wrapped") })
     let r = f()
-    let g: owned fn() -> unit = [r] || r
+    let g: fn() -> unit = [sink r] || r
     g()
     return 0
 }
@@ -263,7 +263,7 @@ extern "C" fn tmpfile() -> Ptr<unit>
 extern "C" fn fclose(p: Ptr<unit>) -> i32
 extern "C" fn posix_memalign(out: Ptr<Ptr<unit>>, align: usize, size: usize) -> i32
 extern "C" fn free(p: Ptr<unit>)
-extern "C" fn pthread_key_create(key: Ptr<u64>, f: fn(Ptr<unit>) -> unit) -> i32
+extern "C" fn pthread_key_create(key: Ptr<u64>, f: extern "C" fn(Ptr<unit>)) -> i32
 
 fn done(p: Ptr<unit>) {}
 

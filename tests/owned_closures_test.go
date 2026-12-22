@@ -36,8 +36,8 @@ fn keep(sink r: Res) -> i32 {
     return 1
 }
 
-fn adder(n: i32) -> owned fn(i32) -> i32 {
-    return [n] |x| x + n
+fn adder(n: i32) -> fn(i32) -> i32 {
+    return [sink n] |x| x + n
 }
 
 fn double(x: i32) -> i32 {
@@ -46,19 +46,19 @@ fn double(x: i32) -> i32 {
 
 struct Button {
     label: str,
-    on_click: owned fn(i32) -> i32,
+    on_click: fn(i32) -> i32,
 }
 
-fn twice(f: borrow fn(i32) -> i32, x: i32) -> i32 {
+fn twice(f: fn(i32) -> i32, x: i32) -> i32 {
     return f(f(x))
 }
 
-fn run(sink f: once fn() -> i32) -> i32 {
+fn run(sink f: sink fn() -> i32) -> i32 {
     return f()
 }
 
 fn pick(first: bool, sink a: Res, sink b: Res) -> i32 {
-    let f: once fn() -> i32 = [sink a, sink b, first] || {
+    let f: sink fn() -> i32 = [sink a, sink b, sink first] || {
         if first {
             return keep(a)
         }
@@ -73,14 +73,14 @@ fn main() -> i32 {
     let r = Res { name: num(1) }
     let b = run([sink r] || keep(r))
     let unused = Res { name: num(2) }
-    let never: once fn() -> i32 = [sink unused] || keep(unused)
+    let never: sink fn() -> i32 = [sink unused] || keep(unused)
     let tag = num(3)
-    let btn = Button { label: "ok", on_click: [tag] |x| {
+    let btn = Button { label: "ok", on_click: [sink tag] |x| {
         io.println(tag)
         return x * 2
     } }
     let c = btn.on_click(21)
-    var fs: vec.Vec<owned fn(i32) -> i32> = vec.Vec.new()
+    var fs: vec.Vec<fn(i32) -> i32> = vec.Vec.new()
     fs.push(adder(1))
     fs.push(double)
     let d = fs[1](10)
@@ -126,47 +126,47 @@ func TestOwnedClosureErrors(t *testing.T) {
 	const pre = "struct R { s: str }\nfn mk() -> R { return R { s: \"r\" } }\nfn take(sink r: R) -> i32 { return 1 }\nfn peek(r: R) -> i32 { return 1 }\n"
 	cases := []struct{ name, src, want string }{
 		{"a capture missing from the list", `fn main() -> i32 { let r = mk()
- let f: owned fn() -> i32 = [] || peek(r)
- return 0 }`, `the closure uses "r": add it to its capture list`},
+ let f: fn() -> i32 = [] || peek(r)
+ return 0 }`, "this closure uses \"r\" without capturing it: write `[sink r] |...|`"},
 		{"no list for a closure that captures", `fn main() -> i32 { let r = mk()
- let f: owned fn() -> i32 = || peek(r)
- return 0 }`, "must say how it captures"},
-		{"moving without sink", `fn main() -> i32 { let r = mk()
- let f: once fn() -> i32 = [r] || take(r)
- return 0 }`, "write `sink r` to move it into the closure"},
+ let f: fn() -> i32 = || peek(r)
+ return 0 }`, "this closure uses \"r\" without capturing it: write `[sink r] |...|`"},
+		{"an owned closure that borrows", `fn main() -> i32 { let r = mk()
+ let f: sink fn() -> i32 = [r] || take(r)
+ return 0 }`, "`[r]` only borrows \"r\", but this closure is kept as sink fn() -> i32 and must own what it captures: write `[sink r]`"},
 		{"using a variable moved into a closure", `fn main() -> i32 { let r = mk()
- let f: once fn() -> i32 = [sink r] || take(r)
+ let f: sink fn() -> i32 = [sink r] || take(r)
  return peek(r) }`, `use of moved value "r"`},
-		{"calling a once fn twice", `fn main() -> i32 { let r = mk()
- let f: once fn() -> i32 = [sink r] || take(r)
+		{"calling a sink fn twice", `fn main() -> i32 { let r = mk()
+ let f: sink fn() -> i32 = [sink r] || take(r)
  return f() + f() }`, `use of moved value "f"`},
-		{"an owned fn moving its capture out", `fn main() -> i32 { let r = mk()
- let f: owned fn() -> i32 = [sink r] || take(r)
- return 0 }`, "make the closure a once fn"},
-		{"an owned fn changing its capture", `fn main() -> i32 { var n = 0
- let f: owned fn() -> i32 = [n] || { n += 1
+		{"a reusable fn moving its capture out", `fn main() -> i32 { let r = mk()
+ let f: fn() -> i32 = [sink r] || take(r)
+ return 0 }`, "only a sink fn may use up what it captured"},
+		{"a fn changing its capture", `fn main() -> i32 { var n = 0
+ let f: fn() -> i32 = [sink n] || { n += 1
  return n }
- return 0 }`, "an owned fn cannot change what it captured"},
-		{"a once fn as a borrow fn", `fn call(f: borrow fn() -> i32) -> i32 { return f() }
-fn main() -> i32 { let f: once fn() -> i32 = || 1
+ return 0 }`, "only an `inout fn` can"},
+		{"a sink fn where it may be called again", `fn call(f: fn() -> i32) -> i32 { return f() }
+fn main() -> i32 { let f: sink fn() -> i32 = || 1
  return call(f) }`, "may be called more than once"},
-		{"copying a closure", `fn main() -> i32 { let f: owned fn() -> i32 = || 1
+		{"copying a closure", `fn main() -> i32 { let f: fn() -> i32 = || 1
  let g = f
  return f() }`, `use of moved value "f"`},
-		{"capturing a borrowed parameter by sink", `fn g(r: R) -> owned fn() -> i32 { return [sink r] || peek(r) }
+		{"capturing a borrowed parameter by sink", `fn g(r: R) -> fn() -> i32 { return [sink r] || peek(r) }
 fn main() -> i32 { return 0 }`, `cannot move out of borrowed parameter "r"`},
 		{"a capture list with no known type", `fn main() -> i32 { let r = mk()
  let f = [sink r] || take(r)
- return 0 }`, "needs a known owned fn or once fn type"},
+ return 0 }`, "the type of this closure is not known here"},
 		{"capturing a slice", `fn main() -> i32 { let s: Slice<i32> = [1]
- let f: owned fn() -> i32 = [s] || s[0]
- return 0 }`, `cannot capture the slice "s"`},
-		{"calling a once fn held in a field", `struct S { f: once fn() -> i32 }
+ let f: fn() -> i32 = [s] || s[0]
+ return 0 }`, `a closure cannot own the slice "s"`},
+		{"calling a sink fn held in a field", `struct S { f: sink fn() -> i32 }
 fn main() -> i32 { let s = S { f: || 1 }
- return s.f() }`, "partial move"},
-		{"a closure moving a variable another argument uses", `fn both(r: R, sink f: once fn() -> i32) -> i32 { return f() }
+ return s.f() }`, `cannot call the sink fn in field "f"`},
+		{"a closure moving a variable another argument uses", `fn both(r: R, sink f: sink fn() -> i32) -> i32 { return f() }
 fn main() -> i32 { let r = mk()
- return both(r, [sink r] || take(r)) }`, `cannot pass "r" as sink while it is already passed as read-only`},
+ return both(r, [sink r] || take(r)) }`, `this closure captures "r" as sink while it is already passed as read-only`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -182,10 +182,10 @@ fn main() -> i32 { let r = mk()
 // Owned closure types cross packages: in a pub function's result and a pub struct's field.
 func TestOwnedClosuresAcrossPackages(t *testing.T) {
 	root := writeProject(t, map[string]string{
-		"lib/lib.aster": `pub struct Counter { pub step: i32, pub next: owned fn(i32) -> i32 }
-pub fn adder(n: i32) -> owned fn(i32) -> i32 { return [n] |x| x + n }
+		"lib/lib.aster": `pub struct Counter { pub step: i32, pub next: fn(i32) -> i32 }
+pub fn adder(n: i32) -> fn(i32) -> i32 { return [sink n] |x| x + n }
 pub fn counter(step: i32) -> Counter { return Counter { step: step, next: adder(step) } }
-pub fn later(s: str) -> once fn() -> str { return [s] || s }
+pub fn later(s: str) -> sink fn() -> str { return [sink s] || s }
 `,
 		"app/main.aster": `import "lib"
 fn main() -> i32 {

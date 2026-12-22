@@ -11,7 +11,7 @@ import (
 )
 
 // genericClosuresProgram exercises closures over generic element types: Slice<T> parameters,
-// borrow fn(T) parameters, closures written inside generic functions (which capture the function's type
+// fn(T) parameters, closures written inside generic functions (which capture the function's type
 // information), trait-bounded T, and move-only Drop elements. It returns 42 when every check holds.
 const genericClosuresProgram = `
 import "std/mem"
@@ -31,7 +31,7 @@ impl Drop for Owner {
     fn drop(inout self) {}
 }
 
-fn for_each<T>(xs: Slice<T>, f: borrow fn(T)) {
+fn for_each<T>(xs: Slice<T>, f: inout fn(T)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
@@ -39,13 +39,13 @@ fn for_each<T>(xs: Slice<T>, f: borrow fn(T)) {
     }
 }
 
-fn count_if<T>(xs: Slice<T>, pred: borrow fn(T) -> bool) -> i32 {
+fn count_if<T>(xs: Slice<T>, pred: fn(T) -> bool) -> i32 {
     var n: i32 = 0
-    for_each(xs, |x| { if pred(x) { n += 1 } })
+    for_each(xs, inout [pred, n] |x| { if pred(x) { n += 1 } })
     return n
 }
 
-fn index_of<T>(xs: Slice<T>, pred: borrow fn(T) -> bool) -> i32 {
+fn index_of<T>(xs: Slice<T>, pred: fn(T) -> bool) -> i32 {
     var i: usize = 0
     while i < xs.len() {
         if pred(xs[i]) {
@@ -59,11 +59,11 @@ fn index_of<T>(xs: Slice<T>, pred: borrow fn(T) -> bool) -> i32 {
 // the closure written inside the generic function uses the Ord witness of T
 fn count_ge<T: Ord>(xs: Slice<T>, pivot: T) -> i32 {
     var n: i32 = 0
-    for_each(xs, |x| { if x.cmp(pivot) >= 0 { n += 1 } })
+    for_each(xs, inout [pivot, n] |x| { if x.cmp(pivot) >= 0 { n += 1 } })
     return n
 }
 
-fn visit_owners(xs: Slice<Owner>, f: borrow fn(Owner)) {
+fn visit_owners(xs: Slice<Owner>, f: inout fn(Owner)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
@@ -74,18 +74,18 @@ fn visit_owners(xs: Slice<Owner>, f: borrow fn(Owner)) {
 fn main() -> i32 {
     let a: Slice<i32> = [1, 2, 3, 4, 5]
     var total: i32 = 0
-    for_each(a, |x| { total += x })                  // 15
+    for_each(a, inout [total] |x| { total += x })                  // 15
     let big = count_if(a, |x| x > 2)                  // 3
     let at = index_of(a, |x| x == 4)                  // 3
     let ns: Slice<N> = [N { v: 1 }, N { v: 7 }, N { v: 9 }]
     let ge = count_ge(ns, N { v: 7 })                 // 2
     var ids: i32 = 0
-    for_each(ns, |n| { ids += n.v })                  // 17
+    for_each(ns, inout [ids] |n| { ids += n.v })                  // 17
     let nb = count_if(ns, |n| n.v > 3)                // 2
     var oid: i32 = 0
     let owners: Slice<Owner> = [Owner { id: 3 }, Owner { id: 4 }]
-    visit_owners(owners, |o| { oid += o.id })         // 7
-    for_each(owners, |o| { oid += o.id })             // generic over a Drop element: +7
+    visit_owners(owners, inout [oid] |o| { oid += o.id })         // 7
+    for_each(owners, inout [oid] |o| { oid += o.id })             // generic over a Drop element: +7
     if oid != 14 {
         return 2
     }
@@ -126,22 +126,22 @@ fn double(x: i32) -> i32 { return x * 2 }
 fn bump(inout x: i32) { x += 5 }
 fn eat(sink r: R) {}
 
-fn apply(a: i32, f: borrow fn(i32) -> i32) -> i32 { return f(a) }
-fn twice(inout a: i32, f: borrow fn(inout i32)) {
+fn apply(a: i32, f: fn(i32) -> i32) -> i32 { return f(a) }
+fn twice(inout a: i32, f: fn(inout i32)) {
     f(inout a)
     f(inout a)
 }
-fn use_r(f: borrow fn(sink R)) { f(R { id: 1 }) }
-fn add_to(inout a: i32, f: borrow fn(i32) -> i32) { a = f(a) }
+fn use_r(f: fn(sink R)) { f(R { id: 1 }) }
+fn add_to(inout a: i32, f: fn(i32) -> i32) { a = f(a) }
 
 fn main() -> i32 {
     var v: i32 = 1
     twice(inout v, bump)                 // 11
     use_r(eat)
     var p = Pair { a: 1, b: 10 }
-    add_to(inout p.a, |x| x + p.b)      // p.a = 11; the closure reads only p.b
+    add_to(inout p.a, [p] |x| x + p.b)      // p.a = 11; the closure reads only p.b
     var q = Pair { a: 0, b: 0 }
-    twice(inout q.a, |x| { x += q.b + 1 }) // writes q.a through the argument, reads q.b: q.a = 2
+    twice(inout q.a, [q] |x| { x += q.b + 1 }) // writes q.a through the argument, reads q.b: q.a = 2
     if apply(v, double) == 22 && p.a == 11 && q.a == 2 {
         return 42
     }
@@ -171,33 +171,33 @@ func TestNamedFunctionsAndFieldCapturesRun(t *testing.T) {
 func TestNamedFunctionAndFieldCaptureRejections(t *testing.T) {
 	cases := []struct{ name, src, wantErr string }{
 		{"named function with the wrong signature", `fn f(x: i32) -> i32 { return x }
-fn run(g: borrow fn(i32)) {}
+fn run(g: fn(i32)) {}
 fn main() -> i32 { run(f)
-    return 0 }`, `does not match the expected type`},
+    return 0 }`, `function "f" is fn(i32) -> i32, but fn(i32) -> unit is expected`},
 		{"named function with the wrong mode", `fn f(inout x: i32) {}
-fn run(g: borrow fn(i32)) {}
+fn run(g: fn(i32)) {}
 fn main() -> i32 { run(f)
-    return 0 }`, `does not match the expected type`},
+    return 0 }`, `function "f" is fn(inout i32) -> unit, but fn(i32) -> unit is expected`},
 		{"closure uses the field the call passes inout", `struct P { a: i32, b: i32 }
-fn add_to(inout a: i32, f: borrow fn(i32) -> i32) { a = f(a) }
+fn add_to(inout a: i32, f: fn(i32) -> i32) { a = f(a) }
 fn main() -> i32 {
     var p = P { a: 1, b: 2 }
-    add_to(inout p.a, |x| x + p.a)
+    add_to(inout p.a, [p] |x| x + p.a)
     return 0
 }`, `aliasing violation`},
 		{"closure uses the whole struct while a field is passed inout", `struct P { a: i32, b: i32 }
 fn read(p: P) -> i32 { return p.a }
-fn add_to(inout a: i32, f: borrow fn(i32) -> i32) { a = f(a) }
+fn add_to(inout a: i32, f: fn(i32) -> i32) { a = f(a) }
 fn main() -> i32 {
     var p = P { a: 1, b: 2 }
-    add_to(inout p.a, |x| x + read(p))
+    add_to(inout p.a, [p] |x| x + read(p))
     return 0
 }`, `aliasing violation`},
 		{"closure writes a field the call reads", `struct P { a: i32, b: i32 }
-fn two(a: i32, f: borrow fn()) {}
+fn two(a: i32, f: inout fn()) {}
 fn main() -> i32 {
     var p = P { a: 1, b: 2 }
-    two(p.a, || { p.a = 5 })
+    two(p.a, inout [p] || { p.a = 5 })
     return 0
 }`, `aliasing violation`},
 	}

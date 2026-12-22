@@ -59,13 +59,13 @@ func TestExternIsCheckedAgainstHeader(t *testing.T) {
 		{"nested struct", "@copy struct P { x: f64 }\n@copy struct Point { x: P, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "C has no type like"},
 		{"noncopy struct", "struct Point { x: f64, y: f64 }\n" + `extern "C" fn point_add(a: Point, b: Point) -> Point`, "C has no type like"},
 		{"empty struct by value", "@copy struct Point {}\n" + `extern "C" fn get_point() -> Point`, "C has no type like"},
-		{"callback", `extern "C" fn set_callback(cb: fn(i32) -> i32)`, ""},
-		{"callback parameter type", `extern "C" fn set_callback(cb: fn(f64) -> i32)`, "incompatible"},
-		{"callback parameter count", `extern "C" fn set_callback(cb: fn() -> i32)`, "incompatible"},
-		{"callback result type", `extern "C" fn set_callback(cb: fn(i32) -> i64)`, "incompatible"},
-		{"returned callback", `extern "C" fn get_callback() -> fn(i32) -> i32`, ""},
-		{"returned callback mismatch", `extern "C" fn get_callback() -> fn(f64) -> i32`, "incompatible"},
-		{"callback with const parameters", `extern "C" fn qsort(base: Ptr<unit>, n: usize, size: usize, cmp: fn(Ptr<unit>, Ptr<unit>) -> i32)`, "incompatible"},
+		{"callback", `extern "C" fn set_callback(cb: extern "C" fn(i32) -> i32)`, ""},
+		{"callback parameter type", `extern "C" fn set_callback(cb: extern "C" fn(f64) -> i32)`, "incompatible"},
+		{"callback parameter count", `extern "C" fn set_callback(cb: extern "C" fn() -> i32)`, "incompatible"},
+		{"callback result type", `extern "C" fn set_callback(cb: extern "C" fn(i32) -> i64)`, "incompatible"},
+		{"returned callback", `extern "C" fn get_callback() -> extern "C" fn(i32) -> i32`, ""},
+		{"returned callback mismatch", `extern "C" fn get_callback() -> extern "C" fn(f64) -> i32`, "incompatible"},
+		{"callback with const parameters", `extern "C" fn qsort(base: Ptr<unit>, n: usize, size: usize, cmp: extern "C" fn(Ptr<unit>, Ptr<unit>) -> i32)`, "incompatible"},
 		{"variadic fixed argument missing", `extern "C" fn variadic()`, "too few arguments"},
 		{"variadic fixed argument mismatch", `extern "C" fn variadic(count: Ptr<unit>, value: i32)`, "pointer"},
 	}
@@ -178,8 +178,8 @@ static inline int (*get_callback(void))(int) { return twice; }
 import "std/io"
 extern "C" fn getenv(name: str) -> Ptr<u8>
 extern "C" fn snprintf(buf: Ptr<u8>, size: usize, format: str, a: i32, b: f64) -> i32
-extern "C" fn apply(callback: fn(i32) -> i32, n: i32) -> i32
-extern "C" fn get_callback() -> fn(i32) -> i32
+extern "C" fn apply(callback: extern "C" fn(i32) -> i32, n: i32) -> i32
+extern "C" fn get_callback() -> extern "C" fn(i32) -> i32
 fn add_one(n: i32) -> i32 { return n + 1 }
 fn main() -> i32 {
     let p = geo.scaled(geo.add(geo.Point { x: 1.0, y: 2.0 }, geo.Point { x: 3.0, y: 4.0 }), 10.0)

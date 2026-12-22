@@ -26,7 +26,7 @@ fn main() -> i32 {
         let s = sum.clone()
         let n = count.clone()
         rs.push(thread.spawn([sink rx, sink s, sink n] || {
-            rx.each(|v| {
+            rx.each(inout [s, n] |v| {
                 s.add(v)
                 n.add(1)
             })
@@ -36,7 +36,7 @@ fn main() -> i32 {
     var hs = vec.Vec<thread.JoinHandle<i32>>.new()
     for k in 0..12 {
         let tx = sender.clone()
-        hs.push(thread.spawn([sink tx, k] || {
+        hs.push(thread.spawn([sink tx, sink k] || {
             for i in 0..2000 { tx.send((k * 2000 + i) as i64) }
             return 0
         }))
@@ -66,13 +66,13 @@ fn main() -> i32 {
         let rx = ch2.clone()
         let s = sum2.clone()
         hs.push(thread.spawn([sink rx, sink s] || {
-            rx.each(|v| { s.add(v) })
+            rx.each(inout [s] |v| { s.add(v) })
             return 0
         }))
     }
     for k in 0..8 {
         let tx = sender2.clone()
-        thread.spawn([sink tx, k] || {
+        thread.spawn([sink tx, sink k] || {
             for i in 0..1000 { tx.send((k * 1000 + i) as i64) }
             return 0
         })
@@ -164,9 +164,9 @@ fn main() -> i32 {
         return 0
     })
     var total: i64 = 0
-    while sync.select(|s| {
-        s.recv(a, |v| { total += v })
-        s.recv(b, |v| { total += v })
+    while sync.select(inout [a, total, b] |s| {
+        s.recv(a, inout [total] |v| { total += v })
+        s.recv(b, inout [total] |v| { total += v })
     }) {}
     io.println(total)
     return 0

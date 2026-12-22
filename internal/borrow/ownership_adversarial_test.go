@@ -251,8 +251,8 @@ fn t(inout r: R) {
 }
 `)
 	assigns := a.stmts(t, "t", ast.StmtAssign)
-	if op := a.plan.AssignDrops[assigns[0]]; op == nil || op.Name != "r" {
-		t.Fatalf("assigning through an inout parameter must drop the old value, got %v", op)
+	if !a.plan.AssignDrops[assigns[0]] {
+		t.Fatalf("assigning through an inout parameter must drop the old value")
 	}
 }
 
@@ -375,7 +375,7 @@ fn t() {
 	for _, id := range assigns {
 		if tgt := a.file.Exprs[a.file.Stmts[id].Target]; tgt.Text == "r" {
 			found = true
-			if a.plan.AssignDrops[id] == nil {
+			if !a.plan.AssignDrops[id] {
 				t.Error("overwriting an alive r inside the loop must drop the old value")
 			}
 		}

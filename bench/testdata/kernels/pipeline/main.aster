@@ -11,7 +11,7 @@ fn main() -> i32 {
         let rx = jobs.clone()
         let tx = results.sender()
         thread.spawn([sink rx, sink tx] || {
-            rx.each(|n| { tx.send((n * n) % 1000003) })
+            rx.each(inout [tx] |n| { tx.send((n * n) % 1000003) })
             return 0
         })
     }
@@ -26,7 +26,7 @@ fn main() -> i32 {
     let collector = thread.spawn([sink results, sink report] || {
         var total: i64 = 0
         var count: i64 = 0
-        results.each(|r| {
+        results.each(inout [total, count] |r| {
             total += r
             count += 1
         })
@@ -35,6 +35,6 @@ fn main() -> i32 {
         return 0
     })
     collector.join()
-    totals.each(|v| { io.println(v) })
+    totals.each(inout |v| { io.println(v) })
     return 0
 }

@@ -9,7 +9,7 @@ import (
 )
 
 // A type is Sendable if its values may be used from another thread (D16, SPEC §6.3). The compiler works it out from the
-// type's parts: raw pointers are not, closures only if their type says @sendable, and a struct or enum is if everything
+// type's parts: raw pointers are not, callables only if their type says @sendable, and a struct or enum is if everything
 // in it is, or if its package vouches for it with `unsafe impl Sendable`. As a bound it has no witness table: it is a
 // flag on the type parameter, so generic code is compiled as if it were not there (D3).
 
@@ -62,9 +62,9 @@ func (n notSendable) why(t *Type, path []string) string {
 		if !t.Sendable && !n.params {
 			return fmt.Sprintf("%sthe type parameter %s, which has no Sendable bound", part, t.Name)
 		}
-	case KindClosure, KindOwnedFn:
+	case KindFnView, KindFnValue:
 		if !t.Sendable {
-			return fmt.Sprintf("%sa closure whose type does not say @sendable, %s", part, t)
+			return fmt.Sprintf("%sa callable whose type does not say @sendable, %s", part, t)
 		}
 	case KindSlice:
 		return n.why(t.Elem, path)
@@ -108,36 +108,6 @@ func (n notSendable) whyParts(t *Type, path []string) string {
 func (c *Checker) requireSendable(t *Type, span diag.Span, need string) {
 	if why := whyNotSendable(t); why != "" {
 		c.diags.Add(span, "%s: %s is not Sendable: %s", need, t, why)
-	}
-}
-
-// checkCapturesSendable reports what an @sendable closure captures that may not be used from another thread.
-func (c *Checker) checkCapturesSendable(info *LambdaInfo, span diag.Span) {
-	report := func(name string, t *Type) bool {
-		c.requireSendable(t, span, fmt.Sprintf("this closure may run on another thread, so it cannot use %q", name))
-		return whyNotSendable(t) != ""
-	}
-	if info.Owned {
-		for _, oc := range info.List { // used in the body or not: the closure drops it, wherever it ends up
-			report(oc.Name, oc.Type)
-		}
-		return
-	}
-	// A borrow fn is judged by the fields it uses, as exclusivity is.
-	for _, cp := range info.Captures {
-		for _, u := range cp.Uses {
-			t := cp.Type
-			for _, name := range u.Fields {
-				f, _ := t.FieldByName(name)
-				if f == nil {
-					break // a method
-				}
-				t = f.Type
-			}
-			if report(cp.Name, t) {
-				break
-			}
-		}
 	}
 }
 
@@ -206,14 +176,14 @@ func (c *Checker) checkVouches() {
 	}
 }
 
-// C code may run a closure on a thread of its own, and the compiler cannot see whether it does. So a closure that C
+// C code may run a callable on a thread of its own, and the compiler cannot see whether it does. So a callable that C
 // gets must be @sendable, which makes the function that hands it over say so in its own signature, unless that function
 // is marked @same_thread("reason").
 
-// requireSendableForC reports t, which C is given, if it is or holds a closure that is not @sendable. what is how C
+// requireSendableForC reports t, which C is given, if it is or holds a callable that is not @sendable. what is how C
 // gets it.
 func (c *Checker) requireSendableForC(t *Type, span diag.Span, what string) {
-	if bad := closureForC(t, make(map[*Type]bool)); bad != nil {
+	if bad := callableForC(t, make(map[*Type]bool)); bad != nil {
 		kind := "must be @sendable"
 		if bad.Kind == KindTypeParam {
 			kind = "needs a Sendable bound"
@@ -222,29 +192,29 @@ func (c *Checker) requireSendableForC(t *Type, span diag.Span, what string) {
 	}
 }
 
-// closureForC finds in t, through pointers too, a closure type that is not @sendable, or a type parameter that could be
+// callableForC finds in t, through pointers too, a callable type that is not @sendable, or a type parameter that could be
 // one.
-func closureForC(t *Type, seen map[*Type]bool) *Type {
+func callableForC(t *Type, seen map[*Type]bool) *Type {
 	if t == nil || seen[t] {
 		return nil
 	}
 	seen[t] = true
 	switch t.Kind {
-	case KindClosure, KindOwnedFn, KindTypeParam:
+	case KindFnView, KindFnValue, KindTypeParam:
 		if !t.Sendable {
 			return t
 		}
 		return nil
 	case KindPtr, KindSlice:
-		return closureForC(t.Elem, seen)
+		return callableForC(t.Elem, seen)
 	}
 	for _, f := range t.Fields {
-		if bad := closureForC(f.Type, seen); bad != nil {
+		if bad := callableForC(f.Type, seen); bad != nil {
 			return bad
 		}
 	}
 	for _, v := range t.Variants {
-		if bad := closureForC(v.Payload, seen); bad != nil {
+		if bad := callableForC(v.Payload, seen); bad != nil {
 			return bad
 		}
 	}
@@ -287,15 +257,13 @@ func (c *Checker) sameThread(d ast.Decl) bool {
 	return false
 }
 
-func (t *Type) isClosure() bool { return t.Kind == KindClosure || t.Kind == KindOwnedFn }
-
-// asPlainClosure is want if got is the @sendable kind of the closure type want, which can be used wherever want is
-// expected, and got otherwise. Both are the same in C.
-func (c *Checker) asPlainClosure(got, want *Type) *Type {
-	if got == nil || want == nil || !got.isClosure() || !got.Sendable || want.Sendable || got.Kind != want.Kind {
+// asPlainFn is want if got is the @sendable kind of the callable type want, which can be used wherever want is expected,
+// and got otherwise. Both are the same in C.
+func (c *Checker) asPlainFn(got, want *Type) *Type {
+	if got == nil || want == nil || !got.isCallable() || !got.Sendable || want.Sendable || got.Kind != want.Kind || got.Invoke != want.Invoke {
 		return got
 	}
-	if c.checked.internClosureKind(got.FnParams, got.FnReturn, got.Kind, got.Once, false) == want {
+	if c.checked.InternFn(got.Kind, got.Invoke, false, got.FnParams, got.FnReturn) == want {
 		return want
 	}
 	return got

@@ -228,7 +228,7 @@ struct P { name: str }
 enum Named { Name(str), Nobody }
 struct Two { a: str, b: str }
 fn pair(a: str, sink o: Option<str>) -> Option<Two> { return Option.Some(Two { a: a, b: o? }) }
-fn with(s: str, f: borrow fn(str)) { f(s) }
+fn with(s: str, f: fn(str)) { f(s) }
 fn tags() -> vec.Vec<str> { var v = vec.Vec<str>.new()
  v.push(text("a"))
  return v }
@@ -559,7 +559,7 @@ fn main() -> i32 { var b = core.Builder.new()
  b.push("shared")
  let s = b.to_str()
  var hs = vec.Vec<thread.JoinHandle<i32>>.new()
- for i in 0..8 { hs.push(thread.spawn([s, i] || work(Job { name: s, n: i }))) }
+ for i in 0..8 { hs.push(thread.spawn([sink s, sink i] || work(Job { name: s, n: i }))) }
  var sum = 0
  while !hs.is_empty() { sum += hs.remove(0).join() }
  io.print(s)

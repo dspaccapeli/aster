@@ -31,15 +31,15 @@ fn main() -> i32 {
     wrapper()
     return 0
 }`, `call to unsafe function "wrapper"`},
-		{"extern as a function value", ext + `fn run(f: borrow fn(i32) -> i32) {}
+		{"extern as a function value", ext + `fn run(f: fn(i32) -> i32) {}
 fn main() -> i32 {
     run(putchar)
     return 0
-}`, `unsafe function "putchar" cannot be passed as a closure`},
+}`, `unsafe function "putchar" cannot be used as a value`},
 		{"extern as a function pointer value", ext + `fn main() -> i32 {
     let f = putchar
     return 0
-}`, `call to extern function "putchar" is unsafe`},
+}`, `unsafe function "putchar" cannot be used as a value`},
 		{"unsafe method needs an unsafe context", `struct S { v: i32 }
 impl S {
     unsafe fn poke(self) -> i32 { return self.v }
@@ -81,14 +81,14 @@ fn safe_abs(x: i32) -> i32 {
     unsafe { return raw_abs(x) }
 }
 
-fn each(f: borrow fn(i32)) { f(-3) }
+fn each(f: inout fn(i32)) { f(-3) }
 
 fn main() -> i32 {
     var total: i32 = safe_abs(-4)          // 4
     let s = S { v: -5 }
     unsafe { total += s.poke() }           // 9
     // a closure written inside an unsafe block may make unsafe calls
-    unsafe { each(|x| { total += abs(x) }) } // 12
+    unsafe { each(inout [total] |x| { total += abs(x) }) } // 12
     if total == 12 {
         return 42
     }

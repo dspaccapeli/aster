@@ -1,6 +1,7 @@
-// Scoped and owned closures (slices 08 & 09): a `borrow fn` borrows the variables it uses for one
-// call without lifetimes, while an `owned fn` or `once fn` owns its captures (listed in `[...]`) so
-// it can be stored, returned, or sent to another thread or task.
+// Closures: a capture list says what a closure uses from around it. `[x]` borrows x for the one call the closure is
+// passed to, and `[sink x]` gives the closure an x of its own, so that it can be stored, returned, or sent to another
+// thread or task. A callable's type says how a call uses what it captured, as the mode of `self` does for a method:
+// an `fn` reads it, an `inout fn` may change it, and a `sink fn` uses it up.
 
 import "std/io"
 
@@ -8,7 +9,7 @@ struct Report {
     lines: i32,
 }
 
-fn for_each(xs: Slice<i32>, f: borrow fn(i32)) {
+fn for_each(xs: Slice<i32>, f: inout fn(i32)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
@@ -16,9 +17,9 @@ fn for_each(xs: Slice<i32>, f: borrow fn(i32)) {
     }
 }
 
-fn count_where(xs: Slice<i32>, pred: borrow fn(i32) -> bool) -> i32 {
+fn count_where(xs: Slice<i32>, pred: fn(i32) -> bool) -> i32 {
     var n: i32 = 0
-    for_each(xs, |x| {
+    for_each(xs, inout [pred, n] |x| {
         if pred(x) {
             n += 1
         }
@@ -26,7 +27,7 @@ fn count_where(xs: Slice<i32>, pred: borrow fn(i32) -> bool) -> i32 {
     return n
 }
 
-fn sort_by(inout xs: Slice<i32>, before: borrow fn(i32, i32) -> bool) {
+fn sort_by(inout xs: Slice<i32>, before: fn(i32, i32) -> bool) {
     // insertion sort; the comparison is whatever the caller's closure says
     var i: usize = 1
     while i < xs.len() {
@@ -42,7 +43,7 @@ fn sort_by(inout xs: Slice<i32>, before: borrow fn(i32, i32) -> bool) {
 }
 
 impl Report {
-    fn each_line(self, f: borrow fn(i32)) {
+    fn each_line(self, f: inout fn(i32)) {
         var n: i32 = 0
         while n < self.lines {
             f(n)
@@ -51,36 +52,63 @@ impl Report {
     }
 }
 
-fn make_adder(n: i32) -> owned fn(i32) -> i32 {
-    return [n] |x| x + n
+fn make_adder(n: i32) -> fn(i32) -> i32 {
+    return [sink n] |x| x + n
+}
+
+fn make_counter() -> inout fn() -> i32 {
+    let n: i32 = 0
+    return [sink n] || {
+        n += 1
+        return n
+    }
+}
+
+fn double(x: i32) -> i32 {
+    return x * 2
+}
+
+struct Job {
+    run: Option<sink fn() -> str>,
 }
 
 fn main() -> i32 {
     var xs: Slice<i32> = [5, 3, 9, 1, 7]
 
     var total: i32 = 0
-    for_each(xs, |x| { total += x })               // 25
+    for_each(xs, inout [total] |x| { total += x })   // 25
 
     let limit: i32 = 4
-    let big = count_where(xs, |x| x > limit)       // 3 (5, 9, 7)
+    let big = count_where(xs, [limit] |x| x > limit) // 3 (5, 9, 7)
 
     var descending: bool = true
-    sort_by(inout xs, |a, b| {
+    sort_by(inout xs, [descending] |a, b| {
         if descending {
             return a > b
         }
         return a < b
-    })                                              // 9 7 5 3 1
+    })                                               // 9 7 5 3 1
 
     var acc: i32 = 0
     let r = Report { lines: 4 }
-    r.each_line(|i| { acc += i * 10 })             // 0 + 10 + 20 + 30
+    r.each_line(inout [acc] |i| { acc += i * 10 })   // 0 + 10 + 20 + 30
 
     let add10 = make_adder(10)
-    let sum = add10(32)                            // 42 (owned closure outlives make_adder)
+    let sum = add10(32)                              // 42 (the closure owns its n, so it outlives make_adder)
+
+    var next = make_counter()                        // calling an inout fn changes it, so it needs a var
+    let count = next() + next() + next()             // 1 + 2 + 3
+
+    let f = double                                   // a function used by its name captures nothing
+    let doubled = f(21)
+
+    let message = "done"
+    var job = Job { run: Option.Some([sink message] || message) }
+    let run = job.run.take().unwrap()                // a sink fn is used up by its call, so take it out first
+    let last = run()
 
     io.println("closures ok")
-    if total == 25 && big == 3 && xs[0] == 9 && xs[4] == 1 && acc == 60 && sum == 42 {
+    if total == 25 && big == 3 && xs[0] == 9 && xs[4] == 1 && acc == 60 && sum == 42 && count == 6 && doubled == 42 && last == "done" {
         return 0
     }
     return 1
