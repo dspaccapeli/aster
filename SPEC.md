@@ -257,7 +257,7 @@ For a value `p: Ptr<T>`:
 | `p.add(i)` | the pointer `i` elements further on (no bounds, no overflow check) |
 | `p.read()` | copy the element out; only for `@copy` `T` |
 | `p.take()` | move the element out, leaving the slot logically uninitialised; the caller owns the value |
-| `p.write(sink v)` | move `v` into the slot without dropping what was there |
+| `p.write(v)` | move `v` into the slot without dropping what was there |
 | `p.drop_in_place()` | run `T`'s drop glue on the slot |
 | `p.realloc(n)`, `p.free()` | `realloc`/`free` of the whole block |
 | `p.copy_from(src, n)` | `memmove` of `n` elements |
@@ -286,7 +286,7 @@ elements, which only its holder knows.
 - `var x = expr` — mutable binding (can be reassigned and passed as `inout`).
 
 ### 4.2 Copy vs. Move
-- Primitives, function pointers, and types explicitly annotated `@copy` (whose fields are all `@copy`) are **Copy**: assignment and `sink` calls copy bytes without invalidating the source.
+- Primitives, function pointers, and types explicitly annotated `@copy` (whose fields are all `@copy`) are **Copy**: assignment and passing to a `sink` parameter copy bytes without invalidating the source.
 - All other types are **Move-only**: assignment (`let b = a`) or passing to a `sink` parameter transfers ownership and marks the source `Moved`.
 - Because references cannot be stored in structs, **every move is a bitwise `memcpy`**.
 
@@ -297,7 +297,27 @@ Every parameter (including `self`) has one of three modes:
    ```sway
    advance(inout buf, 4)
    ```
-3. **`sink`:** Ownership transfer. Caller must write `sink` at the call site for move-only values (`consume(sink buf)`). Caller’s variable becomes `Moved`; callee is responsible for dropping it.
+3. **`sink`:** Ownership transfer. The parameter's mode moves the argument, so the call site names no mode:
+   ```sway
+   fn consume(sink buf: Buffer) { ... }
+
+   let buf = make_buffer()
+   consume(buf)                 // moves buf
+   ```
+   A move-only argument is moved and the caller's variable becomes `Moved`; the callee is responsible for dropping it. A
+   `@copy` argument is copied and a `str` shares its text, so the caller keeps using either. Ordinary, method, generic,
+   trait, function-value and closure calls all follow this rule, as does `Ptr<T>.write` (§3.6). A temporary moves into the
+   call. Every rule of §4.4 and §4.5 still applies: only whole values move, a borrowed (plain or `inout`) parameter cannot
+   be passed on to a `sink` parameter, one call cannot move a variable it also uses in another argument, and a variable
+   cannot be moved in only one branch or out of a loop. Writing `sink` at a call site (`consume(sink buf)`) is an error
+   that asks for the keyword to be removed.
+
+   Because the call does not say whether it moves, a change to a callee's parameter mode changes its callers. Making a
+   plain parameter `sink` moves an argument that was borrowed: a variable whose last use is that call is now dropped by the
+   callee, before the call returns, instead of at the end of the caller's scope, and a use of it after the call becomes a
+   `use of moved value` error. Removing `sink` makes the caller drop it at the end of its scope again. A `Drop`
+   with visible effects (closing a file, releasing a lock, ending a channel's stream) therefore happens at a different
+   point, so treat a parameter's mode as part of a function's interface.
 
 ### 3.5 Closures
 
@@ -345,8 +365,8 @@ rule in §4.4: a mutable capture behaves like `inout x`, a read-only capture lik
 This is the whole safety argument: while the call runs, nothing else can reach the captured variables.
 
 **Ownership inside a closure.** The body is checked like a function body whose captured variables are
-borrowed: it may read and assign them, but it may not move a captured value out (`sink`, return, or
-pass by `sink`). Captures must be alive where the closure is created. The closure drops only its own
+borrowed: it may read and assign them, but it may not move a captured value out (`match sink`, return, or
+pass it to a `sink` parameter). Captures must be alive where the closure is created. The closure drops only its own
 parameters and locals; captured variables are dropped by their owner as usual. `return` leaves the
 closure, `break`/`continue` cannot cross its boundary, and `?` returns from the closure.
 
@@ -377,14 +397,14 @@ thread) **owns** its captures instead of borrowing them. Its capture list says h
 
 ```sway
 fn adder(n: i32) -> owned fn(i32) -> i32 { return [n] |x| x + n }      // copies n
-let job: once fn() -> i32 = [sink buf] || send(sink buf)                 // moves buf in
+let job: once fn() -> i32 = [sink buf] || send(buf)                      // moves buf in
 struct Button { on_click: owned fn(i32) -> i32 }
-let h = thread.spawn([sink job] || work(sink job))
+let h = thread.spawn([sink job] || work(job))
 ```
 
 - **Two types.** `owned fn(A) -> R` can be called any number of times. `once fn(A) -> R` is used up by its call. Both
   are ordinary move-only values: they can be stored in fields, payloads and containers, returned, annotated on a
-  `let`, passed with `sink`, and bound to a type parameter. Dropping one drops what it captured.
+  `let`, passed to a `sink` parameter, and bound to a type parameter. Dropping one drops what it captured.
 - **Capture list.** `[sink a, b]` before the parameters. `sink a` moves `a` in, so `a` cannot be used afterwards;
   `b` copies a `@copy` value or a `str`. The list must name every variable the body uses; a closure that uses none
   may leave it out (`thread.spawn(|| work())`). A slice or a `borrow fn` cannot be captured, since they only borrow.
@@ -512,11 +532,11 @@ match sink res {
     Result.Err(e)  => return Result.Err(e),
 }
 ```
-- **Owning match:** `match sink x` gives the variable `x` to the match, as `f(sink x)` gives it to a call, and a match on
+- **Owning match:** `match sink x` gives the variable `x` to the match, as passing `x` to a `sink` parameter gives it to a call, and a match on
   a temporary (`match make() { ... }`) owns it too. Each arm then owns what it matched: its binding owns the payload and
   may move it (`return Result.Err(e)`), and whatever the arm does not move is dropped when it ends, the whole value in an
-  arm that binds no payload. `x` is moved after the match whichever arm ran, so no drop flag is needed (§4.5). Like a
-  `sink` argument, `match sink` takes a variable, not a field.
+  arm that binds no payload. `x` is moved after the match whichever arm ran, so no drop flag is needed (§4.5). Like an
+  argument to a `sink` parameter, `match sink` takes a variable, not a field.
 - Otherwise payload binding borrows from the matched value, read-only.
 - A payload binding is a bare name: the match decides whether it owns or borrows the payload, so no mode is written on
   it. A binding cannot change the payload in place.
@@ -530,7 +550,7 @@ match sink res {
 - On `Result<T, E>`: unwraps `Ok(v)` or executes `return Result.Err(e)`.
 - On `Option<T>`: unwraps `Some(v)` or executes `return Option.None`.
 
-`o?` treats `o` the way naming `o` would. Where a value is needed (`let b = o?`, a `sink` argument) and the payload is not
+`o?` treats `o` the way naming `o` would. Where a value is needed (`let b = o?`, an argument to a `sink` parameter) and the payload is not
 `@copy`, it moves the whole of `o`. Elsewhere (`o?.len()`) it borrows `o`, which stays usable. A `Result` whose error is not
 `@copy` gives the error away on the early return, so even a borrowing `?` needs an operand that the function owns.
 While a non-`@copy` payload is in use, the same statement may not also move `o` or pass it as `inout`:
@@ -916,7 +936,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 
 A value moved into `thread.spawn` belongs to that thread alone. What threads share goes through `std/sync`, whose types
 are *handles*: `clone()` gives another handle to the same mutex, value or channel, each handle is moved to its thread
-with `sink` like any value, and what they share is freed with the last handle. Nothing else is shared. What a closure takes
+with a `sink` capture like any value, and what they share is freed with the last handle. Nothing else is shared. What a closure takes
 to another thread, what it returns from there and what a handle holds must be `Sendable` (§6.3), so safe code has no data
 races as long as the `unsafe` code below it is right.
 
@@ -929,8 +949,8 @@ let h = thread.spawn([sink t] || {
 })
 let jobs = sync.Receiver<Job>.new(64)      // a bounded channel
 let tx = jobs.sender()
-tx.send(sink job)                          // waits while 64 are queued
-jobs.each(|job| run(sink job))             // until every sender is gone
+tx.send(job)                               // waits while 64 are queued
+jobs.each(|job| run(job))                  // until every sender is gone
 ```
 
 - `Mutex<T>.lock<R>(self, f: borrow fn(inout T) -> R) -> R` runs `f` with the lock held. `f` cannot keep the value
@@ -938,7 +958,7 @@ jobs.each(|job| run(sink job))             // until every sender is gone
   deadlocks. A panic aborts (D2), so there is no poisoning.
 - `Shared<T>.read<R>(self, f: borrow fn(T) -> R) -> R` reads a value nobody changes.
 - `Atomic` holds an `i64`: `load`, `store`, `add` (returns the new value), `compare_exchange`.
-- `Receiver<T>.new(capacity)` makes a channel; `sender()` adds a sender. `send(sink v) -> Option<T>` waits while the
+- `Receiver<T>.new(capacity)` makes a channel; `sender()` adds a sender. `send(sink v: T) -> Option<T>` waits while the
   channel is full and gives `v` back, as `Some(v)`, if no receiver is left. `recv() -> Option<T>` waits for a value and
   is `None` once the channel has had a sender and all of them are gone; `each(f)` loops until then. Several receivers
   share one stream, each value going to one of them. There is no `close`: dropping the senders ends the stream.
@@ -952,7 +972,7 @@ jobs.each(|job| run(sink job))             // until every sender is gone
 
 ```sway
 while sync.select(|s| {
-    s.recv(jobs, |job| run(sink job))
+    s.recv(jobs, |job| run(job))
     s.recv(quit, |q| { stop = true })
     s.timeout(5000, || io.eprintln("idle"))
 }) { if stop { break } }
@@ -982,8 +1002,8 @@ scale(inout v.as_slice(), 2.0)
   Aster over `s.as_ptr()`, and panics if `mid` is past the end.
 - While four `join`s per CPU are already running, `g` runs here after `f` instead, so deeply nested joins do not flood the
   scheduler.
-- Two threads may read the same variable at once. That is safe because a value changes only through `inout` or
-  `sink`, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
+- Two threads may read the same variable at once. That is safe because a value changes only through an `inout`
+  argument or a `sink` capture, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
   through `Ptr` is not `Sendable`, so the closures cannot use it, unless its package promises that this is safe (§6.3).
 
 > **Implementation note:** where the runtime cannot switch stacks (§10.3), `g` runs on an OS thread, and at most one per CPU.
@@ -1041,7 +1061,7 @@ let l = net.listen("127.0.0.1", 8080)?
 while true {
     let c = l.accept()?
     task.spawn([sink c] || {
-        match serve(sink c) {
+        match serve(c) {
             Result.Ok(n) => return n
             Result.Err(e) => return 1
         }
@@ -1053,7 +1073,7 @@ while true {
   `Listener.accept()`, `connect(host, port)`. Dropping a `Listener` or a `Conn` closes it.
 - `Conn.read(max)` returns what has arrived, up to `max` bytes, as a `str` that need not be UTF-8, and `""` once the
   peer has closed. `Conn.write(data)` writes all of `data`. Both take `inout self`: one task at a time uses a
-  connection, and it moves to another with `sink`.
+  connection, and it moves to another with a `sink` capture.
 - `accept_timeout`, `connect_timeout`, `read_timeout` and `write_timeout` take a limit in milliseconds; the error's
   `is_timeout()` says that it passed. `Conn.shutdown_read`, `shutdown_write` and `shutdown` close one or both directions.
 - In a task, a call that would block parks the task until the socket is ready. A thread just waits. Any number of

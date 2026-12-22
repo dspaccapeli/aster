@@ -127,8 +127,8 @@ fn worker(sink t: Tag) -> i32 {
 }
 
 fn main() -> i32 {
-    let h1 = thread.spawn(|| worker(sink Tag { which: 0 }))
-    let h2 = thread.spawn(|| worker(sink Tag { which: 1 }))
+    let h1 = thread.spawn(|| worker(Tag { which: 0 }))
+    let h2 = thread.spawn(|| worker(Tag { which: 1 }))
     let _ = h1.join()
     let _ = h2.join()
     return 0

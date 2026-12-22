@@ -54,7 +54,7 @@ fn main() -> i32 {
             return 0
         }))
     }
-    join_all(sink hs)
+    join_all(hs)
     io.println(count.lock(|n| n))
 
     // A worker pool: 4 receivers share one channel; the results come back on another.
@@ -74,20 +74,20 @@ fn main() -> i32 {
             return handled
         }))
     }
-    core.drop(sink jobs)
+    core.drop(jobs)
     for n in 1..101 {
         submit.send(Job { n: n as i64 })
     }
-    core.drop(sink submit) // the workers' streams end, and so does results once they are gone
+    core.drop(submit) // the workers' streams end, and so does results once they are gone
     var total: i64 = 0
     results.each(|sq| { total += sq })
     io.println(total)
-    io.println(join_all(sink workers))
+    io.println(join_all(workers))
 
     // Sending when no receiver is left gives the value back.
     let gone = sync.Receiver<str>.new(1)
     let orphan = gone.sender()
-    core.drop(sink gone)
+    core.drop(gone)
     match orphan.send("kept") {
         Option.Some(s) => io.println(s)
         Option.None => io.println("sent?")
@@ -97,8 +97,8 @@ fn main() -> i32 {
     let pending = sync.Receiver<Job>.new(2)
     let p = pending.sender()
     p.send(Job { n: -1 })
-    core.drop(sink p)
-    core.drop(sink pending)
+    core.drop(p)
+    core.drop(pending)
 
     // Shared, read from threads; Atomic.
     let words = sync.Shared<vec.Vec<str>>.new(vec.Vec<str>.new())
@@ -113,7 +113,7 @@ fn main() -> i32 {
             return n as i32
         }))
     }
-    join_all(sink readers)
+    join_all(readers)
     let swapped = hits.compare_exchange(3, 30)
     io.println(hits.load())
     if !swapped {

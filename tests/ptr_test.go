@@ -85,7 +85,7 @@ fn new_tag_vec(n: usize) -> TagVec {
 
 impl TagVec {
     fn push(inout self, sink t: Tag) {
-        unsafe { self.ptr.add(self.len).write(sink t) }
+        unsafe { self.ptr.add(self.len).write(t) }
         self.len += 1
     }
 
@@ -112,8 +112,8 @@ impl Drop for TagVec {
 // Works for every T, including move-only ones, because it only moves bits.
 unsafe fn swap<T>(a: Ptr<T>, b: Ptr<T>) {
     let tmp = a.take()
-    a.write(sink b.take())
-    b.write(sink tmp)
+    a.write(b.take())
+    b.write(tmp)
 }
 
 unsafe fn zero_pair<T>(a: Ptr<T>, n: usize) -> bool {
@@ -216,8 +216,8 @@ impl Drop for R {
 fn main() -> i32 {
     let p: Ptr<R> = ptr_null()
     let r = R { id: 1 }
-    unsafe { p.write(sink r) }
-    unsafe { p.write(sink r) }
+    unsafe { p.write(r) }
+    unsafe { p.write(r) }
     return 0
 }`, `use of moved value`},
 		{"unknown pointer method", `fn main() -> i32 {

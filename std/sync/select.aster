@@ -49,7 +49,7 @@ pub struct Select {
 // waits on has ended and it has no timeout.
 //
 //     while sync.select(|s| {
-//         s.recv(jobs, |job| run(sink job))
+//         s.recv(jobs, |job| run(job))
 //         s.recv(quit, |q| { stop = true })
 //         s.timeout(5000, || io.eprintln("idle"))
 //     }) { if stop { break } }
@@ -147,7 +147,7 @@ impl Select {
         match poll(rx) {
             Polled.Value(v) => {
                 self.done = true
-                f(sink v)
+                f(v)
             }
             Polled.Empty => {
                 self.live += 1
@@ -171,7 +171,7 @@ impl Select {
             let idx = slot as usize
             let v = f()
             unsafe {
-                tx.buf.add(idx).write(sink v)
+                tx.buf.add(idx).write(v)
                 aster_chan_sent(tx.raw, idx)
             }
             self.done = true

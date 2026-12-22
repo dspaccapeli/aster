@@ -163,7 +163,7 @@ fn main() -> i32 {
     let b = make(32)
     let c = pass_through(make(8))
     let slot = Slot.Full(mem.new_buffer(12))   // payload of an imported droppable type
-    let n = consume(sink a)          // a moved: freed inside consume
+    let n = consume(a)               // a moved: freed inside consume
     var r = make(4)
     r = make(5)                      // old buffer dropped on reassignment
     r.buf.resize(64)

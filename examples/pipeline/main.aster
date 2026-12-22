@@ -56,7 +56,7 @@ fn main() -> i32 {
     match accumulate(inout stats, items) {
         Result.Ok(sum) => {
             io.println("Accumulate succeeded!")
-            let _ = close_session(sink sess)
+            let _ = close_session(sess)
             if sum == 42 && stats.count == 3 {
                 io.println("All checks passed!")
                 return 0
@@ -67,7 +67,7 @@ fn main() -> i32 {
                 ParseErr.Empty => io.println("Error: empty slice"),
                 ParseErr.Negative(_) => io.println("Error: negative item"),
             }
-            let _ = close_session(sink sess)
+            let _ = close_session(sess)
         }
     }
     return 1

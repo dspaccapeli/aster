@@ -47,7 +47,7 @@ fn main() -> i32 {
     var r = Resource { tag: 65 } // 'A'
     bump(inout r)                // now 'B'
     let t = inspect(r)
-    let consumed = consume(sink r) // drops 'B' inside consume
+    let consumed = consume(r) // drops 'B' inside consume
 
     // 2. Re-initialize moved var + overwrite alive var (drops old 'C', then 'D' at exit)
     r = Resource { tag: 67 } // 'C'
@@ -176,7 +176,7 @@ fn consume(sink r: Res) {}
 fn inspect(r: Res) -> i32 { return r.id }
 fn main() -> i32 {
     let r = Res { id: 1 }
-    consume(sink r)
+    consume(r)
     return inspect(r)
 }
 `,
@@ -255,7 +255,7 @@ fn consume(sink r: Res) {}
 fn main() -> i32 {
     let r = Res { id: 1 }
     if true {
-        consume(sink r)
+        consume(r)
     }
     return 0
 }
@@ -293,7 +293,7 @@ fn main() -> i32 {
     let r = Res { id: 1 }
     var i = 0
     while i < 2 {
-        consume(sink r)
+        consume(r)
         i += 1
     }
     return 0

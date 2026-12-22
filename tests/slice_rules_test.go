@@ -80,7 +80,7 @@ func TestSliceCannotBeSentToAThread(t *testing.T) {
 fn work(sink s: Slice<i32>) -> i32 { return s[0] }
 fn main() -> i32 {
     let s: Slice<i32> = [1]
-    return thread.spawn([sink s] || work(sink s)).join()
+    return thread.spawn([sink s] || work(s)).join()
 }`
 	if err := os.WriteFile(filepath.Join(dir, "main.aster"), []byte(src), 0644); err != nil {
 		t.Fatal(err)
@@ -117,8 +117,8 @@ fn fill<T>(inout s: Slice<T>, sink v: T) { s[1] = v }
 fn main() -> i32 {
     var s: Slice<R> = [mk(1), mk(2)]
     s[0] = mk(3)                     // drops 1
-    let n = set(inout s[0], sink mk(4)) // drops 3
-    fill(inout s, sink mk(5))        // drops 2
+    let n = set(inout s[0], mk(4)) // drops 3
+    fill(inout s, mk(5))             // drops 2
     var w = W { r: mk(6) }
     w.r = mk(7)                      // drops 6
     mark()

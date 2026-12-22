@@ -448,7 +448,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			}
 		}
 
-		c.checkArgMode(e, i, p.Mode, got, sig.Name)
+		c.checkArgMode(e, i, p.Mode, sig.Name)
 	}
 
 	// Verify all type params were inferred and satisfy their trait bounds.
@@ -568,14 +568,14 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
 		}
 		if i+paramOffset < len(sig.Params) {
-			c.checkArgMode(e, i, sig.Params[i+paramOffset].Mode, got, sig.Name)
+			c.checkArgMode(e, i, sig.Params[i+paramOffset].Mode, sig.Name)
 		}
 	}
 }
 
-// checkArgMode checks that argument i of call e, of type got, is written with the keyword that its parameter's mode
-// asks for, and that an inout one is a place that can change.
-func (c *Checker) checkArgMode(e ast.Expr, i int, mode ast.ParamMode, got *Type, fnName string) {
+// checkArgMode checks that argument i of call e is written with the keyword that its parameter's mode asks for: `inout`
+// for an inout parameter, which must be a place that can change, and none for the others.
+func (c *Checker) checkArgMode(e ast.Expr, i int, mode ast.ParamMode, fnName string) {
 	a := e.Args[i]
 	arg := c.file.Exprs[a]
 	var callMode ast.ParamMode
@@ -589,26 +589,15 @@ func (c *Checker) checkArgMode(e ast.Expr, i int, mode ast.ParamMode, got *Type,
 		}
 		c.checkAssignable(a)
 	case ast.ModeSink:
+		// The parameter moves a non-@copy argument and copies a @copy one; the call site names no mode.
 		if callMode == ast.ModeInout {
-			c.diags.Add(arg.Span, "argument %d to %q expects 'sink', got 'inout'", i+1, fnName)
-		} else if got != nil && got != Invalid && !got.IsCopy && got.Kind != KindStr && callMode != ast.ModeSink && !c.isVariantValue(a) && c.checked.FnClosureExprs[a] == nil {
-			// Move-only variables need an explicit `sink` at the call site. Temporaries, like struct literals, do not.
-			if arg.Kind == ast.ExprIdent || arg.Kind == ast.ExprField {
-				c.diags.Add(arg.Span, "argument %d to %q moves non-@copy value; write 'sink' explicitly", i+1, fnName)
-			}
+			c.diags.Add(arg.Span, "argument %d to %q is a sink parameter, cannot pass inout: write it without 'inout'", i+1, fnName)
 		}
 	case ast.ModeLet:
 		if callMode != ast.ModeLet {
 			c.diags.Add(arg.Span, "argument %d to %q is a plain (read-only) parameter, cannot pass %s", i+1, fnName, callMode)
 		}
 	}
-}
-
-// isVariantValue reports whether eid names an enum variant without a payload, such as `Option<R>.None`: a
-// new value, not a place to move from.
-func (c *Checker) isVariantValue(eid ast.ExprID) bool {
-	_, ok := c.checked.VariantExprs[eid]
-	return ok
 }
 
 // satisfies reports whether t may be passed for a type parameter bounded by tr. Inside a generic function, one of its

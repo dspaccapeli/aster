@@ -37,7 +37,7 @@ impl<T> Own<T> {
 
     // Moves v into element i without dropping what was there.
     pub unsafe fn write(inout self, i: usize, sink v: T) {
-        self.p.add(i).write(sink v)
+        self.p.add(i).write(v)
     }
 
     // Moves element i out, leaving it uninitialized.

@@ -255,18 +255,18 @@ fn main() -> i32 {
 }`, "two closure arguments capture"},
 		{"cannot move a captured value out", closureHeader + `fn main() -> i32 {
     let r = mk(1)
-    run(|| { take(sink r) })
+    run(|| { take(r) })
     return 0
 }`, "cannot move captured variable"},
 		{"cannot capture a moved value", closureHeader + `fn main() -> i32 {
     let r = mk(1)
-    take(sink r)
+    take(r)
     run(|| { let n = r.id })
     return 0
 }`, "which has been moved"},
 		{"closure parameter dropped exactly once", closureHeader + `fn main() -> i32 {
-    run_r(|r| { take(sink r)
-        take(sink r) })
+    run_r(|r| { take(r)
+        take(r) })
     return 0
 }`, "use of moved value"},
 		{"loop control cannot cross the closure boundary", closureHeader + `fn main() -> i32 {

@@ -63,12 +63,12 @@ fn main() -> i32 {
 		{"inside an Option", m(`let s = sync.Shared<Option<Tally>>.new(Option.Some(tally()))`), `its part "Some.cell" is a Ptr<i64>`},
 		{"inside a Map", m(`let s = sync.Shared<map.Map<i64, Tally>>.new(map.Map<i64, Tally>.new())`), `holds`},
 		{"behind a type that holds itself", sendableHead + `struct Tree { kids: vec.Vec<Tree>, count: Tally }
-fn f(sink t: Tree) { let s = sync.Shared<Tree>.new(sink t) }
+fn f(sink t: Tree) { let s = sync.Shared<Tree>.new(t) }
 fn main() -> i32 { return 0 }`, `Tree is not Sendable: its part "count.cell"`},
 		{"recursive generic type with a late pointer field", sendableHead + `struct Node<T> { next: Option<sync.Shared<Node<T>>>, p: Ptr<T> }
 fn main() -> i32 {
     let node = Node<i64> { next: Option.None, p: ptr_null() }
-    let s = sync.Shared<Node<i64>>.new(sink node)
+    let s = sync.Shared<Node<i64>>.new(node)
     return 0
 }`, `Node<i64> is not Sendable: its part "p" is a Ptr<i64>`},
 
@@ -85,7 +85,7 @@ fn main() -> i32 {
     let t = thread.spawn([sink f] || f())
     t.join()`), noSay},
 		{"a plain closure as the thread's function", m(`let f: once fn() -> i64 = || 1
-    let t = thread.spawn(sink f)`), `expected @sendable once fn`},
+    let t = thread.spawn(f)`), `expected @sendable once fn`},
 		{"the thread's result", m(`let t = thread.spawn(|| tally())`), `"spawn" may use its T on another thread: ` + tallyWhy},
 		{"two closures that only read", m(`let x = tally()
     both(|| x.bump(), || x.bump())`), `cannot use "x": ` + tallyWhy},
@@ -120,7 +120,7 @@ fn main() -> i32 { return 0 }`, `"f" may run on two threads at once here`},
 fn main() -> i32 { return 0 }`, `"f" may run on two threads at once here`},
 
 		// Generic code.
-		{"a type parameter with no bound", sendableHead + `fn share<T>(sink v: T) -> sync.Shared<T> { return sync.Shared<T>.new(sink v) }
+		{"a type parameter with no bound", sendableHead + `fn share<T>(sink v: T) -> sync.Shared<T> { return sync.Shared<T>.new(v) }
 fn main() -> i32 { return 0 }`, `T is not Sendable: it is the type parameter T, which has no Sendable bound`},
 		{"a bound that is not met", sendableHead + `fn keep<T: Sendable>(sink v: T) {}
 fn main() -> i32 {
@@ -295,7 +295,7 @@ fn make(n: i64) -> @sendable owned fn() -> i64 { return [n] || n }
 fn forget(n: i64) -> owned fn() -> i64 { return make(n) }
 struct Holder { f: owned fn() -> i64 }
 fn first<T>(sink f: owned fn() -> T) -> T { return f() }
-fn share<T: Sendable>(sink v: T) -> sync.Shared<T> { return sync.Shared<T>.new(sink v) }
+fn share<T: Sendable>(sink v: T) -> sync.Shared<T> { return sync.Shared<T>.new(v) }
 fn again<T>(s: sync.Shared<T>) -> sync.Shared<T> { return s.clone() }
 
 // Counts with no Ptr and no vouch, through an exclusive pointer.
@@ -455,7 +455,7 @@ fn noop() {}
 fn on_event(sink f: owned fn()) {
     unsafe {
         let p: Ptr<owned fn()> = ptr_alloc(1)
-        p.write(sink f)
+        p.write(f)
         keep_handler(p.as_raw())
         p.drop_in_place()
         p.free()

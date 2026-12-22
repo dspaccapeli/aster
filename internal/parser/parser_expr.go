@@ -53,14 +53,27 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 	}
 
 	for {
-		// Postfix call: expr([inout|sink] arg1, ...)
+		// Postfix call: expr([inout] arg1, ...)
 		if p.accept(lexer.LParen) {
 			prev := p.allowStructLit
 			p.allowStructLit = true
 			var args []ast.ExprID
 			var argModes []ast.ParamMode
 			for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
-				mode, _ := p.parseParamMode()
+				mode := ast.ModeLet
+				switch p.cur().Kind {
+				case lexer.KwInout:
+					p.advance()
+					mode = ast.ModeInout
+				case lexer.KwLet:
+					// The parameter's mode decides how a plain argument is passed, so there is nothing for `let` to say.
+					p.diags.Add(p.cur().Span, "`let` is not a parameter mode: leave it out, the parameter decides whether the argument is borrowed or moved")
+					p.advance()
+				case lexer.KwSink:
+					// A sink parameter moves its argument by itself, so the call site no longer says so.
+					p.diags.Add(p.cur().Span, "'sink' is not written at a call site: a sink parameter moves its argument, so write `f(x)` instead of `f(sink x)`")
+					p.advance()
+				}
 				arg := p.parseExpr(0)
 				if arg == ast.NoExpr {
 					break

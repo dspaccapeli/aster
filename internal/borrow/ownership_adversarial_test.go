@@ -22,7 +22,7 @@ fn t() {
                 continue
             }
         }
-        take(sink r)
+        take(r)
         i += 1
     }
 }
@@ -38,7 +38,7 @@ func TestBreakAfterMoveDoesNotDropTheMovedValue(t *testing.T) {
 fn t() {
     while true {
         let r = mk(1)
-        take(sink r)
+        take(r)
         break
     }
 }
@@ -75,7 +75,7 @@ fn t() {
     while true {
         let b = mk(2)
         for i in 0..3 {
-            take(sink b)
+            take(b)
         }
     }
 }
@@ -88,7 +88,7 @@ fn t(e: E) {
     let r = mk(1)
     match e {
         E.A => {
-            take(sink r)
+            take(r)
             return
         }
         E.B => {
@@ -108,9 +108,9 @@ func TestMatchWhereEveryArmReturnsLeavesNothingToMerge(t *testing.T) {
 fn t(e: E) -> i32 {
     let r = mk(1)
     match e {
-        E.A => { take(sink r)
+        E.A => { take(r)
                  return 1 }
-        E.B => { take(sink r)
+        E.B => { take(r)
                  return 2 }
     }
 }
@@ -122,7 +122,7 @@ func TestTryAfterMoveDoesNotDropMovedValue(t *testing.T) {
 fn t(o: Option<i32>) -> Option<i32> {
     let a = mk(1)
     let b = mk(2)
-    take(sink a)
+    take(a)
     let v = o?
     return Option.Some(v)
 }
@@ -140,7 +140,7 @@ fn t() -> i32 {
     let r = mk(1)
     {
         let r = mk(2)
-        take(sink r)
+        take(r)
     }
     return peek(r)
 }
@@ -165,7 +165,7 @@ func TestUseOfOuterValueAfterInnerShadowIsMoved(t *testing.T) {
 	mustFail(t, prelude+`
 fn t() -> i32 {
     let r = mk(1)
-    take(sink r)
+    take(r)
     {
         let r = mk(2)
     }
@@ -178,7 +178,7 @@ func TestReinitializationOnOnlyOneBranchIsConditional(t *testing.T) {
 	mustFail(t, prelude+`
 fn t(c: bool) {
     var r = mk(1)
-    take(sink r)
+    take(r)
     if c {
         r = mk(2)
     }
@@ -190,7 +190,7 @@ func TestReinitializationOnBothBranchesRestoresTheValue(t *testing.T) {
 	a := mustPass(t, prelude+`
 fn t(c: bool) {
     var r = mk(1)
-    take(sink r)
+    take(r)
     if c {
         r = mk(2)
     } else {
@@ -208,9 +208,9 @@ func TestMoveThenReinitializeThenMoveAgain(t *testing.T) {
 	mustPass(t, prelude+`
 fn t() {
     var r = mk(1)
-    take(sink r)
+    take(r)
     r = mk(2)
-    take(sink r)
+    take(r)
     r = mk(3)
 }
 `)
@@ -220,7 +220,7 @@ func TestFieldAssignmentOnMovedValueIsRejected(t *testing.T) {
 	mustFail(t, prelude+`
 fn t() {
     var r = mk(1)
-    take(sink r)
+    take(r)
     r.id = 5
 }
 `, "use of moved value")
@@ -230,7 +230,7 @@ func TestUseOfMovedValueInLoopCondition(t *testing.T) {
 	mustFail(t, prelude+`
 fn t() {
     let r = mk(1)
-    take(sink r)
+    take(r)
     while peek(r) > 0 { }
 }
 `, "use of moved value")
@@ -239,7 +239,7 @@ fn t() {
 func TestMovingInoutParameterIsRejected(t *testing.T) {
 	mustFail(t, prelude+`
 fn t(inout r: R) {
-    take(sink r)
+    take(r)
 }
 `, "borrowed parameter")
 }
@@ -275,7 +275,7 @@ fn t(a: bool, b: bool) {
     let r = mk(1)
     if a {
         if b {
-            take(sink r)
+            take(r)
         }
     }
 }
@@ -287,7 +287,7 @@ func TestBothBranchesTerminateSoNothingFollowsToCheck(t *testing.T) {
 fn t(c: bool) -> i32 {
     let r = mk(1)
     if c {
-        take(sink r)
+        take(r)
         return 1
     } else {
         return 2
@@ -304,7 +304,7 @@ func TestReassignInsideLoopOfVariableMovedBeforeTheLoopIsRejected(t *testing.T) 
 	mustFail(t, prelude+`
 fn t() {
     var r = mk(1)
-    take(sink r)
+    take(r)
     var i = 0
     while i < 3 {
         r = mk(i)
@@ -318,7 +318,7 @@ func TestReassignInsideForLoopOfVariableMovedBeforeTheLoopIsRejected(t *testing.
 	mustFail(t, prelude+`
 fn t() {
     var r = mk(1)
-    take(sink r)
+    take(r)
     for i in 0..3 {
         r = mk(i)
     }
@@ -332,7 +332,7 @@ func TestReinitializeThenBreakIsRejected(t *testing.T) {
 	mustFail(t, prelude+`
 fn t(c: bool) {
     var r = mk(1)
-    take(sink r)
+    take(r)
     while c {
         r = mk(2)
         break
@@ -345,7 +345,7 @@ func TestReinitializeThenContinueIsRejected(t *testing.T) {
 	mustFail(t, prelude+`
 fn t() {
     var r = mk(1)
-    take(sink r)
+    take(r)
     var i = 0
     while i < 3 {
         i += 1
@@ -389,7 +389,7 @@ func TestLoopThatLeavesMovedVariableMovedIsAccepted(t *testing.T) {
 	mustPass(t, prelude+`
 fn t() {
     var r = mk(1)
-    take(sink r)
+    take(r)
     var i = 0
     while i < 3 {
         i += 1

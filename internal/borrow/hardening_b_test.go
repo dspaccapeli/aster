@@ -51,19 +51,19 @@ struct Holder { f: owned fn(inout Holder) -> i32 }
 		{
 			"move in later arg while earlier arg borrows",
 			`let r = R { id: 1 }
-use_two(r, take_r(sink r))`,
+use_two(r, take_r(r))`,
 			"already in use in the same call",
 		},
 		{
 			"move in arg while receiver borrows",
 			`let r = R { id: 1 }
-let _ = r.method(take_r(sink r))`,
+let _ = r.method(take_r(r))`,
 			"already in use in the same call",
 		},
 		{
 			"move in later arg while earlier arg passes inout",
 			`var r = R { id: 1 }
-use_inout(inout r, take_r(sink r))`,
+use_inout(inout r, take_r(r))`,
 			"already in use in the same call",
 		},
 		{
@@ -81,7 +81,7 @@ use_two(xs[0], take_s(inout xs))`,
 		{
 			"owned fn callee moved in its own argument",
 			`let g: owned fn(i32) -> i32 = |x| x
-let _ = g(drop_g(sink g))`,
+let _ = g(drop_g(g))`,
 			"already in use in the same call",
 		},
 		{

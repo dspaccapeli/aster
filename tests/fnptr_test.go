@@ -83,10 +83,10 @@ fn main() -> i32 {
 		{"sink through a fn value moves", `fn main() -> i32 {
     let f = eat
     let r = R { v: 1 }
-    f(sink r)
+    f(r)
     return r.v
 }`, "moved"},
-		{"calling a generic fn type", `fn g<T>(sink x: T, f: fn(sink T) -> i32) -> i32 { return f(sink x) }
+		{"calling a generic fn type", `fn g<T>(sink x: T, f: fn(sink T) -> i32) -> i32 { return f(x) }
 fn main() -> i32 { return 0 }`, "mentions a type parameter"},
 	}
 	for _, tc := range cases {

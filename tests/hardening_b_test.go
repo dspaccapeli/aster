@@ -190,7 +190,7 @@ fn main() -> i32 {
     let b = OuterPriv { inner: InnerPriv { v: 7 } }
     if !a.eq(b) { return 23 }
     let go = GenOuter<Tracked> { inner: GenInner<Tracked> { v: Tracked { drops: drops.clone() } } }
-    discard(sink go)
+    discard(go)
     if drops.load() != 5 { return 24 }
 
     return 0

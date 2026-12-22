@@ -16,7 +16,7 @@ fn main() -> i32 {
         })
     }
     let submit = jobs.sender()
-    core.drop(sink jobs)
+    core.drop(jobs)
     task.spawn([sink submit] || {
         for i in 0..2000000 { submit.send(i as i64) }
         return 0

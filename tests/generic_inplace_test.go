@@ -34,8 +34,8 @@ fn wrap<T>(sink x: T, keep: bool) -> Option<T> {
     return Option.None
 }
 fn nest<T>(sink x: T) -> Option<Option<T>> { return Option.Some(Option.Some(x)) }
-fn apply<T>(sink x: T, f: borrow fn(sink T) -> Option<T>) -> Option<T> { return f(sink x) }
-fn lift<T>(sink x: T) -> Option<T> { return apply(sink x, |y| Option.Some(y)) }
+fn apply<T>(sink x: T, f: borrow fn(sink T) -> Option<T>) -> Option<T> { return f(x) }
+fn lift<T>(sink x: T) -> Option<T> { return apply(x, |y| Option.Some(y)) }
 
 // Scrutinees read in place: a sink parameter, a let parameter.
 fn pick<T>(sink r: Result<T, T>) -> T {
@@ -92,7 +92,7 @@ fn take_overwrite<T>(p: Ptr<Option<T>>, sink y: T) {
 fn main() -> i32 {
     show(wrap(res("a"), true))
     show(wrap(res("b"), false))
-    match nest(res("c")) { Option.Some(inner) => { show(sink inner) }, Option.None => {} }
+    match nest(res("c")) { Option.Some(inner) => { show(inner) }, Option.None => {} }
     show(lift(res("d")))
     let e = pick(Result<Res, Res>.Ok(res("e")))
     let f = pick(Result<Res, Res>.Err(res("f")))

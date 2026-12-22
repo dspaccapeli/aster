@@ -251,8 +251,8 @@ func TestDiagnosticsLiveSyntaxTypeBorrowAndClear(t *testing.T) {
 		"fn take(sink b: Box) {}",
 		"fn main() {",
 		"    let b = Box { v: 1 }",
-		"    take(sink b)",
-		"    take(sink b)",
+		"    take(b)",
+		"    take(b)",
 		"}",
 	}, "\n") + "\n"
 	c.sendNotification("textDocument/didChange", DidChangeTextDocumentParams{
