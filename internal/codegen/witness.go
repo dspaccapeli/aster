@@ -64,7 +64,7 @@ func (e *Emitter) emitWitnessDecls(onlyLocal bool) {
 }
 
 func (e *Emitter) witnessMethodField(m *types.FnSig) string {
-	retC := e.cType(m.Return, false)
+	retC := e.cReturnType(m.Return, false)
 	params := []string{"const void*"} // the table itself, for one built at run time
 
 	if m.Return == types.SelfType {
@@ -344,7 +344,7 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl, linkage string) {
 	for _, tm := range impl.Trait.Methods {
 		sig := impl.Methods[tm.Name]
 		thunkName := MangleThunk(e.pkgName, tsym, impl.Trait.Name, tm.Name)
-		retC := e.cType(tm.Return, false)
+		retC := e.cReturnType(tm.Return, false)
 		thunkParams := []string{"const void* _w"}
 		var callArgs []string
 		if tm.Return == types.SelfType {

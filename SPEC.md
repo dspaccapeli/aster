@@ -150,7 +150,8 @@ Pattern     = "_"
 - Signed integers: `i8`, `i16`, `i32`, `i64`, `isize`
 - Unsigned integers: `u8`, `u16`, `u32`, `u64`, `usize`
 - Floating point: `f32`, `f64`
-- `void` (unit type; lowered to 1 byte in generic type descriptors so every type has size `>= 1`)
+- `void` (unit type). It has one value, which a call that returns nothing gives, and it can be stored, passed and used as
+  a type argument like any other: `let x = work()`, `Option<void>`. It takes 1 byte, so every type has size `>= 1`.
 - `rawptr`: an untyped pointer, also `@copy`. It exists to interface with `extern "C"` code and to build the runtime-backed
   parts of the standard library. The compiler does not track what it points to or who frees it. It has no operations.
 - `Ptr<T>`: an unchecked typed pointer, also `@copy`, the primitive that library types such as vectors are built from.
@@ -366,7 +367,8 @@ parameters: `map_all(xs, double)`.
 environment is a stack struct in the creating function holding one pointer per captured variable. A closure
 value is `AsterClosure { fn, env }` (`runtime.h`). Every closure, borrowed or owned, is called by one C convention,
 `void fn(void* env, void* out_ret, void* param...)`, with a pointer to each argument and to storage for the result (`NULL`
-if there is none). So generic code and code that knows the types can call each other's closures.
+is allowed for `void`). When supplied, the result storage is initialized even for `void`. So generic code and code that
+knows the types can call each other's closures.
 
 #### Owned closures
 
@@ -767,8 +769,9 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 | Aster Type | C11 Representation |
 | :--- | :--- |
 | `i32`, `u64`, `bool`, `f64` | `int32_t`, `uint64_t`, `bool`, `double` |
+| `void` | `AsterVoid`, a `uint8_t`, wherever a value is stored; C's `void` as a function's return type |
 | `Slice<T>` | `typedef struct { T* ptr; size_t len; } aster_Slice_<T>;`, one shared definition per element type, guarded so every package header can emit it (and `Option`/`Result` likewise). Generic code sees `aster_Slice_void`, the same layout with an untyped pointer. |
-| `Ptr<T>` | `T*` (`void*` in generic code) |
+| `Ptr<T>` | `T*` (`void*` in generic code). `Ptr<void>` is C's `void*` |
 | `struct Point { x: f64, y: f64 }` | `typedef struct { double x; double y; } pkg_Point;` |
 | `enum Res { Ok(i32), Err(u8) }` | `typedef struct { uint32_t tag; union { int32_t Ok; uint8_t Err; }; } pkg_Res;` |
 | `let x: T` param | `const T* x` (or `T x` if `@copy` or `str`) |

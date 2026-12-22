@@ -25,14 +25,11 @@ jobs:
       - name: Go vet
         run: go vet ./...
 
-      - name: Unit and driver tests
-        run: go test ./...
-
-      - name: Sanitizers (clang ASan/LSan, TSan, UBSan)
+      - name: Tests and sanitizers (clang ASan/LSan, TSan, UBSan)
         env:
           CC: clang
           ASTER_TEST_SANITIZERS: "1"
-        run: go test ./tests
+        run: go test ./...
 
       - name: Sanitizers (gcc ASan/LSan, TSan, UBSan)
         env:
@@ -53,13 +50,10 @@ jobs:
       - name: Go vet
         run: go vet ./...
 
-      - name: Unit and integration tests
-        run: go test ./...
-
-      - name: Sanitizers (clang ASan, TSan, UBSan)
+      - name: Tests and sanitizers (clang ASan, TSan, UBSan)
         env:
           ASTER_TEST_SANITIZERS: "1"
-        run: go test ./tests -run 'TestSanitizer|TestHardening|TestRuntimeParkerHookContract|TestAsterTest|TestBorrowClosureInsideGenericOnceFn'
+        run: go test ./...
 
   tree-sitter:
     name: Tree-sitter grammar

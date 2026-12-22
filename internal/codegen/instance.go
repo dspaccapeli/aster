@@ -148,7 +148,9 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	case opaque(g.Return):
 		pre = append(pre, fmt.Sprintf("%s r;", e.cType(s.Return, false)))
 		args = append(args, "&r")
-		post = append(post, "return r;")
+		if s.Return != types.Void {
+			post = append(post, "return r;")
+		}
 	case g.Return.Kind == types.KindSlice && e.cType(g.Return, false) != e.cType(s.Return, false):
 		ret = fmt.Sprintf("%s s = ", e.cType(g.Return, false))
 		post = append(post, fmt.Sprintf("return (%s){ .ptr = s.ptr, .len = s.len };", e.cType(s.Return, false)))
@@ -206,9 +208,6 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 		retTmp = e.freshTmp("gret")
 		if opaque(retT) {
 			e.preStmts = append(e.preStmts, e.opaqueStorage(retT, retTmp))
-			cargs = append(cargs, retTmp)
-		} else if retT == types.Void {
-			e.preStmts = append(e.preStmts, fmt.Sprintf("uint8_t %s[1];", retTmp)) // a closure that returns nothing
 			cargs = append(cargs, retTmp)
 		} else {
 			e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s;", e.cType(retT, false), retTmp))
@@ -385,7 +384,7 @@ func (e *Emitter) emitAdapters(header, protos bool) {
 
 // witnessFnProto is the prototype of a function stored in a witness table for trait method m.
 func (e *Emitter) witnessFnProto(m *types.FnSig, name string) string {
-	retC := e.cType(m.Return, false)
+	retC := e.cReturnType(m.Return, false)
 	params := []string{"const void* _w"}
 	if m.Return == types.SelfType {
 		retC = "void"

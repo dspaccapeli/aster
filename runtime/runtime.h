@@ -39,7 +39,7 @@ typedef struct {
 
 /* A non-escaping closure: `fn` is the lifted body and `env` points at the creator's stack frame. Every closure is called
    as void fn(void* env, void* out_ret, void* param...), with a pointer to each argument and to storage for the result
-   (NULL if there is none). See SPEC §3.5. */
+   (NULL is allowed for void). See SPEC §3.5. */
 typedef struct {
     void (*fn)(void);
     void* env;
@@ -53,6 +53,10 @@ typedef struct {
     void* env;
     void (*drop_env)(void*);
 } AsterOwnedClosure;
+
+/* A value of type void, wherever one is stored. C's own void is only the return type of a function that returns nothing,
+   what Ptr<void> points at, and what generic code calls a type it does not know. */
+typedef uint8_t AsterVoid;
 
 /* Slice<T> as seen by generic code: the same {pointer, length} layout as every Slice<X>, with an
    untyped element pointer. Elements are reached through the element's AsterTypeInfo size. */
@@ -395,7 +399,7 @@ typedef struct {
 static const AsterTypeInfo aster_ti_ptr = { sizeof(void*), _Alignof(void*), NULL, NULL };
 static const AsterTypeInfo aster_ti_slice = { sizeof(aster_Slice_void), _Alignof(aster_Slice_void), NULL, NULL };
 /* What a closure that returns nothing gives for a type parameter, as in `m.lock(|c| { c.n += 1 })`: one unused byte. */
-static const AsterTypeInfo aster_ti_void = { 1, 1, NULL, NULL };
+static const AsterTypeInfo aster_ti_void = { sizeof(AsterVoid), _Alignof(AsterVoid), NULL, NULL };
 static const AsterTypeInfo aster_ti_closure = { sizeof(AsterClosure), _Alignof(AsterClosure), NULL, NULL };
 
 static inline void aster_owned_fn_drop(AsterOwnedClosure* c) {
