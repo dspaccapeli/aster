@@ -32,7 +32,7 @@ fn main() -> i32 {
     let h1 = thread.spawn(|| worker(sink Job { value: 10 }))
     let h2 = thread.spawn(|| worker(sink Job { value: 11 }))
     let sum = h1.join() + h2.join() // 20 + 22 = 42
-    return core.max_i32(sum, 0)
+    return core.max(sum, 0)
 }
 `
 	_ = os.WriteFile(filepath.Join(appDir, "main.aster"), []byte(appSrc), 0644)

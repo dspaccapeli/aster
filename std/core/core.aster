@@ -104,10 +104,6 @@ pub fn swap<T>(inout a: T, inout b: T) {
     }
 }
 
-pub fn swap_i32(inout a: i32, inout b: i32) {
-    swap(inout a, inout b)
-}
-
 pub fn min<T: Ord>(sink a: T, sink b: T) -> T {
     if a.cmp(b) <= 0 {
         return a
@@ -117,13 +113,6 @@ pub fn min<T: Ord>(sink a: T, sink b: T) -> T {
 
 pub fn max<T: Ord>(sink a: T, sink b: T) -> T {
     if a.cmp(b) >= 0 {
-        return a
-    }
-    return b
-}
-
-pub fn max_i32(a: i32, b: i32) -> i32 {
-    if a >= b {
         return a
     }
     return b

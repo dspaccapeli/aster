@@ -152,7 +152,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			arg := e.Args[0]
 			argSpan := c.file.Exprs[arg].Span
 			if len(e.ArgModes) > 0 && e.ArgModes[0] != ast.ModeLet {
-				c.diags.Add(argSpan, "argument 1 to \"get\" is a read-only 'let' parameter, cannot pass %s", e.ArgModes[0])
+				c.diags.Add(argSpan, "argument 1 to \"get\" is a plain (read-only) parameter, cannot pass %s", e.ArgModes[0])
 			}
 			if at := c.checkExpr(arg, Usize); at != Invalid && at != Usize {
 				c.diags.Add(argSpan, "argument 1 to \"get\" has type %s, expected usize", at)
@@ -599,7 +599,7 @@ func (c *Checker) checkArgMode(e ast.Expr, i int, mode ast.ParamMode, got *Type,
 		}
 	case ast.ModeLet:
 		if callMode != ast.ModeLet {
-			c.diags.Add(arg.Span, "argument %d to %q is a read-only 'let' parameter, cannot pass %s", i+1, fnName, callMode)
+			c.diags.Add(arg.Span, "argument %d to %q is a plain (read-only) parameter, cannot pass %s", i+1, fnName, callMode)
 		}
 	}
 }

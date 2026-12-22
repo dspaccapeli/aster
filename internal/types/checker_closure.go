@@ -62,7 +62,7 @@ func (c *Checker) noteCapture(name string, v localVar, idx int, write bool, fiel
 
 func (c *Checker) checkClosureParamMode(p ast.Param, t *Type) {
 	if t != nil && t.Kind == KindClosure && p.Mode != ast.ModeLet {
-		c.diags.Add(p.Span, "closure parameter %q must be a plain 'let' parameter", p.Name)
+		c.diags.Add(p.Span, "closure parameter %q must be a plain (read-only) parameter", p.Name)
 	}
 }
 

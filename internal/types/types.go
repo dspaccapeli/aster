@@ -666,3 +666,12 @@ func (t *Type) HasBound(tr *TraitInfo) bool {
 	}
 	return false
 }
+
+// modedType renders a parameter's type as it is written: `inout T` or `sink T`, or just `T` for the
+// default read-only borrow, which has no keyword.
+func modedType(m ast.ParamMode, t *Type) string {
+	if m == ast.ModeLet {
+		return t.String()
+	}
+	return m.String() + " " + t.String()
+}

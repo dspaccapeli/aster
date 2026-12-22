@@ -588,7 +588,7 @@ fn main() -> i32 {
 
 func TestPreludeNames(t *testing.T) {
 	cases := []struct{ name, src, want string }{
-		{"std/core's other names need an import", `fn main() -> i32 { return core.max_i32(1, 2) }`, `undefined`},
+		{"std/core's other names need an import", `fn main() -> i32 { return core.max(1, 2) }`, `undefined`},
 		{"a unit variant of unknown arguments", `fn main() -> i32 { let o = Option.None
  return 0 }`, "cannot tell which Option<...> this builds"},
 		{"types print without their package", `fn f() -> Option<i32> { return Option.Some(true) }
@@ -610,7 +610,7 @@ fn main() -> i32 { let o = Option.Some
  return 0 }`,
 		`import "std/core"
 fn main() -> i32 { let o: Option<i32> = Option.None
- return core.max_i32(1, 2) }`,
+ return core.max(1, 2) }`,
 	} {
 		root := writeProject(t, map[string]string{"app/main.aster": src + "\n"})
 		if err := driver.CheckProject(root, "app", packageOptions(t)); err != nil {

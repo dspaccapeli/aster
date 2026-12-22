@@ -519,7 +519,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				for i, ep := range expected.Params {
 					wantT := c.checked.SubstituteSelf(ep.Type, target)
 					if params[i].Mode != ep.Mode || params[i].Type != wantT {
-						c.diags.Add(params[i].Span, "parameter %d of %q has (%s %s), trait %s expects (%s %s)", i+1, md.Name, params[i].Mode, params[i].Type, traitInfo.Name, ep.Mode, wantT)
+						c.diags.Add(params[i].Span, "parameter %d of %q has (%s), trait %s expects (%s)", i+1, md.Name, modedType(params[i].Mode, params[i].Type), traitInfo.Name, modedType(ep.Mode, wantT))
 					}
 				}
 			}

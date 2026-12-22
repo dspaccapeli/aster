@@ -52,7 +52,7 @@ fn main() -> i32 {
     let j1 = h1.join()
     let j2 = h2.join()
 
-    let total = core.max_i32(r, j1 + j2)
+    let total = core.max(r, j1 + j2)
     if total == 42 && sum.lock(|s| s) == 42 && done.load() == 2 {
         io.println("Parallel workers finished with 42!")
         return 0
