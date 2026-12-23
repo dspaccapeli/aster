@@ -191,7 +191,9 @@ func readPackage(p *pkg.Package) (*packageSource, error) {
 // secondary package files can be concatenated without altering line/column positions or corrupting
 // strings or comments that happen to contain lines starting with "import ".
 func blankLeadingImports(filename string, src []byte) []byte {
-	toks := lexer.ScanImports(diag.NewFileSet().AddFile(filename, src))
+	fs := diag.NewFileSet()
+	f := fs.AddFile(filename, src)
+	toks := lexer.Scan(f, &diag.Bag{})
 	out := append([]byte(nil), src...)
 	i := 0
 	for i < len(toks) {

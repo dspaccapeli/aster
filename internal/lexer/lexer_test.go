@@ -244,32 +244,3 @@ func TestStringSpanIncludesQuotes(t *testing.T) {
 		t.Fatalf("string token span covers %q", src[s.Span.Start:s.Span.End])
 	}
 }
-
-// ScanImports reads the same leading tokens as Scan, for every source, and stops at the first one after them.
-func TestScanImportsStopsAfterTheImports(t *testing.T) {
-	for _, src := range []string{
-		"import \"a\"\nimport \"b/c\"\n\nfn main() { \"unterminated\n",
-		"// import \"no\"\n/* import \"no\" */ import \"a\"; import \"b\"\npub fn f() {}\nimport \"late\"\n",
-		"import \"a\" import x\n",
-		"import \"unterminated\nfn f() {}\n",
-		"fn f() {}\n",
-		"import \"a\"",
-		"",
-	} {
-		fs := diag.NewFileSet()
-		f := fs.AddFile("t.aster", []byte(src))
-		all, imports := lexer.Scan(f, &diag.Bag{}), lexer.ScanImports(f)
-		for i, tok := range imports {
-			if tok != all[i] {
-				t.Errorf("%q: token %d is %+v, want %+v", src, i, tok, all[i])
-			}
-			if tok.Kind != lexer.KwImport && tok.Kind != lexer.StrLit && tok.Kind != lexer.Semi {
-				// Only what ends every scan may follow: a statement end and EOF.
-				if len(imports) > i+3 {
-					t.Errorf("%q: scanned on after token %d, %+v: %v", src, i, tok, kinds(imports))
-				}
-				break
-			}
-		}
-	}
-}

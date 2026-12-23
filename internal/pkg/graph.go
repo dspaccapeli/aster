@@ -374,7 +374,9 @@ func (r ImportRef) errorf(format string, args ...any) error {
 // ScanImports extracts the leading `import "..."` lines of a source file using the lexer.
 func ScanImports(filename string, src []byte) []ImportRef {
 	fs := diag.NewFileSet()
-	toks := lexer.ScanImports(fs.AddFile(filename, src))
+	diags := &diag.Bag{}
+	f := fs.AddFile(filename, src)
+	toks := lexer.Scan(f, diags)
 
 	var imps []ImportRef
 	i := 0
