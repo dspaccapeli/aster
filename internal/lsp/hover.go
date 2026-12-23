@@ -101,10 +101,10 @@ func hoverExpr(res *driver.AnalysisResult, eid ast.ExprID, off int) *Hover {
 
 	switch e.Kind {
 	case ast.ExprIdent:
-		if sig := cf.FnValExprs[eid]; sig != nil {
+		if sig := cf.NamedCallables[eid]; sig != nil {
 			return makeHover(res.FileSet, e.Span, formatFnSig(sig))
 		}
-		if sig := cf.FnClosureExprs[eid]; sig != nil {
+		if sig := cf.CFnPointers[eid]; sig != nil {
 			return makeHover(res.FileSet, e.Span, formatFnSig(sig))
 		}
 		if t := exprType(cf, eid); t != nil {
@@ -144,6 +144,15 @@ func hoverExpr(res *driver.AnalysisResult, eid ast.ExprID, off int) *Hover {
 				}
 			}
 			return makeHover(res.FileSet, e.Span, st.String())
+		}
+
+	case ast.ExprLambda:
+		if info := cf.Lambdas[eid]; info != nil {
+			for _, cp := range info.Captures {
+				if spanContains(cp.Span, off) {
+					return makeHover(res.FileSet, cp.Span, fmt.Sprintf("%s: %s", cp.Name, cp.Type))
+				}
+			}
 		}
 	}
 

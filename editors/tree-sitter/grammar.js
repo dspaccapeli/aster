@@ -254,6 +254,8 @@ module.exports = grammar({
     _type: $ => choice(
       $.self_type,
       $.function_type,
+      $.c_function_type,
+      $.parenthesized_type,
       $.named_type,
     ),
 
@@ -271,15 +273,33 @@ module.exports = grammar({
       '>',
     ),
 
-    function_type: $ => seq(
-      optional($.attribute), // @sendable
-      optional(field('kind', choice('borrow', 'owned', 'once'))),
+    // The mode says how a call uses the callable. In a parameter of a callable type, a mode without parentheses is the
+    // parameter's: `fn(sink fn())` is `fn(sink (fn()))`.
+    function_type: $ => {
+      const signature = seq(
+        'fn',
+        '(',
+        commaSep(seq(optional($.param_mode), $._type)),
+        ')',
+        optional(seq('->', field('return_type', $._type))),
+      );
+      return choice(
+        prec(1, seq(optional($.attribute), signature)), // @sendable
+        seq(optional($.attribute), field('mode', $.param_mode), signature),
+      );
+    },
+
+    c_function_type: $ => seq(
+      'extern',
+      field('abi', $.string_literal),
       'fn',
       '(',
-      commaSep(seq(optional($.param_mode), $._type)),
+      commaSep($._type),
       ')',
       optional(seq('->', field('return_type', $._type))),
     ),
+
+    parenthesized_type: $ => seq('(', $._type, ')'),
 
     // --- Statements ---
 
@@ -543,7 +563,7 @@ module.exports = grammar({
 
     capture_item: $ => seq(
       optional('sink'),
-      $.identifier,
+      choice($.identifier, $.self),
     ),
 
     closure_parameters: $ => choice(

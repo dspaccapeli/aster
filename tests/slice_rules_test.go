@@ -16,7 +16,7 @@ impl Drop for R { fn drop(inout self) { unsafe { putchar(48 + self.id) } } }
 struct B<T> { v: T }
 fn mk(i: i32) -> R { return R { id: i } }
 fn mark() { unsafe { putchar(46) } }
-fn each(s: Slice<R>, f: borrow fn(R)) { for i in 0..s.len() { f(s[i]) } }
+fn each(s: Slice<R>, f: inout fn(R)) { for i in 0..s.len() { f(s[i]) } }
 fn peek(r: R) -> i32 { return r.id }
 fn set(inout r: R, sink v: R) -> i32 {
     r = v
@@ -40,8 +40,8 @@ func TestSliceRejections(t *testing.T) {
 	body := func(b string) string { return "fn main() -> i32 {\n " + b + "\n return 0\n}" }
 	cases := []struct{ name, src, want string }{
 		{"returned", "fn f(s: Slice<i32>) -> Slice<i32> { return s }\n" + body(""), borrowed},
-		{"returned by a closure", "fn f(g: borrow fn() -> Slice<i32>) {}\n" + body(""), borrowed},
-		{"returned by a fn value", "fn f(g: fn() -> Slice<i32>) {}\n" + body(""), borrowed},
+		{"returned by a closure", "fn f(g: fn() -> Slice<i32>) {}\n" + body(""), borrowed},
+		{"returned by a kept closure", "fn f(sink g: fn() -> Slice<i32>) {}\n" + body(""), borrowed},
 		{"returned by a method", "impl R { fn f(self) -> Slice<i32> { return [1] } }\n" + body(""), borrowed},
 		{"returned by a trait method", "trait V { fn f(self) -> Slice<i32> }\n" + body(""), borrowed},
 		{"in an Option", "fn f() -> Option<Slice<i32>> { return Option.None }\n" + body(""), borrowed},
@@ -59,7 +59,7 @@ func TestSliceRejections(t *testing.T) {
 		{"element out of a parameter", "fn f(r: R) { let s: Slice<R> = [r] }\n" + body(""), "cannot move out of borrowed"},
 		{"unbound elements that need dropping", body("each([mk(1)], |r| {})"), "bind this slice to a variable first"},
 		{"read and changed in one call", body(owners + "both(s, inout s)"), "aliasing violation"},
-		{"changed while visited", body(owners + "each(s, |r| { s[0] = mk(2) })"), "aliasing violation"},
+		{"changed while visited", body(owners + "each(s, [s] |r| { s[0] = mk(2) })"), "aliasing violation"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,8 +88,8 @@ fn main() -> i32 {
 	rt, _ := filepath.Abs("../runtime")
 	std, _ := filepath.Abs("../std")
 	_, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rt, StdDir: std, Output: filepath.Join(root, "bin")})
-	if err == nil || !strings.Contains(err.Error(), "cannot capture") {
-		t.Fatalf("want a type parameter error, got: %v", err)
+	if err == nil || !strings.Contains(err.Error(), `a closure cannot own the slice "s"`) {
+		t.Fatalf("want an error for the capture, got: %v", err)
 	}
 }
 

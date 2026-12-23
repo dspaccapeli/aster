@@ -123,18 +123,17 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 	case ast.ExprIdent:
 		if v, idx, ok := c.resolveLocal(e.Text); ok {
 			t = v.typ
-			if c.noteCapture(e.Text, v, idx, false, c.identFields[eid]) {
-				c.checked.CaptureIdents[eid] = true
+			if cp := c.noteCapture(e.Text, v, idx, &CaptureUse{Fields: c.identFields[eid]}, e.Span); cp != nil {
+				c.checked.CaptureIdents[eid] = cp
 			}
-			if t != nil && t.Kind == KindClosure && !c.argOK[eid] {
-				c.diags.Add(e.Span, "closure value %q can only be called or passed directly as a function argument; closures cannot be stored, copied or returned", e.Text)
+			if t.Kind == KindFnLent && !c.argOK[eid] {
+				c.diags.Add(e.Span, "%q is only lent to this function for the call: it can be called or passed on as an argument, but not stored, returned, copied or replaced; to keep a callable, take it with `sink %s: %s`", e.Text, e.Text, t)
+				t = Invalid
 			}
 		} else if k, ok := c.lookupConst(e.Text, e.Span); ok {
 			t = c.useConst(eid, k)
-		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 && expected != nil && (expected.Kind == KindClosure && c.argOK[eid] || expected.Kind == KindOwnedFn) {
-			t = c.checkNamedFnAsClosure(eid, e, sig, expected)
 		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 {
-			t = c.fnValue(eid, e.Span, sig)
+			t = c.namedFn(eid, e, sig, expected)
 		} else {
 			c.diags.Add(e.Span, "undefined identifier %q", e.Text)
 			t = Invalid
@@ -268,11 +267,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 						break
 					}
 					if sig, ok := ip.fns[e.Text]; ok && len(sig.TypeParams) == 0 {
-						if expected != nil && (expected.Kind == KindClosure && c.argOK[eid] || expected.Kind == KindOwnedFn) {
-							t = c.checkNamedFnAsClosure(eid, e, sig, expected)
-						} else {
-							t = c.fnValue(eid, e.Span, sig)
-						}
+						t = c.namedFn(eid, e, sig, expected)
 						break
 					}
 					c.diags.Add(e.Span, "package %q exports no constant or plain function %q", lhs.Text, e.Text)
@@ -447,7 +442,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		t = c.checkLambda(eid, e, expected)
 	}
 	if !c.exactType[eid] {
-		t = c.asPlainClosure(t, expected)
+		t = c.weakened(t, expected)
 	}
 
 	c.checked.ExprTypes[eid] = t
@@ -460,21 +455,4 @@ func (c *Checker) useConst(eid ast.ExprID, k *Constant) *Type {
 	}
 	c.checked.ConstExprs[eid] = k.Value
 	return k.Type
-}
-
-// fnValue is the type of a plain function used as a value.
-func (c *Checker) fnValue(eid ast.ExprID, span diag.Span, sig *FnSig) *Type {
-	c.requireUnsafe(sig, span)
-	if (sig.IsExtern || sig.Unsafe) && c.unsafeDepth > 0 {
-		// The value could be called later from safe code, which would lose the marker.
-		c.diags.Add(span, "unsafe function %q cannot be used as a function value", sig.Name)
-	}
-	for _, p := range sig.Params {
-		if p.Type != nil && p.Type.Kind == KindClosure {
-			c.diags.Add(span, "function %q takes a borrow fn parameter and cannot be used as a function value", sig.Name)
-			break
-		}
-	}
-	c.checked.FnValExprs[eid] = sig
-	return c.checked.InternFn(sig.Params, sig.Return)
 }

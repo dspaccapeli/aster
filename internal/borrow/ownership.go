@@ -27,7 +27,7 @@ type varSlot struct {
 	dropAs  string // a pending move of the variable with this name (see temps.go); name is empty
 	element bool   // a for loop's variable, borrowed from the container
 	payload bool   // a payload bound by a match that borrows the matched value
-	kept    bool   // a capture of an owned fn, which keeps it for its next call
+	kept    bool   // what an fn or inout fn took, and keeps for its next call
 }
 
 func (sl *varSlot) dropName() string {
@@ -441,7 +441,7 @@ func (c *checker) checkAssign(sid ast.StmtID, s ast.Stmt) {
 	}
 	if sl, _ := c.lookup(tgt.Text); sl != nil {
 		if (sl.owned || sl.isInout) && sl.state == stateAlive && sl.typ.NeedsDrop() {
-			c.plan.AssignDrops[sid] = &DropOp{Name: sl.name, Type: sl.typ}
+			c.plan.AssignDrops[sid] = true
 		}
 		sl.state = stateAlive
 	}
@@ -495,7 +495,7 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 			return
 		case ast.ExprField:
 			_, isVariant := c.checked.VariantExprs[eid]
-			if !isVariant && c.checked.FnClosureExprs[eid] == nil {
+			if !isVariant && c.checked.NamedCallables[eid] == nil {
 				c.diags.Add(e.Span, "partial move out of struct field %q is not allowed", e.Text)
 				return
 			}
@@ -518,7 +518,7 @@ func (c *checker) moveIdent(e ast.Expr) {
 		return
 	}
 	if sIdx < c.fnBase {
-		c.diags.Add(e.Span, "cannot move captured variable %q out of a closure; closures only borrow what they capture", e.Text)
+		c.diags.Add(e.Span, "cannot move %q out of a closure that only borrows it; `[sink %s]` gives it to the closure", e.Text, e.Text)
 		return
 	}
 	if sl.element {
@@ -526,7 +526,7 @@ func (c *checker) moveIdent(e ast.Expr) {
 		return
 	}
 	if sl.kept {
-		c.diags.Add(e.Span, "cannot move %q out of an owned fn: its next call needs it; make the closure a once fn", e.Text)
+		c.diags.Add(e.Span, "cannot move %q out of this closure: it can be called again and needs it then; only a sink fn may use up what it captured", e.Text)
 		return
 	}
 	if sl.payload {
@@ -629,28 +629,32 @@ func (c *checker) visit(eid ast.ExprID) {
 	}
 }
 
-// checkLambda analyses a closure expression: every capture must still be alive where the closure is
-// created, and the body is checked like a function body whose captured variables are borrowed (it may
-// read and assign them but never move them out). The closure's own sink parameters and locals are
-// dropped by the closure itself.
+// checkLambda analyses a closure expression. What it borrows must be alive where it is created, and is a variable of an
+// outer body to its own, which may read and assign it but never move it out. What it takes with `sink` moves into it,
+// as into a sink parameter, and is a variable of its body: a sink fn owns it, may move it and drops it otherwise, while
+// the others keep it for their next call.
 func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 	info := c.checked.Lambdas[eid]
 	if info == nil {
 		return
 	}
-	if info.Owned {
-		c.checkOwnedLambda(eid, e, info)
-		return
-	}
 	for _, cp := range info.Captures {
-		if sl, _ := c.lookup(cp.Name); sl != nil && sl.state == stateMoved {
-			c.diags.Add(e.Span, "closure captures %q, which has been moved", cp.Name)
+		if sl, _ := c.lookup(cp.Name); sl != nil && sl.state == stateMoved && (!cp.Sink || copied(cp.Type)) {
+			c.diags.Add(cp.Span, "closure captures %q, which has been moved", cp.Name)
 		}
 	}
 
 	saved := c.body
 	c.body = body{fnBase: len(c.scopes), fnWrites: len(c.writes)}
 	c.pushScope()
+	invoke := info.Type.Invoke
+	for _, cp := range info.Captures {
+		if cp.Sink {
+			c.define(cp.Name, cp.Type, invoke == ast.ModeSink, invoke == ast.ModeInout)
+			top := c.scopes[len(c.scopes)-1]
+			top.slots[len(top.slots)-1].kept = invoke != ast.ModeSink
+		}
+	}
 	for _, p := range info.Params {
 		c.defineParam(p)
 	}
@@ -658,8 +662,14 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 	c.popScope()
 	c.body = saved
 
-	// The body was checked against the holds above; the rest of the statement sees its writes.
 	for _, cp := range info.Captures {
+		if cp.Sink {
+			if !copied(cp.Type) {
+				c.moveIdent(ast.Expr{Kind: ast.ExprIdent, Text: cp.Name, Span: cp.Span})
+			}
+			continue
+		}
+		// The body was checked against the holds above; the rest of the statement sees its writes.
 		for _, u := range cp.Uses {
 			if sl, _ := c.lookup(cp.Name); sl != nil && u.Written {
 				c.writes = append(c.writes, write{slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}, owner: ast.NoExpr})
@@ -668,38 +678,9 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 	}
 }
 
-// checkOwnedLambda analyses a closure that owns its captures. Creating it moves the variables listed with `sink`
-// and copies the others. Its body sees the captures as variables of its own: a once fn owns them, may move them and
-// drops the rest, while an owned fn keeps them for its next call, so it may only read them.
-func (c *checker) checkOwnedLambda(eid ast.ExprID, e ast.Expr, info *types.LambdaInfo) {
-	saved := c.body
-	c.body = body{fnBase: len(c.scopes), fnWrites: len(c.writes)}
-	c.pushScope()
-	once := info.Type.Once
-	for _, oc := range info.List {
-		c.define(oc.Name, oc.Type, once, false)
-		top := c.scopes[len(c.scopes)-1]
-		top.slots[len(top.slots)-1].kept = !once
-	}
-	for _, p := range info.Params {
-		c.defineParam(p)
-	}
-	c.checkLambdaBody(eid, e, info)
-	c.popScope()
-	c.body = saved
-
-	for i, oc := range info.List {
-		span := e.Span
-		if i < len(e.Captures) {
-			span = e.Captures[i].Span
-		}
-		if oc.Sink && !oc.Type.IsCopy && oc.Type.Kind != types.KindStr {
-			c.moveIdent(ast.Expr{Kind: ast.ExprIdent, Text: oc.Name, Span: span})
-		} else if sl, _ := c.lookup(oc.Name); sl != nil && sl.state == stateMoved {
-			c.diags.Add(span, "closure captures %q, which has been moved", oc.Name)
-		}
-	}
-}
+// copied reports whether taking a t from a variable leaves the variable as it was: a @copy value is copied, and a str is
+// shared.
+func copied(t *types.Type) bool { return t.IsCopy || t.Kind == types.KindStr }
 
 // checkLambdaBody checks a closure's body, whose own variables are already defined, and plans the drops at its end.
 func (c *checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, info *types.LambdaInfo) {
@@ -777,18 +758,16 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 			recvMode = ast.ModeLet
 		}
 		paths = append(paths, extractPath(c.checked, callee.LHS, recvMode))
-	} else if ct, ok := c.checked.ClosureCalls[eid]; ok {
-		if ct.Kind == types.KindOwnedFn {
-			mode := ast.ModeLet
-			if ct.Once {
-				mode = ast.ModeSink
-			}
-			paths = append(paths, extractPath(c.checked, e.LHS, mode))
-			calleeOp = &operand{expr: e.LHS, move: ct.Once, ref: !ct.Once}
+	} else if ct, ok := c.checked.CallableCalls[eid]; ok {
+		consumes := ct.Invoke == ast.ModeSink
+		if consumes && !c.checkSinkCallee(e.LHS) {
+			return
 		}
+		paths = append(paths, extractPath(c.checked, e.LHS, ct.Invoke))
+		calleeOp = &operand{expr: e.LHS, move: consumes, ref: !consumes}
 		sig = &types.FnSig{Name: callee.Text, Params: ct.FnParams, Return: ct.FnReturn}
-	} else if ft, ok := c.checked.FnPtrCalls[eid]; ok {
-		c.checkRead(e.LHS) // the fn value itself must still be alive
+	} else if ft, ok := c.checked.CFnCalls[eid]; ok {
+		c.checkRead(e.LHS) // the pointer itself must still be alive
 		sig = &types.FnSig{Name: callee.Text, Params: ft.FnParams, Return: ft.FnReturn}
 	} else if callee.Kind == ast.ExprIdent {
 		sig = c.checked.Fns[callee.Text]
@@ -802,47 +781,27 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 	}
 
 	for i, a := range e.Args {
+		if info := c.checked.Lambdas[a]; info != nil {
+			paths = append(paths, capturePaths(info)...)
+			continue
+		}
 		mode := ast.ModeLet
+		t := c.checked.ExprTypes[a]
 		if i+paramOffset < len(sig.Params) {
-			mode = sig.Params[i+paramOffset].Mode
-		}
-		if t := c.checked.ExprTypes[a]; mode == ast.ModeSink && (t != nil && t.IsCopy || c.isTextPlace(a)) {
-			mode = ast.ModeLet // a copy is passed, so the argument is only read
-		}
-		path := extractPath(c.checked, a, mode)
-		if i+paramOffset < len(sig.Params) && c.lendsToThread(sig.Params[i+paramOffset].Type, a) {
-			path.mode, path.captured, path.thread = ast.ModeInout, true, true
-		}
-		paths = append(paths, path)
-		// A closure argument borrows each variable it captures for the whole call: writing one counts
-		// as an inout access, reading one as a let access.
-		if lam := c.file.Exprs[a]; lam.Kind == ast.ExprLambda {
-			if info := c.checked.Lambdas[a]; info != nil && info.Owned {
-				// An owned closure takes what it moves in, so no other argument may refer to it.
-				for _, oc := range info.List {
-					if oc.Sink && !oc.Type.IsCopy && oc.Type.Kind != types.KindStr {
-						paths = append(paths, accessPath{root: oc.Name, mode: ast.ModeSink, span: lam.Span})
-					}
-				}
-			} else if info != nil {
-				for _, cp := range info.Captures {
-					// One path per way the body touches the variable, so closures that use only a
-					// different field than the rest of the call are accepted.
-					for _, u := range cp.Uses {
-						cm := ast.ModeLet
-						lent := info.Type.Sendable && cp.Type.Kind == types.KindClosure // see lendsToThread
-						if u.Written || lent {
-							cm = ast.ModeInout
-						}
-						paths = append(paths, accessPath{root: cp.Name, fields: u.Fields, mode: cm, span: lam.Span, captured: true, thread: lent})
-					}
-				}
+			p := sig.Params[i+paramOffset]
+			mode = p.Mode
+			if p.Type.Kind == types.KindFnLent && t != nil {
+				mode = t.Invoke // to lend an inout fn is to change it, since the callee may call it; an fn is only read
 			}
 		}
+		if mode == ast.ModeSink && (t != nil && t.IsCopy || c.isTextPlace(a)) {
+			mode = ast.ModeLet // a copy is passed, so the argument is only read
+		}
+		paths = append(paths, extractPath(c.checked, a, mode))
 	}
 
 	// 1. Check call-site exclusivity before applying moves.
-	checkCallExclusivity(c.diags, paths)
+	exclusive := checkCallExclusivity(c.diags, paths)
 
 	for _, p := range paths {
 		if p.mode == ast.ModeInout && !p.captured && p.root != "" {
@@ -859,25 +818,64 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 	if paramOffset == 1 {
 		rt := c.checked.ExprTypes[callee.LHS]
 		recvRef := (sig.Params[0].Mode == ast.ModeInout && !sig.View) || (rt != nil && !rt.IsCopy)
-		ops = append(ops, operand{callee.LHS, sig.Params[0].Mode == ast.ModeSink, recvRef})
+		ops = append(ops, operand{expr: callee.LHS, move: sig.Params[0].Mode == ast.ModeSink, ref: recvRef})
 	}
 	for i, a := range e.Args {
 		move := i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeSink
 		t := c.checked.ExprTypes[a]
 		inout := i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeInout
-		ops = append(ops, operand{a, move, inout || t != nil && !t.IsCopy})
+		ops = append(ops, operand{expr: a, move: move, ref: inout || t != nil && !t.IsCopy})
 	}
-	c.checkOperands(ops)
+	for i := range ops {
+		ops[i].aliased = !exclusive
+	}
+	if envs := c.checkOperands(ops); len(envs) > 0 {
+		c.plan.CallDrops[eid] = envs
+	}
 }
 
-// lendsToThread reports whether argument a is a borrow fn that this function was given, passed on to a parameter of type
-// param that may run it on another thread. The closure may change what it captured, so only one thread at a time may run
-// it: lending it like this counts as an inout access to it, and so does using it inside another @sendable closure. An
-// owned fn only reads what it captured, so any number of threads may run that.
-func (c *checker) lendsToThread(param *types.Type, a ast.ExprID) bool {
-	t := c.checked.ExprTypes[a]
-	return param != nil && param.Kind == types.KindClosure && param.Sendable &&
-		t != nil && t.Kind == types.KindClosure && c.file.Exprs[a].Kind == ast.ExprIdent && c.checked.FnClosureExprs[a] == nil
+// capturePaths returns what a closure passed to a call has to do with the variables around it, for the whole of that call:
+// it moves or copies what it takes, and reads or changes what it borrows, with one path per way its body touches a
+// variable, so that a closure that uses only another field than the rest of the call is accepted.
+func capturePaths(info *types.LambdaInfo) []accessPath {
+	var paths []accessPath
+	for _, cp := range info.Captures {
+		p := accessPath{root: cp.Name, span: cp.Span, captured: true}
+		if cp.Sink {
+			if !copied(cp.Type) {
+				p.mode = ast.ModeSink
+			}
+			paths = append(paths, p)
+			continue
+		}
+		for _, u := range cp.Uses {
+			p.fields, p.mode = u.Fields, ast.ModeLet
+			if u.Written {
+				p.mode = ast.ModeInout
+			}
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// checkSinkCallee reports a sink fn that cannot be called where it is, because the call would use up something that this
+// code does not own.
+func (c *checker) checkSinkCallee(eid ast.ExprID) bool {
+	switch e := c.file.Exprs[eid]; e.Kind {
+	case ast.ExprIdent:
+		if sl, _ := c.lookup(e.Text); sl != nil && !sl.owned && !sl.kept && !sl.element && !sl.payload {
+			c.diags.Add(e.Span, "cannot call %q: a sink fn is used up by its call, and here it is only borrowed; take it with `sink %s`", e.Text, e.Text)
+			return false
+		}
+	case ast.ExprField:
+		c.diags.Add(e.Span, "cannot call the sink fn in field %q: the call would use it up and leave a hole; take it out first, for example with take() from an Option field", e.Text)
+		return false
+	case ast.ExprIndex:
+		c.diags.Add(e.Span, "cannot call a sink fn inside a container: the call would use it up and leave a hole; take it out first, for example with pop()")
+		return false
+	}
+	return true
 }
 
 // checkForEach checks `for x in v`. v is evaluated once, and a temporary lives until the loop is done. v cannot

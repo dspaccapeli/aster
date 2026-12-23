@@ -38,10 +38,8 @@ fn mutate_r(inout r: R) -> i32 { r.id += 1; return r.id }
 fn take_s(inout s: Slice<R>) -> i32 { return 0 }
 fn use_two(a: R, b: i32) {}
 fn use_inout(inout a: R, b: i32) {}
-fn use_once_and_int(f: owned fn() -> i32, n: i32) {}
-fn take_owned(sink f: owned fn() -> i32) -> i32 { return f() }
-fn drop_g(sink h: owned fn(i32) -> i32) -> i32 { return 0 }
-struct Holder { f: owned fn(inout Holder) -> i32 }
+fn drop_g(sink h: fn(i32) -> i32) -> i32 { return 0 }
+struct Holder { f: fn(inout Holder) -> i32 }
 `
 	cases := []struct {
 		name string
@@ -79,13 +77,13 @@ use_two(xs[0], take_s(inout xs))`,
 			"already in use in the same call",
 		},
 		{
-			"owned fn callee moved in its own argument",
-			`let g: owned fn(i32) -> i32 = |x| x
+			"callee moved in its own argument",
+			`let g: fn(i32) -> i32 = |x| x
 let _ = g(drop_g(g))`,
 			"already in use in the same call",
 		},
 		{
-			"owned fn field callee with inout parent arg",
+			"callable field with inout parent arg",
 			`var h = Holder { f: |x| 1 }
 let _ = h.f(inout h)`,
 			"aliasing violation",
@@ -120,7 +118,7 @@ impl Bag {
 struct Wrap { pub bag: Bag, pub other: i32 }
 fn touch(x: i32, inout y: Ptr<Pair>) {}
 fn touch_other(x: i32, inout y: i32) {}
-fn run(inout y: Ptr<Pair>, f: borrow fn()) { f() }
+fn run(inout y: Ptr<Pair>, f: fn()) { f() }
 `
 	t.Run("bag[0].a vs inout bag.items rejected", func(t *testing.T) {
 		src := prelude + `
@@ -152,7 +150,7 @@ fn main() -> i32 {
 		src := prelude + `
 fn main() -> i32 {
     var bag = Bag { items: Ptr<Pair>.null(), other: 0 }
-    run(inout bag.items, || { let _ = bag[0].a })
+    run(inout bag.items, [bag] || { let _ = bag[0].a })
     return 0
 }`
 		_, errMsg := checkBorrow(t, src)
@@ -175,14 +173,14 @@ fn main() -> i32 {
 	})
 }
 
-func TestHardeningBOwnedRvalueTempsAndOnceFnTryDrops(t *testing.T) {
+func TestHardeningBClosureEnvironmentsAndRvalueTemps(t *testing.T) {
 	src := `
 struct R { id: i32 }
 impl Drop for R { fn drop(inout self) {} }
 enum DropEnum { Empty, Full(R) }
 impl Drop for DropEnum { fn drop(inout self) {} }
 
-fn inspect(f: owned fn() -> i32) -> i32 { return f() }
+fn inspect(f: fn() -> i32) -> i32 { return f() }
 fn peek(e: DropEnum) {}
 
 fn main() -> i32 {
@@ -196,7 +194,7 @@ fn main() -> i32 {
 	if errMsg != "" {
 		t.Fatalf("unexpected borrow error:\n%s", errMsg)
 	}
-	if len(plan.TempDrops) < 2 {
-		t.Fatalf("expected TempDrops for both owned closure temp and unit drop-enum temp, got %d: %+v", len(plan.TempDrops), plan.TempDrops)
+	if len(plan.CallDrops) != 1 || len(plan.TempDrops) != 1 {
+		t.Fatalf("want one drop of a closure's environment after its call and one of the enum at the end of its statement, got %+v and %+v", plan.CallDrops, plan.TempDrops)
 	}
 }

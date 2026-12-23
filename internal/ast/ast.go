@@ -234,7 +234,7 @@ const (
 	ExprRange
 	ExprStructLit
 	ExprSliceLit
-	ExprLambda // |params| expr  or  |params| { block }; only valid as a call argument
+	ExprLambda // [captures] |params| expr  or  [captures] |params| { block }
 	ExprFloatLit
 )
 
@@ -244,7 +244,8 @@ type FieldInit struct {
 	Span diag.Span
 }
 
-// LambdaCapture is one entry of an owned closure's capture list: `sink v` moves v into the closure, `v` copies it.
+// LambdaCapture is one entry of a closure's capture list: `v` borrows v for the enclosing call, and `sink v` gives the
+// closure a v of its own, as a sink parameter would take it.
 type LambdaCapture struct {
 	Name string
 	Sink bool
@@ -252,7 +253,7 @@ type LambdaCapture struct {
 }
 
 // LambdaParam is one parameter of a closure expression. Type is NoType when omitted; the type
-// (and the parameter mode) then comes from the borrow fn(...) type the closure is passed as.
+// (and the parameter mode) then comes from the callable type expected where the closure is written.
 type LambdaParam struct {
 	Name string
 	Type TypeID
@@ -262,22 +263,21 @@ type LambdaParam struct {
 type Expr struct {
 	Kind     ExprKind
 	Span     diag.Span
-	Pkg      string        // optional package qualifier for ExprStructLit (e.g. "math")
-	Text     string        // IntLit or FloatLit digits, StrLit value, Ident name, Field name, StructLit type name
-	BoolVal  bool          // BoolLit
-	Op       lexer.Kind    // Unary / Binary op
-	LHS      ExprID        // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start
-	RHS      ExprID        // Binary rhs, Index expr, Range end
-	Args     []ExprID      // Call arguments, SliceLit elements
-	ArgModes []ParamMode   // Call argument modes: ModeInout if written `inout`, else ModeLet; never ModeSink (a call names no mode for a sink parameter)
-	TypeArgs []TypeID      // optional explicit generic args e.g. Option<i32>.Some(1)
-	CastType TypeID        // ExprCast target type
-	Fields   []FieldInit   // ExprStructLit field initializers
-	LParams  []LambdaParam // ExprLambda parameters
-	Body     StmtID        // ExprLambda block body; valid only when IsBlock
-	IsBlock  bool          // ExprLambda: body is a block (Body) rather than an expression (RHS)
-	Owned    bool          // ExprLambda written with a capture list, `[sink a, b] |x| ...`: it owns its captures
-	Captures []LambdaCapture
+	Pkg      string          // optional package qualifier for ExprStructLit (e.g. "math")
+	Text     string          // IntLit or FloatLit digits, StrLit value, Ident name, Field name, StructLit type name
+	BoolVal  bool            // BoolLit
+	Op       lexer.Kind      // Unary / Binary op
+	LHS      ExprID          // Binary lhs, Call callee, Unary/Try/Cast operand, Field/Index receiver, Range start
+	RHS      ExprID          // Binary rhs, Index expr, Range end
+	Args     []ExprID        // Call arguments, SliceLit elements
+	ArgModes []ParamMode     // Call argument modes: ModeInout if written `inout`, else ModeLet; never ModeSink (a call names no mode for a sink parameter)
+	TypeArgs []TypeID        // optional explicit generic args e.g. Option<i32>.Some(1)
+	CastType TypeID          // ExprCast target type
+	Fields   []FieldInit     // ExprStructLit field initializers
+	LParams  []LambdaParam   // ExprLambda parameters
+	Body     StmtID          // ExprLambda block body; valid only when IsBlock
+	IsBlock  bool            // ExprLambda: body is a block (Body) rather than an expression (RHS)
+	Captures []LambdaCapture // ExprLambda: its capture list, `[a, sink b] |x| ...`; empty if it captures nothing
 }
 
 // --- Type Expressions ---
@@ -286,10 +286,8 @@ type TypeKind int
 
 const (
 	TypeNamed TypeKind = iota
-	TypeFn
-	TypeClosure // borrow fn(...) -> R: a non-escaping closure type, valid only as a parameter type
-	TypeOwned   // owned fn(...) -> R: a closure that owns its captures and can be called again
-	TypeOnce    // once fn(...) -> R: a closure that owns its captures and is used up by its call
+	TypeFn             // fn(...) -> R, inout fn(...) -> R or sink fn(...) -> R: an Aster callable; Invoke says how a call uses it
+	TypeCFn            // extern "C" fn(...) -> R: a bare C function pointer
 )
 
 type TypeExpr struct {
@@ -298,7 +296,8 @@ type TypeExpr struct {
 	Pkg        string // optional package qualifier (e.g. "math" in math.Vec2)
 	Name       string
 	Args       []TypeID
-	Sendable   bool        // for the closure types: written @sendable
-	ParamModes []ParamMode // for TypeFn
-	ReturnType TypeID      // for TypeFn (NoType = unit)
+	Invoke     ParamMode   // for TypeFn: how a call uses the callable, as a method's self mode does
+	Sendable   bool        // for TypeFn: written @sendable
+	ParamModes []ParamMode // for TypeFn and TypeCFn, one for each of Args
+	ReturnType TypeID      // for TypeFn and TypeCFn (NoType = unit)
 }

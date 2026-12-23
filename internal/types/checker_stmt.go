@@ -4,6 +4,7 @@ import (
 	"math/big"
 
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 )
 
@@ -223,37 +224,55 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 }
 
 func (c *Checker) checkAssignable(target ast.ExprID) {
-	c.checkAssignableAt(target, nil)
+	c.checkAssignableAt(target, nil, false)
 }
 
-// checkAssignableAt checks that target can be assigned to; fields is the chain of field accesses
-// already seen above it (target is the base of `target.f1.f2`).
-func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string) {
+// checkExclusive checks that the inout fn at target can be called, or lent to be, and reports whether it can: that
+// changes what it captured, so it must be lent to this function, which has it to itself, or in a place that can change.
+func (c *Checker) checkExclusive(target ast.ExprID) bool {
+	before := len(c.diags.Diags)
+	c.checkAssignableAt(target, nil, true)
+	return len(c.diags.Diags) == before
+}
+
+// checkAssignableAt is checkAssignable, or with calling checkExclusive, for a target under the chain of field accesses in
+// fields: target is the base of `target.f1.f2`.
+func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling bool) {
 	e := c.file.Exprs[target]
 	switch e.Kind {
 	case ast.ExprIdent:
 		v, idx, ok := c.resolveLocal(e.Text)
-		if ok && !v.mutable {
-			c.diags.Add(e.Span, "cannot assign to immutable variable %q (declared with let)", e.Text)
+		lent := ok && v.typ.Kind == KindFnLent
+		if lent && !calling {
+			return // reading it here has reported that it is only lent
+		}
+		if ok && !lent && !v.mutable && v.owned == nil { // what a closure owns is judged by how the closure is called
+			if calling && e.Text == "self" {
+				c.diags.Add(e.Span, "calling an inout fn changes what it captured, but this method only reads self: declare it with `inout self`")
+			} else if calling {
+				c.diags.Add(e.Span, "calling an inout fn changes what it captured, but %q cannot change: keep the callable in a `var`", e.Text)
+			} else {
+				c.diags.Add(e.Span, "cannot assign to immutable variable %q (declared with let)", e.Text)
+			}
 		}
 		if ok {
-			c.noteCapture(e.Text, v, idx, true, fields)
+			c.noteCapture(e.Text, v, idx, &CaptureUse{Fields: fields, Written: true}, e.Span)
 		} else if c.checked.ExprTypes[target] != Invalid {
 			c.notAssignable(target, e.Text)
 		}
 	case ast.ExprField:
-		if c.checked.ConstExprs[target] != nil || c.checked.FnValExprs[target] != nil {
+		if c.checked.ConstExprs[target] != nil || c.checked.NamedCallables[target] != nil {
 			c.notAssignable(target, e.Text)
 			return
 		}
-		c.checkAssignableAt(e.LHS, append([]string{e.Text}, fields...))
+		c.checkAssignableAt(e.LHS, append([]string{e.Text}, fields...), calling)
 	case ast.ExprIndex:
 		recvT := c.checked.ExprTypes[e.LHS]
 		if recvT == Str {
 			c.diags.Add(e.Span, "cannot mutate bytes of immutable str")
 			return
 		}
-		c.checkAssignableAt(e.LHS, fields)
+		c.checkAssignableAt(e.LHS, nil, calling) // the fields are the element's
 	case ast.ExprCall:
 		// A view's elements can be changed only if the accessor declared `inout self` and the receiver is mutable.
 		// A Ptr's view is unchecked, like every Ptr operation.
@@ -262,16 +281,26 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string) {
 				c.diags.Add(e.Span, "cannot mutate through read-only borrow accessor %q", sig.Name)
 				return
 			}
-			c.checkAssignableAt(c.file.Exprs[e.LHS].LHS, nil)
+			c.checkAssignableAt(c.file.Exprs[e.LHS].LHS, nil, calling)
 			return
 		}
 		if c.checked.BuiltinMethods[target] == "ptr.as_slice" {
 			return
 		}
-		c.diags.Add(e.Span, "invalid assignment target")
+		c.badTarget(e.Span, calling)
+	case ast.ExprLambda:
+		c.diags.Add(e.Span, "the parameter is an inout callable, which the call may replace: pass a variable or field that holds one, not a closure")
 	default:
-		c.diags.Add(e.Span, "invalid assignment target")
+		c.badTarget(e.Span, calling)
 	}
+}
+
+func (c *Checker) badTarget(span diag.Span, calling bool) {
+	if calling {
+		c.diags.Add(span, "calling an inout fn changes what it captured, so it must be in a variable or field that can change: give this one a name with `var`")
+		return
+	}
+	c.diags.Add(span, "invalid assignment target")
 }
 
 func (c *Checker) notAssignable(target ast.ExprID, name string) {

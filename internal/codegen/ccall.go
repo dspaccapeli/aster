@@ -171,7 +171,7 @@ func passAsVoidPtr(t *types.Type) bool {
 		return false
 	}
 	switch t.Elem.Kind {
-	case types.KindI64, types.KindU64, types.KindIsize, types.KindUsize, types.KindPtr, types.KindFn:
+	case types.KindI64, types.KindU64, types.KindIsize, types.KindUsize, types.KindPtr, types.KindCFn:
 		return true
 	case types.KindStruct:
 		return true // an opaque handle; the checker disallows pointers to nonempty structs

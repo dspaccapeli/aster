@@ -80,7 +80,7 @@ fn main() -> i32 { return 0 }`,
 		{
 			"owned closure created in unsafe block does not inherit unsafe",
 			`unsafe fn danger() -> i32 { return 1 }
-fn make() -> owned fn() -> i32 {
+fn make() -> fn() -> i32 {
     unsafe { return || danger() }
 }
 fn main() -> i32 { return make()() }`,
@@ -188,11 +188,11 @@ fn main() -> i32 {
 	}
 }
 
-func TestHardeningBClonerPreservesOwnedAndOnceReturnTypes(t *testing.T) {
+func TestHardeningBClonerPreservesCallableReturnTypes(t *testing.T) {
 	src := `
 struct Holder {
-    a: owned fn(i32) -> i64,
-    b: once fn(bool) -> str,
+    a: inout fn(i32) -> i64,
+    b: extern "C" fn(bool) -> i32,
 }
 `
 	fs := diag.NewFileSet()
@@ -211,18 +211,18 @@ struct Holder {
 	}
 	t0 := dst.Types[d.Fields[0].Type]
 	t1 := dst.Types[d.Fields[1].Type]
-	if t0.Kind != ast.TypeOwned || dst.Types[t0.ReturnType].Name != "i64" {
-		t.Fatalf("cloned owned fn return type lost: %+v -> %+v", t0, dst.Types[t0.ReturnType])
+	if t0.Kind != ast.TypeFn || t0.Invoke != ast.ModeInout || dst.Types[t0.ReturnType].Name != "i64" {
+		t.Fatalf("cloned inout fn return type lost: %+v -> %+v", t0, dst.Types[t0.ReturnType])
 	}
-	if t1.Kind != ast.TypeOnce || dst.Types[t1.ReturnType].Name != "str" {
-		t.Fatalf("cloned once fn return type lost: %+v -> %+v", t1, dst.Types[t1.ReturnType])
+	if t1.Kind != ast.TypeCFn || dst.Types[t1.ReturnType].Name != "i32" {
+		t.Fatalf("cloned extern \"C\" fn return type lost: %+v -> %+v", t1, dst.Types[t1.ReturnType])
 	}
 }
 
 func TestUnsafeNamedFnToGenericClosureSingleDiagnostic(t *testing.T) {
 	src := `
 unsafe fn bad(x: i32) -> i32 { return x }
-fn apply<T>(f: borrow fn(T) -> T, sink x: T) -> T { return f(x) }
+fn apply<T>(f: fn(T) -> T, sink x: T) -> T { return f(x) }
 fn main() -> i32 {
     return apply(bad, 1)
 }
@@ -235,7 +235,7 @@ fn main() -> i32 {
 	if len(diags.Diags) != 1 {
 		t.Fatalf("expected 1 diagnostic, got %d:\n%s", len(diags.Diags), diags.Format(fs))
 	}
-	if !strings.Contains(diags.Diags[0].Msg, `unsafe function "bad" cannot be passed as a closure`) {
+	if !strings.Contains(diags.Diags[0].Msg, `unsafe function "bad" cannot be used as a value`) {
 		t.Fatalf("unexpected diagnostic: %s", diags.Diags[0].Msg)
 	}
 }

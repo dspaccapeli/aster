@@ -10,6 +10,7 @@ release-mode run time close to C. Treat the numbers as indicative, since they de
 ```sh
 go run ./bench/buildbench                      # synthetic project: 10 library packages of 100 functions + an app
 go run ./bench/buildbench -pkgs 20 -fns 150     # bigger (about 57k lines)
+go run ./bench/buildbench -closures             # functions that take, make and call closures of every kind
 go run ./bench/buildbench -types 60             # 10 packages of 60 structs and enums that only hold data
 go run ./bench/buildbench -types 60 -traits     # the same, each compared, hashed, cloned and printed
 go run ./bench/buildbench -project examples/parallel_workers -entry app
@@ -30,6 +31,8 @@ go run ./bench/buildbench -project examples/parallel_workers -entry app
 | `no-op` | Nothing |
 | `edit-entry` | A comment added in the entry package: that package recompiles |
 | `edit-leaf` | A function body in the package everything depends on: only it recompiles (synthetic project only) |
+| `edit-iface` | A `pub fn` added to that package: what imports it recompiles too (synthetic project only) |
+| `check` | Not a build: the time `aster check` takes for the whole program |
 
 It uses private caches, so the machine-wide cache is left alone. Besides the median of `-reps` builds it prints the
 fastest and the slowest, the size of the generated C and of the objects, and the peak memory of both compilers.

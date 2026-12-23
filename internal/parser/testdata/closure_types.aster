@@ -1,1 +1,2 @@
-fn f(a: borrow fn(i32, inout Buf) -> bool, b: borrow fn(), c: fn(i32) -> i32) {}
+fn f(a: fn(i32, inout Buf) -> bool, b: inout fn(), sink c: sink fn(sink File), d: extern "C" fn(i32) -> i32) {}
+fn g(a: fn(sink (fn())), b: fn(sink (sink fn())), c: fn((inout fn())), d: fn(inout (fn())), e: fn(sink fn()), f: fn((sink fn()))) {}

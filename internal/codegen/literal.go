@@ -81,7 +81,7 @@ func (e *Emitter) renderNumber(eid ast.ExprID, neg bool) string {
 
 // isPlace reports whether an expression renders as a C lvalue. Constants and function symbols do not, though they look like variables.
 func (e *Emitter) isPlace(eid ast.ExprID) bool {
-	if e.checked.FnValExprs[eid] != nil || e.checked.FnClosureExprs[eid] != nil {
+	if e.checked.NamedCallables[eid] != nil || e.checked.CFnPointers[eid] != nil {
 		return false
 	}
 	switch ex := e.file.Exprs[eid]; ex.Kind {

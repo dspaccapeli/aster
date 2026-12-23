@@ -10,6 +10,7 @@ type localVar struct {
 	typ     *Type
 	mutable bool
 	span    diag.Span
+	owned   *Capture // the `sink` capture that this variable of a closure's body is, or nil
 }
 
 type Checker struct {
@@ -25,33 +26,32 @@ type Checker struct {
 	curSelf    *Type // target type inside an impl block or method body, for resolving Self
 	loopDepth  int
 
-	lambdas          []*lambdaCtx            // enclosing closure bodies, innermost last
-	unsafeDepth      int                     // > 0 inside an `unsafe { }` block or an `unsafe fn`
-	identFields      map[ast.ExprID][]string // root identifier of a field chain -> the fields accessed through it (inside closures)
-	templates        map[string]*Template    // this package's generic structs by name
-	builtinTraits    map[string]*TraitInfo
-	byPath           map[string]*importedPkg // every package this one depends on
-	prelude          *importedPkg            // the package whose Option and Result are seen without an import
-	resolvingInst    int                     // > 0 while the fields or payloads of an instance are resolved
-	registering      int                     // > 0 while the impls of a generic type are registered
-	unchecked        []*Type                 // instances whose layout waits for resolvingInst to return to 0
-	home             *importedPkg            // the package whose generic struct is being instantiated, or nil for this one
-	pendingImpls     []func()                // impl registrations waiting until traits are known
-	boundedImpls     []func()                // impls with bounds, waiting until every other impl is known
-	implsReady       bool
-	boundsReady      bool                // every explicit impl is known
-	vouches          []vouch             // the `unsafe impl Sendable`s of this package
-	curSameThread    bool                // in the body of a @same_thread function
-	exactType        map[ast.ExprID]bool // an inout argument: what the callee stores in it must fit its own type
-	structural       []*TraitInfo        // Eq, Hash, Clone and core.Display: see structural.go
-	verdicts         map[structuralKey]*verdict
-	deciding         []*decision // the verdicts being worked out, outermost first
-	consts           map[string]*constDecl
-	argOK            map[ast.ExprID]bool // expressions in a position where a closure value may appear
-	sliceInit        map[ast.ExprID]bool // slice literals that initialize a variable, which then owns their elements
-	layoutDone       map[*Type]bool      // types known not to contain themselves
-	fieldsReady      bool                // the fields of all declared types are resolved
-	allowClosureType bool                // resolving a function parameter type, where borrow fn(...) is allowed
+	lambdas       []*lambdaCtx            // enclosing closure bodies, innermost last
+	unsafeDepth   int                     // > 0 inside an `unsafe { }` block or an `unsafe fn`
+	identFields   map[ast.ExprID][]string // root identifier of a field chain -> the fields accessed through it (inside closures)
+	templates     map[string]*Template    // this package's generic structs by name
+	builtinTraits map[string]*TraitInfo
+	byPath        map[string]*importedPkg // every package this one depends on
+	prelude       *importedPkg            // the package whose Option and Result are seen without an import
+	resolvingInst int                     // > 0 while the fields or payloads of an instance are resolved
+	registering   int                     // > 0 while the impls of a generic type are registered
+	unchecked     []*Type                 // instances whose layout waits for resolvingInst to return to 0
+	home          *importedPkg            // the package whose generic struct is being instantiated, or nil for this one
+	pendingImpls  []func()                // impl registrations waiting until traits are known
+	boundedImpls  []func()                // impls with bounds, waiting until every other impl is known
+	implsReady    bool
+	boundsReady   bool                // every explicit impl is known
+	vouches       []vouch             // the `unsafe impl Sendable`s of this package
+	curSameThread bool                // in the body of a @same_thread function
+	exactType     map[ast.ExprID]bool // an inout argument: what the callee stores in it must fit its own type
+	structural    []*TraitInfo        // Eq, Hash, Clone and core.Display: see structural.go
+	verdicts      map[structuralKey]*verdict
+	deciding      []*decision // the verdicts being worked out, outermost first
+	consts        map[string]*constDecl
+	argOK         map[ast.ExprID]bool // call arguments and callees: the places a lent callable may appear
+	sliceInit     map[ast.ExprID]bool // slice literals that initialize a variable, which then owns their elements
+	layoutDone    map[*Type]bool      // types known not to contain themselves
+	fieldsReady   bool                // the fields of all declared types are resolved
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
@@ -78,19 +78,19 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		BorrowIndex:      make(map[ast.ExprID]*FnSig),
 		PlaceReturns:     make(map[ast.StmtID]bool),
 		ForEach:          make(map[ast.StmtID]*FnSig),
-		FnValExprs:       make(map[ast.ExprID]*FnSig),
-		FnClosureExprs:   make(map[ast.ExprID]*FnSig),
-		OwnedAsScoped:    make(map[ast.ExprID]bool),
+		NamedCallables:   make(map[ast.ExprID]*FnSig),
+		CFnPointers:      make(map[ast.ExprID]*FnSig),
+		Lent:             make(map[ast.ExprID]bool),
 		TraitMethodCalls: make(map[ast.ExprID]TraitMethodRef),
 		GenericCalls:     make(map[ast.ExprID][]*Type),
 		DeclSigs:         make(map[ast.DeclID]*FnSig),
 		ArmVariantIdx:    make(map[ast.StmtID][]int),
 		FrozenScrutinee:  make(map[ast.StmtID]bool),
-		ClosureTypes:     make(map[string]*Type),
+		FnTypes:          make(map[string]*Type),
 		Lambdas:          make(map[ast.ExprID]*LambdaInfo),
-		ClosureCalls:     make(map[ast.ExprID]*Type),
-		FnPtrCalls:       make(map[ast.ExprID]*Type),
-		CaptureIdents:    make(map[ast.ExprID]bool),
+		CallableCalls:    make(map[ast.ExprID]*Type),
+		CFnCalls:         make(map[ast.ExprID]*Type),
+		CaptureIdents:    make(map[ast.ExprID]*Capture),
 		Consts:           make(map[string]*Constant),
 		ConstExprs:       make(map[ast.ExprID]*pkg.ConstValue),
 	}

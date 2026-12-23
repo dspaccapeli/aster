@@ -334,8 +334,8 @@ func TestLetIsNotAParameterMode(t *testing.T) {
 		"impl S { fn f(let self) { } }\n",
 		"trait T { fn f(let self) }\n",
 		"extern \"C\" fn f(let x: i32)\n",
-		"fn f(g: borrow fn(let i32)) { }\n",
-		"fn f(g: owned fn(sink i32, let i32) -> i32) { }\n",
+		"fn f(g: inout fn(let i32)) { }\n",
+		"fn f(g: sink fn(sink i32, let i32) -> i32) { }\n",
 		"fn f() { g(let x) }\n",
 	} {
 		mustFail(t, src, want)
@@ -432,7 +432,7 @@ fn g<T: Ord>(sink a: T, inout b: i32, c: fn(i32) -> i32) -> Option<i32> {
     apply(inout b, |x| { return x + v }, || { }, |q: i32, r| q || r)
     return Option.None
 }
-fn h(f: borrow fn(i32, inout i32) -> bool, g: borrow fn()) { }
+fn h(f: fn(i32, inout i32) -> bool, g: inout fn()) { }
 `
 	done := make(chan struct{})
 	var panicked interface{}
@@ -523,19 +523,59 @@ func TestClosureExpressions(t *testing.T) {
 	mustFail(t, "fn f() { call(|1| x) }", "expected identifier")
 }
 
+func TestCaptureLists(t *testing.T) {
+	file, id := exprOf(t, "[a, sink b, self] |x| x")
+	if c := file.Exprs[id].Captures; len(c) != 3 || c[0].Name != "a" || c[0].Sink || c[1].Name != "b" || !c[1].Sink || c[2].Name != "self" {
+		t.Fatalf("captures = %+v", c)
+	}
+	file, id = exprOf(t, "call(inout [n] || { n += 1 }, inout |x| x)")
+	call := file.Exprs[id]
+	if len(call.ArgModes) != 2 || call.ArgModes[0] != ast.ModeInout || call.ArgModes[1] != ast.ModeInout ||
+		file.Exprs[call.Args[0]].Kind != ast.ExprLambda || file.Exprs[call.Args[1]].Kind != ast.ExprLambda {
+		t.Fatalf("a closure lent with inout parsed as %+v", call)
+	}
+	mustFail(t, "fn f() { call([inout n] || n) }", "a capture is borrowed or taken with `sink`")
+}
+
+func TestOldCallableTypesNameTheirReplacement(t *testing.T) {
+	mustFail(t, "fn f(g: borrow fn()) {}", "`borrow fn` types are gone: write `fn`, or `inout fn` if")
+	mustFail(t, "fn f(g: owned fn()) {}", "`owned fn` types are gone: write `fn`")
+	mustFail(t, "fn f(g: @sendable once fn()) {}", "`once fn` types are gone: write `sink fn`")
+	mustParse(t, "fn f(owned: i32, once: i32) -> i32 { return owned + once }") // no longer keywords
+	mustFail(t, "fn f(g: extern \"Rust\" fn()) {}", "unsupported ABI")
+	mustFail(t, "fn f(g: inout i32) {}", "`inout` in a type says how a callable is called")
+}
+
 func TestClosureTypes(t *testing.T) {
 	file := mustParse(t, sourceFixture(t, "closure_types"))
 	params := file.Decls[file.Top[0]].Params
-	kindOf := func(i int) ast.TypeKind { return file.Types[params[i].Type].Kind }
-	if kindOf(0) != ast.TypeClosure || kindOf(1) != ast.TypeClosure || kindOf(2) != ast.TypeFn {
-		t.Fatalf("kinds = %v %v %v", kindOf(0), kindOf(1), kindOf(2))
+	for i, want := range []struct {
+		kind   ast.TypeKind
+		invoke ast.ParamMode
+	}{{ast.TypeFn, ast.ModeLet}, {ast.TypeFn, ast.ModeInout}, {ast.TypeFn, ast.ModeSink}, {ast.TypeCFn, ast.ModeLet}} {
+		if got := file.Types[params[i].Type]; got.Kind != want.kind || got.Invoke != want.invoke {
+			t.Errorf("parameter %d parsed as %+v", i, got)
+		}
 	}
 	a := file.Types[params[0].Type]
 	if len(a.Args) != 2 || a.ParamModes[1] != ast.ModeInout || a.ReturnType == ast.NoType {
-		t.Fatalf("borrow fn(i32, inout Buf) -> bool parsed as %+v", a)
+		t.Fatalf("fn(i32, inout Buf) -> bool parsed as %+v", a)
 	}
 	if file.Types[params[1].Type].ReturnType != ast.NoType {
-		t.Fatalf("borrow fn() should have no return type")
+		t.Fatalf("inout fn() should have no return type")
+	}
+	if c := params[2]; c.Mode != ast.ModeSink || file.Types[c.Type].ParamModes[0] != ast.ModeSink {
+		t.Fatalf("sink c: sink fn(sink File) parsed as %+v", c)
+	}
+	// In a parameter list, a leading mode is the parameter's; parentheses say how the callable passed is itself called.
+	for i, want := range []struct{ mode, invoke ast.ParamMode }{
+		{ast.ModeSink, ast.ModeLet}, {ast.ModeSink, ast.ModeSink}, {ast.ModeLet, ast.ModeInout},
+		{ast.ModeInout, ast.ModeLet}, {ast.ModeSink, ast.ModeLet}, {ast.ModeLet, ast.ModeSink},
+	} {
+		outer := file.Types[file.Decls[file.Top[1]].Params[i].Type]
+		if inner := file.Types[outer.Args[0]]; outer.ParamModes[0] != want.mode || inner.Kind != ast.TypeFn || inner.Invoke != want.invoke {
+			t.Errorf("higher-order parameter %d parsed as %v %+v", i, outer.ParamModes[0], inner)
+		}
 	}
 	// A type that is merely called Fn but has no parameter list is an ordinary named type.
 	other := mustParse(t, sourceFixture(t, "named_fn_type"))
@@ -554,20 +594,20 @@ func TestSendableSyntax(t *testing.T) {
 		t.Fatalf("@same_thread parsed as %+v", d.Attrs)
 	}
 	params := file.Decls[file.Top[2]].Params
-	if a, b := file.Types[params[0].Type], file.Types[params[1].Type]; !a.Sendable || a.Kind != ast.TypeOnce || b.Sendable {
+	if a, b := file.Types[params[0].Type], file.Types[params[1].Type]; !a.Sendable || a.Invoke != ast.ModeSink || b.Sendable {
 		t.Fatalf("closure types parsed as %+v and %+v", a, b)
 	}
 	if m := file.Decls[file.Decls[file.Top[3]].Methods[0]]; !m.Unsafe || !m.Borrow {
 		t.Fatalf("unsafe borrow parsed as %+v", m)
 	}
 	mustFail(t, "fn f(x: @sendable i32) {}", "@sendable only applies to")
-	mustFail(t, "fn f(x: @fast owned fn()) {}", "unknown attribute @fast on a type")
+	mustFail(t, "fn f(x: @fast sink fn()) {}", "unknown attribute @fast on a type")
 	mustFail(t, "unsafe struct S {}", "expected 'fn' or 'impl' after 'unsafe'")
 	mustFail(t, "@derive(\"Eq\") struct S {}", "expected identifier")
 }
 
-// `borrow` is reserved and in type position only introduces `borrow fn(...)`; the earlier spelling `Fn(...)` is gone.
-func TestBorrowMustBeFollowedByFn(t *testing.T) {
+// `borrow` is reserved for accessors and starts no type; the earlier spelling `Fn(...)` is gone.
+func TestBorrowStartsNoType(t *testing.T) {
 	for _, src := range []string{
 		"fn f(g: borrow(i32)) {}\n",
 		"fn f(g: Fn(i32)) {}\n",

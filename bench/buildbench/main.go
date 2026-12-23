@@ -6,6 +6,7 @@
 //
 //	go run ./bench/buildbench                          # a synthetic project, 10 packages of 100 functions
 //	go run ./bench/buildbench -pkgs 20 -fns 150         # a bigger one (about 57k lines)
+//	go run ./bench/buildbench -closures                 # functions that use every kind of callable
 //	go run ./bench/buildbench -types 60                 # packages of 60 structs and enums that only store data
 //	go run ./bench/buildbench -types 60 -traits         # the same, each compared, hashed, cloned and printed
 //	go run ./bench/buildbench -project examples/parallel_workers -entry app
@@ -18,6 +19,9 @@
 //	edit-entry   a comment added to the entry package: that package is compiled again
 //	edit-leaf    a function body changed in the package everything depends on (synthetic project only): only that
 //	             package is compiled again, since its interface does not change
+//	edit-iface   a function added to that package's interface: what imports it is compiled again too
+//
+// After them come the time to only check the program, and the size of the C and objects made from the project's packages.
 //
 // The caches are private temporary directories; the machine-wide cache is not touched. Files the benchmark edits are
 // put back when it ends, also when it fails or is interrupted.
@@ -45,6 +49,7 @@ import (
 func main() {
 	nPkgs := flag.Int("pkgs", 10, "synthetic project: library packages, each depending on the previous one")
 	nFns := flag.Int("fns", 100, "synthetic project: functions per package")
+	closures := flag.Bool("closures", false, "synthetic project: use functions that take, make and call closures")
 	nTypes := flag.Int("types", 0, "synthetic project: instead of functions, structs and enums per package")
 	traits := flag.Bool("traits", false, "with -types: compare, hash, clone and print each type")
 	derive := flag.Bool("derive", false, "with -types -traits: write @derive and debug_print(), for a compiler up to b599657")
@@ -75,9 +80,12 @@ func main() {
 	if root == "" {
 		root = filepath.Join(tmp, "project")
 		lines := 0
-		if *nTypes > 0 {
+		switch {
+		case *nTypes > 0:
 			lines = writeTypes(root, *nPkgs, *nTypes, *traits, *derive)
-		} else {
+		case *closures:
+			lines = writeClosures(root, *nPkgs, *nFns)
+		default:
 			lines = writeSynthetic(root, *nPkgs, *nFns)
 		}
 		leaf = filepath.Join(root, "lib0", "lib0.aster")
@@ -162,7 +170,12 @@ func main() {
 			leafEdit, leafUndo := edit(leaf, func(s string, i int) string {
 				return strings.Replace(s, "acc * 3 + jj", fmt.Sprintf("acc * 3 + jj + %d", i+1+int(time.Now().UnixNano()%1000)), 1)
 			})
-			scenarios = append(scenarios, scenario{"edit-leaf", func(i int) { build(); leafEdit(i) }, leafUndo})
+			ifaceEdit, ifaceUndo := edit(leaf, func(s string, i int) string {
+				return s + fmt.Sprintf("\npub fn added_%d_%d() {}\n", i, time.Now().UnixNano())
+			})
+			scenarios = append(scenarios,
+				scenario{"edit-leaf", func(i int) { build(); leafEdit(i) }, leafUndo},
+				scenario{"edit-iface", func(i int) { build(); ifaceEdit(i) }, ifaceUndo})
 		}
 		reset(true)
 		for _, sc := range scenarios {
@@ -182,7 +195,16 @@ func main() {
 		for _, f := range restore {
 			f()
 		}
+		reset(false)
 		rep := build()
+		var checks []time.Duration
+		for i := 0; i < *reps; i++ {
+			start := time.Now()
+			check(driver.CheckProject(root, *entry, opts))
+			checks = append(checks, time.Since(start))
+		}
+		sort.Slice(checks, func(a, b int) bool { return checks[a] < checks[b] })
+		fmt.Printf("%-8s %-11s %10s\n", profile, "check", ms(checks[len(checks)/2]))
 		fmt.Printf("%-8s %s\n", "", rep.Profile)
 		cBytes, cFns := measure(local, ".c")
 		oBytes, _ := measure(local, ".o")
@@ -235,8 +257,7 @@ func ms(d time.Duration) string { return fmt.Sprintf("%.0f ms", float64(d.Micros
 func writeSynthetic(root string, nPkgs, nFns int) int {
 	lines := 0
 	write := func(path, text string) {
-		check(os.MkdirAll(filepath.Dir(path), 0755))
-		check(os.WriteFile(path, []byte(text), 0644))
+		writeSource(path, text)
 		lines += strings.Count(text, "\n")
 	}
 	write(filepath.Join(root, "aster.pkg"), "name = \"buildbench\"\n")
@@ -272,16 +293,30 @@ pub fn f%d(x: i64) -> i64 {
 }
 `, i, prev, 4+i%7, i+3, k)
 		}
-		top := fmt.Sprintf("f%d(x)", nFns-1)
-		if k > 0 {
-			top = fmt.Sprintf("lib%d.top(f%d(x))", k-1, nFns-1)
-		}
-		fmt.Fprintf(&b, "\npub fn top(x: i64) -> i64 {\n    return %s\n}\n", top)
+		b.WriteString(topFn(k, nFns))
 		write(filepath.Join(root, fmt.Sprintf("lib%d", k), fmt.Sprintf("lib%d.aster", k)), b.String())
 	}
-	write(filepath.Join(root, "app", "main.aster"), fmt.Sprintf(
-		"import \"lib%d\"\nimport \"std/io\"\n\nfn main() -> i32 {\n    io.println(lib%d.top(1))\n    return 0\n}\n", nPkgs-1, nPkgs-1))
+	write(filepath.Join(root, "app", "main.aster"), appMain(nPkgs))
 	return lines
+}
+
+// topFn is the function of lib<k> that the next package calls.
+func topFn(k, nFns int) string {
+	top := fmt.Sprintf("f%d(x)", nFns-1)
+	if k > 0 {
+		top = fmt.Sprintf("lib%d.top(f%d(x))", k-1, nFns-1)
+	}
+	return fmt.Sprintf("\npub fn top(x: i64) -> i64 {\n    return %s\n}\n", top)
+}
+
+func appMain(nPkgs int) string {
+	return fmt.Sprintf(
+		"import \"lib%d\"\nimport \"std/io\"\n\nfn main() -> i32 {\n    io.println(lib%d.top(1))\n    return 0\n}\n", nPkgs-1, nPkgs-1)
+}
+
+func writeSource(path, text string) {
+	check(os.MkdirAll(filepath.Dir(path), 0755))
+	check(os.WriteFile(path, []byte(text), 0644))
 }
 
 // writeTypes writes a chain of library packages that declare nTypes types each, and returns its number of lines. Out of
@@ -291,8 +326,7 @@ pub fn f%d(x: i64) -> i64 {
 func writeTypes(root string, nPkgs, nTypes int, traits, derive bool) int {
 	lines := 0
 	write := func(path, text string) {
-		check(os.MkdirAll(filepath.Dir(path), 0755))
-		check(os.WriteFile(path, []byte(text), 0644))
+		writeSource(path, text)
 		lines += strings.Count(text, "\n")
 	}
 	attr, print := "", "    io.println(q)\n"
@@ -350,8 +384,7 @@ func writeTypes(root string, nPkgs, nTypes int, traits, derive bool) int {
 		b.WriteString("    return n\n}\n\n// The body that edit-leaf changes.\npub fn mix(acc: i32, jj: i32) -> i32 {\n    return acc * 3 + jj\n}\n")
 		write(filepath.Join(root, fmt.Sprintf("lib%d", k), fmt.Sprintf("lib%d.aster", k)), b.String())
 	}
-	write(filepath.Join(root, "app", "main.aster"), fmt.Sprintf(
-		"import \"lib%d\"\nimport \"std/io\"\n\nfn main() -> i32 {\n    io.println(lib%d.top(1))\n    return 0\n}\n", nPkgs-1, nPkgs-1))
+	write(filepath.Join(root, "app", "main.aster"), appMain(nPkgs))
 	return lines
 }
 

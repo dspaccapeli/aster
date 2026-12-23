@@ -133,7 +133,7 @@ fn big(x: u32) -> u32 { return x + 4000000000 }
 fn narrow(x: u8) -> u8 { return x }
 fn half(x: f64) -> f64 { return x / 2 }
 fn second<T>(x: T, sink y: T) -> T { return y }
-fn apply(f: borrow fn(i32) -> i32) -> i32 { return f(1) }
+fn apply(f: fn(i32) -> i32) -> i32 { return f(1) }
 fn main() -> i32 {
 `)
 	for i, tc := range cases {

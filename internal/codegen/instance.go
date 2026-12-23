@@ -151,7 +151,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	case g.Return.Kind == types.KindSlice && e.cType(g.Return, false) != e.cType(s.Return, false):
 		ret = fmt.Sprintf("%s s = ", e.cType(g.Return, false))
 		post = append(post, fmt.Sprintf("return (%s){ .ptr = s.ptr, .len = s.len };", e.cType(s.Return, false)))
-	case genericFnPtr(g.Return) || genericPtr(g.Return):
+	case genericPtr(g.Return):
 		ret = fmt.Sprintf("return (%s)", e.cType(s.Return, false))
 	case g.Return != types.Unit:
 		ret = "return "
@@ -173,7 +173,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 				v = fmt.Sprintf("(%s){ .ptr = %s.ptr, .len = %s.len }", gct, v, v)
 			}
 		}
-		if genericFnPtr(gp.Type) || genericPtr(gp.Type) {
+		if genericPtr(gp.Type) {
 			v = fmt.Sprintf("(%s)%s", e.cParamType(gp, false), v)
 		}
 		args = append(args, v)
@@ -219,8 +219,6 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 			return e.renderGenericValueArg(arg, p), ct
 		case p.Type.Kind == types.KindSlice:
 			return e.renderGenericSliceArg(arg, p), ct
-		case genericFnPtr(p.Type) && !e.paramIsPtr(p, false):
-			return fmt.Sprintf("((%s)%s)", ct, e.renderExpr(arg)), ct
 		case genericPtr(p.Type):
 			// A Ptr mentioning a type parameter (such as Ptr<Holder<T>>, Ptr<Ptr<T>>, or inout Ptr<T>) has an erased
 			// pointer type in generic code that differs from the caller's concrete pointer type: C converts it only
@@ -242,16 +240,10 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 			return fmt.Sprintf("((%s){ .ptr = %s.ptr, .len = %s.len })", want, tmp, tmp)
 		}
 	}
-	if genericFnPtr(g.Return) || genericPtr(g.Return) {
+	if genericPtr(g.Return) {
 		return fmt.Sprintf("((%s)%s)", e.cType(e.checked.Substitute(g.Return, targs), false), call)
 	}
 	return call
-}
-
-// genericFnPtr reports whether t is a fn type that mentions a type parameter. Its C type in generic code is only a
-// name for the pointer, which such code passes along but never calls: it does not know the function's real C type.
-func genericFnPtr(t *types.Type) bool {
-	return t.Kind == types.KindFn && types.ContainsTypeParam(t)
 }
 
 // genericPtr reports whether t is a Ptr that mentions a type parameter. Its C type in generic code may point to an

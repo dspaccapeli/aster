@@ -31,8 +31,6 @@
   "let"
   "var"
   "borrow"
-  "owned"
-  "once"
 ] @keyword
 
 "fn" @keyword.function

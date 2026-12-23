@@ -262,8 +262,8 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		}
 		if recvT != nil && recvT.Kind == KindStruct {
 			for _, fld := range recvT.Fields {
-				if fld.Name == callee.Text && (fld.Type.Kind == KindFn || fld.Type.Kind == KindOwnedFn) {
-					return c.checkFnPtrCall(eid, e, callee.Text)
+				if fld.Name == callee.Text && (fld.Type.Kind == KindCFn || fld.Type.Kind == KindFnOwned) {
+					return c.checkValueCall(eid, e, callee.Text)
 				}
 			}
 		}
@@ -272,26 +272,11 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	}
 
 	if callee.Kind != ast.ExprIdent {
-		// Any other expression of fn type can be called too, as in fs[i](x) or choose()(x).
-		if ft := c.checkExpr(e.LHS, nil); ft != nil && (ft.Kind == KindFn || ft.Kind == KindOwnedFn) {
-			return c.checkFnPtrCall(eid, e, "the value")
-		} else if ft == Invalid {
-			return Invalid
-		}
-		c.diags.Add(callee.Span, "callee must be a function name")
-		return Invalid
+		// Any other expression that gives a function can be called too, as in fs[i](x) or choose()(x).
+		return c.checkValueCall(eid, e, "the value")
 	}
-	// Call of a closure-typed parameter (or capture): f(args).
-	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && v.typ != nil && v.typ.Kind == KindClosure {
-		c.argOK[e.LHS] = true
-		ct := c.checkExpr(e.LHS, nil)
-		c.checked.ClosureCalls[eid] = ct
-		c.checkCallArgs(e, &FnSig{Name: callee.Text, Params: ct.FnParams, Return: ct.FnReturn}, 0)
-		return ct.FnReturn
-	}
-	// Call of a fn value held in a local or parameter.
-	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && v.typ != nil && (v.typ.Kind == KindFn || v.typ.Kind == KindOwnedFn) {
-		return c.checkFnPtrCall(eid, e, callee.Text)
+	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && (v.typ.Kind == KindCFn || v.typ.isCallable()) {
+		return c.checkValueCall(eid, e, callee.Text)
 	}
 	sig, ok := c.lookupFn(callee.Text)
 	if ok && c.home != nil {
@@ -334,6 +319,9 @@ func (c *Checker) traitLabel(tr *TraitInfo) string {
 
 // noMethod reports a method that t lacks, with the reason if an impl would have had it.
 func (c *Checker) noMethod(t *Type, what string, callee ast.Expr) {
+	if t == Invalid {
+		return // already reported
+	}
 	if t != nil && t.Unmet[callee.Text] != "" {
 		c.diags.Add(callee.Span, "type %s has no %s %q because %s", t, what, callee.Text, t.Unmet[callee.Text])
 		return
@@ -366,23 +354,29 @@ func (c *Checker) checkMethodVisible(t *Type, sig *FnSig, span diag.Span) {
 	c.diags.Add(span, "%q of %s.%s is private", name, t.OriginPkg, t.BaseName)
 }
 
-// checkFnPtrCall checks a call whose callee is an expression of fn type.
-func (c *Checker) checkFnPtrCall(eid ast.ExprID, e ast.Expr, name string) *Type {
+// checkValueCall checks a call of anything but a function's own name: a variable, a field, or another expression that
+// gives a callable or a C function pointer. To call an inout fn is to change it, and to call a sink fn is to move it,
+// which package borrow checks.
+func (c *Checker) checkValueCall(eid ast.ExprID, e ast.Expr, name string) *Type {
+	c.argOK[e.LHS] = true
 	ft := c.checkExpr(e.LHS, nil)
-	if ft != nil && ft.Kind == KindOwnedFn {
-		// Called like a borrow fn: through its function and environment. A once fn is used up (see borrow).
-		c.checked.ClosureCalls[eid] = ft
-		c.checkCallArgs(e, &FnSig{Name: name, Params: ft.FnParams, Return: ft.FnReturn}, 0)
-		return ft.FnReturn
-	}
-	if ft == nil || ft.Kind != KindFn {
+	switch {
+	case ft == nil || ft == Invalid:
+		return Invalid
+	case ft.Kind == KindCFn:
+		if c.unsafeDepth == 0 {
+			c.diags.Add(c.file.Exprs[e.LHS].Span, "call through a C function pointer is unsafe: wrap it in an `unsafe { }` block or call it from an `unsafe fn`")
+		}
+		c.checked.CFnCalls[eid] = ft
+	case ft.isCallable():
+		c.checked.CallableCalls[eid] = ft
+		if ft.Invoke == ast.ModeInout {
+			c.checkExclusive(e.LHS)
+		}
+	default:
+		c.diags.Add(c.file.Exprs[e.LHS].Span, "callee must be a function, not a value of type %s", ft)
 		return Invalid
 	}
-	if ContainsTypeParam(ft) {
-		c.diags.Add(e.Span, "%q cannot be called here: its type %s mentions a type parameter, so how it is called depends on the type; use a borrow fn, owned fn or once fn", name, ft)
-		return Invalid
-	}
-	c.checked.FnPtrCalls[eid] = ft
 	c.checkCallArgs(e, &FnSig{Name: name, Params: ft.FnParams, Return: ft.FnReturn}, 0)
 	return ft.FnReturn
 }
@@ -427,71 +421,53 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 	// A method of a generic type's instance has the type's arguments already; its own parameters follow them.
 	bindings := make([]*Type, len(sig.TypeArgs)+len(sig.TypeParams))
 	copy(bindings, sig.TypeArgs)
+	reported := false // an argument is wrong, so what it would have bound is not worth a mention
 	for i, a := range e.Args {
 		p := sig.Params[i+paramOffset]
 		isLambda := c.file.Exprs[a].Kind == ast.ExprLambda
 		var want *Type
 		if !hasUnbound(p.Type, bindings) {
 			want = c.checked.Substitute(p.Type, bindings)
-		} else if isLambda && (p.Type.Kind == KindClosure || p.Type.Kind == KindOwnedFn) && onlyReturnUnbound(p.Type, bindings) {
+		} else if isLambda && p.Type.isCallable() && onlyReturnUnbound(p.Type, bindings) {
 			// The closure's body gives its return type, and with it the type parameter: `m.lock(|c| c.len())`, `thread.spawn(|| 42)`.
 			params := make([]ParamInfo, len(p.Type.FnParams))
 			for j, fp := range p.Type.FnParams {
 				fp.Type = c.checked.Substitute(fp.Type, bindings)
 				params[j] = fp
 			}
-			want = &Type{Kind: p.Type.Kind, Once: p.Type.Once, Sendable: p.Type.Sendable, FnParams: params, FnReturn: inferReturn}
-		} else if isLambda {
+			want = newFnType(p.Type.Kind, p.Type.Invoke, p.Type.Sendable, params, inferReturn)
+		} else if isLambda && p.Type.isCallable() {
 			c.diags.Add(c.file.Exprs[a].Span, "cannot infer the closure's parameter types in call to %q: pass the argument that fixes the type parameter before the closure", sig.Name)
-			c.checkExpr(a, nil)
+			c.checkExpr(a, Invalid)
 			return Invalid
 		}
-		c.argOK[a] = true
-		c.exactType[a] = p.Mode == ast.ModeInout
-		if want == nil && (p.Type.Kind == KindClosure || p.Type.Kind == KindOwnedFn) {
-			// A named function gives the type parameters that its type fixes; resolve before checking so it is
-			// checked once as a closure rather than first as a plain fn value.
+		if want == nil && p.Type.isCallable() {
+			// A named function gives the type parameters that its type fixes; resolve before checking so that it is
+			// checked against the type it is used as.
 			if fnSig := c.lookupNamedFnExpr(a); fnSig != nil {
-				as := &Type{Kind: p.Type.Kind, Once: p.Type.Once, Sendable: p.Type.Sendable, FnParams: fnSig.Params, FnReturn: fnSig.Return}
+				as := newFnType(p.Type.Kind, p.Type.Invoke, p.Type.Sendable, fnSig.Params, fnSig.Return)
 				if c.unify(p.Type, as, bindings) {
 					want = c.checked.Substitute(p.Type, bindings)
 				}
 			}
 		}
-		got := c.checkExpr(a, want)
-		if want == nil && got != nil && got.Kind == KindOwnedFn && p.Type.Kind == KindClosure {
-			// An owned fn lent as a borrow fn gives the type parameters that its type fixes.
-			as := &Type{Kind: KindClosure, Sendable: p.Type.Sendable, FnParams: got.FnParams, FnReturn: got.FnReturn}
-			if c.unify(p.Type, as, bindings) {
-				want = c.checked.Substitute(p.Type, bindings)
-			}
+		got := c.checkArg(e, i, p, want, sig.Name)
+		reported = reported || got == Invalid
+		if want == nil && p.Mode != ast.ModeInout && got.weakensTo(p.Type) {
+			// It still has type parameters to give.
+			got = c.checked.InternFn(got.Kind, p.Type.Invoke, p.Type.Sendable, got.FnParams, got.FnReturn)
 		}
-		argSpan := c.file.Exprs[a].Span
-		if got != nil && got.Kind == KindOwnedFn && want != nil && want.Kind == KindClosure {
-			got = c.ownedAsScoped(a, got, want, argSpan)
+		if !c.unify(p.Type, got, bindings) {
+			c.argMismatch(a, i, sig.Name, p.Mode, got, c.checked.Substitute(p.Type, bindings))
 		}
-		if got != nil && got.Kind == KindClosure && p.Type.Kind == KindTypeParam {
-			// Binding T to a closure type would let a non-escaping closure be stored by generic code.
-			c.diags.Add(argSpan, "a closure cannot be passed for the type parameter %s", p.Type.Name)
-			got = Invalid
-		}
-		if got != nil && got.isClosure() && got.Sendable && !p.Type.Sendable && got.Kind == p.Type.Kind && p.Mode != ast.ModeInout {
-			// An @sendable closure whose plain kind still has type parameters to give.
-			got = c.checked.internClosureKind(got.FnParams, got.FnReturn, got.Kind, got.Once, false)
-		}
-		if got != nil && got != Invalid {
-			if !c.unify(p.Type, got, bindings) {
-				exp := c.checked.Substitute(p.Type, bindings)
-				c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, exp)
-			}
-		}
-
-		c.checkArgMode(e, i, p.Mode, sig.Name)
 	}
 
 	// Verify all type params were inferred and satisfy their trait bounds.
 	for _, tp := range sig.TypeParams {
 		concrete := bindings[tp.TypeParamIndex]
+		if (concrete == nil || concrete == Invalid) && reported {
+			return Invalid
+		}
 		if concrete == nil || concrete == Invalid {
 			c.diags.Add(e.Span, "cannot infer type parameter %s in call to %q", tp.Name, sig.Name)
 			return Invalid
@@ -530,7 +506,7 @@ func hasUnbound(t *Type, bindings []*Type) bool {
 			}
 		}
 		return false
-	case KindClosure, KindFn, KindOwnedFn:
+	case KindFnLent, KindFnOwned, KindCFn:
 		for _, p := range t.FnParams {
 			if hasUnbound(p.Type, bindings) {
 				return true
@@ -571,8 +547,8 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 			}
 			return true
 		}
-	case KindClosure, KindFn, KindOwnedFn:
-		if got.Kind != pt.Kind || pt.Once != got.Once || pt.Sendable != got.Sendable || len(pt.FnParams) != len(got.FnParams) {
+	case KindFnLent, KindFnOwned, KindCFn:
+		if got.Kind != pt.Kind || pt.Invoke != got.Invoke || pt.Sendable != got.Sendable || len(pt.FnParams) != len(got.FnParams) {
 			return false
 		}
 		for i, p := range pt.FnParams {
@@ -591,35 +567,53 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, expectedCount, len(e.Args))
 	}
 	for i, a := range e.Args {
-		var want *Type
-		if i+paramOffset < len(sig.Params) {
-			want = sig.Params[i+paramOffset].Type
-			c.exactType[a] = sig.Params[i+paramOffset].Mode == ast.ModeInout
+		if i+paramOffset >= len(sig.Params) {
+			c.checkExpr(a, nil)
+			continue
 		}
-		c.argOK[a] = true
-		got := c.checkExpr(a, want)
-		argSpan := c.file.Exprs[a].Span
-		if got != nil && got.Kind == KindOwnedFn && want != nil && want.Kind == KindClosure {
-			got = c.ownedAsScoped(a, got, want, argSpan)
-		}
-		if want != nil && want != Invalid && got != Invalid && got != want {
-			c.diags.Add(argSpan, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, want)
-		}
-		if i+paramOffset < len(sig.Params) {
-			c.checkArgMode(e, i, sig.Params[i+paramOffset].Mode, sig.Name)
+		p := sig.Params[i+paramOffset]
+		got := c.checkArg(e, i, p, p.Type, sig.Name)
+		if p.Type != nil && p.Type != Invalid && got != Invalid && got != p.Type {
+			c.argMismatch(a, i, sig.Name, p.Mode, got, p.Type)
 		}
 	}
 }
 
-// checkArgMode checks that argument i of call e is written with the keyword that its parameter's mode asks for: `inout`
-// for an inout parameter, which must be a place that can change, and none for the others.
-func (c *Checker) checkArgMode(e ast.Expr, i int, mode ast.ParamMode, fnName string) {
+// checkArg checks argument i of call e of fnName, for parameter p, whose type is want as far as the call has fixed it
+// yet, or nil. It returns the argument's type, for the caller to compare.
+func (c *Checker) checkArg(e ast.Expr, i int, p ParamInfo, want *Type, fnName string) *Type {
 	a := e.Args[i]
-	arg := c.file.Exprs[a]
-	var callMode ast.ParamMode
-	if i < len(e.ArgModes) {
-		callMode = e.ArgModes[i]
+	c.argOK[a] = p.Type.Kind == KindFnLent
+	c.exactType[a] = p.Mode == ast.ModeInout
+	got := c.checkExpr(a, want)
+	if got == nil {
+		got = Invalid
 	}
+	mode := ast.ModeLet // as the call writes it
+	if i < len(e.ArgModes) {
+		mode = e.ArgModes[i]
+	}
+	if p.Type.Kind != KindFnLent {
+		c.checkArgMode(a, i, mode, p.Mode, fnName)
+	} else if got.isCallable() {
+		return c.lend(a, i, mode, got, p.Type, fnName)
+	}
+	return got
+}
+
+// argMismatch reports argument i of a call of fnName, which has type got where a parameter of this mode wants want.
+func (c *Checker) argMismatch(a ast.ExprID, i int, fnName string, mode ast.ParamMode, got, want *Type) {
+	hint := ""
+	if got.Kind == KindFnOwned && want.Kind == KindFnOwned && got.Invoke != ast.ModeSink && want.Invoke == ast.ModeSink && mode == ast.ModeSink {
+		hint = "; to use it as one, wrap it in a closure that owns it, as in `[sink f] || f()`"
+	}
+	c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s%s", i+1, fnName, got, want, hint)
+}
+
+// checkArgMode checks that argument i, at a, is written with the keyword that its parameter's mode asks for: `inout` for
+// an inout parameter, which must be a place that can change, and none for the others. See lend for a lent callable.
+func (c *Checker) checkArgMode(a ast.ExprID, i int, callMode, mode ast.ParamMode, fnName string) {
+	arg := c.file.Exprs[a]
 	switch mode {
 	case ast.ModeInout:
 		if callMode != ast.ModeInout {

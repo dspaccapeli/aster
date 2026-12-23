@@ -34,7 +34,7 @@ fn wrap<T>(sink x: T, keep: bool) -> Option<T> {
     return Option.None
 }
 fn nest<T>(sink x: T) -> Option<Option<T>> { return Option.Some(Option.Some(x)) }
-fn apply<T>(sink x: T, f: borrow fn(sink T) -> Option<T>) -> Option<T> { return f(x) }
+fn apply<T>(sink x: T, f: fn(sink T) -> Option<T>) -> Option<T> { return f(x) }
 fn lift<T>(sink x: T) -> Option<T> { return apply(x, |y| Option.Some(y)) }
 
 // Scrutinees read in place: a sink parameter, a let parameter.
@@ -44,12 +44,12 @@ fn pick<T>(sink r: Result<T, T>) -> T {
 fn dropped<T>(sink o: Option<T>) {
     match sink o { Option.None => { io.println("was none") }, _ => { io.println("was some") } }
 }
-fn peek<T>(o: Option<T>, f: borrow fn(T) -> str) -> str {
+fn peek<T>(o: Option<T>, f: fn(T) -> str) -> str {
     match o { Option.Some(v) => { return f(v) }, Option.None => { return "none" } }
 }
 
 // Scrutinees an arm changes, which must be copied first: a var given to match sink, and a value taken from a Ptr.
-fn replace_bound<T>(sink first: Option<T>, sink y: T, f: borrow fn(T) -> str) {
+fn replace_bound<T>(sink first: Option<T>, sink y: T, f: fn(T) -> str) {
     var o = first
     match sink o {
         Option.Some(v) => {
@@ -61,7 +61,7 @@ fn replace_bound<T>(sink first: Option<T>, sink y: T, f: borrow fn(T) -> str) {
     }
     io.println(peek(o, f))
 }
-fn replace_unbound<T>(sink first: Option<T>, sink y: T, f: borrow fn(T) -> str) {
+fn replace_unbound<T>(sink first: Option<T>, sink y: T, f: fn(T) -> str) {
     var o = first
     match sink o {
         Option.None => { o = Option.Some(y) },
@@ -69,7 +69,7 @@ fn replace_unbound<T>(sink first: Option<T>, sink y: T, f: borrow fn(T) -> str) 
     }
     io.println(peek(o, f))
 }
-fn take_free<T>(p: Ptr<Option<T>>, f: borrow fn(T) -> str) {
+fn take_free<T>(p: Ptr<Option<T>>, f: fn(T) -> str) {
     unsafe {
         match p.take() {
             Option.Some(v) => {

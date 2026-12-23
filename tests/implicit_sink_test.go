@@ -25,7 +25,7 @@ fn eat_n(sink r: R, n: i32) -> i32 { return r.id + n }
 fn eat_c(sink c: C) -> i32 { return c.n }
 fn eat_s(sink s: str) -> usize { return s.len() }
 fn eat_g<T>(sink x: T) { dot() }
-fn feed(sink r: R, f: borrow fn(sink R) -> i32) -> i32 { return f(r) }
+fn feed(sink r: R, f: fn(sink R) -> i32) -> i32 { return f(r) }
 fn early(sink r: R, stop: bool) -> i32 { if stop { return 0 }
  dot()
  return r.id }
@@ -62,10 +62,10 @@ func TestImplicitSinkRuns(t *testing.T) {
  let r = mk(1)
  let n = f(r)
  dot()`},
-		{"scoped closure", ".1.", `let r = mk(1)
+		{"lent closure", ".1.", `let r = mk(1)
  let n = feed(r, |x| eat(x))
  dot()`},
-		{"owned closure", ".1.", `let f: owned fn(sink R) -> i32 = [] |x| eat(x)
+		{"owned closure", ".1.", `let f: fn(sink R) -> i32 = [] |x| eat(x)
  let r = mk(1)
  let n = f(r)
  dot()`},
@@ -136,7 +136,7 @@ func TestImplicitSinkRejections(t *testing.T) {
 		{"a field", "struct P { a: R, b: R }\nfn f(sink p: P) -> i32 { return eat(p.a) }", "partial move out of struct field"},
 		{"moved in one branch", "fn f(b: bool) { let r = mk(1)\n if b { let n = eat(r) }\n let m = peek(r) }", "conditional move"},
 		{"moved in a loop", "fn f() { let r = mk(1)\n while true { let n = eat(r) } }", "cannot move variable \"r\" defined outside loop"},
-		{"captured by a scoped closure", "fn f() { let r = mk(1)\n let n = feed(mk(2), |x| eat(r)) }", "cannot move captured variable"},
+		{"captured by a lent closure", "fn f() { let r = mk(1)\n let n = feed(mk(2), [r] |x| eat(r)) }", `cannot move "r" out of a closure that only borrows it`},
 		{"a borrowed generic value", "fn f<T>(x: T) { eat_g(x) }", `cannot move out of borrowed parameter "x"`},
 		{"through a function value", "fn f(g: fn(sink R) -> i32, r: R) -> i32 { return g(r) }", `cannot move out of borrowed parameter "r"`},
 		{"Ptr.write of a borrowed value", "fn f(p: Ptr<R>, r: R) { unsafe { p.write(r) } }", `cannot move out of borrowed parameter "r"`},

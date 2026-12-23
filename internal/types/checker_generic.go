@@ -56,10 +56,10 @@ type GenericImpl struct {
 // inTemplate runs f with names resolved as in the declaration of tm: bindings give its type parameters (or an
 // impl's), and the rest is looked up in the package that declares it.
 func (c *Checker) inTemplate(tm *Template, bindings map[string]*Type, f func()) {
-	savedTP, savedHome, savedAllow, savedFile := c.typeParams, c.home, c.allowClosureType, c.file
-	c.typeParams, c.home, c.allowClosureType, c.file = bindings, tm.home, false, tm.src
+	savedTP, savedHome, savedFile := c.typeParams, c.home, c.file
+	c.typeParams, c.home, c.file = bindings, tm.home, tm.src
 	f()
-	c.typeParams, c.home, c.allowClosureType, c.file = savedTP, savedHome, savedAllow, savedFile
+	c.typeParams, c.home, c.file = savedTP, savedHome, savedFile
 }
 
 func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
@@ -111,8 +111,8 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	names := make([]string, len(args))
 	generic := false
 	for i, a := range args {
-		if a.Kind == KindClosure {
-			c.diags.Add(span, "a closure type cannot be a type argument")
+		if a.Kind == KindFnLent {
+			c.diags.Add(span, "%s is only lent for a call here, so it cannot be a type argument", a)
 			return Invalid
 		}
 		if c.noSlice(a, span, "be a type argument") == Invalid {
@@ -487,7 +487,7 @@ func (c *Checker) checkExportable(tm *Template) {
 		for _, a := range te.Args {
 			checkType(a, locals)
 		}
-		if te.Kind == ast.TypeFn || te.Kind == ast.TypeClosure || te.Kind == ast.TypeOwned || te.Kind == ast.TypeOnce {
+		if te.Kind == ast.TypeFn || te.Kind == ast.TypeCFn {
 			checkType(te.ReturnType, locals)
 		}
 	}

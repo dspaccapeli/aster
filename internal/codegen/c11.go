@@ -51,7 +51,7 @@ type fnState struct {
 	curFn     *types.FnSig
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
-	lamMode   int             // how captures are reached in a closure's body: lamScoped, lamOwned or lamOnce
+	lamInvoke ast.ParamMode   // how the closure whose body this is is called
 	lamRetOut bool            // this is a closure's body, which returns a value of a known type through out_ret
 }
 
@@ -352,7 +352,7 @@ func (e *Emitter) dropFn(t *types.Type) string {
 	if t.Kind == types.KindStr {
 		return "aster_str_drop"
 	}
-	if t.Kind == types.KindOwnedFn {
+	if t.Kind == types.KindFnOwned {
 		return "aster_owned_fn_drop"
 	}
 	return MangleDrop(e.pkgOf(t.PkgPath), t.Name)
@@ -458,11 +458,11 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 			return "const char*"
 		}
 		return "AsterStr"
-	case types.KindFn:
+	case types.KindCFn:
 		return e.cFnType(t)
-	case types.KindClosure:
+	case types.KindFnLent:
 		return "AsterClosure"
-	case types.KindOwnedFn:
+	case types.KindFnOwned:
 		return "AsterOwnedClosure"
 	case types.KindSlice:
 		return MangleSliceType(e.cType(t.Elem, false))
@@ -498,7 +498,7 @@ func (e *Emitter) cReturnType(t *types.Type, isExtern bool) string {
 	return e.cType(t, isExtern)
 }
 
-// cFnType names the typedef for a fn type (emitted by emitTypes), so that it can be used wherever a
+// cFnType names the typedef for an extern "C" fn type (emitted by emitTypes), so that it can be used wherever a
 // C type name can. The name is built from the C signature, so every package agrees on it.
 func (e *Emitter) cFnType(t *types.Type) string {
 	parts := []string{e.cReturnType(t.FnReturn, false)}
@@ -718,23 +718,23 @@ func (e *Emitter) emitTypes() {
 		if t != nil && t.Kind == types.KindPtr {
 			// Structs and enums are already forward-declared, which is all a pointer to one needs. Defining
 			// the element here could come too early: it may contain the type being defined.
-			if k := t.Elem.Kind; k == types.KindSlice || k == types.KindFn || k == types.KindPtr {
+			if k := t.Elem.Kind; k == types.KindSlice || k == types.KindCFn || k == types.KindPtr {
 				emitOne(t.Elem)
 			}
 			return
 		}
-		if t != nil && t.Kind == types.KindFn && !visited[t] {
+		if t != nil && t.Kind == types.KindCFn && !visited[t] {
 			visited[t] = true
 			// Slices and nested fn types need their typedefs first; structs and enums are already
 			// forward-declared, which is all a function pointer type needs.
 			var params []string
 			for _, p := range t.FnParams {
-				if p.Type.Kind == types.KindSlice || p.Type.Kind == types.KindFn || p.Type.Kind == types.KindPtr {
+				if p.Type.Kind == types.KindSlice || p.Type.Kind == types.KindCFn || p.Type.Kind == types.KindPtr {
 					emitOne(p.Type)
 				}
 				params = append(params, e.cParamType(p, false))
 			}
-			if t.FnReturn.Kind == types.KindSlice || t.FnReturn.Kind == types.KindFn || t.FnReturn.Kind == types.KindPtr {
+			if t.FnReturn.Kind == types.KindSlice || t.FnReturn.Kind == types.KindCFn || t.FnReturn.Kind == types.KindPtr {
 				emitOne(t.FnReturn)
 			}
 			if len(params) == 0 {
@@ -1179,18 +1179,17 @@ func (e *Emitter) emitAssign(sid ast.StmtID, s ast.Stmt) {
 		e.line("%s* %s = &%s;", ct, place, lhs)
 		e.line("%s", e.dropPlaceStmt(tgtT, place))
 		e.line("*%s = %s;", place, tmp)
-	} else if dropOp := e.drops.AssignDrops[sid]; dropOp != nil {
-		if opaque(dropOp.Type) {
-			tmp := e.freshTmp("rhs")
-			sz := e.typeInfoExpr(dropOp.Type) + "->size"
-			e.line("%s", e.opaqueStorage(dropOp.Type, tmp))
+	} else if e.drops.AssignDrops[sid] {
+		tmp := e.freshTmp("rhs")
+		if opaque(tgtT) {
+			sz := e.typeInfoExpr(tgtT) + "->size"
+			e.line("%s", e.opaqueStorage(tgtT, tmp))
 			e.line("memcpy(%s, %s, %s);", tmp, rhs, sz)
-			e.line("%s", e.dropCallStmt(*dropOp))
+			e.line("%s", e.dropPlaceStmt(tgtT, lhs))
 			e.line("memcpy(%s, %s, %s);", lhs, tmp, sz)
 		} else {
-			tmp := e.freshTmp("rhs")
-			e.line("%s %s = %s;", e.cType(dropOp.Type, false), tmp, rhs)
-			e.line("%s", e.dropCallStmt(*dropOp))
+			e.line("%s %s = %s;", e.cType(tgtT, false), tmp, rhs)
+			e.line("%s", e.dropPlaceStmt(tgtT, "&"+lhs))
 			e.line("%s = %s;", lhs, tmp)
 		}
 	} else if opaque(tgtT) {
@@ -1433,17 +1432,18 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 	if e.drops.Copies[eid] {
 		val = fmt.Sprintf("aster_str_retain(%s)", val)
 	}
+	lent := e.checked.Lent[eid]
 	if name, ok := e.drops.Temps[eid]; ok {
 		// The value needs an owner until its statement is done: keep it in a hidden variable.
-		ct := "void*" // a T value is represented as a pointer to its storage
-		if t := e.checked.ExprTypes[eid]; !opaque(t) {
-			ct = e.cType(t, false)
+		ct := e.valCType(e.checked.ExprTypes[eid])
+		if info := e.checked.Lambdas[eid]; info != nil && info.Type.Kind == types.KindFnLent {
+			ct, lent = "AsterOwnedClosure", true // a lent closure that owns some of its captures (see renderLambda)
 		}
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", ct, MangleLocal(name), val))
 		val = MangleLocal(name)
 	}
-	if e.checked.OwnedAsScoped[eid] {
-		// Lent for the call as a borrow fn: evaluate once before reading both .fn and .env.
+	if lent {
+		// Lent for the call: evaluate once before reading both .fn and .env.
 		if e.file.Exprs[eid].Kind != ast.ExprIdent && e.drops.Temps[eid] == "" {
 			tmp := e.freshTmp("ow")
 			e.preStmts = append(e.preStmts, fmt.Sprintf("AsterOwnedClosure %s = %s;", tmp, val))
@@ -1488,24 +1488,13 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		return fmt.Sprintf("aster_str_lit(%s, %d)", quoteCString(ex.Text), len(ex.Text))
 
 	case ast.ExprIdent:
-		if e.checked.CaptureIdents[eid] && e.lamMode != lamScoped {
-			// A capture of the owned closure being emitted: a value in its environment, or for a once fn a local
-			// it was moved into.
-			if e.lamMode == lamOnce {
-				return MangleLocal(ex.Text)
-			}
-			return fmt.Sprintf("(_env->%s)", MangleLocal(ex.Text))
+		if cp := e.checked.CaptureIdents[eid]; cp != nil {
+			return e.capturedPlace(cp)
 		}
-		if e.checked.CaptureIdents[eid] {
-			if t := e.checked.ExprTypes[eid]; opaque(t) {
-				return fmt.Sprintf("_env->%s", MangleLocal(ex.Text)) // T values are rendered as pointers to their storage
-			}
-			return fmt.Sprintf("(*_env->%s)", MangleLocal(ex.Text))
+		if fnSig, ok := e.checked.NamedCallables[eid]; ok {
+			return e.renderNamedFn(fnSig, e.checked.ExprTypes[eid])
 		}
-		if fnSig, ok := e.checked.FnClosureExprs[eid]; ok {
-			return e.renderFnAsClosure(fnSig, e.checked.ExprTypes[eid])
-		}
-		if fnSig, ok := e.checked.FnValExprs[eid]; ok {
+		if fnSig, ok := e.checked.CFnPointers[eid]; ok {
 			return e.fnCSymbol(fnSig)
 		}
 		if e.ptrParams[ex.Text] {
@@ -1558,11 +1547,11 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		return fmt.Sprintf("((%s){ .ptr = (%s[]){ %s }, .len = %d })", ct, elemCT, strings.Join(elems, ", "), len(elems))
 
 	case ast.ExprField:
-		if fnSig, ok := e.checked.FnClosureExprs[eid]; ok {
-			return e.renderFnAsClosure(fnSig, e.checked.ExprTypes[eid])
+		if fnSig, ok := e.checked.NamedCallables[eid]; ok {
+			return e.renderNamedFn(fnSig, e.checked.ExprTypes[eid]) // pkg.name used as a value
 		}
-		if fnSig, ok := e.checked.FnValExprs[eid]; ok {
-			return e.fnCSymbol(fnSig) // pkg.name used as a value
+		if fnSig, ok := e.checked.CFnPointers[eid]; ok {
+			return e.fnCSymbol(fnSig)
 		}
 		if bt := e.checked.ExprTypes[ex.LHS]; opaque(bt) {
 			return e.fieldPlace(bt, e.renderExpr(ex.LHS), ex.Text)
@@ -1751,90 +1740,110 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		return e.renderLambda(eid, ex)
 
 	case ast.ExprCall:
-		callee := e.file.Exprs[ex.LHS]
-		if ct, ok := e.checked.ClosureCalls[eid]; ok {
-			return e.renderClosureCall(ex, ct)
-		}
-		if ft, ok := e.checked.FnPtrCalls[eid]; ok {
-			ids := append([]ast.ExprID{ex.LHS}, ex.Args...)
-			parts := e.renderOrdered(ids, func(i int) (string, string) {
-				if i == 0 {
-					return e.renderExpr(ex.LHS), e.cType(ft, false)
-				}
-				return e.renderCallArg(ids[i], ft.FnParams[i-1], false), e.cParamType(ft.FnParams[i-1], false)
-			})
-			return fmt.Sprintf("(%s)(%s)", parts[0], strings.Join(parts[1:], ", "))
-		}
-		if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
-			argStr := e.renderExpr(ex.Args[0])
-			return fmt.Sprintf("aster_panic((%s).ptr, %s)", argStr, e.panicLoc(eid))
-		}
-		if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
-			return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
-		} else if ok && method == "slice.as_ptr" {
-			return fmt.Sprintf("(%s).ptr", e.renderExpr(callee.LHS))
-		} else if ok {
-			return e.renderPtrOp(eid, ex, callee, method)
-		}
-		if tmRef, ok := e.checked.TraitMethodCalls[eid]; ok {
-			wName := witnessName(tmRef.TypeParam, tmRef.Trait)
-			args := []string{wName}
-			retTmp := ""
-			if tmRef.Method.Return == types.SelfType {
-				retTmp = e.freshTmp("tm")
-				e.preStmts = append(e.preStmts, e.opaqueStorage(tmRef.TypeParam, retTmp))
-				args = append(args, retTmp)
-			}
-			ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
-			args = append(args, e.renderOrdered(ids, func(i int) (string, string) {
-				p := tmRef.Method.Params[i]
-				if i == 0 || p.Type == types.SelfType {
-					return e.renderExpr(ids[i]), "void*"
-				}
-				return e.renderCallArg(ids[i], p, false), e.cParamType(p, false)
-			})...)
-			call := fmt.Sprintf("%s->m_%s(%s)", wName, tmRef.Method.Name, strings.Join(args, ", "))
-			if retTmp != "" {
-				e.preStmts = append(e.preStmts, call+";")
-				return retTmp
-			}
+		call := e.renderCall(eid, ex)
+		drops := e.drops.CallDrops[eid]
+		if len(drops) == 0 {
 			return call
 		}
-		if mSig, ok := e.checked.MethodCalls[eid]; ok && e.checked.GenericCalls[eid] != nil {
-			g := mSig // a method with type parameters of its own: called with all of them, its type's first
-			if mSig.Generic != nil {
-				g = mSig.Generic
-			}
-			return e.genericCall(g, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...))
+		// The environments of closures lent to this call end with it.
+		out := "(void)0"
+		if t := e.checked.ExprTypes[eid]; t == types.Unit {
+			e.preStmts = append(e.preStmts, call+";")
+		} else {
+			out = e.freshTmp("out")
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.valCType(t), out, call))
 		}
-		if mSig, ok := e.checked.MethodCalls[eid]; ok && callsGeneric(mSig) {
-			return e.genericCall(mSig.Generic, mSig.TypeArgs, append([]ast.ExprID{callee.LHS}, ex.Args...))
+		for _, op := range drops {
+			e.preStmts = append(e.preStmts, e.dropCallStmt(op))
 		}
-		if mSig, ok := e.checked.MethodCalls[eid]; ok {
-			ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
-			args := e.renderOrdered(ids, func(i int) (string, string) {
-				p := sigParam(mSig, i)
-				return e.renderCallArg(ids[i], p, false), e.cParamType(p, false)
-			})
-			return fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(args, ", "))
-		}
-		sig := e.checked.PkgFnCalls[eid]
-		if sig == nil {
-			sig = e.checked.Fns[callee.Text]
-		}
-		if targs, isGen := e.checked.GenericCalls[eid]; isGen {
-			return e.genericCall(sig, targs, ex.Args)
-		}
-		if callsGeneric(sig) {
-			return e.genericCall(sig.Generic, sig.TypeArgs, ex.Args) // a static method, such as Vec<T>.new()
-		}
-		ext := isForeign(sig)
-		args := e.renderOrdered(ex.Args, func(i int) (string, string) {
-			return e.renderCallArg(ex.Args[i], sig.Params[i], ext), e.cParamType(sig.Params[i], ext)
-		})
-		return fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
+		return out
 	}
 	return "0"
+}
+
+func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
+	callee := e.file.Exprs[ex.LHS]
+	if ct, ok := e.checked.CallableCalls[eid]; ok {
+		return e.renderClosureCall(ex, ct)
+	}
+	if ft, ok := e.checked.CFnCalls[eid]; ok {
+		ids := append([]ast.ExprID{ex.LHS}, ex.Args...)
+		parts := e.renderOrdered(ids, func(i int) (string, string) {
+			if i == 0 {
+				return e.renderExpr(ex.LHS), e.cType(ft, false)
+			}
+			return e.renderCallArg(ids[i], ft.FnParams[i-1], false), e.cParamType(ft.FnParams[i-1], false)
+		})
+		return fmt.Sprintf("(%s)(%s)", parts[0], strings.Join(parts[1:], ", "))
+	}
+	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
+		argStr := e.renderExpr(ex.Args[0])
+		return fmt.Sprintf("aster_panic((%s).ptr, %s)", argStr, e.panicLoc(eid))
+	}
+	if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
+		return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
+	} else if ok && method == "slice.as_ptr" {
+		return fmt.Sprintf("(%s).ptr", e.renderExpr(callee.LHS))
+	} else if ok {
+		return e.renderPtrOp(eid, ex, callee, method)
+	}
+	if tmRef, ok := e.checked.TraitMethodCalls[eid]; ok {
+		wName := witnessName(tmRef.TypeParam, tmRef.Trait)
+		args := []string{wName}
+		retTmp := ""
+		if tmRef.Method.Return == types.SelfType {
+			retTmp = e.freshTmp("tm")
+			e.preStmts = append(e.preStmts, e.opaqueStorage(tmRef.TypeParam, retTmp))
+			args = append(args, retTmp)
+		}
+		ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
+		args = append(args, e.renderOrdered(ids, func(i int) (string, string) {
+			p := tmRef.Method.Params[i]
+			if i == 0 || p.Type == types.SelfType {
+				return e.renderExpr(ids[i]), "void*"
+			}
+			return e.renderCallArg(ids[i], p, false), e.cParamType(p, false)
+		})...)
+		call := fmt.Sprintf("%s->m_%s(%s)", wName, tmRef.Method.Name, strings.Join(args, ", "))
+		if retTmp != "" {
+			e.preStmts = append(e.preStmts, call+";")
+			return retTmp
+		}
+		return call
+	}
+	if mSig, ok := e.checked.MethodCalls[eid]; ok && e.checked.GenericCalls[eid] != nil {
+		g := mSig // a method with type parameters of its own: called with all of them, its type's first
+		if mSig.Generic != nil {
+			g = mSig.Generic
+		}
+		return e.genericCall(g, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...))
+	}
+	if mSig, ok := e.checked.MethodCalls[eid]; ok && callsGeneric(mSig) {
+		return e.genericCall(mSig.Generic, mSig.TypeArgs, append([]ast.ExprID{callee.LHS}, ex.Args...))
+	}
+	if mSig, ok := e.checked.MethodCalls[eid]; ok {
+		ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
+		args := e.renderOrdered(ids, func(i int) (string, string) {
+			p := sigParam(mSig, i)
+			return e.renderCallArg(ids[i], p, false), e.cParamType(p, false)
+		})
+		return fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(args, ", "))
+	}
+	sig := e.checked.PkgFnCalls[eid]
+	if sig == nil {
+		sig = e.checked.Fns[callee.Text]
+	}
+	if targs, isGen := e.checked.GenericCalls[eid]; isGen {
+		return e.genericCall(sig, targs, ex.Args)
+	}
+	if callsGeneric(sig) {
+		return e.genericCall(sig.Generic, sig.TypeArgs, ex.Args) // a static method, such as Vec<T>.new()
+	}
+	ext := isForeign(sig)
+	args := e.renderOrdered(ex.Args, func(i int) (string, string) {
+		return e.renderCallArg(ex.Args[i], sig.Params[i], ext), e.cParamType(sig.Params[i], ext)
+	})
+	return fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
 }
 
 func quoteCString(s string) string {

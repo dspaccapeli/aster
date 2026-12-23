@@ -82,7 +82,7 @@ fn main() -> i32 {
     let h2 = thread.spawn([sink w2] || producer(w2))
 
     var recv_sum = 0
-    ch.each(|v| { recv_sum += v }) // until both producers are done
+    ch.each([recv_sum] |v| { recv_sum += v }) // until both producers are done
 
     let _ = h1.join()
     let _ = h2.join()

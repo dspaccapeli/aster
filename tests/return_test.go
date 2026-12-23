@@ -51,11 +51,11 @@ impl S {
     fn get(self) -> i32 {}
 }`},
 		{"generic function", `fn id<T>(sink x: T) -> T {}`},
-		{"block closure", `fn run(f: borrow fn(i32) -> i32) -> i32 { return f(1) }
+		{"block closure", `fn run(f: fn(i32) -> i32) -> i32 { return f(1) }
 fn g() -> i32 {
     return run(|x| { if x > 0 { return x } })
 }`},
-		{"return inside a closure does not return from the function", `fn run(f: borrow fn() -> i32) -> i32 { return f() }
+		{"return inside a closure does not return from the function", `fn run(f: fn() -> i32) -> i32 { return f() }
 fn g() -> i32 {
     let x: i32 = run(|| { return 1 })
 }`},
@@ -111,7 +111,7 @@ fn by_block() -> i32 {
     unsafe { return 8 }
 }
 
-fn run(f: borrow fn(i32) -> i32) -> i32 { return f(9) }
+fn run(f: fn(i32) -> i32) -> i32 { return f(9) }
 
 fn main() -> i32 {
     let total: i32 = by_if(2) + by_match(false) + by_panic(true) + by_loop() + by_block()

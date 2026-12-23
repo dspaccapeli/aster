@@ -1,20 +1,24 @@
 package borrow
 
 import (
+	"slices"
 	"strconv"
 
 	"aster-lang/internal/ast"
+	"aster-lang/internal/types"
 )
 
 // A value that needs dropping but is never stored in a variable still has an owner: the statement it
-// appears in. Two kinds exist.
+// appears in. Three kinds exist.
 //
 //   - A temporary is only read, as in `make().len()` or `match make() { ... }`. It is dropped at the end of
 //     its statement, like an unnamed variable declared there.
 //   - A pending value has been evaluated and is about to move into a call or literal, as `a` is in
 //     `S { a: make(), b: other()? }`. It is dropped only if a later `?` returns before that happens.
+//   - The environment of a closure lent to a call, if it took something: `each(v, [sink r] |x| ...)`. It is
+//     dropped once the call has returned, or by a later `?` among the call's arguments.
 //
-// Both are slots in the innermost scope, so every early exit drops them along with the variables.
+// All are slots in the innermost scope, so every early exit drops them along with the variables.
 
 // tempName names the hidden variable holding the value of an expression. No identifier starts with a digit.
 func tempName(eid ast.ExprID) string { return strconv.Itoa(int(eid)) + "t" }
@@ -30,13 +34,10 @@ func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
 		return false
 	}
 	switch e := c.file.Exprs[eid]; e.Kind {
-	case ast.ExprCall, ast.ExprStructLit:
+	case ast.ExprCall, ast.ExprStructLit, ast.ExprLambda:
 		return true
 	case ast.ExprIndex:
 		return c.file.Exprs[e.RHS].Kind == ast.ExprRange
-	case ast.ExprLambda:
-		info := c.checked.Lambdas[eid]
-		return info != nil && info.Owned
 	case ast.ExprField:
 		_, isVariant := c.checked.VariantExprs[eid]
 		return isVariant
@@ -45,9 +46,13 @@ func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
 }
 
 func (c *checker) addTemp(eid ast.ExprID) *varSlot {
+	return c.addTempOf(eid, c.checked.ExprTypes[eid])
+}
+
+func (c *checker) addTempOf(eid ast.ExprID, t *types.Type) *varSlot {
 	name := tempName(eid)
 	c.plan.Temps[eid] = name
-	c.define(name, c.checked.ExprTypes[eid], true, false)
+	c.define(name, t, true, false)
 	slots := c.scopes[len(c.scopes)-1].slots
 	return slots[len(slots)-1]
 }
@@ -72,9 +77,13 @@ type operand struct {
 	expr ast.ExprID
 	move bool // the value moves into the result, rather than being read
 	ref  bool // it is passed as a pointer, so the place it names must stay put until the call
+	// aliased is set for the operands of a call that has been reported for using one place in two ways.
+	aliased bool
 }
 
-func (c *checker) checkOperands(ops []operand) {
+// checkOperands checks ops in order and returns the drops of the closure environments among them, which end with the
+// call that they are the operands of.
+func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 	canReturn := make([]bool, len(ops)) // whether an operand after i contains a `?`
 	for i := len(ops) - 2; i >= 0; i-- {
 		canReturn[i] = canReturn[i+1] || c.file.AnyExpr(ops[i+1].expr, func(_ ast.ExprID, e ast.Expr) bool { return e.Kind == ast.ExprTry })
@@ -82,9 +91,22 @@ func (c *checker) checkOperands(ops []operand) {
 	var pending []*varSlot
 	var elements []hold // containers an element of which is being passed
 	for i, op := range ops {
+		if info := c.checked.Lambdas[op.expr]; info != nil && info.Type.Kind == types.KindFnLent {
+			c.checkRead(op.expr)
+			if ownsDroppable(info) {
+				t := info.Type
+				env := c.addTempOf(op.expr, c.checked.InternFn(types.KindFnOwned, t.Invoke, t.Sendable, t.FnParams, t.FnReturn))
+				pending = append(pending, env)
+				envs = append([]DropOp{{Name: env.name, Type: env.typ}}, envs...)
+			}
+			if !op.aliased && i < len(ops)-1 {
+				elements = append(elements, c.holdCaptures(op.expr, info)...)
+			}
+			continue
+		}
 		if !op.move {
 			c.checkRead(op.expr)
-			if op.ref && i < len(ops)-1 {
+			if op.ref && !op.aliased && i < len(ops)-1 {
 				if sl, path := c.holdPath(op.expr); sl != nil {
 					c.holds = append(c.holds, hold{slot: sl, path: path, owner: op.expr, element: true, place: !c.isElementPlace(op.expr)})
 					elements = append(elements, c.holds[len(c.holds)-1])
@@ -121,6 +143,28 @@ func (c *checker) checkOperands(ops []operand) {
 		}
 		c.holds = kept
 	}
+	return envs
+}
+
+// ownsDroppable reports whether a closure took something that has to be dropped.
+func ownsDroppable(info *types.LambdaInfo) bool {
+	return slices.ContainsFunc(info.Captures, func(cp *types.Capture) bool { return cp.Sink && cp.Type.NeedsDrop() })
+}
+
+// holdCaptures holds the places that a closure borrows while the arguments after it are evaluated: it points at them
+// until the call is done.
+func (c *checker) holdCaptures(eid ast.ExprID, info *types.LambdaInfo) []hold {
+	start := len(c.holds)
+	for _, cp := range info.Captures {
+		sl, _ := c.lookup(cp.Name)
+		if sl == nil || cp.Sink {
+			continue
+		}
+		for _, u := range cp.Uses {
+			c.holds = append(c.holds, hold{slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}, owner: eid, element: true, place: true})
+		}
+	}
+	return c.holds[start:]
 }
 
 func containsHold(hs []hold, owner ast.ExprID) bool {

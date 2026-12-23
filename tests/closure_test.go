@@ -23,7 +23,7 @@ fn make(n: usize) -> Owner {
     return Owner { buf: mem.new_buffer(n) }
 }
 
-fn each(xs: Slice<i32>, f: borrow fn(i32)) {
+fn each(xs: Slice<i32>, f: inout fn(i32)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
@@ -32,17 +32,17 @@ fn each(xs: Slice<i32>, f: borrow fn(i32)) {
 }
 
 // closure with a sink parameter of a Drop type
-fn with_owner(f: borrow fn(sink Owner) -> usize) -> usize {
+fn with_owner(f: fn(sink Owner) -> usize) -> usize {
     return f(make(16))
 }
 
 // closure with inout parameter
-fn bump(inout n: i32, f: borrow fn(inout i32)) {
+fn bump(inout n: i32, f: fn(inout i32)) {
     f(inout n)
     f(inout n)
 }
 
-fn find_first(xs: Slice<i32>, pred: borrow fn(i32) -> bool) -> i32 {
+fn find_first(xs: Slice<i32>, pred: fn(i32) -> bool) -> i32 {
     var i: usize = 0
     while i < xs.len() {
         if pred(xs[i]) {
@@ -54,20 +54,20 @@ fn find_first(xs: Slice<i32>, pred: borrow fn(i32) -> bool) -> i32 {
 }
 
 // forwarding a closure parameter to another call
-fn twice(xs: Slice<i32>, f: borrow fn(i32)) {
-    each(xs, f)
-    each(xs, f)
+fn twice(xs: Slice<i32>, f: inout fn(i32)) {
+    each(xs, inout f)
+    each(xs, inout f)
 }
 
 // calling a closure from inside another closure (nested capture)
-fn outer(xs: Slice<i32>, f: borrow fn(i32)) {
-    each(xs, |x| { f(x * 10) })
+fn outer(xs: Slice<i32>, f: inout fn(i32)) {
+    each(xs, [f] |x| { f(x * 10) })
 }
 
 struct Acc { total: i32 }
 
 impl Acc {
-    fn visit(inout self, xs: Slice<i32>, f: borrow fn(i32) -> i32) {
+    fn visit(inout self, xs: Slice<i32>, f: inout fn(i32) -> i32) {
         var i: usize = 0
         while i < xs.len() {
             self.total += f(xs[i])
@@ -79,16 +79,16 @@ impl Acc {
 fn main() -> i32 {
     let xs: Slice<i32> = [1, 2, 3, 4]
     var sum: i32 = 0
-    each(xs, |x| { sum += x })                       // 10
+    each(xs, [sum] |x| { sum += x })                       // 10
 
     var sum2: i32 = 0
-    twice(xs, |x| { sum2 += x })                     // 20
+    twice(xs, [sum2] |x| { sum2 += x })                     // 20
 
     var sum3: i32 = 0
-    outer(xs, |x| { sum3 += x })                     // 100
+    outer(xs, [sum3] |x| { sum3 += x })                     // 100
 
     let keep = make(4)                               // captured Drop value: borrowed, never dropped by the closure
-    let n = with_owner(|o| {
+    let n = with_owner([keep] |o| {
         let extra = make(8)                          // closure's own Drop local
         if o.buf.len() == 16 && keep.buf.len() == 4 {
             return extra.buf.len() + o.buf.len()     // early return drops o and extra
@@ -101,11 +101,11 @@ fn main() -> i32 {
 
     let first_big = find_first(xs, |x| x > 2)        // 3
     let lim: i32 = 2
-    let first_big2 = find_first(xs, |x| { return x > lim })   // 3
+    let first_big2 = find_first(xs, [lim] |x| { return x > lim })   // 3
 
     var acc = Acc { total: 0 }
     var calls: i32 = 0
-    acc.visit(xs, |x| { calls += 1
+    acc.visit(xs, [calls] |x| { calls += 1
         return x * 2 })                              // total 20, calls 4
 
     if sum == 10 && sum2 == 20 && sum3 == 100 && n == 24 && k == 9 && first_big == 3 && first_big2 == 3 && acc.total == 20 && calls == 4 {
@@ -141,16 +141,17 @@ impl Drop for R {
 }
 fn mk(id: i32) -> R { return R { id: id } }
 fn take(sink r: R) {}
-fn each(xs: Slice<i32>, f: borrow fn(i32)) {
+fn each(xs: Slice<i32>, f: inout fn(i32)) {
     var i: usize = 0
     while i < xs.len() {
         f(xs[i])
         i += 1
     }
 }
-fn apply(inout a: i32, f: borrow fn(i32) -> i32) { a = f(a) }
-fn run(f: borrow fn()) { f() }
-fn run_r(f: borrow fn(sink R)) { f(mk(1)) }
+fn apply(inout a: i32, f: fn(i32) -> i32) { a = f(a) }
+fn apply_mut(inout a: i32, f: inout fn(i32) -> i32) { a = f(a) }
+fn run(f: inout fn()) { f() }
+fn run_r(f: fn(sink R)) { f(mk(1)) }
 `
 
 func TestClosureRejections(t *testing.T) {
@@ -159,25 +160,11 @@ func TestClosureRejections(t *testing.T) {
 		src     string
 		wantErr string
 	}{
-		{"cannot be returned", `fn make() -> borrow fn(i32) -> i32 { return 1 }
-fn main() -> i32 { return 0 }`, "only allowed as parameter types"},
-		{"cannot be a struct field", `struct B { f: borrow fn(i32) }
-fn main() -> i32 { return 0 }`, "only allowed as parameter types"},
-		{"cannot be a let annotation", closureHeader + `fn main() -> i32 {
-    let f: borrow fn(i32) = 1
-    return 0
-}`, "only allowed as parameter types"},
-		{"cannot be bound to a variable", closureHeader + `fn main() -> i32 {
+		{"no type to check it against", closureHeader + `fn main() -> i32 {
     let f = |x: i32| x + 1
     return 0
-}`, "passed directly as a function argument"},
-		{"closure parameter cannot be copied into a variable", closureHeader + `fn keep(f: borrow fn(i32)) { var g = f }
-fn main() -> i32 { return 0 }`, "can only be called or passed directly"},
-		{"closure parameter cannot be returned", closureHeader + `fn keep(f: borrow fn(i32)) -> i32 { return f }
-fn main() -> i32 { return 0 }`, "can only be called or passed directly"},
-		{"closure parameter must be let", `fn keep(sink f: borrow fn(i32)) {}
-fn main() -> i32 { return 0 }`, "must be a plain (read-only) parameter"},
-		{"an extern taking a closure called in safe code", `extern "C" fn cb(f: borrow fn(i32))
+}`, "the type of this closure is not known here"},
+		{"an extern taking a closure called in safe code", `extern "C" fn cb(f: fn(i32))
 fn main() -> i32 {
     cb(|x| {})
     return 0
@@ -186,7 +173,7 @@ fn main() -> i32 {
 fn main() -> i32 {
     let h = H { n: |x: i32| x }
     return 0
-}`, "passed directly as a function argument"},
+}`, "a i32 is expected here, not a closure"},
 		{"wrong arity", closureHeader + `fn main() -> i32 {
     each([1, 2], |x, y| { })
     return 0
@@ -203,65 +190,46 @@ fn main() -> i32 {
 		{"lambda for a non-closure parameter", closureHeader + `fn main() -> i32 {
     take(|x| x)
     return 0
-}`, "parameter has a borrow fn(...) type"},
-		{"assigning a captured let", closureHeader + `fn main() -> i32 {
-    let total: i32 = 0
-    each([1, 2], |x| { total += x })
-    return total
-}`, "cannot assign to immutable variable"},
-		{"closure returning a borrow fn", closureHeader + `fn f(g: borrow fn() -> borrow fn()) {}
-fn main() -> i32 { return 0 }`, "are only allowed as parameter types"},
-		{"closure parameter types must be inferable before the closure", closureHeader + `fn g<T>(f: borrow fn(T), xs: Slice<T>) {}
+}`, "a R is expected here, not a closure"},
+		{"closure returning what it was lent", closureHeader + `fn f(g: fn() -> fn(i32)) {}
+fn t(h: fn(i32)) { f([h] || h) }
+fn main() -> i32 { return 0 }`, `"h" is only lent to this function for the call`},
+		{"closure parameter types must be inferable before the closure", closureHeader + `fn g<T>(f: fn(T), xs: Slice<T>) {}
 fn main() -> i32 {
     g(|x| { }, [1, 2])
     return 0
 }`, "cannot infer the closure's parameter types"},
-		{"generic slice element type must agree", closureHeader + `fn g<T>(xs: Slice<T>, f: borrow fn(T)) {}
+		{"generic slice element type must agree", closureHeader + `fn g<T>(xs: Slice<T>, f: fn(T)) {}
 fn main() -> i32 {
     g([1, 2], |x: bool| { })
     return 0
 }`, "closure parameter \"x\" has type bool"},
-		{"closure cannot bind a type parameter", closureHeader + `fn id<T>(sink x: T) -> T { return x }
-fn keep(f: borrow fn(i32)) { let g = id(f) }
-fn main() -> i32 { return 0 }`, "cannot be passed for the type parameter"},
 		{"closure reads what the call passes inout", closureHeader + `fn main() -> i32 {
     var v: i32 = 1
-    apply(inout v, |x| x + v)
+    apply(inout v, [v] |x| x + v)
     return v
 }`, `this closure captures "v" as read-only while it is already passed as inout`},
-		{"closure writes what the call also reads", closureHeader + `fn two(a: i32, f: borrow fn()) {}
+		{"closure writes what the call also reads", closureHeader + `fn two(a: i32, f: inout fn()) {}
 fn main() -> i32 {
     var v: i32 = 1
-    two(v, || { v += 1 })
+    two(v, [v] || { v += 1 })
     return v
 }`, `this closure captures "v" as inout while it is already passed as read-only`},
-		{"closure writes what the call passes inout", closureHeader + `fn main() -> i32 {
-    var v: i32 = 1
-    apply(inout v, |x| { v = 2
-        return x })
-    return v
-}`, "aliasing violation"},
-		{"closure argument conflicts with a later argument", closureHeader + `fn two(f: borrow fn(), inout a: i32) {}
+		{"closure argument conflicts with a later argument", closureHeader + `fn two(f: fn(), inout a: i32) {}
 fn main() -> i32 {
     var v: i32 = 1
-    two(|| { let z = v }, inout v)
+    two([v] || { let z = v }, inout v)
     return v
 }`, `cannot pass "v" as inout while a closure argument already captures it as read-only`},
-		{"two closures capturing the same variable", closureHeader + `fn pair(f: borrow fn(), g: borrow fn()) {}
-fn main() -> i32 {
-    var v: i32 = 1
-    pair(|| { v += 1 }, || { v += 2 })
-    return v
-}`, "two closure arguments capture"},
 		{"cannot move a captured value out", closureHeader + `fn main() -> i32 {
     let r = mk(1)
-    run(|| { take(r) })
+    run([r] || { take(r) })
     return 0
-}`, "cannot move captured variable"},
+}`, `cannot move "r" out of a closure that only borrows it`},
 		{"cannot capture a moved value", closureHeader + `fn main() -> i32 {
     let r = mk(1)
     take(r)
-    run(|| { let n = r.id })
+    run([r] || { let n = r.id })
     return 0
 }`, "which has been moved"},
 		{"closure parameter dropped exactly once", closureHeader + `fn main() -> i32 {
@@ -296,8 +264,8 @@ func TestClosureCapturesDisjointFromCallArguments(t *testing.T) {
 	src := closureHeader + `fn main() -> i32 {
     var v: i32 = 1
     var w: i32 = 2
-    apply(inout v, |x| x + w)
-    each([1, 2], |x| { w += x })
+    apply(inout v, [w] |x| x + w)
+    each([1, 2], [w] |x| { w += x })
     return v + w
 }`
 	if _, diagText, err := driver.CheckSource("ok.aster", []byte(src)); err != nil {
@@ -305,7 +273,7 @@ func TestClosureCapturesDisjointFromCallArguments(t *testing.T) {
 	}
 }
 
-// A pub function with a borrow fn(...) parameter is described in the package's .iface and can be called with
+// A pub function with a fn(...) parameter is described in the package's .iface and can be called with
 // a closure from another package, including closure types that mention the library's own types.
 func TestClosuresAcrossPackages(t *testing.T) {
 	root := t.TempDir()
@@ -327,7 +295,7 @@ pub struct Grid {
     pub w: i32,
 }
 
-pub fn each(n: i32, f: borrow fn(i32)) {
+pub fn each(n: i32, f: inout fn(i32)) {
     var i: i32 = 0
     while i < n {
         f(i + 1)
@@ -335,16 +303,16 @@ pub fn each(n: i32, f: borrow fn(i32)) {
     }
 }
 
-pub fn fold_pts(a: Pt, b: Pt, f: borrow fn(Pt) -> i32) -> i32 {
+pub fn fold_pts(a: Pt, b: Pt, f: fn(Pt) -> i32) -> i32 {
     return f(a) + f(b)
 }
 
-pub fn edit(inout g: Grid, f: borrow fn(inout Grid)) {
+pub fn edit(inout g: Grid, f: fn(inout Grid)) {
     f(inout g)
 }
 
 impl Grid {
-    pub fn each_col(self, f: borrow fn(i32)) {
+    pub fn each_col(self, f: inout fn(i32)) {
         var c: i32 = 0
         while c < self.w {
             f(c)
@@ -358,15 +326,15 @@ import "iter"
 
 fn main() -> i32 {
     var sum: i32 = 0
-    iter.each(3, |x| { sum += x })                               // 1+2+3 = 6
+    iter.each(3, [sum] |x| { sum += x })                               // 1+2+3 = 6
     let scale: i32 = 10
     let a = iter.Pt { x: 1, y: 2 }
     let b = iter.Pt { x: 3, y: 4 }
-    let weighted = iter.fold_pts(a, b, |p| p.x * scale + p.y)    // 12 + 34 = 46
+    let weighted = iter.fold_pts(a, b, [scale] |p| p.x * scale + p.y)    // 12 + 34 = 46
     var g = iter.Grid { w: 2 }
     iter.edit(inout g, |h| { h.w += 3 })                        // w = 5
     var cols: i32 = 0
-    g.each_col(|c| { cols += c })                                // 0+1+2+3+4 = 10
+    g.each_col([cols] |c| { cols += c })                                // 0+1+2+3+4 = 10
     if sum == 6 && weighted == 46 && g.w == 5 && cols == 10 {
         return 42
     }
@@ -397,7 +365,7 @@ func TestClosureParameterInGenericFunction(t *testing.T) {
 trait Ord {
     fn cmp(self, other: Self) -> i32
 }
-fn pick<T: Ord>(sink a: T, sink b: T, note: borrow fn(i32)) -> T {
+fn pick<T: Ord>(sink a: T, sink b: T, note: inout fn(i32)) -> T {
     note(a.cmp(b))
     if a.cmp(b) >= 0 {
         return a
@@ -411,7 +379,7 @@ impl Ord for N {
 }
 fn main() -> i32 {
     var seen: i32 = 0
-    let r = pick(N { v: 5 }, N { v: 9 }, |d| { seen = d })
+    let r = pick(N { v: 5 }, N { v: 9 }, [seen] |d| { seen = d })
     if r.v == 9 && seen == -4 {
         return 42
     }
@@ -421,5 +389,148 @@ fn main() -> i32 {
 	code, out := buildAndRun(t, src)
 	if code != 42 {
 		t.Fatalf("exit code = %d, want 42\n%s", code, out)
+	}
+}
+
+// Closures that own their captures (slice 09): created, stored, returned, moved, called and dropped. Each Res prints
+// when it is dropped, so the output shows that every capture is dropped exactly once, by whoever owns it last.
+const ownedClosuresProgram = `import "std/io"
+import "std/core"
+import "std/thread"
+import "std/vec"
+
+struct Res { name: str, }
+
+impl Drop for Res {
+    fn drop(inout self) {
+        io.print("drop ")
+        io.println(self.name)
+    }
+}
+
+fn num(n: i64) -> str {
+    var b = core.Builder.new()
+    b.push(n)
+    return b.to_str()
+}
+
+fn keep(sink r: Res) -> i32 {
+    io.print("keep ")
+    io.println(r.name)
+    return 1
+}
+
+fn adder(n: i32) -> fn(i32) -> i32 {
+    return [sink n] |x| x + n
+}
+
+fn double(x: i32) -> i32 {
+    return x * 2
+}
+
+struct Button {
+    label: str,
+    on_click: fn(i32) -> i32,
+}
+
+fn twice(f: fn(i32) -> i32, x: i32) -> i32 {
+    return f(f(x))
+}
+
+fn run(sink f: sink fn() -> i32) -> i32 {
+    return f()
+}
+
+fn pick(first: bool, sink a: Res, sink b: Res) -> i32 {
+    let f: sink fn() -> i32 = [sink a, sink b, sink first] || {
+        if first {
+            return keep(a)
+        }
+        return keep(b) + 1
+    }
+    return f()
+}
+
+fn main() -> i32 {
+    let add5 = adder(5)
+    let a = add5(1) + twice(add5, 0)
+    let r = Res { name: num(1) }
+    let b = run([sink r] || keep(r))
+    let unused = Res { name: num(2) }
+    let never: sink fn() -> i32 = [sink unused] || keep(unused)
+    let tag = num(3)
+    let btn = Button { label: "ok", on_click: [sink tag] |x| {
+        io.println(tag)
+        return x * 2
+    } }
+    let c = btn.on_click(21)
+    var fs: vec.Vec<fn(i32) -> i32> = vec.Vec.new()
+    fs.push(adder(1))
+    fs.push(double)
+    let d = fs[1](10)
+    let e = pick(false, Res { name: num(4) }, Res { name: num(5) })
+    let held = Res { name: num(6) }
+    let h = thread.spawn([sink held] || keep(held))
+    let f = h.join()
+    io.println("end")
+    return a + b + c + d + e + f
+}
+`
+
+const ownedClosuresOutput = `keep 1
+drop 1
+3
+keep 5
+drop 5
+drop 4
+keep 6
+drop 6
+end
+drop 2
+`
+
+func TestOwnedClosures(t *testing.T) {
+	code, out, errOut := buildProjectAndRun(t, ownedClosuresProgram)
+	// 16 + 1 + 42 + 20 + 2 + 1
+	if code != 82 || out != ownedClosuresOutput {
+		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestOwnedClosuresUnderSanitizers(t *testing.T) {
+	for _, san := range requireSanitizers(t) {
+		code, out := runSanitized(t, sanitizedProgram(t, ownedClosuresProgram, san))
+		if code != 82 || !strings.HasPrefix(out, "keep 1\n") {
+			t.Fatalf("%s: exit %d, output %q", san, code, out)
+		}
+	}
+}
+
+// Owned closure types cross packages: in a pub function's result and a pub struct's field.
+func TestOwnedClosuresAcrossPackages(t *testing.T) {
+	root := writeProject(t, map[string]string{
+		"lib/lib.aster": `pub struct Counter { pub step: i32, pub next: fn(i32) -> i32 }
+pub fn adder(n: i32) -> fn(i32) -> i32 { return [sink n] |x| x + n }
+pub fn counter(step: i32) -> Counter { return Counter { step: step, next: adder(step) } }
+pub fn later(s: str) -> sink fn() -> str { return [sink s] || s }
+`,
+		"app/main.aster": `import "lib"
+fn main() -> i32 {
+    let c = lib.counter(3)
+    let f = lib.adder(4)
+    let g = lib.later("abc")
+    let s = g()
+    return c.next(10) + f(1) + s.len() as i32
+}
+`,
+	})
+	out := filepath.Join(root, "bin")
+	opts := packageOptions(t)
+	opts.Output = out
+	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		t.Fatal(err)
+	}
+	if code := runBin(t, out); code != 21 {
+		t.Fatalf("exit %d, want 21", code)
 	}
 }
