@@ -1,0 +1,27 @@
+name: macOS
+
+# Apart from ci.yml, so that no merge or release waits for it: GitHub does not always have a macOS runner free, and then
+# cancels the job without running it. A failed test here is still a bug to fix.
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  macos:
+    name: macOS (clang + sanitizers)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Tests and sanitizers (clang ASan, TSan, UBSan)
+        env:
+          ASTER_TEST_SANITIZERS: "1"
+        run: go test ./...
