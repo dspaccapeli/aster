@@ -11,4 +11,5 @@ docs/slices/
 *.out
 /aster
 /hello
+/examples/parallel_workers/app/app
 editors/tree-sitter/src/

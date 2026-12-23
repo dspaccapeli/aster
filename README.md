@@ -116,12 +116,15 @@ Each override applies only to its library. See [Calling C](SPEC.md#72-calling-c)
 
 ```console
 $ ./aster build examples/parallel_workers/app --timings
-built app in 115.3 ms (dev: -O0 -g; std and dependencies -O2, clang)
+built /home/me/aster/examples/parallel_workers/app/app in 115.3 ms (dev: -O0 -g; std and dependencies -O2, clang)
   Aster -> C        18.7 ms   1 of 7 packages checked and emitted as C, 6 cached
   C -> objects      61.2 ms   1 compiler run
   link              35.4 ms
   total            115.3 ms
 ```
+
+Without `-o`, a package's program goes in the package's directory and is named after it, as above. A single file's goes in the
+current directory.
 
 `go run ./bench/buildbench` compares the two profiles on one code base, phase by phase; see [bench/](bench).
 
