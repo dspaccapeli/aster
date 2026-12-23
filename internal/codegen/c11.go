@@ -1684,10 +1684,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 				return e.renderExpr(ids[i]), "void*"
 			})...)
 			call := fmt.Sprintf("%s->m_%s(%s)", wName, tmRef.Method.Name, strings.Join(args, ", "))
-			if ex.Op == lexer.NotEq {
-				return fmt.Sprintf("(!(%s))", call)
-			}
-			return call
+			return comparison(ex.Op, call)
 		}
 		if mSig, ok := e.checked.MethodCalls[eid]; ok {
 			ids := []ast.ExprID{ex.LHS, ex.RHS}
@@ -1701,10 +1698,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 				})
 				call = fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(args, ", "))
 			}
-			if ex.Op == lexer.NotEq {
-				return fmt.Sprintf("(!(%s))", call)
-			}
-			return call
+			return comparison(ex.Op, call)
 		}
 		op := ex.Op.String()
 		if op != "&&" && op != "||" {
@@ -1759,6 +1753,17 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		return out
 	}
 	return "0"
+}
+
+// comparison is the value of a comparison operator, from the call of Eq.eq or Ord.cmp that it stands for.
+func comparison(op lexer.Kind, call string) string {
+	switch op {
+	case lexer.NotEq:
+		return fmt.Sprintf("(!(%s))", call)
+	case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
+		return fmt.Sprintf("(%s %s 0)", call, op)
+	}
+	return call
 }
 
 func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {

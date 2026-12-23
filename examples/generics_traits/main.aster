@@ -1,6 +1,7 @@
-// Demonstrates: flat traits, polymorphic witness-table generics (compiled once), `@copy`, and the traits that Player
-// has without an impl, because everything it holds does: Eq, Clone and core.Display (Hash too).
+// Demonstrates: flat traits, polymorphic witness-table generics (compiled once), `@copy`, the traits that Player has
+// without an impl, because everything it holds does: Eq, Clone and core.Display (Hash too), and core.Ord for `<`.
 
+import "std/core"
 import "std/io"
 
 trait Scoreable {
@@ -33,6 +34,46 @@ impl Scoreable for i32 {
     }
 }
 
+// What `<`, `<=`, `>` and `>=` do with two players: fewer points come first. Players with as many points are ordered by
+// tier and id, so that only equal ones compare as 0.
+impl core.Ord for Player {
+    fn cmp(self, other: Self) -> i32 {
+        if self.points != other.points {
+            return self.points.cmp(other.points)
+        }
+        if self.tier != other.tier {
+            return self.tier.cmp(other.tier)
+        }
+        return self.id.cmp(other.id)
+    }
+}
+
+impl core.Ord for Tier {
+    fn cmp(self, other: Self) -> i32 {
+        return self.rank().cmp(other.rank())
+    }
+}
+
+impl Tier {
+    fn rank(self) -> i32 {
+        match self {
+            Tier.Bronze => { return 0 }
+            Tier.Silver => { return 1 }
+            Tier.Gold => { return 2 }
+        }
+    }
+}
+
+// Works for every type with an order: numbers, str, Player.
+fn is_sorted<T: core.Ord>(xs: Slice<T>) -> bool {
+    for i in 1..xs.len() {
+        if xs[i] < xs[i - 1] {
+            return false
+        }
+    }
+    return true
+}
+
 // Compiled ONCE using a Scoreable_Witness table — works for both Player and i32!
 fn pick_higher<T: Scoreable>(sink a: T, sink b: T) -> T {
     if a.score() >= b.score() {
@@ -56,7 +97,8 @@ fn main() -> i32 {
     io.println(copy)
 
     let top_num = pick_higher(10, 42)
-    if best == copy && top_num == 42 {
+    let ordered = p1 < p2 && is_sorted([p1, p2]) && is_sorted(["ann", "bob"]) && !is_sorted([3, 1, 2])
+    if best == copy && top_num == 42 && ordered {
         return 0
     }
     return 1

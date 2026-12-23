@@ -21,7 +21,7 @@ Some names you might expect to find here are built into the compiler instead:
 | :--- | :--- |
 | `enum Option<T> { Some(T), None }` | A value that may be missing; `@copy` when `T` is, has `Eq`, `Clone`, `Hash` and `Display` when `T` does, and provides `is_some`, `is_none`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `map`, `take` |
 | `enum Result<T, E> { Ok(T), Err(E) }` | A value or an error; likewise, with `is_ok`, `is_err`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `ok`, `err`, `map` |
-| `trait Ord { fn cmp(self, other: Self) -> i32 }` | Three-way comparison; implemented for all integer primitives, `bool`, and `str` |
+| `trait Ord { fn cmp(self, other: Self) -> i32 }` | The order of a type's values, which `<`, `<=`, `>` and `>=` use: negative if `self` comes before `other`, 0 if neither does, positive if it comes after. It must be one order for all values and agree with `Eq` (SPEC §6.1). Implemented for all integer primitives, `bool`, and `str` |
 | `min<T: Ord>(sink a: T, sink b: T) -> T`, `max<T: Ord>(sink a: T, sink b: T) -> T` | Smaller / larger of two values |
 | `swap<T>(inout a: T, inout b: T)` | Swap two distinct mutable places of any type `T` without cloning or dropping |
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |

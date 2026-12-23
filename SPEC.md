@@ -164,6 +164,12 @@ the place it goes to, and is otherwise `i32`, or `f64` if it has a fraction or e
 
 `==` and `!=` compare numbers, `bool`, `str` (by content), pointers, C function pointers (`extern "C" fn`), and any struct, enum, or type parameter implementing `Eq` (via `Eq.eq`). A struct or enum has `Eq` by itself when all that it holds does (§6.1).
 
+`<`, `<=`, `>` and `>=` compare numbers, and any other type or type parameter implementing `Ord` of `std/core` (via `Ord.cmp`,
+§6.1): `bool`, `str` (by its bytes), library types such as `time.Duration`, and your own.
+
+Both operands of a comparison have the same type. It only reads them, and evaluates each once, the left one first. Floats
+compare as IEEE 754 says, so every comparison with a NaN is false except `!=`.
+
 Integer arithmetic wraps on overflow, including `MIN / -1` (which is `MIN`, with remainder 0). Dividing by zero, or taking a
 remainder by zero, panics; a literal or constant zero divisor is a compile error.
 
@@ -728,8 +734,33 @@ io.println(Shape.Circle(3))     // Shape.Circle(3), and Shape.Dot
 `Err(e)`). `Builder.push` and `io.print`/`println` take any `T: Display`, so `io.println(p)` prints a `Point`. The
 form that comes by itself looks like the literal that makes the value, except that text is not quoted.
 
+**`Ord`** (`fn cmp(self, other: Self) -> i32`, in `std/core`) is the order of a type's values, and what `<`, `<=`, `>` and `>=`
+call: `a < b` is `a.cmp(b) < 0`, and so on. Nothing has it by itself, since fields do not say which of them comes first:
+
+```sway
+impl core.Ord for Version {
+    fn cmp(self, other: Self) -> i32 {
+        if self.major != other.major { return self.major.cmp(other.major) }
+        return self.minor.cmp(other.minor)
+    }
+}
+
+fn less<T: core.Ord>(a: T, b: T) -> bool { return a < b }
+```
+
+- **The result's sign is the answer:** negative if `self` comes before `other`, 0 if neither comes first, positive if it
+  comes after.
+- **It is one order for all values.** `a.cmp(b)` and `b.cmp(a)` have opposite signs or are both 0, and if `a` comes before `b`
+  and `b` before `c`, then `a` comes before `c`.
+- **It agrees with `Eq`** if the type has both: `a.cmp(b)` is 0 exactly when `a == b`. So a type ordered by some of its fields
+  compares the others last, or writes an `Eq` that leaves them out too. The compiler checks none of this.
+- **The operators mean this trait only**, also in a package that does not import `std/core`. Another trait named `Ord` is a
+  trait like any other.
+- **Integers, `bool` and `str` have it; floats do not**, because `NaN` has no place in an order. The operators compare numbers
+  directly, without `cmp`, so floats still have all four, but not in generic code that asks for `core.Ord`.
+
 > **Implementation note:** `Drop`, `Eq`, `Clone`, `Hash` and `Sendable` are known to the compiler. `Display` and `Ord` are
-> ordinary traits in `std/core`; the compiler only writes the impls of `Display`.
+> ordinary traits in `std/core`; the compiler writes the impls of `Display`, and calls `Ord` for the ordering operators.
 
 **`Hash`** (`fn hash(self) -> u64`) is what `Map` keys need, with `Eq`. Integers, `bool` and `str` have it; floats do not, because
 `NaN` is not equal to itself. Hashes depend on a random seed chosen when the program starts, so that someone who picks a
