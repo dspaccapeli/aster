@@ -98,7 +98,15 @@ fn main() -> i32 {
     let p = Pair { n: 1, t: tally() }
     both([p] || p.t.bump(), [p] || io.println(p.n))
     return 0
+}`, `cannot capture "p.t": ` + tallyWhy},
+		{"the other fields of what the closure takes", sendableHead + `struct Pair { n: i64, t: Tally }
+fn main() -> i32 {
+    let p = Pair { n: 1, t: tally() }
+    let t = thread.spawn([sink p] || p.n)
+    return 0
 }`, `cannot capture "p": Pair is not Sendable: its part "t.cell" is a Ptr<i64>`},
+		{"a borrowed variable that the closure does not use", m(`let x = tally()
+    both([x] || {}, || {})`), `cannot capture "x": ` + tallyWhy},
 		{"a capture of a closure inside the closure", m(`let x = tally()
     let v: Slice<i64> = [1, 2]
     both([x] || core.split_at(inout [1, 2], 1, [x] |a, b| x.bump()), || {})`), `cannot capture "x": ` + tallyWhy},
@@ -351,8 +359,7 @@ fn main() -> i32 {
     worker.join()
 
     let p = Pair { n: 5, raw: Ptr<i64>.null() }
-    let n = p.n
-    both([n] || io.println(n), || {})                     // p itself has a Ptr
+    both([p] || io.println(p.n), || {})                   // uses only p.n
 
     var runs: i64 = 0
     relay([runs] || { runs += 1 })

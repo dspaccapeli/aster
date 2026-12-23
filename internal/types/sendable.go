@@ -104,10 +104,37 @@ func (n notSendable) whyParts(t *Type, path []string) string {
 	return ""
 }
 
-// requireSendable reports t at span unless it is Sendable. need says what needs it.
-func (c *Checker) requireSendable(t *Type, span diag.Span, need string) {
-	if why := whyNotSendable(t); why != "" {
+// requireSendable returns whether t is Sendable, and reports it at span if not. need says what needs it.
+func (c *Checker) requireSendable(t *Type, span diag.Span, need string) bool {
+	why := whyNotSendable(t)
+	if why != "" {
 		c.diags.Add(span, "%s: %s is not Sendable: %s", need, t, why)
+	}
+	return why == ""
+}
+
+// requireSendableCapture reports cp unless another thread may use what the closure gets of it: all of what it takes, and
+// the fields that it uses of what it borrows, as for exclusivity.
+func (c *Checker) requireSendableCapture(cp *Capture) {
+	uses := cp.Uses
+	if cp.Sink {
+		uses = []CaptureUse{{}}
+	}
+	for _, u := range uses {
+		part, t := cp.Name, cp.Type
+		for _, name := range u.Fields {
+			f, _ := t.FieldByName(name)
+			if f == nil {
+				return // reported where the closure uses it
+			}
+			if whyNotSendable(t) == "" {
+				break // if its package vouches for it, that covers its fields
+			}
+			part, t = part+"."+name, f.Type
+		}
+		if !c.requireSendable(t, cp.Span, fmt.Sprintf("this closure may run on another thread, so it cannot capture %q", part)) {
+			return
+		}
 	}
 }
 

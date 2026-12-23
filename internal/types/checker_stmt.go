@@ -263,7 +263,7 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 			c.diags.Add(e.Span, "cannot mutate bytes of immutable str")
 			return
 		}
-		c.checkAssignableAt(e.LHS, fields, calling)
+		c.checkAssignableAt(e.LHS, nil, calling) // the fields are the element's
 	case ast.ExprCall:
 		// A view's elements can be changed only if the accessor declared `inout self` and the receiver is mutable.
 		// A Ptr's view is unchecked, like every Ptr operation.

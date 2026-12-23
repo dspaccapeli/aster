@@ -492,8 +492,9 @@ the first one is expected.
 #### Other threads
 
 A callable's type does not show what it holds, so it says whether another thread may use it: `@sendable fn()`.
-Everything that such a closure captures, borrowed or taken, used or not, must be `Sendable` (§6.3). A closure written
-where an `@sendable` one is expected needs nothing extra.
+What such a closure captures must be `Sendable` (§6.3): all of a variable that it takes, and of one that it borrows the
+fields that it uses, as for exclusivity. So `[self] || { self.hits += 1 }` is fine even if `self` also holds a `Ptr`. A
+closure written where an `@sendable` one is expected needs nothing extra.
 
 What several threads may do at once follows from the type. They can all run one `@sendable fn`, which only reads. An
 `@sendable inout fn` can be lent to one thread or moved to one, and exclusivity keeps the others out. A

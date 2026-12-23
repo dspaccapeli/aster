@@ -88,11 +88,6 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 
 	info := &LambdaInfo{Type: expected}
 	ctx := &lambdaCtx{base: len(c.scopes), info: info, byName: make(map[string]*Capture)}
-	type source struct {
-		v   localVar
-		idx int
-	}
-	sources := make(map[*Capture]source)
 	valid := true
 	for _, lc := range e.Captures {
 		v, idx, found := c.resolveLocal(lc.Name)
@@ -117,7 +112,6 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		cp.Outer = c.noteCapture(lc.Name, v, idx, use, lc.Span)
 		ctx.byName[lc.Name] = cp
 		info.Captures = append(info.Captures, cp)
-		sources[cp] = source{v, idx}
 	}
 
 	valid = c.checkLambdaBody(e, expected, ctx) && valid
@@ -126,15 +120,15 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		if !cp.Sink && len(cp.Uses) == 0 {
 			// Listed but not used: it is borrowed all the same.
 			cp.noteUse(nil, false)
-			s := sources[cp]
-			c.noteCapture(cp.Name, s.v, s.idx, &CaptureUse{}, cp.Span)
+			v, idx, _ := c.resolveLocal(cp.Name)
+			c.noteCapture(cp.Name, v, idx, &CaptureUse{}, cp.Span)
 		}
 		if cp.Written && expected.Invoke == ast.ModeLet {
 			c.diags.Add(cp.WrittenAt, "this closure is called as a `fn`, which only reads what it captured, but here it changes %q; only an `inout fn` can", cp.Name)
 			valid = false
 		}
 		if expected.Sendable {
-			c.requireSendable(cp.Type, cp.Span, "this closure may run on another thread, so it cannot capture "+strconv.Quote(cp.Name))
+			c.requireSendableCapture(cp)
 		}
 	}
 	if len(ctx.missing) > 0 {
