@@ -41,6 +41,9 @@ already running, so its closures may only read. If the callback is there for its
 - Every closure lists what it uses, also `self`, and those lent for a call too. The error names what is missing.
 - An argument for an `inout fn` parameter says `inout`, before a closure as before a variable.
 - An `inout fn` has to be in a `var` to be called.
+- A variable of type `fn` or `inout fn` does not fit a `sink fn` parameter. Wrap it: `run([sink f] || f())`. A `sink fn` frees
+  what it holds when it is called, and the other two do not, so the wrapper is a closure of its own that owns `f`. Closures
+  written in the call and functions used by name fit all three.
 
 ### Function values
 
@@ -59,4 +62,18 @@ already running, so its closures may only read. If the callback is there for its
 | `thread.spawn`, `task.spawn` | `@sendable sink fn() -> T` |
 | `task.join` | `@sendable inout fn()` |
 
-A closure for one of the first kind that changed a variable outside it now has to return the value instead.
+A closure for one of the first kind can still change what it is given, such as the value in the mutex. If it changed a
+variable outside it, return the value instead:
+
+```sway
+m.lock(|n| { n += 1; seen = n })                 // before
+seen = m.lock(|n| { n += 1; return n })          // now
+```
+
+It cannot move something it captured either. To put a move-only value into a `Mutex`, which only `lock` reaches, hand it
+over in a `Mutex<Option<T>>`:
+
+```sway
+let slot = sync.Mutex<Option<Job>>.new(Option.Some(job))
+queue.lock([slot] |q| q.push(slot.lock(|s| s.take()).unwrap()))
+```
