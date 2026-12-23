@@ -40,12 +40,9 @@ fn count(words: Slice<str>) -> map.Map<str, i32> { var counts = map.Map<str, i32
  for w in words { if !counts.contains(w) { counts.insert(w, 0) }
   counts[w] += 1 }
  return counts }
-@derive(Eq, Hash)
 struct Pt { x: i32, y: i32 }
-@derive(Eq, Hash)
 enum Key { Id(i64), Name(str), Nobody }
 // Every value hashes the same, so every lookup goes through collisions.
-@derive(Eq)
 struct Bad { n: i32 }
 impl Hash for Bad { fn hash(self) -> u64 { return 7 } }
 // A pseudo-random number generator, so the test is the same on every run.
@@ -127,7 +124,7 @@ var loopPrograms = []struct{ name, want, src string }{
  m.remove(3)
  m.insert(4, R { id: 4 })
  let n = 0`},
-	{"keys of derived types", "12true", `var m = map.Map<Pt, i32>.new()
+	{"keys of structs and enums", "12true", `var m = map.Map<Pt, i32>.new()
  m.insert(Pt { x: 1, y: 2 }, 1)
  m.insert(Pt { x: 2, y: 1 }, 2)
  io.print(m[Pt { x: 1, y: 2 }])
@@ -256,8 +253,8 @@ impl A { borrow [i: i32](self) -> i32 { let x = 1
 		{"value without Clone for get", "does not implement Clone", `var m = map.Map<i32, R>.new()
  let o = m.get(1)`, ""},
 		{"several bounds on a struct", "only a function or impl block can bound a type parameter by several traits", ``, `struct S<T: Eq + Hash> { x: T }`},
-		{"derive Hash with a float", `field "x" of type f64 does not implement Hash`, ``, `@derive(Hash)
-struct F { x: f64 }`},
+		{"key holding a float", `F does not implement Hash: its field "x" of type f64 does not implement Hash`, `var m = map.Map<F, i32>.new()
+ m.insert(F { x: 1.5 }, 1)`, `struct F { x: f64 }`},
 		{"own trait called Hash", `duplicate trait "Hash"`, ``, `trait Hash { fn hash(self) -> u64 }`},
 	}
 	for _, tc := range cases {

@@ -165,8 +165,8 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				return Invalid
 			}
 			for _, b := range sig.TypeParams[0].Bounds {
-				if !c.satisfies(elem, b) {
-					c.diags.Add(callee.Span, "type %s does not implement trait %q required by \"get\"", elem, b.Name)
+				if ok, why := c.has(elem, b); !ok {
+					c.diags.Add(callee.Span, "type %s does not implement trait %q required by \"get\"%s", elem, b.Name, because(why))
 				}
 			}
 			bindings := []*Type{elem}
@@ -189,7 +189,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			for _, b := range recvT.Bounds {
 				if m := b.MethodByName(callee.Text); m != nil {
 					if mSig != nil {
-						c.diags.Add(callee.Span, "method %q of %s is in both %s and %s", callee.Text, recvT.Name, trait.Name, b.Name)
+						c.diags.Add(callee.Span, "method %q of %s is in both %s and %s", callee.Text, recvT.Name, c.traitLabel(trait), c.traitLabel(b))
 						return Invalid
 					}
 					mSig, trait = m, b
@@ -238,18 +238,26 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		}
 		// Concrete trait method call (e.g. score.cmp(other), score.eq(other), score.clone()).
 		if recvT != nil && recvT != Invalid {
-			for _, impl := range c.checked.TraitImplOrder {
-				if impl.Target == recvT {
-					if mSig, ok := impl.Methods[callee.Text]; ok {
-						c.checked.MethodCalls[eid] = mSig
-						c.requireUnsafe(mSig, callee.Span)
-						if mSig.Params[0].Mode == ast.ModeInout {
-							c.checkAssignable(callee.LHS)
-						}
-						c.checkCallArgs(e, mSig, 1)
-						return mSig.Return
-					}
+			var impl *TraitImpl
+			for _, other := range c.checked.implsOf[recvT] {
+				if other.Methods[callee.Text] == nil {
+					continue
 				}
+				if impl != nil {
+					c.diags.Add(callee.Span, "method %q of %s is in both %s and %s", callee.Text, recvT, c.traitLabel(impl.Trait), c.traitLabel(other.Trait))
+					return Invalid
+				}
+				impl = other
+			}
+			if impl != nil {
+				mSig := impl.Methods[callee.Text]
+				c.checked.MethodCalls[eid] = mSig
+				c.requireUnsafe(mSig, callee.Span)
+				if mSig.Params[0].Mode == ast.ModeInout {
+					c.checkAssignable(callee.LHS)
+				}
+				c.checkCallArgs(e, mSig, 1)
+				return mSig.Return
 			}
 		}
 		if recvT != nil && recvT.Kind == KindStruct {
@@ -301,6 +309,14 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	return sig.Return
 }
 
+// traitLabel names tr as this package sees it, telling apart traits of one name.
+func (c *Checker) traitLabel(tr *TraitInfo) string {
+	if tr.PkgPath == c.pkgPath {
+		return tr.Name
+	}
+	return tr.Key()
+}
+
 // noMethod reports a method that t lacks, with the reason if an impl would have had it.
 func (c *Checker) noMethod(t *Type, what string, callee ast.Expr) {
 	if t == Invalid {
@@ -309,6 +325,18 @@ func (c *Checker) noMethod(t *Type, what string, callee ast.Expr) {
 	if t != nil && t.Unmet[callee.Text] != "" {
 		c.diags.Add(callee.Span, "type %s has no %s %q because %s", t, what, callee.Text, t.Unmet[callee.Text])
 		return
+	}
+	if callee.Text == "debug_print" {
+		c.diags.Add(callee.Span, "type %s has no %s %q: %s", t, what, callee.Text, debugRemoved)
+		return
+	}
+	for _, tr := range c.structural {
+		if tr.MethodByName(callee.Text) != nil {
+			if ok, why := c.has(t, tr); !ok && why != "" {
+				c.diags.Add(callee.Span, "type %s has no %s %q because it does not implement %s: %s", t, what, callee.Text, tr.Name, why)
+				return
+			}
+		}
 	}
 	c.diags.Add(callee.Span, "type %s has no %s %q", t, what, callee.Text)
 }
@@ -451,8 +479,8 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			c.requireSendable(concrete, e.Span, fmt.Sprintf("%q may use its %s on another thread", sig.Name, tp.Name))
 		}
 		for _, b := range tp.Bounds {
-			if !c.satisfies(concrete, b) {
-				c.diags.Add(e.Span, "type %s does not implement trait %q required by %q", concrete, b.Name, sig.Name)
+			if ok, why := c.has(concrete, b); !ok {
+				c.diags.Add(e.Span, "type %s does not implement trait %q required by %q%s", concrete, b.Name, sig.Name, because(why))
 			}
 		}
 	}
@@ -602,15 +630,6 @@ func (c *Checker) checkArgMode(a ast.ExprID, i int, callMode, mode ast.ParamMode
 			c.diags.Add(arg.Span, "argument %d to %q is a plain (read-only) parameter, cannot pass %s", i+1, fnName, callMode)
 		}
 	}
-}
-
-// satisfies reports whether t may be passed for a type parameter bounded by tr. Inside a generic function, one of its
-// own type parameters satisfies the bounds it was declared with.
-func (c *Checker) satisfies(t *Type, tr *TraitInfo) bool {
-	if t.Kind == KindTypeParam {
-		return t.HasBound(tr)
-	}
-	return c.implements(t, tr)
 }
 
 // lookupNamedFnExpr returns the signature if eid is a non-generic named function (f or pkg.f), without emitting diagnostics.

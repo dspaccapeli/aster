@@ -41,7 +41,6 @@ trait Scoreable {
 }
 
 @copy
-@derive(Eq, Clone, Debug)
 struct Player {
     id: i32,
     points: i32,
@@ -59,8 +58,7 @@ fn pick_higher<T: Scoreable>(sink a: T, sink b: T) -> T {
 
 fn main() -> i32 {
     let best = pick_higher(Player { id: 1, points: 30 }, Player { id: 2, points: 42 })
-    best.debug_print()
-    io.println("")
+    io.println(best) // Player { id: 2, points: 42 }
     return 0
 }
 ```

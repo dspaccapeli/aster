@@ -90,28 +90,18 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	return name
 }
 
-// withDescriptors emits a function body through emit, then puts the descriptors it needed at mark, where the body
-// starts in e.sb, indented like the body.
-func (e *Emitter) withDescriptors(mark int, emit func()) {
-	saved := e.descs
-	e.descs = &descriptors{names: map[string]string{}}
+// withDescriptors emits a function body through emit, preceded by the descriptors it needed, indented like the body.
+func (e *Emitter) withDescriptors(emit func()) {
+	savedDescs, savedSB := e.descs, e.sb
+	e.descs, e.sb = &descriptors{names: map[string]string{}}, &strings.Builder{}
 	emit()
-	d := e.descs
-	e.descs = saved
-	if d.code.Len() == 0 {
-		return
+	code, body := e.descs.code.String(), e.sb.String()
+	e.descs, e.sb = savedDescs, savedSB
+	for l := range strings.Lines(code) {
+		e.sb.WriteString(strings.Repeat("    ", e.indent+1))
+		e.sb.WriteString(l)
 	}
-	var pro strings.Builder
-	for _, l := range strings.Split(strings.TrimSuffix(d.code.String(), "\n"), "\n") {
-		pro.WriteString(strings.Repeat("    ", e.indent+1))
-		pro.WriteString(l)
-		pro.WriteByte('\n')
-	}
-	text := e.sb.String()
-	e.sb.Reset()
-	e.sb.WriteString(text[:mark])
-	e.sb.WriteString(pro.String())
-	e.sb.WriteString(text[mark:])
+	e.sb.WriteString(body)
 }
 
 // payloadOffset is where an enum value's payload starts, for an enum known through descriptor ti.

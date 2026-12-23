@@ -10,7 +10,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `panic(msg)` | Compiler intrinsic, lowers to `aster_panic` |
 | `Drop` | Special-cased trait; `impl Drop for T` schedules `drop` at scope exit |
 | `Sendable` | Built-in trait that the compiler works out: whether a value may be used from another thread (SPEC §6.3) |
-| `Eq`, `Clone`, `Debug`, `Hash` | Built-in traits. `@derive(...)` synthesizes the methods, or a type implements them itself. `Hash` is seeded per run (SPEC §6.1) |
+| `Eq`, `Clone`, `Hash` | Built-in traits. A struct or enum has them, and `core.Display`, when everything it holds does, or implements them itself. `Hash` is seeded per run (SPEC §6.1) |
 
 ## `std/core`
 
@@ -19,14 +19,14 @@ Some names you might expect to find here are built into the compiler instead:
 
 | Item | Description |
 | :--- | :--- |
-| `enum Option<T> { Some(T), None }` | A value that may be missing; `@copy` when `T` is, derives `Eq`, `Clone`, `Hash`, `Debug`, and provides `is_some`, `is_none`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `map`, `take` |
+| `enum Option<T> { Some(T), None }` | A value that may be missing; `@copy` when `T` is, has `Eq`, `Clone`, `Hash` and `Display` when `T` does, and provides `is_some`, `is_none`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `map`, `take` |
 | `enum Result<T, E> { Ok(T), Err(E) }` | A value or an error; likewise, with `is_ok`, `is_err`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `ok`, `err`, `map` |
 | `trait Ord { fn cmp(self, other: Self) -> i32 }` | Three-way comparison; implemented for all integer primitives, `bool`, and `str` |
 | `min<T: Ord>(sink a: T, sink b: T) -> T`, `max<T: Ord>(sink a: T, sink b: T) -> T` | Smaller / larger of two values |
 | `swap<T>(inout a: T, inout b: T)` | Swap two distinct mutable places of any type `T` without cloning or dropping |
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
 | `split_at<T>(inout s: Slice<T>, mid: usize, f: inout fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
-| `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`); your own type implements `core.Display` |
+| `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`). A struct or enum has it when everything it holds does (`Point { x: 1, y: 2 }`), or implements `core.Display` itself |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
 | `Own<T>` | Memory that one value owns, for types that manage their own storage (below) |
 
@@ -91,8 +91,8 @@ String slicing, searching, trimming, splitting, joining, replacement, and number
 Length-aware output on top of the runtime, so it is correct for any `str`, not only NUL-terminated
 literals. Each `println` is a single write, so lines from different threads do not interleave.
 
-`print`, `println`, `eprint` and `eprintln` take any `T: core.Display`: text, numbers, `bool`, `Option`, `Result`, or a type
-of your own that implements it. `flush` flushes both streams. Floats print as the shortest decimal that reads back as the
+`print`, `println`, `eprint` and `eprintln` take any `T: core.Display`: text, numbers, `bool`, `Option`, `Result`, and
+structs and enums that hold only such values (`Point { x: 1, y: 2 }`), or that implement it themselves. `flush` flushes both streams. Floats print as the shortest decimal that reads back as the
 same number. There is no formatting.
 
 `read_line() -> Option<str>` reads one line of standard input without its line ending, and returns `None` at the end of the input.
@@ -266,6 +266,6 @@ Assertion helpers for `aster test` (`@test` functions inside `*_test.aster` file
 | Item | Description |
 | :--- | :--- |
 | `assert(cond: bool, msg: str)` | Panics with `msg` if `cond` is `false` |
-| `eq<T: Eq + Debug>(got: T, want: T)` | Prints `got` and `want` via `Debug` and panics if `!got.eq(want)` |
-| `ne<T: Eq + Debug>(got: T, not_want: T)` | Prints `got` and `not_want` via `Debug` and panics if `got.eq(not_want)` |
+| `eq<T: Eq + core.Display>(got: T, want: T)` | Prints `got` and `want` and panics if `!got.eq(want)` |
+| `ne<T: Eq + core.Display>(got: T, not_want: T)` | Prints `got` and `not_want` and panics if `got.eq(not_want)` |
 | `fail(msg: str)` | Unconditionally fails the test with `msg` |

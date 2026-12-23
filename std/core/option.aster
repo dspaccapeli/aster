@@ -3,7 +3,6 @@
 
 // A value that may be missing.
 @copy
-@derive(Eq, Clone, Hash, Debug)
 pub enum Option<T> {
     Some(T),
     None,
@@ -63,7 +62,6 @@ impl<T> Option<T> {
 
 // The result of something that can fail: a value, or an error of type E.
 @copy
-@derive(Eq, Clone, Hash, Debug)
 pub enum Result<T, E> {
     Ok(T),
     Err(E),

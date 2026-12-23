@@ -42,7 +42,7 @@ pub fn read_line() -> Option<str> {
 
 // --- stdout ---
 //
-// Anything that implements core.Display prints: text, numbers, bool, Option, Result and your own types.
+// Anything that implements core.Display prints: text, numbers, bool, Option, Result, and structs and enums.
 
 pub fn print<T: core.Display>(v: T) {
     write(1, v, false)
@@ -78,7 +78,6 @@ fn write<T: core.Display>(fd: i32, v: T, nl: bool) {
 
 // --- streaming traits ---
 
-@derive(Eq)
 pub struct Error {
     code: i32,
     message: str,

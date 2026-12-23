@@ -235,7 +235,7 @@ func (e *Emitter) emitEnvDrop(fnName, envType string, info *types.LambdaInfo, on
 	e.line("%s* _env = (%s*)_envp;", envType, envType)
 	e.unpackHidden()
 	e.indent--
-	e.withDescriptors(e.sb.Len(), func() {
+	e.withDescriptors(func() {
 		e.indent++
 		for i := len(info.Captures) - 1; i >= 0; i-- {
 			cp := info.Captures[i]
@@ -384,7 +384,7 @@ func (e *Emitter) emitLambdaFn(fnName, envType string, info *types.LambdaInfo, h
 	}
 	e.lamRetOut = !opaque(ret)
 	e.indent--
-	e.withDescriptors(e.sb.Len(), func() {
+	e.withDescriptors(func() {
 		e.indent++
 		body()
 		e.indent--

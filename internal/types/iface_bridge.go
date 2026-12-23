@@ -93,6 +93,8 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				BaseName:    s.Name,
 				IsCopy:      s.IsCopy,
 				HasDrop:     s.HasDrop,
+				DropsParts:  s.DropsParts,
+				Lacks:       s.Lacks,
 				NotSendable: s.NotSendable,
 				Methods:     make(map[string]*FnSig),
 			}
@@ -107,6 +109,8 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				BaseName:    en.Name,
 				IsCopy:      en.IsCopy,
 				HasDrop:     en.HasDrop,
+				DropsParts:  en.DropsParts,
+				Lacks:       en.Lacks,
 				NotSendable: en.NotSendable,
 				Methods:     make(map[string]*FnSig),
 			}
@@ -230,7 +234,23 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 			return Invalid
 		}
 
-		decodeFn := func(fi pkg.FnIface, owner *Type, traitName string) *FnSig {
+		for _, t := range iface.Templates {
+			tm := ip.templates[t.Name]
+			tm.inferred, tm.Lacks = make(map[string][]*TraitInfo), t.Lacks
+			for _, inf := range t.Inferred {
+				tr := resolveTrait(inf.Trait)
+				if tr == nil {
+					continue
+				}
+				var bounds []*TraitInfo
+				for _, b := range inf.Bounds {
+					bounds = append(bounds, resolveTrait(b))
+				}
+				tm.inferred[tr.Key()] = bounds
+			}
+		}
+
+		decodeFn := func(fi pkg.FnIface, owner *Type, trait *TraitInfo) *FnSig {
 			var tps []*Type
 			tpMap := make(map[string]*Type)
 			for i, tp := range fi.TypeParams {
@@ -260,6 +280,10 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 			if fi.Borrow && ret.Kind == KindPtr {
 				place = ret.Elem
 			}
+			traitName, traitPkg := "", ""
+			if trait != nil {
+				traitName, traitPkg = trait.Name, trait.PkgPath
+			}
 			return &FnSig{
 				Borrow:     fi.Borrow,
 				View:       fi.View,
@@ -271,6 +295,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				Name:       fi.Name,
 				OwnerType:  owner,
 				TraitName:  traitName,
+				TraitPkg:   traitPkg,
 				DeclID:     ast.NoDecl,
 				TypeParams: tps,
 				Params:     params,
@@ -284,7 +309,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				st.Fields = append(st.Fields, FieldInfo{Pub: f.Pub, Name: f.Name, Type: resolveIfaceType(f.Type, nil)})
 			}
 			for _, m := range s.Methods {
-				st.Methods[m.Name] = decodeFn(m, st, "")
+				st.Methods[m.Name] = decodeFn(m, st, nil)
 			}
 		}
 		for _, en := range iface.Enums {
@@ -297,17 +322,17 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				et.Variants = append(et.Variants, VariantInfo{Name: v.Name, Payload: payload})
 			}
 			for _, m := range en.Methods {
-				et.Methods[m.Name] = decodeFn(m, et, "")
+				et.Methods[m.Name] = decodeFn(m, et, nil)
 			}
 		}
 		for _, tr := range iface.Traits {
 			ti := ip.traits[tr.Name]
 			for _, m := range tr.Methods {
-				ti.Methods = append(ti.Methods, decodeFn(m, nil, tr.Name))
+				ti.Methods = append(ti.Methods, decodeFn(m, nil, ti))
 			}
 		}
 		for _, f := range iface.Fns {
-			ip.fns[f.Name] = decodeFn(f, nil, "")
+			ip.fns[f.Name] = decodeFn(f, nil, nil)
 		}
 		for _, k := range iface.Consts {
 			if t, v := LookupPrimitive(k.Type), k.Decode(); t != nil && v != nil {
@@ -322,20 +347,24 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 			}
 			methods := make(map[string]*FnSig)
 			for _, m := range imp.Methods {
-				methods[m.Name] = decodeFn(m, tgt, tr.Name)
+				methods[m.Name] = decodeFn(m, tgt, tr)
+			}
+			if imp.Synthesized {
+				for _, m := range tr.Methods {
+					methods[m.Name] = synthesizedSig(tr, m, tgt, diag.Span{})
+					methods[m.Name].PkgPath = iface.PkgPath
+				}
 			}
 			key := TraitImplKey{Trait: tr.Key(), Target: tgt.String()}
 			if _, exists := c.checked.TraitImpls[key]; !exists {
-				ti := &TraitImpl{
+				c.checked.addImpl(key, &TraitImpl{
 					PkgPath:     iface.PkgPath,
 					Trait:       tr,
 					Target:      tgt,
 					Methods:     methods,
 					Synthesized: imp.Synthesized,
 					Imported:    true,
-				}
-				c.checked.TraitImpls[key] = ti
-				c.checked.TraitImplOrder = append(c.checked.TraitImplOrder, ti)
+				})
 			}
 		}
 	}
@@ -360,9 +389,6 @@ func (c *Checker) loadTemplate(t pkg.TemplateIface, ip *importedPkg, fs *diag.Fi
 // declared (D3). Its line is not recorded: an edit above it must not change the interface.
 func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Excerpt {
 	d := file.Decls[id]
-	if len(d.Attrs) > 0 && d.Attrs[0].Span.Start < d.Span.Start {
-		d.Span.Start = d.Attrs[0].Span.Start // what it derives is part of its interface
-	}
 	x := fs.Excerpt(d.Span)
 	pad := len(x.Text) - (d.Span.End - d.Span.Start)
 	var sb strings.Builder
@@ -384,23 +410,31 @@ func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Exce
 func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Interface {
 	iface := &pkg.Interface{PkgPath: pkgPath}
 
-	for _, tm := range cf.Templates {
-		if !tm.Pub {
-			continue
-		}
-		ti := pkg.TemplateIface{Name: tm.Name, IsCopy: tm.Copy}
-		for _, id := range append([]ast.DeclID{tm.decl}, tm.impls...) {
-			ti.Source = append(ti.Source, signatureExcerpt(fs, tm.src, id))
-		}
-		iface.Templates = append(iface.Templates, ti)
-	}
-
 	traitRef := func(tr *TraitInfo) string {
 		if tr.PkgPath == pkgPath {
 			return tr.Name
 		}
 		return tr.Key()
 	}
+
+	for _, tm := range cf.Templates {
+		if !tm.Pub {
+			continue
+		}
+		ti := pkg.TemplateIface{Name: tm.Name, IsCopy: tm.Copy, Lacks: tm.Lacks}
+		for _, id := range append([]ast.DeclID{tm.decl}, tm.impls...) {
+			ti.Source = append(ti.Source, signatureExcerpt(fs, tm.src, id))
+		}
+		for _, gi := range tm.Inferred {
+			inf := pkg.InferredIface{Trait: traitRef(gi.Trait)}
+			for _, b := range gi.Params[0].Bounds {
+				inf.Bounds = append(inf.Bounds, traitRef(b))
+			}
+			ti.Inferred = append(ti.Inferred, inf)
+		}
+		iface.Templates = append(iface.Templates, ti)
+	}
+
 	encodeFn := func(sig *FnSig) pkg.FnIface {
 		var tps []pkg.TypeParamIface
 		for _, tp := range sig.TypeParams {
@@ -462,7 +496,9 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			si := pkg.StructIface{
 				Name:        t.Name,
 				IsCopy:      t.IsCopy,
-				HasDrop:     t.NeedsDrop(),
+				HasDrop:     t.HasDrop,
+				DropsParts:  t.partsNeedDrop(),
+				Lacks:       t.Lacks,
 				NotSendable: whyNotSendable(t),
 			}
 			for _, f := range t.Fields {
@@ -474,7 +510,9 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			ei := pkg.EnumIface{
 				Name:        t.Name,
 				IsCopy:      t.IsCopy,
-				HasDrop:     t.NeedsDrop(),
+				HasDrop:     t.HasDrop,
+				DropsParts:  t.partsNeedDrop(),
+				Lacks:       t.Lacks,
 				NotSendable: whyNotSendable(t),
 			}
 			for _, v := range t.Variants {
@@ -526,7 +564,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			Synthesized: imp.Synthesized,
 		}
 		for _, tm := range imp.Trait.Methods {
-			if m := imp.Methods[tm.Name]; m != nil {
+			if m := imp.Methods[tm.Name]; m != nil && !imp.Synthesized {
 				ii.Methods = append(ii.Methods, encodeFn(m))
 			}
 		}

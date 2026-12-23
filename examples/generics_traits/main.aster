@@ -1,5 +1,5 @@
-// Demonstrates: flat traits, polymorphic witness-table generics (compiled once),
-// `@derive(Eq, Clone, Debug)`, `@copy`, and inherent methods.
+// Demonstrates: flat traits, polymorphic witness-table generics (compiled once), `@copy`, and the traits that Player
+// has without an impl, because everything it holds does: Eq, Clone and core.Display (Hash too).
 
 import "std/io"
 
@@ -8,7 +8,6 @@ trait Scoreable {
 }
 
 @copy
-@derive(Eq, Clone, Debug)
 enum Tier {
     Bronze,
     Silver,
@@ -16,7 +15,6 @@ enum Tier {
 }
 
 @copy
-@derive(Eq, Clone, Debug)
 struct Player {
     id: i32,
     points: i32,
@@ -55,11 +53,10 @@ fn main() -> i32 {
     let copy = duplicate(best)
 
     io.println("Best player:")
-    copy.debug_print()
-    io.println("")
+    io.println(copy)
 
     let top_num = pick_higher(10, 42)
-    if best.eq(copy) && top_num == 42 {
+    if best == copy && top_num == 42 {
         return 0
     }
     return 1

@@ -262,7 +262,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		}
 		tr := c.lookupTrait(d.TraitName)
 		if tr == nil {
-			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
+			c.unknownTrait(d.Span, "trait", d.TraitName)
 			return
 		}
 		if tr.PkgPath != c.pkgPath {
@@ -325,7 +325,7 @@ func (c *Checker) addTypeParams(tps []ast.TypeParam, first int) []*Type {
 			if tr := c.lookupTrait(b); tr != nil {
 				bounds = append(bounds, tr)
 			} else {
-				c.diags.Add(tp.Span, "unknown trait bound %q", b)
+				c.unknownTrait(tp.Span, "trait bound", b)
 			}
 		}
 		if c.typeParams[tp.Name] != nil {
@@ -360,14 +360,14 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 		inherent = make(map[string]*FnSig)
 	}
 	var traitInfo *TraitInfo
-	traitName := d.TraitName
+	traitName, traitPkg := d.TraitName, ""
 	if d.TraitName != "" && d.TraitName != "Drop" {
 		tr := c.lookupTrait(d.TraitName)
 		if tr == nil {
-			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
+			c.unknownTrait(d.Span, "trait", d.TraitName)
 			return
 		}
-		traitInfo, traitName = tr, tr.Name
+		traitInfo, traitName, traitPkg = tr, tr.Name, tr.PkgPath
 	}
 
 	implMethods := make(map[string]*FnSig)
@@ -430,6 +430,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			Name:       md.Name,
 			OwnerType:  target,
 			TraitName:  traitName,
+			TraitPkg:   traitPkg,
 			DeclID:     mid,
 			TypeParams: mtparams,
 			Params:     params,
@@ -556,15 +557,13 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			c.diags.Add(d.Span, "duplicate impl of trait %q for %q", traitInfo.Name, target.Name)
 			return
 		}
-		impl := &TraitImpl{
+		c.checked.addImpl(key, &TraitImpl{
 			PkgPath: c.pkgPath,
 			Trait:   traitInfo,
 			Target:  target,
 			Methods: implMethods,
 			Span:    d.Span,
-		}
-		c.checked.TraitImpls[key] = impl
-		c.checked.TraitImplOrder = append(c.checked.TraitImplOrder, impl)
+		})
 	}
 }
 
