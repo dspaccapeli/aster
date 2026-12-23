@@ -1192,7 +1192,9 @@ func (e *Emitter) emitAssign(sid ast.StmtID, s ast.Stmt) {
 		}
 	} else if opaque(tgtT) {
 		e.line("memcpy(%s, %s, %s->size);", lhs, rhs, e.typeInfoExpr(tgtT))
-	} else if simple := s.Op != lexer.SlashEq && s.Op != lexer.PercentEq && s.Op != lexer.ShlEq && s.Op != lexer.ShrEq; simple && e.file.Exprs[s.Target].Kind == ast.ExprIdent {
+	} else if op := compoundOp[s.Op]; tgtT.IsInt() && checkedOp[op] != "" && e.file.Exprs[s.Target].Kind == ast.ExprIdent {
+		e.line("%s = %s;", lhs, e.renderArith(op, tgtT, lhs, rhs, s.Expr))
+	} else if simple := (!tgtT.IsInt() || checkedOp[op] == "") && s.Op != lexer.SlashEq && s.Op != lexer.PercentEq && s.Op != lexer.ShlEq && s.Op != lexer.ShrEq; simple && e.file.Exprs[s.Target].Kind == ast.ExprIdent {
 		e.line("%s %s %s;", lhs, s.Op.String(), rhs)
 	} else {
 		// C does not order the two sides. Evaluate the value first, so a call in it cannot move what
@@ -1659,6 +1661,8 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return e.renderNumber(ex.LHS, true)
 		case ex.Op == lexer.Caret:
 			op = "~"
+		case ex.Op == lexer.Minus && e.checked.ExprTypes[eid].IsInt():
+			return e.renderArith(lexer.Minus, e.checked.ExprTypes[eid], "0", e.renderExpr(ex.LHS), ex.LHS)
 		}
 		return e.narrow(e.checked.ExprTypes[eid], fmt.Sprintf("(%s%s)", op, e.renderExpr(ex.LHS)))
 
@@ -1775,6 +1779,23 @@ func (e *Emitter) renderPlace(eid ast.ExprID, sig *types.FnSig, args []ast.ExprI
 	return fmt.Sprintf("(*(%s*)%s)", e.cType(sig.PlaceType, false), p)
 }
 
+// renderIntMethod renders a.wrapping_add(b) and the like, whose result wraps, and a.checked_add(b), which gives None if
+// the result does not fit.
+func (e *Emitter) renderIntMethod(eid, a, b ast.ExprID, method string) string {
+	t := e.checked.ExprTypes[a]
+	ct := e.cType(t, false)
+	v := e.renderOrdered([]ast.ExprID{a, b}, func(i int) (string, string) { return e.renderExpr([]ast.ExprID{a, b}[i]), ct })
+	kind, op, _ := strings.Cut(method, "_")
+	if kind == "wrapping" {
+		// Computed without a sign, since C makes u16 * u16 an int, which can overflow.
+		return fmt.Sprintf("((%s)((uint64_t)%s %s (uint64_t)%s))", ct, v[0], map[string]string{"add": "+", "sub": "-", "mul": "*"}[op], v[1])
+	}
+	x, y, r, bad, oct := e.freshTmp("x"), e.freshTmp("y"), e.freshTmp("r"), e.freshTmp("bad"), e.cType(e.checked.ExprTypes[eid], false)
+	e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s, %s = %s, %s; bool %s = ASTER_OVERFLOWS_%s(%s, %s, %s, &%s);",
+		ct, x, v[0], y, v[1], r, bad, op, ct, x, y, r))
+	return fmt.Sprintf("(%s ? (%s){ .tag = 1 } : (%s){ .tag = 0, .%s = %s })", bad, oct, oct, MangleField("Some"), r)
+}
+
 func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 	callee := e.file.Exprs[ex.LHS]
 	if sig := e.checked.PlaceCall(eid); sig != nil {
@@ -1796,6 +1817,9 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 		argStr := e.renderExpr(ex.Args[0])
 		return fmt.Sprintf("aster_panic((%s).ptr, %s)", argStr, e.panicLoc(eid))
+	}
+	if method, ok := strings.CutPrefix(e.checked.BuiltinMethods[eid], "int."); ok {
+		return e.renderIntMethod(eid, callee.LHS, ex.Args[0], method)
 	}
 	if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
 		return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))

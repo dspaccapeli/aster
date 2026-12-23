@@ -27,7 +27,7 @@ func (e *Emitter) renderOrdered(ids []ast.ExprID, render func(i int) (expr, ctyp
 	reads := map[string]bool{}   // the variables that later operands read
 	for i := n - 1; i >= 0; i-- {
 		hoisted := len(e.preStmts) > marks[i+1] // something later already runs before this statement
-		if (runs || hoisted) && e.calls(ids[i]) || writes && e.readsVar(ids[i]) && passByValue(e.checked.ExprTypes[ids[i]]) ||
+		if (runs || hoisted) && (e.calls(ids[i]) || e.mayOverflow(ids[i])) || writes && e.readsVar(ids[i]) && passByValue(e.checked.ExprTypes[ids[i]]) ||
 			e.mayWrite(ids[i], reads) {
 			tmp := e.freshTmp("op")
 			rest := append([]string{fmt.Sprintf("%s %s = %s;", ctypes[i], tmp, out[i])}, e.preStmts[marks[i+1]:]...)
@@ -61,6 +61,15 @@ func (e *Emitter) calls(id ast.ExprID) bool {
 				e.checked.MethodCalls[id] != nil || isTrait
 		}
 		return false
+	})
+}
+
+// mayOverflow reports whether evaluating an expression can panic because of an overflow. That matters only next to an
+// operand that calls something: which of two overflows comes first cannot be told apart otherwise.
+func (e *Emitter) mayOverflow(id ast.ExprID) bool {
+	return e.file.AnyExpr(id, func(id ast.ExprID, x ast.Expr) bool {
+		t := e.checked.ExprTypes[id]
+		return (x.Kind == ast.ExprBinary || x.Kind == ast.ExprUnary) && checkedOp[x.Op] != "" && t != nil && t.IsInt() && e.checked.ConstExprs[id] == nil
 	})
 }
 

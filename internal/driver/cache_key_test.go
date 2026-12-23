@@ -69,6 +69,10 @@ func TestCacheNoticesToolchainChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	core, err := os.ReadFile("../../runtime/core.c")
+	if err != nil {
+		t.Fatal(err)
+	}
 	write := func(path, text string, mode os.FileMode) {
 		t.Helper()
 		_ = os.MkdirAll(filepath.Dir(path), 0755)
@@ -77,6 +81,7 @@ func TestCacheNoticesToolchainChanges(t *testing.T) {
 		}
 	}
 	write(filepath.Join(rt, "runtime.h"), string(header), 0644)
+	write(filepath.Join(rt, "core.c"), string(core), 0644)
 	main := filepath.Join(root, "app", "main.aster")
 	write(main, "fn main() -> i32 { return 3 }", 0644)
 

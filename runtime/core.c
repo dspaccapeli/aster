@@ -6,6 +6,30 @@
 
 #include <errno.h>
 
+/* --- Integer overflow --- */
+
+_Noreturn void aster_overflow(const char* op, const char* file, int line) {
+    fflush(stdout);
+    fprintf(stderr, "panic at %s:%d: integer overflow in %s\n", file, line, op);
+    abort();
+}
+
+/* The compiled copies of the checked operators, for code that does not inline them. */
+#define ASTER_CHECKED_COPY(T, name) \
+    extern inline T aster_add_##name(T a, T b, const char* file, int line); \
+    extern inline T aster_sub_##name(T a, T b, const char* file, int line); \
+    extern inline T aster_mul_##name(T a, T b, const char* file, int line);
+ASTER_CHECKED_COPY(int8_t, i8)
+ASTER_CHECKED_COPY(int16_t, i16)
+ASTER_CHECKED_COPY(int32_t, i32)
+ASTER_CHECKED_COPY(int64_t, i64)
+ASTER_CHECKED_COPY(ptrdiff_t, isize)
+ASTER_CHECKED_COPY(uint8_t, u8)
+ASTER_CHECKED_COPY(uint16_t, u16)
+ASTER_CHECKED_COPY(uint32_t, u32)
+ASTER_CHECKED_COPY(uint64_t, u64)
+ASTER_CHECKED_COPY(size_t, usize)
+
 /* --- Monotonic clock and CPU count --- */
 
 int64_t aster_now_ms(void) {

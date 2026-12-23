@@ -217,7 +217,7 @@ func TestReadAfterWriteIsOrderedInC(t *testing.T) {
 	for _, want := range []string{
 		"_F_add(aster_app_F_bump(&(v_n)), v_other)",
 		"_F_add(aster_app_F_bump(&(v_n)), 10)",
-		"(aster_app_F_bump(&(v_n)) * v_other)",
+		"aster_mul_i32(aster_app_F_bump(&(v_n)), v_other, ",
 	} {
 		if !strings.Contains(c, want) {
 			t.Errorf("an operand has a variable of its own although the order cannot matter: no %s in the C", want)

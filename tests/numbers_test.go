@@ -59,7 +59,7 @@ func TestNumbersAndConstants(t *testing.T) {
 		{"i32", "-128 as i8 as i32", "-128"},
 		{"i64", "-1 as u32 as i64", "4294967295"},
 		{"i64", "1 + 2 * wide(5)", "11"},
-		{"i64", "(big(0) + big(0)) as i64", "3705032704"},
+		{"i64", "big(big(0)) as i64", "3705032704"},
 		// Bitwise operators, with Go's precedence.
 		{"i32", "6 & 3 | 8 ^ 1", "11"},
 		{"bool", "6 & 3 == 2", "true"},
@@ -129,7 +129,7 @@ struct Box<T> { v: T }
 impl<T> Box<T> { fn masked(self) -> i32 { return BASE >> 4 } }
 fn id(x: i32) -> i32 { return x }
 fn wide(x: i64) -> i64 { return x }
-fn big(x: u32) -> u32 { return x + 4000000000 }
+fn big(x: u32) -> u32 { return x.wrapping_add(4000000000) }
 fn narrow(x: u8) -> u8 { return x }
 fn half(x: f64) -> f64 { return x / 2 }
 fn second<T>(x: T, sink y: T) -> T { return y }

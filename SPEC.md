@@ -170,8 +170,17 @@ the place it goes to, and is otherwise `i32`, or `f64` if it has a fraction or e
 Both operands of a comparison have the same type. It only reads them, and evaluates each once, the left one first. Floats
 compare as IEEE 754 says, so every comparison with a NaN is false except `!=`.
 
-Integer arithmetic wraps on overflow, including `MIN / -1` (which is `MIN`, with remainder 0). Dividing by zero, or taking a
-remainder by zero, panics; a literal or constant zero divisor is a compile error.
+Integer arithmetic whose result does not fit its type panics, in dev and release builds alike. This covers `+`, `-`, `*`, their
+`op=` forms, negation and `MIN / -1` (whose remainder is 0). Where a program wants something else, it says so with a method that
+every integer type has:
+
+| Methods | Result |
+| :--- | :--- |
+| `a.wrapping_add(b)`, `a.wrapping_sub(b)`, `a.wrapping_mul(b)` | the low bits of the result, for hashes, random numbers and counters that go round |
+| `a.checked_add(b)`, `a.checked_sub(b)`, `a.checked_mul(b)` | an `Option`: `None` if the result does not fit |
+
+Casts, shifts and bitwise operators do not check: they keep the bits that fit. Dividing by zero, or taking a remainder by zero,
+panics; a literal or constant zero divisor is a compile error.
 
 Shifting by the width of the type or more shifts every bit out: the result is 0, or -1 for a negative number shifted right.
 The count may have any integer type. Shifting by a negative count panics. `>>` on a signed type keeps the sign.
@@ -1028,6 +1037,9 @@ lives as `*.c`/`*.h` files inside its own package directory, and is compiled and
 `runtime.h` has:
 - `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
+- `aster_add_i32(a, b, file, line)` and the like for every integer type, which panic on overflow (§3.1). They are C99 inline
+  functions with one compiled copy in `core.c`: optimized code inlines them, and `-O0` code calls that copy, which makes a dev
+  build faster to compile and to run than inlining them there does.
 - `aster_alloc` / `aster_realloc` / `aster_free` (checked `malloc` wrappers), plus zero-initializing and copy/fill helpers used by `std/mem`
 - The *parker* (`aster_park`, `aster_unpark`), which every wait goes through. A plain thread waits on a condition
   variable; `@aster/task`, when imported, registers a hook so that a task waits by switching away from its stack. The same
@@ -1048,7 +1060,8 @@ provided that underlying `unsafe` code is sound. `Sendable` adds no witness tabl
 
 ### 8.4 C11 Compiler Invocations
 Every build prints which profile it used; `--timings` adds where the time went (Aster to C, C to objects, linking).
-All C is compiled with `-std=c11 -fwrapv -fno-strict-aliasing`; `-fwrapv` is what makes integer overflow wrap (§2).
+All C is compiled with `-std=c11 -fwrapv -fno-strict-aliasing`. Aster's operators check for overflow (§3.1); `-fwrapv` keeps
+what the generated C computes besides them defined.
 
 - **Dev build (default): fast to build.** The project's own packages are not optimized; std, locked dependencies and
   the runtime are compiled once per machine, cached, and optimized, so dev binaries do not run unoptimized std code.

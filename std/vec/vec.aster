@@ -48,14 +48,14 @@ impl<T> Vec<T> {
 
     // Makes room for at least `extra` more elements.
     pub fn reserve(inout self, extra: usize) {
-        let need = self.count + extra
+        let need = self.count.wrapping_add(extra)
         if need < extra {
             panic("Vec is too large")
         }
         if need <= self.cap {
             return
         }
-        var cap = self.cap * 2
+        var cap = self.cap.wrapping_mul(2)
         if cap < need {
             cap = need
         }
@@ -71,7 +71,7 @@ impl<T> Vec<T> {
             self.reserve(1)
         }
         unsafe { self.items.write(self.count, x) }
-        self.count += 1
+        self.count = self.count.wrapping_add(1) // less than cap, so it fits; unchecked, push is small enough to inline
     }
 
     // Removes the last element and returns it.

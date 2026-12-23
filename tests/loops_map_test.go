@@ -47,7 +47,7 @@ struct Bad { n: i32 }
 impl Hash for Bad { fn hash(self) -> u64 { return 7 } }
 // A pseudo-random number generator, so the test is the same on every run.
 struct Rng { s: u64 }
-impl Rng { fn next(inout self, n: i32) -> i32 { self.s = self.s * 6364136223846793005 + 1442695040888963407
+impl Rng { fn next(inout self, n: i32) -> i32 { self.s = self.s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
  return ((self.s >> 33) % (n as u64)) as i32 } }
 `
 

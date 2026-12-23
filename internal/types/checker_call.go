@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"strings"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
@@ -123,6 +124,28 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			}
 			c.checked.BuiltinMethods[eid] = "len"
 			return Usize
+		}
+		// `a.wrapping_add(b)` and `a.checked_add(b)`, also for sub and mul.
+		if recvT.IsInt() {
+			kind, op, _ := strings.Cut(callee.Text, "_")
+			if (kind == "wrapping" || kind == "checked") && (op == "add" || op == "sub" || op == "mul") {
+				if len(e.Args) != 1 {
+					c.diags.Add(e.Span, "%s() expects 1 argument, got %d", callee.Text, len(e.Args))
+					return Invalid
+				}
+				if at := c.checkExpr(e.Args[0], recvT); at != Invalid && at != recvT {
+					c.diags.Add(c.file.Exprs[e.Args[0]].Span, "argument 1 to %q has type %s, expected %s", callee.Text, at, recvT)
+				}
+				c.checked.BuiltinMethods[eid] = "int." + callee.Text
+				if kind == "checked" {
+					tm := c.templates["Option"]
+					if tm == nil {
+						tm = c.prelude.templates["Option"]
+					}
+					return c.instantiate(tm, []*Type{recvT}, e.Span)
+				}
+				return recvT
+			}
 		}
 		// `s.as_ptr()`: the pointer to a slice's first element, for library code such as core.split_at.
 		if recvT.Kind == KindSlice && callee.Text == "as_ptr" {

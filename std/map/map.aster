@@ -126,7 +126,7 @@ impl<K, V> Map<K, V> {
                 }
                 let p = ((slot & INDEX_MASK) - 1) as usize
                 let home = (hp.add(p).read() as usize) & mask
-                if ((j - home) & mask) >= ((j - hole) & mask) {
+                if (j.wrapping_sub(home) & mask) >= (j.wrapping_sub(hole) & mask) {
                     sp.add(hole).write(slot)
                     hole = j
                 }
