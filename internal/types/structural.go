@@ -419,27 +419,3 @@ func (tm *Template) implOf(tr *TraitInfo) *GenericImpl {
 	}
 	return nil
 }
-
-// checkTypeAttrs reports attributes of a struct or enum that the language no longer has.
-func (c *Checker) checkTypeAttrs(d ast.Decl) {
-	for _, attr := range d.Attrs {
-		if attr.Name == "derive" {
-			hint := ""
-			if slices.Contains(attr.Args, "Debug") {
-				hint = ". " + debugRemoved
-			}
-			c.diags.Add(attr.Span, "@derive was removed: %s implements Eq, Hash, Clone and core.Display by itself when everything it holds does. Delete this line, or write an impl for a trait it would not get%s", d.Name, hint)
-		}
-	}
-}
-
-const debugRemoved = "Debug was removed: print a value with io.println, or push it to a core.Builder, through core.Display"
-
-// unknownTrait reports a name that is no trait. what says how it is used.
-func (c *Checker) unknownTrait(span diag.Span, what, name string) {
-	if name == "Debug" {
-		c.diags.Add(span, "unknown %s %q: %s", what, name, debugRemoved)
-		return
-	}
-	c.diags.Add(span, "unknown %s %q", what, name)
-}

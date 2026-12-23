@@ -286,13 +286,6 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		switch callee.Text {
 		case "println", "print", "eprintln", "eprint":
 			c.diags.Add(callee.Span, "undefined function %q; did you mean io.%s? Add: import \"std/io\"", callee.Text, callee.Text)
-		case "ptr_alloc", "ptr_null":
-			ptr := "Ptr<T>"
-			if expected != nil && expected.Kind == KindPtr {
-				ptr = expected.String()
-			}
-			now := map[string]string{"ptr_alloc": "alloc(n)", "ptr_null": "null()"}[callee.Text]
-			c.diags.Add(callee.Span, "undefined function %q: it is now written %s.%s", callee.Text, ptr, now)
 		default:
 			c.diags.Add(callee.Span, "undefined function %q", callee.Text)
 		}
@@ -324,10 +317,6 @@ func (c *Checker) noMethod(t *Type, what string, callee ast.Expr) {
 	}
 	if t != nil && t.Unmet[callee.Text] != "" {
 		c.diags.Add(callee.Span, "type %s has no %s %q because %s", t, what, callee.Text, t.Unmet[callee.Text])
-		return
-	}
-	if callee.Text == "debug_print" {
-		c.diags.Add(callee.Span, "type %s has no %s %q: %s", t, what, callee.Text, debugRemoved)
 		return
 	}
 	for _, tr := range c.structural {

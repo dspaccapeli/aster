@@ -17,12 +17,6 @@ func (p *Parser) parseType() ast.TypeID {
 		return p.parseFnType()
 	case lexer.KwExtern:
 		return p.parseCFnType()
-	case lexer.KwBorrow:
-		return p.parseOldFnType()
-	case lexer.Ident:
-		if (tok.Text == "owned" || tok.Text == "once") && p.peek(1).Kind == lexer.KwFn {
-			return p.parseOldFnType()
-		}
 	}
 	if tok.Kind == lexer.Ident || tok.Kind == lexer.KwSelfType {
 		p.advance()
@@ -106,27 +100,6 @@ func (p *Parser) parseCFnType() ast.TypeID {
 		p.diags.Add(abi.Span, "unsupported ABI %q in a function pointer type; only \"C\" is known", abi.Text)
 	}
 	return p.parseSignature(ast.TypeExpr{Kind: ast.TypeCFn, Span: start.Span})
-}
-
-// parseOldFnType reports `borrow fn`, `owned fn` and `once fn`, which `fn`, `inout fn` and `sink fn` replaced, and reads
-// them as the type they most likely stand for.
-func (p *Parser) parseOldFnType() ast.TypeID {
-	old := p.advance()
-	t := ast.TypeExpr{Kind: ast.TypeFn, Span: old.Span}
-	now := map[string]string{
-		"borrow": "`fn`, or `inout fn` if the callback may change what it captures",
-		"owned":  "`fn`",
-		"once":   "`sink fn`",
-	}[old.Text]
-	if old.Text == "once" {
-		t.Invoke = ast.ModeSink
-	}
-	if p.cur().Kind != lexer.KwFn {
-		p.diags.Add(old.Span, "expected type, got %s", old.Kind)
-		return ast.NoType
-	}
-	p.diags.Add(old.Span.To(p.cur().Span), "`%s fn` types are gone: write %s", old.Text, now)
-	return p.parseSignature(t)
 }
 
 // parseSignature parses `fn(A, sink B) -> R` into t, whose span starts where the whole type does.

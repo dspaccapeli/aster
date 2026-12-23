@@ -537,11 +537,7 @@ func TestCaptureLists(t *testing.T) {
 	mustFail(t, "fn f() { call([inout n] || n) }", "a capture is borrowed or taken with `sink`")
 }
 
-func TestOldCallableTypesNameTheirReplacement(t *testing.T) {
-	mustFail(t, "fn f(g: borrow fn()) {}", "`borrow fn` types are gone: write `fn`, or `inout fn` if")
-	mustFail(t, "fn f(g: owned fn()) {}", "`owned fn` types are gone: write `fn`")
-	mustFail(t, "fn f(g: @sendable once fn()) {}", "`once fn` types are gone: write `sink fn`")
-	mustParse(t, "fn f(owned: i32, once: i32) -> i32 { return owned + once }") // no longer keywords
+func TestCallableTypeErrors(t *testing.T) {
 	mustFail(t, "fn f(g: extern \"Rust\" fn()) {}", "unsupported ABI")
 	mustFail(t, "fn f(g: inout i32) {}", "`inout` in a type says how a callable is called")
 }

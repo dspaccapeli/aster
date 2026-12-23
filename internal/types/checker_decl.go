@@ -262,7 +262,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		}
 		tr := c.lookupTrait(d.TraitName)
 		if tr == nil {
-			c.unknownTrait(d.Span, "trait", d.TraitName)
+			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
 			return
 		}
 		if tr.PkgPath != c.pkgPath {
@@ -325,7 +325,7 @@ func (c *Checker) addTypeParams(tps []ast.TypeParam, first int) []*Type {
 			if tr := c.lookupTrait(b); tr != nil {
 				bounds = append(bounds, tr)
 			} else {
-				c.unknownTrait(tp.Span, "trait bound", b)
+				c.diags.Add(tp.Span, "unknown trait bound %q", b)
 			}
 		}
 		if c.typeParams[tp.Name] != nil {
@@ -364,7 +364,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 	if d.TraitName != "" && d.TraitName != "Drop" {
 		tr := c.lookupTrait(d.TraitName)
 		if tr == nil {
-			c.unknownTrait(d.Span, "trait", d.TraitName)
+			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
 			return
 		}
 		traitInfo, traitName, traitPkg = tr, tr.Name, tr.PkgPath

@@ -147,9 +147,8 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 
 ## Go deeper
 
-- **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 17 settled design decisions (**D1–D17**).
+- **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 18 settled design decisions (**D1–D18**).
 - **[SPEC.md](SPEC.md)** — Full language specification (syntax, types, ownership, traits, generics, concurrency, ABI).
-- **[docs/MIGRATING.md](docs/MIGRATING.md)** — What to change in a program after a breaking change to the language.
 - **[std/README.md](std/README.md)** — Minimal portable `std/` (12 packages) and official `@aster/*` packages.
 - **[bench/README.md](bench/README.md)** — Compiler and runtime benchmarks vs. C, Go, and Rust.
 

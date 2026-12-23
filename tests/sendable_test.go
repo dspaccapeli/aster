@@ -246,6 +246,12 @@ fn main() -> i32 { return 0 }`, `@because`},
 fn main() -> i32 { return 0 }`, `duplicate trait "Sendable"`},
 		{"@sendable on another type", `fn f(x: @sendable i32) {}
 fn main() -> i32 { return 0 }`, `@sendable only applies to`},
+		{"an unknown attribute on a struct", `@fast struct S { x: i32 }
+fn main() -> i32 { return 0 }`, `unsupported attribute @fast on "S"`},
+		{"an unknown attribute on a generic enum", `@derive(Eq) enum E<T> { A(T) }
+fn main() -> i32 { return 0 }`, `unsupported attribute @derive on "E"`},
+		{"an attribute on a trait", `@copy trait T { fn f(self) }
+fn main() -> i32 { return 0 }`, `unsupported attribute @copy on "T"`},
 		{"an unknown attribute on a type", `fn f(x: @fast fn()) {}
 fn main() -> i32 { return 0 }`, `unknown attribute @fast on a type`},
 	}
