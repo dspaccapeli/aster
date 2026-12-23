@@ -791,7 +791,9 @@ the type parameter must belong to exactly one of its bounds.
 
 ### 6.2 Witness-Table Polymorphism
 Generic code is checked once against its bounds and compiled once, in the package that declares it (D3 in
-[PRINCIPLES.md](docs/PRINCIPLES.md)); nothing is copied per type argument.
+[PRINCIPLES.md](docs/PRINCIPLES.md)). A dev build copies nothing per type argument. A release build makes a version of
+the compiled body for each type it is used with (§8.2), which changes how fast a program runs and nothing else: one body is
+checked, and errors never depend on a type argument.
 - **Generic functions** receive, for each type parameter, its descriptor and one witness table per bound.
 - **Generic structs and enums** are types like any other once applied: `Vec<i32>` is a concrete C `struct` in every package
   that names it. Their methods are generic functions over the impl block's type parameters, so `impl<T: Eq> Vec<T>` is
@@ -801,7 +803,7 @@ Generic code is checked once against its bounds and compiled once, in the packag
   `G<Option<T>>` inside `G<T>`'s own method, which needs no copy per level.
 - `Drop` for a generic struct cannot have bounds: every instance is dropped the same way.
 - **Structural traits** (§6.1) are impls like the written ones: type-checking adds them, and those of a generic type are
-  compiled once.
+  compiled like any generic method.
 
 ### 6.3 `Sendable`
 A type is `Sendable` if its values may be used from another thread (D16): moved to it, or read by several at once. It is a
@@ -1029,6 +1031,19 @@ that is not `inout`. Any other scrutinee is copied first. A method of a concrete
 instance, such as `Vec<i32>.push`, is called through a small wrapper with the instance's C types, which passes the
 descriptors to the one compiled body.
 
+**Versions per type.** A release build also makes a version of a generic function for each type that a package uses it with,
+directly or through another generic function. A version is a small function that calls the body, always inlined, with the
+type's descriptor and witness tables as constants, and with the versions of the generic functions that the body calls:
+```c
+static void V_sort_i64(const AsterTypeInfo* ti_T, const Ord_Witness* w_T_Ord, Vec* v) {
+    pkg_sort_body(..., V_quick_i64, &TI_i64, &WI_i64_Ord, v);
+}
+```
+The C compiler makes of it the code of a function written for that type. An interface lists, in release builds, which
+generic functions each one calls and with which types, so that a package can make versions of what it only reaches through
+others. The shared version is called where there can be none: for a type or trait that is private to another package, and for a
+function that calls itself with an ever larger type, after the first few.
+
 ### 8.3 Minimal Runtime (`runtime.h` and `core.c`)
 `runtime/` holds only the language ABI, safety checks and a few shared helpers (D13). `runtime.h` is included by every
 generated `.c` file, and `core.c` is compiled once per toolchain (cached like a package) and linked in. A library's C code
@@ -1072,7 +1087,7 @@ what the generated C computes besides them defined.
   # (or `tcc -c pkg.c -o pkg.o` on supported x86_64 targets)
   ```
 - **Release build (`--release`): fast to run.** Everything at `-O2`, with link-time optimization across packages so
-  that generic std code (compiled once, §6) is inlined where it is used.
+  that generic std code is inlined where it is used, in a version for the type it is used with (§8.2).
   ```sh
   clang ... -O2 -flto=thin -c pkg.c -o pkg.o
   clang -O2 -flto=thin -fuse-ld=lld -Wl,--thinlto-cache-dir=<cache>/lto *.o -lpthread -o app

@@ -1,0 +1,48 @@
+// A generic quicksort on vectors of three types, 1M values each: a generic function that calls itself, Vec's accessor and
+// swap, and comparisons through a trait.
+import "std/core"
+import "std/io"
+import "std/vec"
+
+@copy
+struct Item { key: i64, id: i64 }
+
+impl core.Ord for Item {
+    fn cmp(self, other: Self) -> i32 { return self.key.cmp(other.key) }
+}
+
+fn quick<T: core.Ord>(inout v: vec.Vec<T>, lo: usize, hi: usize) {
+    if hi - lo < 2 { return }
+    v.swap(lo, lo + (hi - lo) / 2)
+    var at = lo
+    for i in lo + 1..hi {
+        if v[i] < v[lo] {
+            at += 1
+            v.swap(at, i)
+        }
+    }
+    v.swap(lo, at)
+    quick(inout v, lo, at)
+    quick(inout v, at + 1, hi)
+}
+
+fn main() -> i32 {
+    let n: usize = 1000000
+    var longs = vec.Vec<i64>.new()
+    var ints = vec.Vec<i32>.new()
+    var items = vec.Vec<Item>.new()
+    var x: i64 = 12345
+    for i in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648
+        longs.push(x)
+        ints.push(x as i32)
+        items.push(Item { key: x, id: i as i64 })
+    }
+    quick(inout longs, 0, n)
+    quick(inout ints, 0, n)
+    quick(inout items, 0, n)
+    var total: i64 = 0
+    for i in 0..n { total = (total * 31 + longs[i] + ints[i] as i64 + items[i].key) % 1000000007 }
+    io.println(total)
+    return 0
+}

@@ -200,7 +200,9 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 					if owner != nil && owner.templates[tmName] != nil {
 						targs := make([]*Type, len(args))
 						for i, a := range args {
-							targs[i] = resolveIfaceType(a, tparams)
+							if targs[i] = resolveIfaceType(a, tparams); targs[i] == Invalid {
+								return Invalid
+							}
 						}
 						return c.instantiate(owner.templates[tmName], targs, diag.Span{})
 					}
@@ -232,6 +234,10 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				return t
 			}
 			return Invalid
+		}
+
+		for _, g := range iface.Generics {
+			c.checked.ImportedGenerics[g.Sym] = &ImportedGeneric{GenericIface: g, resolveType: resolveIfaceType, resolveTrait: resolveTrait}
 		}
 
 		for _, t := range iface.Templates {
@@ -406,16 +412,98 @@ func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Exce
 	return diag.Excerpt{File: x.File, Line: 1, Text: sb.String()}
 }
 
+// ImportedGeneric is a generic function of another package, which a release build makes a version of per type.
+type ImportedGeneric struct {
+	pkg.GenericIface
+	resolveType  func(name string, tparams map[string]*Type) *Type
+	resolveTrait func(name string) *TraitInfo
+}
+
+// TypeParams are its type parameters, or nil if this package cannot name the traits that bound them.
+func (g *ImportedGeneric) TypeParams() []*Type {
+	var tps []*Type
+	for i, p := range g.Params {
+		tp := &Type{Kind: KindTypeParam, Name: p.Name, TypeParamIndex: i}
+		for _, b := range append([]string{p.Bound}, p.More...) {
+			if b == "" {
+				continue
+			}
+			tr := g.resolveTrait(b)
+			if tr == nil {
+				return nil
+			}
+			tp.Bounds = append(tp.Bounds, tr)
+		}
+		tp.Bounds, tp.Sendable = splitSendable(tp.Bounds)
+		tps = append(tps, tp)
+	}
+	return tps
+}
+
+// Resolve gives the types that names, which it calls a function with, stand for when its type parameters are targs. It
+// gives nil if this package cannot name one of them.
+func (g *ImportedGeneric) Resolve(names []string, targs []*Type) []*Type {
+	bound := make(map[string]*Type, len(targs))
+	for i, p := range g.Params {
+		bound[p.Name] = targs[i]
+	}
+	ts := make([]*Type, len(names))
+	for i, n := range names {
+		if ts[i] = g.resolveType(n, bound); mentionsInvalid(ts[i]) {
+			return nil
+		}
+	}
+	return ts
+}
+
+func mentionsInvalid(t *Type) bool {
+	switch t.Kind {
+	case KindSlice, KindPtr:
+		return mentionsInvalid(t.Elem)
+	case KindFnLent, KindFnOwned, KindCFn:
+		for _, p := range t.FnParams {
+			if mentionsInvalid(p.Type) {
+				return true
+			}
+		}
+		return mentionsInvalid(t.FnReturn)
+	}
+	return t == Invalid // an instance with an invalid argument is Invalid itself
+}
+
+// encodeTrait names trait tr in the interface of package pkgPath.
+func encodeTrait(pkgPath string, tr *TraitInfo) string {
+	if tr.PkgPath == pkgPath {
+		return tr.Name
+	}
+	return tr.Key()
+}
+
+// EncodeTypeParam describes type parameter tp in the interface of package pkgPath.
+func EncodeTypeParam(pkgPath string, tp *Type) pkg.TypeParamIface {
+	tpi := pkg.TypeParamIface{Name: tp.Name}
+	for i, b := range tp.Bounds {
+		if i == 0 {
+			tpi.Bound = encodeTrait(pkgPath, b)
+		} else {
+			tpi.More = append(tpi.More, encodeTrait(pkgPath, b))
+		}
+	}
+	if tp.Sendable {
+		if tpi.Bound == "" {
+			tpi.Bound = "Sendable"
+		} else {
+			tpi.More = append(tpi.More, "Sendable")
+		}
+	}
+	return tpi
+}
+
 // BuildInterface extracts the `.iface` summary of all `pub` items from a checked package.
 func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Interface {
 	iface := &pkg.Interface{PkgPath: pkgPath}
 
-	traitRef := func(tr *TraitInfo) string {
-		if tr.PkgPath == pkgPath {
-			return tr.Name
-		}
-		return tr.Key()
-	}
+	traitRef := func(tr *TraitInfo) string { return encodeTrait(pkgPath, tr) }
 
 	for _, tm := range cf.Templates {
 		if !tm.Pub {
@@ -438,22 +526,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 	encodeFn := func(sig *FnSig) pkg.FnIface {
 		var tps []pkg.TypeParamIface
 		for _, tp := range sig.TypeParams {
-			tpi := pkg.TypeParamIface{Name: tp.Name}
-			for i, b := range tp.Bounds {
-				if i == 0 {
-					tpi.Bound = traitRef(b)
-				} else {
-					tpi.More = append(tpi.More, traitRef(b))
-				}
-			}
-			if tp.Sendable {
-				if tpi.Bound == "" {
-					tpi.Bound = "Sendable"
-				} else {
-					tpi.More = append(tpi.More, "Sendable")
-				}
-			}
-			tps = append(tps, tpi)
+			tps = append(tps, EncodeTypeParam(pkgPath, tp))
 		}
 		var params []pkg.ParamIface
 		for _, p := range sig.Params {

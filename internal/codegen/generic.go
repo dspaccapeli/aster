@@ -58,36 +58,39 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	if t.Kind != types.KindEnum {
 		panic(fmt.Sprintf("codegen: values of %s in generic code are not supported yet", t))
 	}
-	parts := make([]string, len(t.Variants))
-	for i, v := range t.Variants {
-		parts[i] = "NULL"
-		if v.Payload != nil {
-			parts[i] = e.typeInfoExpr(v.Payload) // computed first, if it is itself local
-		}
-	}
+	nparts := len(t.Variants)
 	drop := "aster_drop_enum"
 	if t.DropFn != nil {
 		// Its own Drop needs the type arguments: they follow the payloads, which aster_drop_enum indexes by tag.
 		drop = dropGName(t.OriginPkg, t.BaseName)
-		for _, a := range t.InstArgs {
-			parts = append(parts, e.typeInfoExpr(a))
-		}
+		nparts += len(t.InstArgs)
 	}
 	n := len(e.descs.names)
 	name := fmt.Sprintf("ti_g%d", n)
-	c := &e.descs.code
-	if len(parts) == 0 {
-		fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[1] = { NULL };\n", n)
-	} else {
-		fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[%d] = { %s };\n", n, len(parts), strings.Join(parts, ", "))
-	}
-	fmt.Fprintf(c, "size_t _go%d[1];\n", n)
-	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d, 1, %d, false };\n", n, len(t.Variants), n, n, len(parts))
-	fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
-	fmt.Fprintf(c, "_gt%d.size = aster_layout_enum(_gp%d, %d, &_go%d[0], &_gt%d.align);\n", n, n, len(t.Variants), n, n)
-	fmt.Fprintf(c, "const AsterTypeInfo* %s = &_gt%d;\n", name, n)
 	e.descs.names[key] = name
+	c := &e.descs.code
+	fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[%d] = { NULL };\n", n, max(nparts, 1))
+	fmt.Fprintf(c, "size_t _go%d[1];\n", n)
+	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d, 1, %d, false };\n", n, len(t.Variants), n, n, nparts)
+	fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
+	fmt.Fprintf(c, "const AsterTypeInfo* %s = &_gt%d;\n", name, n)
+	for i, v := range t.Variants {
+		if v.Payload != nil {
+			e.descriptorPart(n, i, v.Payload)
+		}
+	}
+	for i := len(t.Variants); i < nparts; i++ {
+		e.descriptorPart(n, i, t.InstArgs[i-len(t.Variants)])
+	}
+	fmt.Fprintf(c, "_gt%d.size = aster_layout_enum(_gp%d, %d, &_go%d[0], &_gt%d.align);\n", n, n, len(t.Variants), n, n)
 	return name
+}
+
+// descriptorPart sets part i of descriptor n to the descriptor of t, which may need n itself: Tree<T> holds a Vec<Tree<T>>.
+// So a descriptor has its name before its parts are computed, and one whose size does not depend on them has its size.
+func (e *Emitter) descriptorPart(n, i int, t *types.Type) {
+	ti := e.typeInfoExpr(t)
+	fmt.Fprintf(&e.descs.code, "_gp%d[%d] = %s;\n", n, i, ti)
 }
 
 // withDescriptors emits a function body through emit, preceded by the descriptors it needed, indented like the body.
@@ -217,45 +220,43 @@ func (e *Emitter) renderOpaqueTry(eid ast.ExprID, ex ast.Expr) string {
 // the descriptors of its arguments and the offsets of its fields, which C gives it if its layout does not depend on
 // them, and which C's rules give it otherwise.
 func (e *Emitter) structDescriptor(t *types.Type) string {
-	args := make([]string, len(t.InstArgs))
-	for i, a := range t.InstArgs {
-		args[i] = e.typeInfoExpr(a)
-	}
-	var fields []string
-	if !fixed(t) {
-		for _, f := range t.Fields {
-			fields = append(fields, e.typeInfoExpr(f.Type))
-		}
-	}
 	n := len(e.descs.names)
 	name := fmt.Sprintf("ti_g%d", n)
+	e.descs.names[t.String()] = name
 	nf := max(len(t.Fields), 1)
 	drop := "NULL"
 	if t.NeedsDrop() {
 		drop = dropGName(t.OriginPkg, t.BaseName)
 	}
-	c := &e.descs.code
-	fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[%d] = { %s };\n", n, max(len(args), 1), strings.Join(append(args, "NULL")[:max(len(args), 1)], ", "))
+	size, offs := "0, 0", ""
 	if fixed(t) {
 		ct := e.cType(t, false)
-		offs := []string{"0"}
-		if len(t.Fields) > 0 {
-			offs = offs[:0]
-			for _, f := range t.Fields {
-				offs = append(offs, fmt.Sprintf("offsetof(%s, %s)", ct, MangleField(f.Name)))
-			}
+		size = fmt.Sprintf("sizeof(%s), _Alignof(%s)", ct, ct)
+		var at []string
+		for _, f := range t.Fields {
+			at = append(at, fmt.Sprintf("offsetof(%s, %s)", ct, MangleField(f.Name)))
 		}
-		fmt.Fprintf(c, "size_t _go%d[%d] = { %s };\n", n, nf, strings.Join(offs, ", "))
-		fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d, %d, %d, false };\n", n, len(t.Fields), n, n, len(t.Fields), len(args))
-		fmt.Fprintf(c, "AsterTypeInfo _gt%d = { sizeof(%s), _Alignof(%s), %s, &_gl%d };\n", n, ct, ct, drop, n)
-	} else {
+		if len(at) == 0 {
+			at = []string{"0"}
+		}
+		offs = " = { " + strings.Join(at, ", ") + " }"
+	}
+	c := &e.descs.code
+	fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[%d] = { NULL };\n", n, max(len(t.InstArgs), 1))
+	fmt.Fprintf(c, "size_t _go%d[%d]%s;\n", n, nf, offs)
+	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d, %d, %d, false };\n", n, len(t.Fields), n, n, len(t.Fields), len(t.InstArgs))
+	fmt.Fprintf(c, "AsterTypeInfo _gt%d = { %s, %s, &_gl%d };\n", n, size, drop, n)
+	fmt.Fprintf(c, "const AsterTypeInfo* %s = &_gt%d;\n", name, n)
+	for i, a := range t.InstArgs {
+		e.descriptorPart(n, i, a)
+	}
+	if !fixed(t) {
+		var fields []string
+		for _, f := range t.Fields {
+			fields = append(fields, e.typeInfoExpr(f.Type))
+		}
 		fmt.Fprintf(c, "const AsterTypeInfo* _gf%d[%d] = { %s };\n", n, nf, strings.Join(fields, ", "))
-		fmt.Fprintf(c, "size_t _go%d[%d];\n", n, nf)
-		fmt.Fprintf(c, "AsterLayout _gl%d = { %d, _go%d, _gp%d, %d, %d, false };\n", n, len(t.Fields), n, n, len(t.Fields), len(args))
-		fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
 		fmt.Fprintf(c, "_gt%d.size = aster_layout_struct(_gf%d, %d, _go%d, &_gt%d.align);\n", n, n, len(t.Fields), n, n)
 	}
-	fmt.Fprintf(c, "const AsterTypeInfo* %s = &_gt%d;\n", name, n)
-	e.descs.names[t.String()] = name
 	return name
 }

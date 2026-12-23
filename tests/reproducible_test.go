@@ -13,20 +13,22 @@ import (
 // files every time. Output that follows Go's random map order differs between builds.
 func TestReproducibleOutput(t *testing.T) {
 	src := filepath.Join(writeProject(t, map[string]string{"main.aster": channelProgram}), "main.aster")
-	first := generatedFiles(t, src)
-	for _, ext := range []string{".c", ".h", ".iface"} {
-		if !hasExt(first, ext) {
-			t.Fatalf("the build generated no %s file", ext)
+	for _, release := range []bool{false, true} {
+		first := generatedFiles(t, src, release)
+		for _, ext := range []string{".c", ".h", ".iface"} {
+			if !hasExt(first, ext) {
+				t.Fatalf("the build generated no %s file", ext)
+			}
 		}
-	}
-	for i := 2; i <= 6; i++ {
-		next := generatedFiles(t, src)
-		if len(next) != len(first) {
-			t.Errorf("build %d generated %d files, build 1 generated %d", i, len(next), len(first))
-		}
-		for name, content := range first {
-			if next[name] != content {
-				t.Errorf("build %d generated a different %s", i, name)
+		for i := 2; i <= 6; i++ {
+			next := generatedFiles(t, src, release)
+			if len(next) != len(first) {
+				t.Errorf("release %v: build %d generated %d files, build 1 generated %d", release, i, len(next), len(first))
+			}
+			for name, content := range first {
+				if next[name] != content {
+					t.Errorf("release %v: build %d generated a different %s", release, i, name)
+				}
 			}
 		}
 	}
@@ -34,11 +36,11 @@ func TestReproducibleOutput(t *testing.T) {
 
 // generatedFiles builds src with an empty cache and returns the contents of the .c, .h and .iface files generated for
 // it and the packages it imports, by path in the cache.
-func generatedFiles(t *testing.T, src string) map[string]string {
+func generatedFiles(t *testing.T, src string, release bool) map[string]string {
 	t.Helper()
 	cache := t.TempDir()
 	opts := packageOptions(t)
-	opts.CacheDir, opts.GlobalCacheDir = cache, cache
+	opts.Release, opts.CacheDir, opts.GlobalCacheDir = release, cache, cache
 	opts.Output = filepath.Join(t.TempDir(), "app")
 	if _, err := driver.BuildFile(src, opts); err != nil {
 		t.Fatalf("BuildFile failed:\n%v", err)

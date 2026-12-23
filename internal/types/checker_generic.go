@@ -2,6 +2,7 @@ package types
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -385,6 +386,25 @@ func (c *Checker) addInstanceMethods(tm *Template, inst *Type) {
 		}
 	}
 	c.boundedImpls = append(c.boundedImpls, func() { c.addInferredImpls(tm, inst) })
+}
+
+// try is CheckedFile.Try.
+func (c *Checker) try(f func()) bool {
+	cf := c.checked
+	types, impls, errs := len(cf.TypeOrder), len(cf.TraitImplOrder), len(c.diags.Diags)
+	f()
+	if len(c.diags.Diags) == errs {
+		return true
+	}
+	c.diags.Diags = c.diags.Diags[:errs]
+	gone := make(map[*Type]bool)
+	for _, t := range cf.TypeOrder[types:] {
+		gone[t] = true
+	}
+	maps.DeleteFunc(cf.NamedTypes, func(_ string, t *Type) bool { return gone[t] })
+	maps.DeleteFunc(cf.TraitImpls, func(_ TraitImplKey, impl *TraitImpl) bool { return gone[impl.Target] })
+	cf.TypeOrder, cf.TraitImplOrder = cf.TypeOrder[:types], cf.TraitImplOrder[:impls]
+	return false
 }
 
 // addBoundedImpl adds an impl such as `impl<T: Eq> Vec<T>` if the arguments have the traits it asks for. Otherwise the

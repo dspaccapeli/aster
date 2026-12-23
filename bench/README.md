@@ -78,6 +78,9 @@ otherwise the run fails. The best of N runs is reported.
 | `wordcount` | 2M words built with `core.Builder` into a `Map<str, i64>`: hashing, counted text, drops |
 | `stackpop` | A `Vec<i64>` of 5M filled, summed and drained with `pop`, 10 times: `Option<T>` returned from generic code |
 | `unwrap` | 30M rounds of `Result.unwrap_or` on a function's result and `Vec.get(i).unwrap_or(0)`: generic methods that take and return an enum |
+| `sort` | A generic quicksort of 1M `i64`, `i32` and 16-byte structs: a generic function that calls itself, and comparisons through a trait |
+| `intmap` | 6M operations on a `Map<i64, i64>`: hashing and comparing numbers in generic code |
+| `sharedtext` | 4 threads that each copy one shared `str` 2M times: they contend for its count (Rust: `Arc<str>`; Go does not count) |
 | `pipeline` | 2M jobs through bounded channels to 4 worker threads and back to a collecting thread (`std/thread`, `std/sync`; Go: goroutines; Rust: threads) |
 
 Besides the best wall time, the runner prints the build time, the CPU time and the peak memory (RSS) of the best run.
@@ -168,6 +171,36 @@ To repeat it, copy this version of `bench/buildbench/main.go` into a checkout of
 go run ./bench/buildbench -types 60 -profiles dev -reps 5
 go run ./bench/buildbench -types 60 -traits -derive -profiles dev -reps 5     # with @derive and debug_print()
 ```
+
+### Overflow checks and versions per type (Apple M1 Pro, Apple clang 17, 2026-12-23)
+
+Release builds first wrapped on overflow and called one compiled body of each generic function for all types. Then came the
+checks (D19), and then a version per type (D3, [SPEC.md](../SPEC.md) §8.2). Best of 7 runs, alternating between the three:
+
+| Kernel | Before | With overflow checks | And versions per type | Go | Rust |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `fib` | 301 ms | 391 ms | 392 ms | 344 ms | 313 ms |
+| `lcg` | 579 ms | 576 ms | 576 ms | 718 ms | 441 ms |
+| `sieve` | 206 ms | 206 ms | 206 ms | 202 ms | 208 ms |
+| `sort` | 1,431 ms | 1,426 ms | 253 ms | 348 ms | 205 ms |
+| `intmap` | 279 ms | 283 ms | 200 ms | 247 ms | 189 ms |
+| `stackpop` | 636 ms | 636 ms | 436 ms | 523 ms | 490 ms |
+| `unwrap` | 211 ms | 202 ms | 86 ms | 206 ms | 87 ms |
+| `wordcount` | 177 ms | 172 ms | 148 ms | 138 ms | 126 ms |
+| `pipeline` | 331 ms | 326 ms | 300 ms | 263 ms | 344 ms |
+| `sharedtext` | 558 ms | 545 ms | 536 ms | 5 ms | 436 ms |
+
+- Overflow checks cost something where a loop does little but add and multiply integers: 30% in `fib`. In loops that the C
+  compiler would otherwise vectorize it is more: a matrix product of integers took 1.6 times as long, and a sum of a product
+  per step 2.5 times. `wrapping_add` and the like bring that back where it matters.
+- No program grew by more than 1 KB. A cold release build of `buildbench`'s project took as long as before (4.2 s and 3.9 s).
+  With `-types 60 -traits`, where every package uses every trait of 60 types, it went from 2.5 s to 3.4 s, and an edit in the
+  entry package from 116 to 132 ms.
+- Dev builds have no versions, but they do check for overflow: from cold with std cached, `buildbench`'s project went from 320
+  to 340 ms, an edit in the bottom package from 130 to 139 ms, and its objects from 1.2 to 1.4 MB.
+- With gcc 12 on Linux, a program that sorts five types and fills two maps went from 1,311 to 618 ms.
+- `sharedtext` is what `str` costs at worst, when several threads copy one text at the same time. Threads with texts of their
+  own do not contend.
 
 ### Against Go and Rust, 57k lines
 

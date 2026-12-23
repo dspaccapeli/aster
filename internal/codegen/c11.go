@@ -38,9 +38,21 @@ type Emitter struct {
 	wrappers   map[string]bool
 	wrapProtos strings.Builder
 	wrapDefs   strings.Builder
-	witDefs    strings.Builder   // witness tables of concrete types, emitted on first use
-	unused     map[string]func() // functions that nothing uses yet, by C name: each emits one (deferPrivate)
-	used       []func()          // those to emit, since something uses them
+	witDefs    strings.Builder     // witness tables of concrete types, emitted on first use
+	unused     map[string]deferred // functions that nothing uses yet, by C name: each emits one (deferPrivate)
+	used       []func()            // those to emit, since something uses them
+
+	// For a release build, which has a version of each generic function per type (pertype.go).
+	perType      bool
+	generics     map[string]*genericFn // those whose bodies are here, by C symbol
+	genericOrder []*genericFn
+	gen          *genericFn        // the one whose body is being emitted, closures in it included
+	versions     map[string]string // names of versions, by the function and what it is given for its type parameters
+	versionNames map[string]bool
+	pending      []*version      // versions that are named but not emitted yet
+	typesDone    int             // how much of TypeOrder is emitted
+	lateTypes    strings.Builder // the types after that
+	bodyProtos   strings.Builder // of the generic functions' bodies, for the header
 }
 
 // fnState is the state of the function being emitted. A closure's body is emitted with one of its own.
@@ -51,6 +63,7 @@ type fnState struct {
 	curFn     *types.FnSig
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
+	inClosure bool            // this is a closure's body
 	lamInvoke ast.ParamMode   // how the closure whose body this is is called
 	lamRetOut bool            // this is a closure's body, which returns a value of a known type through out_ret
 }
@@ -58,7 +71,8 @@ type fnState struct {
 func newEmitter(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) *Emitter {
 	return &Emitter{
 		pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File, fnState: fnState{sb: &strings.Builder{}},
-		tiDone: map[string]bool{}, wrappers: map[string]bool{}, unused: map[string]func(){},
+		tiDone: map[string]bool{}, wrappers: map[string]bool{}, unused: map[string]deferred{},
+		generics: map[string]*genericFn{}, versions: map[string]string{}, versionNames: map[string]bool{},
 	}
 }
 
@@ -66,9 +80,13 @@ func newEmitter(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, dr
 // they use, and the wrappers' bodies at the end.
 func (e *Emitter) splice(mark int) {
 	e.emitUsed()
+	for e.perType && (e.emitVersions() || e.emitLateTypes()) {
+		e.emitUsed()
+	}
 	text := e.sb.String()
 	e.sb.Reset()
 	e.sb.WriteString(text[:mark])
+	e.sb.WriteString(e.lateTypes.String())
 	e.sb.WriteString(e.tiDefs.String())
 	e.sb.WriteString(e.wrapProtos.String())
 	e.sb.WriteByte('\n')
@@ -88,24 +106,28 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 	return e.sb.String()
 }
 
-// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package.
-func EmitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
-	return emitPackage(p, fs, checked, drops, isMainPkg, false)
+// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package. If iface, the package's
+// interface, is given, the package makes a version of the generic functions it calls per type, and lists its own in iface
+// so that others can.
+func EmitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
+	return emitPackage(p, iface, fs, checked, drops, isMainPkg, false)
 }
 
 // EmitTestPackage generates a package header and implementation with a test-runner main() that
 // dispatches every @test function via --list, --run <name>, or sequentially when invoked with no args.
-func EmitTestPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
-	return emitPackage(p, fs, checked, drops, false, true)
+func EmitTestPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
+	return emitPackage(p, iface, fs, checked, drops, false, true)
 }
 
-func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
+func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
 	pkgName := p.ImportPath
 	// 1. Header (pkg.h)
 	h := newEmitter(pkgName, fs, checked, drops)
+	h.perType = iface != nil
+	h.registerGenerics()
 	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
 	h.line("#ifndef %s", guard)
 	h.line("#define %s", guard)
@@ -157,10 +179,12 @@ func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, d
 			h.sb.WriteString(";\n")
 		}
 	})
-	h.line("#endif // %s", guard)
+	h.genericDecls()
 
 	// 2. Implementation (pkg.c)
 	c := newEmitter(pkgName, fs, checked, drops)
+	c.perType, c.typesDone = iface != nil, len(checked.TypeOrder)
+	c.registerGenerics()
 	c.line("#include %q", SanitizePkgName(pkgName)+".h")
 	c.sb.WriteByte('\n')
 	for _, did := range c.file.Top {
@@ -186,16 +210,12 @@ func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, d
 			}
 		}
 	}
-	for _, t := range c.checked.TypeOrder {
-		if t.NeedsDrop() && !(t.Pub && t.PkgPath == pkgName) && !types.ContainsTypeParam(t) {
-			c.line("static void %s(%s* self);", MangleDrop(pkgName, t.Name), c.cType(t, false))
-		}
-	}
+	c.dropProtos(c.checked.TypeOrder)
 	c.emitTemplateDrops(false, true)
 	c.sb.WriteByte('\n')
 	mark := c.sb.Len()
 	c.deferPrivate()
-	c.emitDropHelpers(true)
+	c.emitDropHelpers(c.checked.TypeOrder, true)
 	c.emitSynthesizedImpls()
 	c.emitExportedTIs()
 	c.emitTemplateDrops(false, false)
@@ -284,6 +304,11 @@ func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, d
 		}
 	}
 	c.emitCCalls(p.Link, p.HFiles)
+	if iface != nil {
+		c.listGenerics(iface)
+	}
+	h.sb.WriteString(c.bodyProtos.String())
+	h.line("#endif // %s", guard)
 	return h.sb.String(), c.sb.String()
 }
 
@@ -529,14 +554,19 @@ func (e *Emitter) fnCSymbol(sig *types.FnSig) string {
 	if sig.Generic != nil {
 		return e.instanceFn(sig)
 	}
+	return e.use(e.symbolOf(sig))
+}
+
+// symbolOf is the C symbol of sig, which is neither a method of an instance nor extern.
+func (e *Emitter) symbolOf(sig *types.FnSig) string {
 	pkg := e.pkgOf(sig.PkgPath)
-	if sig.OwnerType != nil && sig.OwnerType.InstArgs != nil {
-		return e.use(MangleMethod(pkg, sig.OwnerType.BaseName, traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)) // compiled once, for every instance
+	switch {
+	case sig.OwnerType == nil:
+		return MangleFn(pkg, sig.Name)
+	case sig.OwnerType.InstArgs != nil: // compiled once, for every instance
+		return MangleMethod(pkg, sig.OwnerType.BaseName, traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
 	}
-	if sig.OwnerType != nil {
-		return e.use(MangleMethod(pkg, targetSym(pkg, sig.OwnerType), traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name))
-	}
-	return MangleFn(pkg, sig.Name)
+	return MangleMethod(pkg, targetSym(pkg, sig.OwnerType), traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
 }
 
 func (e *Emitter) emitFile() {
@@ -587,7 +617,7 @@ func (e *Emitter) emitFile() {
 
 	// 3. Emit drop helper definitions and synthesized impls.
 	e.deferPrivate()
-	e.emitDropHelpers(false)
+	e.emitDropHelpers(e.checked.TypeOrder, false)
 	e.emitSynthesizedImpls()
 	e.emitTemplateDrops(false, false)
 	e.emitInferredGeneric(false)
@@ -635,8 +665,17 @@ func (e *Emitter) emitFile() {
 	}
 }
 
-func (e *Emitter) emitDropHelpers(exportPub bool) {
-	for _, t := range e.checked.TypeOrder {
+// dropProtos declares the drop helpers of those of ts that only this package's C code has.
+func (e *Emitter) dropProtos(ts []*types.Type) {
+	for _, t := range ts {
+		if t.NeedsDrop() && !(t.Pub && t.PkgPath == e.pkgName) && !types.ContainsTypeParam(t) {
+			e.line("static void %s(%s* self);", MangleDrop(e.pkgName, t.Name), e.cType(t, false))
+		}
+	}
+}
+
+func (e *Emitter) emitDropHelpers(ts []*types.Type, exportPub bool) {
+	for _, t := range ts {
 		if !t.NeedsDrop() || types.ContainsTypeParam(t) {
 			continue
 		}
@@ -691,26 +730,37 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 			e.ptrParams[p.Name] = true
 		}
 	}
-	e.emitFnProto(sig, false)
-	e.sb.WriteString(" {\n")
-	e.indent++
-	e.withDescriptors(func() {
-		// The body is a block of its own, so a local may reuse a parameter's name, as in Aster.
-		e.writeIndent()
-		e.emitBlock(d.Body)
+	body := func() {
+		e.indent++
+		e.withDescriptors(func() {
+			// The body is a block of its own, so a local may reuse a parameter's name, as in Aster.
+			e.writeIndent()
+			e.emitBlock(d.Body)
+			e.sb.WriteByte('\n')
+			e.emitDropOps(e.drops.FnParamDrops[did])
+		})
+		e.indent--
+	}
+	if len(sig.TypeParams) > 0 {
+		e.genericDef(sig, "", body)
+	} else {
+		e.emitFnProto(sig, false)
+		e.sb.WriteString(" {\n")
+		body()
+		e.line("}")
 		e.sb.WriteByte('\n')
-		e.emitDropOps(e.drops.FnParamDrops[did])
-	})
-	e.indent--
-	e.line("}")
-	e.sb.WriteByte('\n')
+	}
 	e.curFn = nil
 	e.tparams = nil
 	e.ptrParams = nil
 }
 
 func (e *Emitter) emitTypes() {
-	visited := make(map[*types.Type]bool)
+	e.emitTypesOf(e.checked.TypeOrder, make(map[*types.Type]bool))
+}
+
+// emitTypesOf emits the C types of ts and of what they hold, except those in visited.
+func (e *Emitter) emitTypesOf(ts []*types.Type, visited map[*types.Type]bool) {
 	var emitOne func(t *types.Type)
 	emitOne = func(t *types.Type) {
 		if t != nil && t.Kind == types.KindPtr {
@@ -822,13 +872,13 @@ func (e *Emitter) emitTypes() {
 
 	// Forward-declare every struct and enum first, so a type can hold a Ptr to itself or to a type
 	// declared after it.
-	for _, t := range e.checked.TypeOrder {
+	for _, t := range ts {
 		if (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && (!types.ContainsTypeParam(t) || fixed(t)) &&
 			(t.PkgPath == "" || t.PkgPath == e.pkgName) {
 			e.line("typedef struct %s %s;", e.cType(t, false), e.cType(t, false))
 		}
 	}
-	for _, t := range e.checked.TypeOrder {
+	for _, t := range ts {
 		emitOne(t)
 	}
 }
@@ -842,47 +892,44 @@ func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {
 
 // fnProtoString is the C prototype of sig under the given name.
 func (e *Emitter) fnProtoString(sig *types.FnSig, name string, isExtern bool) string {
-	var sb strings.Builder
+	ret, params, _ := e.fnParts(sig, isExtern)
+	if len(params) == 0 {
+		params = []string{"void"}
+	}
+	return fmt.Sprintf("%s %s(%s)", ret, name, strings.Join(params, ", "))
+}
+
+// fnParts gives the parts of sig's C prototype, and the names of its parameters unless it is extern.
+func (e *Emitter) fnParts(sig *types.FnSig, isExtern bool) (ret string, params, names []string) {
 	// Foreign C functions (`extern "C"` without `aster_` prefix) use the C ABI (e.g. `str` -> `const char*`);
 	// Aster runtime/stdlib externs (`aster_*`) receive Aster-native C types (e.g. `AsterStr`, `inout` as pointer).
 	cABI := isExtern && isForeign(sig)
-	retC := e.cReturnType(sig.Return, cABI)
-	returnsGeneric := !isExtern && opaque(sig.Return)
-	if returnsGeneric {
-		retC = "void"
+	ret = e.cReturnType(sig.Return, cABI)
+	add := func(ct, name string) {
+		params, names = append(params, ct+" "+name), append(names, name)
 	}
-	sb.WriteString(retC)
-	sb.WriteByte(' ')
-	sb.WriteString(name)
-	sb.WriteByte('(')
-
-	var cParams []string
 	for _, tp := range sig.TypeParams {
 		for _, h := range e.hiddenParams(tp) {
-			cParams = append(cParams, h.decl)
+			params, names = append(params, h.decl), append(names, h.name)
 		}
 	}
-	if returnsGeneric {
-		cParams = append(cParams, "void* out_ret")
+	if !isExtern && opaque(sig.Return) {
+		ret = "void"
+		add("void*", "out_ret")
 	}
 	for i := range sig.Params {
 		p := sigParam(sig, i)
 		if isExtern {
-			cParams = append(cParams, e.cParamType(p, cABI))
+			params = append(params, e.cParamType(p, cABI))
 		} else {
-			cParams = append(cParams, fmt.Sprintf("%s %s", e.cParamType(p, false), MangleLocal(p.Name)))
+			add(e.cParamType(p, false), MangleLocal(p.Name))
 		}
 	}
 	if sig.Borrow {
-		cParams = append(cParams, "const char* _file", "int _line")
+		add("const char*", "_file")
+		add("int", "_line")
 	}
-	if len(cParams) == 0 {
-		sb.WriteString("void")
-	} else {
-		sb.WriteString(strings.Join(cParams, ", "))
-	}
-	sb.WriteByte(')')
-	return sb.String()
+	return ret, params, names
 }
 
 func (e *Emitter) emitBlock(sid ast.StmtID) {

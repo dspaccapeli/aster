@@ -13,16 +13,29 @@ func witnessName(tp *types.Type, tr *types.TraitInfo) string {
 	return "w_" + tp.Name + "_" + traitSym("", tr.PkgPath, tr.Name)
 }
 
-// hidden is a C parameter a generic function receives for one of its type parameters.
-type hidden struct{ decl, name string }
+// hidden is a C parameter a generic function receives for one of its type parameters. keep is the runtime's function that
+// gives a copy of it which outlives the call.
+type hidden struct{ decl, name, keep string }
+
+// hidden is what the function being emitted, a generic one or a closure in it, receives besides its parameters.
+func (e *Emitter) hidden() []hidden {
+	var hs []hidden
+	for _, tp := range e.tparams {
+		hs = append(hs, e.hiddenParams(tp)...)
+	}
+	if e.gen != nil {
+		hs = append(hs, hidden{decl: "const AsterFn* _fn", name: "_fn"}) // a constant table: see pertype.go
+	}
+	return hs
+}
 
 // hiddenParams lists what a generic function receives for type parameter tp: its descriptor, then one witness
 // table per bound.
 func (e *Emitter) hiddenParams(tp *types.Type) []hidden {
-	hs := []hidden{{"const AsterTypeInfo* " + e.typeInfoExpr(tp), e.typeInfoExpr(tp)}}
+	hs := []hidden{{"const AsterTypeInfo* " + e.typeInfoExpr(tp), e.typeInfoExpr(tp), "aster_type_keep"}}
 	for _, b := range tp.Bounds {
 		w := witnessName(tp, b)
-		hs = append(hs, hidden{fmt.Sprintf("const %s* %s", e.witnessType(b), w), w})
+		hs = append(hs, hidden{fmt.Sprintf("const %s* %s", e.witnessType(b), w), w, "aster_witness_keep"})
 	}
 	return hs
 }
@@ -133,16 +146,11 @@ func (e *Emitter) emitSynthesizedMethod(impl *types.TraitImpl, sig *types.FnSig,
 // deferPrivate notes how to emit what only this package can use, and may not: the methods of the inferred impls of types
 // that are not pub, and those of primitive types. use has them emitted.
 func (e *Emitter) deferPrivate() {
-	add := func(name, proto string, emit func()) {
-		e.unused[name] = func() {
-			fmt.Fprintf(&e.wrapProtos, "static %s;\n", proto)
-			emit()
-		}
-	}
+	add := func(name, decl string, emit func()) { e.unused[name] = deferred{decl, emit} }
 	e.eachSynthesized(func(impl *types.TraitImpl, sig *types.FnSig) {
 		if private(impl) {
 			name := e.fnCSymbol(sig)
-			add(name, e.fnProtoString(sig, name, false), func() { e.emitSynthesizedMethod(impl, sig, "static ") })
+			add(name, "static "+e.fnProtoString(sig, name, false)+";\n", func() { e.emitSynthesizedMethod(impl, sig, "static ") })
 		}
 	})
 	for _, tm := range e.checked.Templates {
@@ -152,17 +160,28 @@ func (e *Emitter) deferPrivate() {
 		for _, gi := range tm.Inferred {
 			for _, g := range gi.Methods {
 				name := e.fnCSymbol(g)
-				add(name, e.fnProtoString(g, name, false), func() { e.emitInferredMethod(tm, gi, g, "static ") })
+				decl := "static " + e.fnProtoString(g, name, false) + ";\n"
+				if e.perType {
+					decl = e.genericDecl(g, "static ")
+				}
+				add(name, decl, func() { e.emitInferredMethod(tm, gi, g, "static ") })
 			}
 		}
 	}
 }
 
+// deferred is a C function that is emitted once something uses it.
+type deferred struct {
+	decl string
+	emit func()
+}
+
 // use returns name, a C function's, and has it emitted if deferPrivate put that off.
 func (e *Emitter) use(name string) string {
-	if emit := e.unused[name]; emit != nil {
+	if d, ok := e.unused[name]; ok {
 		delete(e.unused, name)
-		e.used = append(e.used, emit)
+		e.wrapProtos.WriteString(d.decl)
+		e.used = append(e.used, d.emit)
 	}
 	return name
 }
