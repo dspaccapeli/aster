@@ -97,10 +97,11 @@ func (e *Emitter) opaqueStorage(t *types.Type, name string) string {
 	return fmt.Sprintf("_Alignas(max_align_t) uint8_t %s[%s->size];", name, e.typeInfoExpr(t))
 }
 
-// hiddenArgs are the descriptors and witness tables that a call of g passes for its type parameters, bound to targs.
-func (e *Emitter) hiddenArgs(g *types.FnSig, targs []*types.Type) []string {
+// hiddenArgs are the descriptors and witness tables that a call of a generic function passes for its type parameters tps,
+// bound to targs.
+func (e *Emitter) hiddenArgs(tps, targs []*types.Type) []string {
 	var args []string
-	for i, tp := range g.TypeParams {
+	for i, tp := range tps {
 		t := targs[i]
 		args = append(args, e.typeInfoExpr(t))
 		for _, b := range tp.Bounds {
@@ -138,7 +139,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	fmt.Fprintf(&e.wrapProtos, "%s;\n", proto)
 
 	var args []string
-	args = append(args, e.hiddenArgs(g, s.TypeArgs)...)
+	args = append(args, e.hiddenArgs(g.TypeParams, s.TypeArgs)...)
 	var pre, post []string
 	ret := ""
 	switch {
@@ -186,7 +187,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	for _, l := range pre {
 		fmt.Fprintf(&sb, "    %s\n", l)
 	}
-	fmt.Fprintf(&sb, "    %s%s(%s);\n", ret, e.fnCSymbol(g), strings.Join(args, ", "))
+	fmt.Fprintf(&sb, "    %s%s(%s);\n", ret, e.genericFn(g, s.TypeArgs), strings.Join(args, ", "))
 	for _, l := range post {
 		fmt.Fprintf(&sb, "    %s\n", l)
 	}
@@ -198,7 +199,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 // genericCall renders a call of g, a function or method compiled once, with targs for its type parameters. args are the
 // expressions for its parameters in order, a method's receiver first, and tail is passed after them.
 func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.ExprID, tail ...string) string {
-	cargs := e.hiddenArgs(g, targs)
+	cargs := e.hiddenArgs(g.TypeParams, targs)
 	retTmp := ""
 	if opaque(g.Return) {
 		retT := e.checked.Substitute(g.Return, targs)
@@ -228,7 +229,7 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 		return e.renderCallArg(arg, p, false), ct
 	})...)
 	cargs = append(cargs, tail...)
-	call := fmt.Sprintf("%s(%s)", e.fnCSymbol(g), strings.Join(cargs, ", "))
+	call := fmt.Sprintf("%s(%s)", e.genericFn(g, targs), strings.Join(cargs, ", "))
 	if retTmp != "" {
 		e.preStmts = append(e.preStmts, call+";")
 		return retTmp
@@ -279,7 +280,7 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 	var ctx []string
 	kinds := "" // a 't' for each descriptor in ctx, a 'w' for each witness table
 	for _, m := range impl.Methods {
-		ctx = e.hiddenArgs(m.Generic, m.TypeArgs)
+		ctx = e.hiddenArgs(m.Generic.TypeParams, m.TypeArgs)
 		for _, tp := range m.Generic.TypeParams {
 			kinds += "t" + strings.Repeat("w", len(tp.Bounds))
 		}
@@ -422,7 +423,7 @@ func (e *Emitter) emitTemplateDrops(header, privProtos bool) {
 		e.tparams = self.InstArgs
 		e.withDescriptors(func() {
 			if self.DropFn != nil {
-				e.line("%s(%s);", e.fnCSymbol(self.DropFn.Generic), strings.Join(append(e.hiddenArgs(self.DropFn.Generic, self.DropFn.TypeArgs), "self"), ", "))
+				e.line("%s(%s);", e.fnCSymbol(self.DropFn.Generic), strings.Join(append(e.hiddenArgs(self.DropFn.Generic.TypeParams, self.DropFn.TypeArgs), "self"), ", "))
 			}
 			if tm.Enum {
 				e.line("aster_drop_enum(_ti, self);")
@@ -472,14 +473,13 @@ func (e *Emitter) emitInferredGeneric(header bool) {
 // whose type mentions a type parameter is reached through the descriptor, and every part's method is called through its
 // witness table.
 func (e *Emitter) emitInferredMethod(tm *types.Template, gi *types.GenericImpl, g *types.FnSig, linkage string) {
-	e.line("%s%s {", linkage, e.fnProtoString(g, e.fnCSymbol(g), false))
-	e.indent++
-	e.tparams = gi.Params
-	e.withDescriptors(func() { e.inferredBody(tm, gi, g) })
-	e.tparams = nil
-	e.indent--
-	e.line("}")
-	e.sb.WriteByte('\n')
+	e.genericDef(g, linkage, func() {
+		e.indent++
+		e.tparams = gi.Params
+		e.withDescriptors(func() { e.inferredBody(tm, gi, g) })
+		e.tparams = nil
+		e.indent--
+	})
 }
 
 // inferredBody writes the body of method g of gi, an inferred impl.

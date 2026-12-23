@@ -93,6 +93,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		CaptureIdents:    make(map[ast.ExprID]*Capture),
 		Consts:           make(map[string]*Constant),
 		ConstExprs:       make(map[ast.ExprID]*pkg.ConstValue),
+		ImportedGenerics: make(map[string]*ImportedGeneric),
 	}
 	c := &Checker{
 		pkgPath:    pkgPath,
@@ -135,6 +136,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		c.checkAttrs(file.Decls[did])
 	}
 	cf.instantiate = func(t *Type, args []*Type) *Type { return c.instantiate(c.templateOf(t), args, diag.Span{}) }
+	cf.Try = c.try
 
 	// Pass 1b: resolve struct fields, enum variant payloads, and trait definitions.
 	for _, did := range file.Top {

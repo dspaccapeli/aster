@@ -163,7 +163,7 @@ func (e *Emitter) captureSource(cp *types.Capture) string {
 func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	info := e.checked.Lambdas[eid]
 	onHeap := info.Type.Kind == types.KindFnOwned
-	hasEnv := len(info.Captures) > 0 || len(e.tparams) > 0
+	hasEnv := len(info.Captures) > 0 || len(e.hidden()) > 0
 	hasDrop := onHeap && hasEnv || e.drops.Temps[eid] != ""
 	id := e.lamID
 	e.lamID++
@@ -184,10 +184,8 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 				e.line("%s* %s;", e.cType(cp.Type, false), MangleLocal(cp.Name))
 			}
 		}
-		for _, tp := range e.tparams {
-			for _, h := range e.hiddenParams(tp) {
-				e.line("%s;", h.decl)
-			}
+		for _, h := range e.hidden() {
+			e.line("%s;", h.decl)
 		}
 		e.indent--
 		e.line("};")
@@ -278,10 +276,8 @@ func (e *Emitter) fillStackEnv(envType string, info *types.LambdaInfo) string {
 		}
 		inits = append(inits, src)
 	}
-	for _, tp := range e.tparams {
-		for _, h := range e.hiddenParams(tp) {
-			inits = append(inits, h.name)
-		}
+	for _, h := range e.hidden() {
+		inits = append(inits, h.name)
 	}
 	env := e.freshTmp("env")
 	e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = { %s };", envType, env, strings.Join(inits, ", ")))
@@ -314,14 +310,12 @@ func (e *Emitter) fillHeapEnv(envType string, info *types.LambdaInfo) string {
 		}
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", dst, e.taken(cp, src)))
 	}
-	for _, tp := range e.tparams {
-		for i, h := range e.hiddenParams(tp) {
-			keep := "aster_type_keep"
-			if i > 0 {
-				keep = "aster_witness_keep" // after the descriptor come the witness tables
-			}
-			e.preStmts = append(e.preStmts, fmt.Sprintf("%s->%s = %s(%s);", env, h.name, keep, h.name))
+	for _, h := range e.hidden() {
+		val := h.name
+		if h.keep != "" {
+			val = fmt.Sprintf("%s(%s)", h.keep, val)
 		}
+		e.preStmts = append(e.preStmts, fmt.Sprintf("%s->%s = %s;", env, h.name, val))
 	}
 	return env
 }
@@ -343,6 +337,7 @@ func (e *Emitter) beginLambda(info *types.LambdaInfo) fnState {
 		curFn:     &types.FnSig{Name: "<closure>", Params: info.Params, Return: info.Type.FnReturn},
 		ptrParams: make(map[string]bool),
 		lamInvoke: info.Type.Invoke,
+		inClosure: true,
 	}
 	for _, p := range info.Params {
 		if e.paramIsPtr(p, false) {
@@ -422,10 +417,8 @@ func (e *Emitter) renderNamedFn(sig *types.FnSig, t *types.Type) string {
 // unpackHidden gives a closure's function the descriptors and witness tables of the generic function it is written in,
 // from its environment _env.
 func (e *Emitter) unpackHidden() {
-	for _, tp := range e.tparams {
-		for _, h := range e.hiddenParams(tp) {
-			e.line("%s = _env->%s;", h.decl, h.name)
-			e.line("(void)%s;", h.name)
-		}
+	for _, h := range e.hidden() {
+		e.line("%s = _env->%s;", h.decl, h.name)
+		e.line("(void)%s;", h.name)
 	}
 }

@@ -510,16 +510,20 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
 		}
+
+		var perType *pkg.Interface // only link-time optimization can make use of versions per type
+		if ccCfg.lto() != ltoNone {
+			perType = cp.iface
+		}
+		var headerC, sourceC string
+		if isMain && opts.TestMode {
+			headerC, sourceC = codegen.EmitTestPackage(p, perType, src.fs, cp.checked, cp.drops)
+		} else {
+			headerC, sourceC = codegen.EmitPackage(p, perType, src.fs, cp.checked, cp.drops, isMain)
+		}
 		ifaceBytes, err := pkg.EncodeInterface(cp.iface)
 		if err != nil {
 			return nil, err
-		}
-
-		var headerC, sourceC string
-		if isMain && opts.TestMode {
-			headerC, sourceC = codegen.EmitTestPackage(p, src.fs, cp.checked, cp.drops)
-		} else {
-			headerC, sourceC = codegen.EmitPackage(p, src.fs, cp.checked, cp.drops, isMain)
 		}
 		// Hash both the .iface and the emitted .h: editing a private struct embedded in a pub struct
 		// changes the C layout in .h without changing .iface, and dependents must recompile.

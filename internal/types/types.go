@@ -367,7 +367,14 @@ type CheckedFile struct {
 	CallableCalls   map[ast.ExprID]*Type    // calls of an Aster callable (a variable, field or any expression), to its type
 	CaptureIdents   map[ast.ExprID]*Capture // identifiers that name a capture of the innermost enclosing closure
 
+	// ImportedGenerics are the generic functions of other packages by C symbol, in a release build.
+	ImportedGenerics map[string]*ImportedGeneric
+
 	instantiate func(inst *Type, args []*Type) *Type // the instance of inst's generic struct for args
+
+	// Try calls f, which substitutes types, once checking is done. If one of them cannot exist, since it or what it
+	// holds is too large, Try takes back the types that f added and reports false.
+	Try func(f func()) bool
 }
 
 func (cf *CheckedFile) addImpl(key TraitImplKey, impl *TraitImpl) {

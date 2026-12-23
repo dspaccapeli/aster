@@ -601,3 +601,49 @@ fn main() -> i32 { let o: Option<i32> = Option.None
 		}
 	}
 }
+
+// Generic code can use a generic type that holds itself, whose descriptor points back at itself.
+func TestRecursiveGenericTypes(t *testing.T) {
+	const src = `import "std/io"
+import "std/vec"
+
+struct Tree<K> { kids: vec.Vec<Tree<K>>, key: K }
+enum List<T> { End, Cons(Cell<T>) }
+struct Cell<T> { value: T, next: vec.Vec<List<T>> }
+
+fn leaf<K>(sink k: K) -> Tree<K> { return Tree<K> { kids: vec.Vec<Tree<K>>.new(), key: k } }
+fn add<K>(inout t: Tree<K>, sink k: K) { t.kids.push(leaf(k)) }
+fn size<K>(t: Tree<K>) -> i32 {
+    var n = 1
+    for x in t.kids { n += size(x) }
+    return n
+}
+fn cons<T>(sink x: T, sink rest: List<T>) -> List<T> {
+    var next = vec.Vec<List<T>>.new()
+    next.push(rest)
+    return List.Cons(Cell<T> { value: x, next: next })
+}
+fn length<T>(l: List<T>) -> i32 {
+    match l {
+        List.End => { return 0 }
+        List.Cons(c) => { return 1 + length(c.next[0]) }
+    }
+}
+
+fn main() -> i32 {
+    var t = leaf("root".clone())
+    for i in 0..3 { add(inout t, "kid".clone()) }
+    add(inout t.kids[1], "grandkid".clone())
+    io.println(size(t))
+    io.println(length(cons("a".clone(), cons("b".clone(), cons("c".clone(), List.End)))))
+    let small = cons(1 as u8, cons(2 as u8, List.End))
+    io.println(length(small))
+    return 0
+}
+`
+	for _, san := range append([]string{""}, sanitizerModes()...) {
+		if code, out := runSanitized(t, sanitizedProgram(t, src, san)); code != 0 || out != "5\n3\n2\n" {
+			t.Fatalf("sanitizer %q: exit %d, output:\n%s", san, code, out)
+		}
+	}
+}

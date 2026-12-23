@@ -22,9 +22,25 @@ type Interface struct {
 	// Templates are generic structs. Each is exported as the source of the struct and of its impl blocks without method
 	// bodies, which are compiled once here: importers need the fields and the method signatures.
 	Templates []TemplateIface `json:"templates,omitempty"`
+	// Generics are the generic functions compiled here, private ones too, in a release build: it makes a version of each
+	// per type in the packages that call them, which need to know what they call in turn (codegen/pertype.go).
+	Generics []GenericIface `json:"generics,omitempty"`
 	// Deps are the interfaces of the packages this one imports, set by the driver. Types from them are
 	// written qualified ("pkg/path.Name") in this interface.
 	Deps []*Interface `json:"-"`
+}
+
+// GenericIface is a generic function that packages can make a version of per type. Sym is its C symbol.
+type GenericIface struct {
+	Sym    string           `json:"sym"`
+	Params []TypeParamIface `json:"params"`
+	Uses   []GenericUse     `json:"uses,omitempty"`
+}
+
+// GenericUse is a call of a generic function by another, whose type parameters Args can mention.
+type GenericUse struct {
+	Sym  string   `json:"sym"`
+	Args []string `json:"args"`
 }
 
 type TemplateIface struct {

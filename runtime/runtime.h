@@ -54,6 +54,16 @@ typedef struct {
     void (*drop_env)(void*);
 } AsterOwnedClosure;
 
+/* Any function, and how to define the body of a generic function, so that each version of it gets its own: see
+   internal/codegen/pertype.go. gcc is only asked to inline it, since it gives an error where it cannot, as for a body
+   that a closure passed to it calls again. */
+typedef void (*AsterFn)(void);
+#ifdef __clang__
+#define ASTER_BODY inline __attribute__((always_inline))
+#else
+#define ASTER_BODY inline
+#endif
+
 /* A value of type unit, wherever one is stored. C's void is only the return type of a function that returns nothing,
    what Ptr<unit> points at, and what generic code calls a type it does not know. */
 typedef uint8_t AsterUnit;

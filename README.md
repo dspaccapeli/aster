@@ -17,7 +17,7 @@
 Systems languages usually force a painful trade-off: manual memory safety (C/Zig), a garbage collector (Go), or lifetime annotations and slow builds (Rust). Aster explores a different point in the design space:
 
 - **No GC, no `'a` lifetimes.** References cannot be stored in structs or returned from functions. Ownership and aliasing are checked locally using three parameter modes (a plain parameter is a read-only borrow; `inout` and `sink` mark the other two) with deterministic `Drop` — giving you native speed and memory safety without fighting a lifetime solver.
-- **Fast builds that scale to large codebases.** Generics are compiled *once* per package (Swift-style witness tables, not per-type monomorphization), packages compile separately in parallel to C11, and `std/` + locked dependencies are cached machine-wide (`~/.cache/aster/` on Linux, `~/Library/Caches/aster/` on macOS).
+- **Fast builds that scale to large codebases.** Dev builds compile generics *once* per package (Swift-style witness tables, not per-type monomorphization; release builds add a version per type), packages compile separately in parallel to C11, and `std/` + locked dependencies are cached machine-wide (`~/.cache/aster/` on Linux, `~/Library/Caches/aster/` on macOS).
 - **Ergonomic, uncolored concurrency.** No `async`/`await` function coloring. Use 1:1 OS threads (`std/thread`) or opt into Go-style work-stealing stackful tasks (`@aster/task`) and non-blocking TCP (`@aster/net`) over the exact same `std/sync` channels, `Mutex`, and `select`.
 - **No data races in safe code.** The compiler works out which types may cross a thread (`Sendable`) and rejects the rest, with no annotations on ordinary types. A library that vouches for a type itself has to write `unsafe` and say why.
 - **Zero-registry, auditable packages (`allow_unsafe`).** Declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts. Any external dependency using `unsafe`, `extern "C"`, companion `.c` files, or `link` fails to build unless explicitly listed in your root `aster.pkg`. Use `link = ["sqlite3"]` to link SQLite. The build checks [foreign C calls](SPEC.md#72-calling-c) against their headers.
@@ -50,7 +50,7 @@ impl Scoreable for Player {
     fn score(self) -> i32 { return self.points }
 }
 
-// Compiled once via witness tables — works for any T: Scoreable.
+// Checked once, for any T: Scoreable.
 fn pick_higher<T: Scoreable>(sink a: T, sink b: T) -> T {
     if a.score() >= b.score() { return a }
     return b
@@ -111,6 +111,7 @@ Each override applies only to its library. See [Calling C](SPEC.md#72-calling-c)
 | :--- | :--- | :--- |
 | For | the edit–build–run loop | shipping, benchmarks |
 | Your packages | `-O0 -g` | `-O2` |
+| Generic code | compiled once, shared by all types | a version per type |
 | std & dependencies | `-O2`, compiled once per machine and cached | `-O2` |
 | Linking | skipped when unchanged, except with installed C libraries | ThinLTO across all packages, cached per package |
 

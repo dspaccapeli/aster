@@ -1,0 +1,33 @@
+// 4 threads that each put one text, shared by all, into a struct 2M times. Every copy of a text counts, so the threads
+// contend for the count.
+import "std/core"
+import "std/io"
+import "std/thread"
+import "std/vec"
+
+struct Row { name: str, n: i64 }
+
+fn work(s: str) -> i64 {
+    var row = Row { name: s, n: 0 }
+    for _i in 0..2000000 { row = Row { name: s, n: row.n + 1 } }
+    return row.n + row.name.len() as i64
+}
+
+fn main() -> i32 {
+    var b = core.Builder.new()
+    b.push("text made at run time ")
+    b.push(12345)
+    let text = b.into_str()
+    var threads = vec.Vec<thread.JoinHandle<i64>>.new()
+    for _t in 0..4 { threads.push(thread.spawn([sink text] || work(text))) }
+    var total: i64 = 0
+    var going = true
+    while going {
+        match threads.pop() {
+            Option.Some(t) => { total += t.join() },
+            Option.None => { going = false },
+        }
+    }
+    io.println(total)
+    return 0
+}
