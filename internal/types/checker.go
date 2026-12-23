@@ -132,10 +132,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		}
 	}
 	for _, did := range file.Top {
-		c.checkThreadAttrs(file.Decls[did])
-		if d := file.Decls[did]; d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
-			c.checkTypeAttrs(d)
-		}
+		c.checkAttrs(file.Decls[did])
 	}
 	cf.instantiate = func(t *Type, args []*Type) *Type { return c.instantiate(c.templateOf(t), args, diag.Span{}) }
 

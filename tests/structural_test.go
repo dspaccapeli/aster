@@ -406,20 +406,6 @@ fn f(p: P) -> i32 { return p.write() }`, `method "write" of P is in both Saved a
 		{"Clone does not make a type copied", `fn take(sink p: P) {}
 struct P { x: i32 }
 fn f(sink p: P) -> i32 { take(p) return p.x }`, `use of moved value`},
-
-		{"@derive", `@derive(Eq, Clone)
-struct P { x: i32 }`, `@derive was removed: P implements Eq, Hash, Clone and core.Display by itself when everything it holds does. Delete this line`},
-		{"@derive on a generic enum", `@derive(Eq)
-enum E<T> { A(T) }`, `@derive was removed: E implements`},
-		{"@derive of an unknown trait", `@derive(Sendable)
-struct P { x: i32 }`, `@derive was removed`},
-		{"@derive(Debug)", `@derive(Debug)
-struct P { x: i32 }`, `Debug was removed: print a value with io.println`},
-		{"a Debug bound", `fn f<T: Debug>(v: T) {}`, `unknown trait bound "Debug": Debug was removed`},
-		{"an impl of Debug", `struct P { x: i32 }
-impl Debug for P { fn debug_print(self) {} }`, `unknown trait "Debug": Debug was removed`},
-		{"debug_print", `struct P { x: i32 }
-fn f(p: P) { p.debug_print() }`, `type P has no method "debug_print": Debug was removed: print a value with io.println`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

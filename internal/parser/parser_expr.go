@@ -451,7 +451,7 @@ func (p *Parser) genericTypeExprAhead() bool {
 				next := p.peek(i + 1).Kind
 				return next == lexer.Dot || (next == lexer.LBrace && p.allowStructLit)
 			}
-		case lexer.Ident, lexer.KwSelfType, lexer.Comma, lexer.Dot, lexer.At, lexer.KwFn, lexer.KwBorrow, lexer.KwExtern, lexer.StrLit, lexer.KwInout, lexer.KwSink, lexer.LParen, lexer.RParen, lexer.Arrow:
+		case lexer.Ident, lexer.KwSelfType, lexer.Comma, lexer.Dot, lexer.At, lexer.KwFn, lexer.KwExtern, lexer.StrLit, lexer.KwInout, lexer.KwSink, lexer.LParen, lexer.RParen, lexer.Arrow:
 		default:
 			return false
 		}

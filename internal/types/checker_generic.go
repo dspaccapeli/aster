@@ -298,7 +298,7 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 				if tr := c.lookupTrait(b); tr != nil {
 					bounds = append(bounds, tr)
 				} else {
-					c.unknownTrait(tp.Span, "trait bound", b)
+					c.diags.Add(tp.Span, "unknown trait bound %q", b)
 				}
 			}
 			if bindings[tp.Name] != nil {

@@ -234,15 +234,6 @@ fn main() -> i32 { return 0 }`, `Ptr<T>.alloc() is unsafe`},
     return 0
 }`, `cannot be stored behind a Ptr`},
 
-		// The spellings that these replaced.
-		{"ptr_alloc", `fn main() -> i32 {
-    unsafe { let p: Ptr<i32> = ptr_alloc(4) }
-    return 0
-}`, `it is now written Ptr<i32>.alloc(n)`},
-		{"ptr_null with no known type", `fn main() -> i32 {
-    let p = ptr_null()
-    return 0
-}`, `it is now written Ptr<T>.null()`},
 		{"read is for copy types only", `struct R { id: i32 }
 impl Drop for R {
     fn drop(inout self) {}

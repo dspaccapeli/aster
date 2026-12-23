@@ -248,8 +248,9 @@ func callableForC(t *Type, seen map[*Type]bool) *Type {
 	return nil
 }
 
-// checkThreadAttrs reports @because, @same_thread and `unsafe impl` where they mean nothing.
-func (c *Checker) checkThreadAttrs(d ast.Decl) {
+// checkAttrs reports attributes and `unsafe impl` where they mean nothing. The other attributes of functions are checked
+// with their signatures.
+func (c *Checker) checkAttrs(d ast.Decl) {
 	vouches := d.Kind == ast.DeclImpl && d.TraitName == sendableTrait.Name
 	if d.Kind == ast.DeclImpl && d.Unsafe && !vouches {
 		c.diags.Add(d.Span, "only `unsafe impl Sendable` makes a promise that the compiler cannot check; write this impl without `unsafe`")
@@ -262,6 +263,8 @@ func (c *Checker) checkThreadAttrs(d ast.Decl) {
 			c.diags.Add(attr.Span, "@same_thread goes on a function that gives something to C")
 		case attr.Name != "because" && attr.Name != "same_thread" && d.Kind == ast.DeclImpl:
 			c.diags.Add(attr.Span, "unsupported attribute @%s on an impl", attr.Name)
+		case d.Kind == ast.DeclTrait, attr.Name != "copy" && (d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum):
+			c.diags.Add(attr.Span, "unsupported attribute @%s on %q", attr.Name, d.Name)
 		}
 	}
 	for _, mid := range d.Methods {
