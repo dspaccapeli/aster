@@ -227,17 +227,26 @@ func (c *Checker) checkAssignable(target ast.ExprID) {
 	c.checkAssignableAt(target, nil, false)
 }
 
-// checkAssignableAt checks that target can be assigned to, or, with calling, that the inout fn there can be called;
-// fields is the chain of field accesses already seen above it (target is the base of `target.f1.f2`).
+// checkExclusive checks that the inout fn at target can be called, or lent to be, and reports whether it can: that
+// changes what it captured, so it must be lent to this function, which has it to itself, or in a place that can change.
+func (c *Checker) checkExclusive(target ast.ExprID) bool {
+	before := len(c.diags.Diags)
+	c.checkAssignableAt(target, nil, true)
+	return len(c.diags.Diags) == before
+}
+
+// checkAssignableAt is checkAssignable, or with calling checkExclusive, for a target under the chain of field accesses in
+// fields: target is the base of `target.f1.f2`.
 func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling bool) {
 	e := c.file.Exprs[target]
 	switch e.Kind {
 	case ast.ExprIdent:
 		v, idx, ok := c.resolveLocal(e.Text)
-		if ok && !calling && v.typ.Kind == KindFnView {
+		lent := ok && v.typ.Kind == KindFnView
+		if lent && !calling {
 			return // reading it here has reported that it is only lent
 		}
-		if ok && !v.mutable && v.owned == nil { // what a closure owns is judged by how the closure is called
+		if ok && !lent && !v.mutable && v.owned == nil { // what a closure owns is judged by how the closure is called
 			if calling && e.Text == "self" {
 				c.diags.Add(e.Span, "calling an inout fn changes what it captured, but this method only reads self: declare it with `inout self`")
 			} else if calling {

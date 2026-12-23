@@ -156,11 +156,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 		var resolveIfaceType func(name string, tparams map[string]*Type) *Type
 		// resolveIfaceParam resolves the type of a parameter, as Checker.resolveParamType does for source.
 		resolveIfaceParam := func(mode ast.ParamMode, name string, tparams map[string]*Type) *Type {
-			t := resolveIfaceType(name, tparams)
-			if t.Kind == KindFnValue && scopedParam(mode, t.Invoke) {
-				return c.checked.InternFn(KindFnView, t.Invoke, t.Sendable, t.FnParams, t.FnReturn)
-			}
-			return t
+			return c.checked.asParam(mode, resolveIfaceType(name, tparams))
 		}
 		resolveIfaceType = func(name string, tparams map[string]*Type) *Type {
 			if inner, ok := strings.CutPrefix(name, "("); ok {

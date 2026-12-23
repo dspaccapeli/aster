@@ -621,15 +621,23 @@ func (cf *CheckedFile) internLike(t *Type, params []ParamInfo, ret *Type) *Type 
 // isCallable reports whether t is an Aster callable, scoped or owned.
 func (t *Type) isCallable() bool { return t.Kind == KindFnView || t.Kind == KindFnValue }
 
-// scopedParam reports whether a callable type standing for a parameter of this mode is a scoped view: a plain parameter
-// is lent the callable for the call. A sink fn can only be called by its owner, so `f: sink fn()` borrows the value.
-func scopedParam(mode, invoke ast.ParamMode) bool {
-	return mode == ast.ModeLet && invoke != ast.ModeSink
+// asParam returns the type that a parameter has if its mode and type are written like this. It is the one place that
+// decides whether a callable is lent or owned: `f: fn()` and `f: inout fn()` are lent one for the call. `sink f`,
+// `inout f` and every type that is not a parameter's own mean a value with an owner, and so does `f: sink fn()`, since
+// only its owner can call a sink fn: that parameter borrows the value.
+func (cf *CheckedFile) asParam(mode ast.ParamMode, t *Type) *Type {
+	if t.Kind == KindFnValue && mode == ast.ModeLet && t.Invoke != ast.ModeSink {
+		return cf.InternFn(KindFnView, t.Invoke, t.Sendable, t.FnParams, t.FnReturn)
+	}
+	return t
 }
 
 // paramString writes a parameter of a function type as source would, with a callable in parentheses where a leading
-// inout or sink could be read as the mode of the parameter. A plain parameter that borrows a callable value, which only
-// a type argument can make (fn(T) for T = fn()), has no spelling in source; `let` stands for it here.
+// inout or sink could be read as the mode of the parameter.
+//
+// One type has no spelling in source: fn(T) for T = fn(), whose plain parameter borrows an owned callable, while that of
+// the written fn(fn()) is lent one. They must stay apart, also in name, because of T = inout fn(): several can borrow
+// one at the same time, so none may call it, but whoever is lent one has it alone and may.
 func paramString(mode ast.ParamMode, t *Type) string {
 	if !t.isCallable() {
 		return modedType(mode, t)
@@ -637,8 +645,8 @@ func paramString(mode ast.ParamMode, t *Type) string {
 	switch {
 	case mode != ast.ModeLet:
 		return mode.String() + " (" + t.String() + ")"
-	case t.Kind == KindFnValue && scopedParam(mode, t.Invoke):
-		return "let (" + t.String() + ")"
+	case t.Kind == KindFnValue && t.Invoke != ast.ModeSink:
+		return "borrowed (" + t.String() + ")"
 	case t.Invoke != ast.ModeLet:
 		return "(" + t.String() + ")"
 	}

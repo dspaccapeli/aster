@@ -569,14 +569,8 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 }
 
 // resolveParamType resolves the type of a parameter taken by the given mode, of a function, a method or a function type.
-// This is the one place where a callable type means a scoped view: `f: fn()` and `f: inout fn()` are lent for the call.
-// Everywhere else, and for `sink f` and `inout f`, it is a value with an owner.
 func (c *Checker) resolveParamType(tid ast.TypeID, mode ast.ParamMode) *Type {
-	t := c.resolveType(tid)
-	if t.Kind == KindFnValue && scopedParam(mode, t.Invoke) {
-		return c.checked.InternFn(KindFnView, t.Invoke, t.Sendable, t.FnParams, t.FnReturn)
-	}
-	return t
+	return c.checked.asParam(mode, c.resolveType(tid))
 }
 
 func (c *Checker) resolveType(tid ast.TypeID) *Type {

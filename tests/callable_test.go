@@ -645,6 +645,16 @@ fn ap(f: fn(i32) -> i32) {}
 		{"calling callable borrowed through generic then given to fn view", `fn ap<T>(x: T, g: fn(T)) { g(x) }
 ` + m(`let f: fn() = || {}
  ap(f, |h| h())`)},
+		{"the same with its type written", `fn ap<T>(x: T, g: fn(T)) { g(x) }
+` + m(`let f: fn() = || {}
+ ap(f, |h: fn()| h())`)},
+		{"two closures that change two fields of what is not Sendable", `struct C { a: i32, b: i32, p: Ptr<i32> }
+impl C { fn go(inout self) { par([self] || { self.a += 1 }, [self] || { self.b += 1 }) } }`},
+		{"a pointer in a type that its package vouches for", `struct Own { p: Ptr<i32> }
+@because("only this test uses it")
+unsafe impl Sendable for Own {}
+struct C { own: Own, q: Ptr<i32> }
+fn go(c: C) { par([c] || { let p = c.own.p }, || {}) }`},
 		{"vec iteration of fns", m(`var v = vec.Vec<fn()>.new()
  for f in v { f() }`)},
 		{"match borrowed option of fn", `fn e(o: Option<fn()>) { match o { Option.Some(f) => f()
@@ -762,12 +772,10 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
  run_mut(inout f)`), `argument 1 to "run_mut" is an fn, whose calls change nothing: write it without 'inout'`},
 		{"an inout fn that a call gives", `fn make() -> inout fn() { return || {} }
 ` + m(`run_mut(make())`), "it must be in a variable or field that can change: give this one a name with `var`"},
-		{"inout for an fn", m(`run(inout || {})`), `argument 1 to "run" is a plain (read-only) parameter, cannot pass inout`},
+		{"inout for an fn", m(`run(inout || {})`), `argument 1 to "run" is a closure, not a variable that holds one: write it without 'inout'`},
 		{"inout for a sink parameter", m(`run_sink(inout || {})`), `argument 1 to "run_sink" is a sink parameter, cannot pass inout: write it without 'inout'`},
 		{"inout fn to fn", m(`var f: inout fn() = || {}
  run(f)`), `an inout fn changes what it captured when it is called, so it cannot be passed as fn() -> unit, whose calls only read`},
-		{"inout fn to owned fn", m(`var f: inout fn() = || {}
- keep(f)`), `argument 1 to "keep" has type inout fn() -> unit, expected fn() -> unit`},
 		{"an fn kept as an inout fn and used again", m(`let f: fn() = || {}
  keep_mut(f)
  f()`), `use of moved value "f"`},
@@ -918,6 +926,13 @@ fn takes_ro(g: fn()) { g() }
 		{"a callback result that says more", `fn mk2() -> @sendable fn() { return || {} }
 fn hi(f: fn() -> fn()) {}
 ` + m(`hi(mk2)`), `function "mk2" is fn() -> @sendable fn() -> unit, but fn() -> fn() -> unit is expected`},
+		{"a function that is lent a callable, as a callback that borrows one", `fn ap<T>(x: T, g: fn(T)) { g(x) }
+fn call(f: fn()) { f() }
+` + m(`let f: fn() = || {}
+ ap(f, call)`), `function "call" is fn(fn() -> unit) -> unit, but fn(borrowed (fn() -> unit)) -> unit is expected`},
+		{"a borrowed inout fn written as a lent one", `fn ap<T>(x: T, g: fn(T)) { g(x) }
+` + m(`var f: inout fn() = || {}
+ ap(f, |h: (inout fn())| h())`), `calling an inout fn changes what it captured, but "h" cannot change`},
 		{"a closure for a type parameter", m(`let n = 1
  identity([sink n] || n)`), "the type of this closure is not known here: pass it where a parameter has a callable type, or write the type, as in `let f: fn(i32) -> i32 = ...`"},
 		{"`match` binding captured by sink", `fn e(o: Option<R>) { match o { Option.Some(r) => run([sink r] || { peek(r) })

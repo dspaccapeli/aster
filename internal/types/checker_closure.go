@@ -227,7 +227,8 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 	for i, lp := range e.LParams {
 		want := expected.FnParams[i]
 		if lp.Type != ast.NoType {
-			if got := c.resolveParamType(lp.Type, want.Mode); got != Invalid && got != want.Type {
+			// Written `f: fn()`, f may also be one that the caller owns, for a callback type fn(T) with T = fn().
+			if got := c.resolveParamType(lp.Type, want.Mode); got != Invalid && got != c.checked.asParam(want.Mode, want.Type) {
 				c.diags.Add(lp.Span, "closure parameter %q has type %s, but the expected type %s has %s", lp.Name, got, expected, want.Type)
 			}
 		}
@@ -293,16 +294,21 @@ func (c *Checker) namedFn(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type
 	return expected
 }
 
-// lend checks that callable got, passed for a parameter that is a scoped view like pt, may be called the way pt is, and
-// returns the view with got's signature that the callee is lent. Whether that is pt is for the caller to compare.
-func (c *Checker) lend(a ast.ExprID, got, pt *Type) *Type {
-	span := c.file.Exprs[a].Span
+// lend checks that argument i of a call of fnName, the callable got at a, may be called the way pt is, the type of a
+// parameter that is lent one, and returns the view with got's signature that the callee gets. Whether that is pt is for
+// the caller to compare.
+//
+// Only lending an inout fn that a variable or field of the caller's holds may change something of the caller's, so that
+// alone is written `inout`, and must be a place that can change. A closure or a function used by its name is no such
+// place, and calling an fn changes nothing.
+func (c *Checker) lend(a ast.ExprID, i int, callMode ast.ParamMode, got, pt *Type, fnName string) *Type {
+	arg := c.file.Exprs[a]
 	switch {
 	case got.Invoke == ast.ModeSink:
-		c.diags.Add(span, "a sink fn is used up by its call, so it cannot be passed as %s, which may be called more than once", pt)
+		c.diags.Add(arg.Span, "a sink fn is used up by its call, so it cannot be passed as %s, which may be called more than once", pt)
 		return Invalid
 	case got.Invoke == ast.ModeInout && pt.Invoke == ast.ModeLet:
-		c.diags.Add(span, "an inout fn changes what it captured when it is called, so it cannot be passed as %s, whose calls only read", pt)
+		c.diags.Add(arg.Span, "an inout fn changes what it captured when it is called, so it cannot be passed as %s, whose calls only read", pt)
 		return Invalid
 	case pt.Sendable && !got.Sendable:
 		return got // reported as a type mismatch
@@ -310,22 +316,23 @@ func (c *Checker) lend(a ast.ExprID, got, pt *Type) *Type {
 	if got.Kind == KindFnValue {
 		c.checked.Lent[a] = true
 	}
-	if got.Invoke == ast.ModeInout && c.checked.Lambdas[a] == nil && c.checked.NamedCallables[a] == nil {
-		c.checkExclusive(a)
+	unchanged := ""
+	switch {
+	case arg.Kind == ast.ExprLambda:
+		unchanged = "a closure, not a variable that holds one"
+	case c.checked.NamedCallables[a] != nil:
+		unchanged = "a function's name, not a variable"
+	case got.Invoke == ast.ModeLet:
+		unchanged = "an fn, whose calls change nothing"
+	}
+	if unchanged == "" {
+		if c.checkExclusive(a) && callMode != ast.ModeInout {
+			c.diags.Add(arg.Span, "argument %d to %q requires 'inout' at call site: calling it may change what it captured", i+1, fnName)
+		}
+	} else if callMode == ast.ModeInout {
+		c.diags.Add(arg.Span, "argument %d to %q is %s: write it without 'inout'", i+1, fnName, unchanged)
 	}
 	return c.checked.InternFn(KindFnView, pt.Invoke, pt.Sendable, got.FnParams, got.FnReturn)
-}
-
-// checkExclusive checks that the inout fn at eid may be called, or lent to be: that changes what it captured, so it must
-// be a view, whose holder has it to itself, or in a place that can change.
-func (c *Checker) checkExclusive(eid ast.ExprID) {
-	if e := c.file.Exprs[eid]; e.Kind == ast.ExprIdent {
-		if v, idx, ok := c.resolveLocal(e.Text); ok && v.typ.Kind == KindFnView {
-			c.noteCapture(e.Text, v, idx, &CaptureUse{Written: true}, e.Span)
-			return
-		}
-	}
-	c.checkAssignableAt(eid, nil, true)
 }
 
 func (cp *Capture) noteWrite(span diag.Span) {

@@ -423,7 +423,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 				}
 			}
 		}
-		got := c.checkArg(a, p, want)
+		got := c.checkArg(e, i, p, want, sig.Name)
 		reported = reported || got == Invalid
 		if want == nil && p.Mode != ast.ModeInout && got.weakensTo(p.Type) {
 			// It still has type parameters to give.
@@ -432,7 +432,6 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		if !c.unify(p.Type, got, bindings) {
 			c.argMismatch(a, i, sig.Name, p.Mode, got, c.checked.Substitute(p.Type, bindings))
 		}
-		c.checkArgMode(e, i, p, sig.Name)
 	}
 
 	// Verify all type params were inferred and satisfy their trait bounds.
@@ -545,24 +544,31 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 			continue
 		}
 		p := sig.Params[i+paramOffset]
-		got := c.checkArg(a, p, p.Type)
+		got := c.checkArg(e, i, p, p.Type, sig.Name)
 		if p.Type != nil && p.Type != Invalid && got != Invalid && got != p.Type {
 			c.argMismatch(a, i, sig.Name, p.Mode, got, p.Type)
 		}
-		c.checkArgMode(e, i, p, sig.Name)
 	}
 }
 
-// checkArg checks an argument for parameter p, whose type is want as far as the call has fixed it yet, or nil.
-func (c *Checker) checkArg(a ast.ExprID, p ParamInfo, want *Type) *Type {
+// checkArg checks argument i of call e of fnName, for parameter p, whose type is want as far as the call has fixed it
+// yet, or nil. It returns the argument's type, for the caller to compare.
+func (c *Checker) checkArg(e ast.Expr, i int, p ParamInfo, want *Type, fnName string) *Type {
+	a := e.Args[i]
 	c.argOK[a] = p.Type.Kind == KindFnView
 	c.exactType[a] = p.Mode == ast.ModeInout
 	got := c.checkExpr(a, want)
 	if got == nil {
-		return Invalid
+		got = Invalid
 	}
-	if p.Type.Kind == KindFnView && got.isCallable() {
-		return c.lend(a, got, p.Type)
+	mode := ast.ModeLet // as the call writes it
+	if i < len(e.ArgModes) {
+		mode = e.ArgModes[i]
+	}
+	if p.Type.Kind != KindFnView {
+		c.checkArgMode(a, i, mode, p.Mode, fnName)
+	} else if got.isCallable() {
+		return c.lend(a, i, mode, got, p.Type, fnName)
 	}
 	return got
 }
@@ -576,21 +582,11 @@ func (c *Checker) argMismatch(a ast.ExprID, i int, fnName string, mode ast.Param
 	c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s%s", i+1, fnName, got, want, hint)
 }
 
-// checkArgMode checks that argument i of call e is written with the keyword that parameter p asks for: `inout` for an
-// inout parameter, which must be a place that can change, and none for the others. A callable lent as an inout fn has
-// the rule of checkLentMode.
-func (c *Checker) checkArgMode(e ast.Expr, i int, p ParamInfo, fnName string) {
-	a := e.Args[i]
+// checkArgMode checks that argument i, at a, is written with the keyword that its parameter's mode asks for: `inout` for
+// an inout parameter, which must be a place that can change, and none for the others. See lend for a lent callable.
+func (c *Checker) checkArgMode(a ast.ExprID, i int, callMode, mode ast.ParamMode, fnName string) {
 	arg := c.file.Exprs[a]
-	var callMode ast.ParamMode
-	if i < len(e.ArgModes) {
-		callMode = e.ArgModes[i]
-	}
-	if p.Type.Kind == KindFnView && p.Type.Invoke == ast.ModeInout {
-		c.checkLentMode(a, i, callMode == ast.ModeInout, fnName)
-		return
-	}
-	switch p.Mode {
+	switch mode {
 	case ast.ModeInout:
 		if callMode != ast.ModeInout {
 			c.diags.Add(arg.Span, "argument %d to %q requires 'inout' at call site", i+1, fnName)
@@ -605,35 +601,6 @@ func (c *Checker) checkArgMode(e ast.Expr, i int, p ParamInfo, fnName string) {
 		if callMode != ast.ModeLet {
 			c.diags.Add(arg.Span, "argument %d to %q is a plain (read-only) parameter, cannot pass %s", i+1, fnName, callMode)
 		}
-	}
-}
-
-// checkLentMode checks how argument i, at a, is written for a parameter that borrows an inout fn. `inout` says that a
-// variable or field of the caller's may change, which only one that holds an inout fn does. A closure or a function
-// used by its name is no such place, and calling an fn changes nothing.
-func (c *Checker) checkLentMode(a ast.ExprID, i int, marked bool, fnName string) {
-	arg, t := c.file.Exprs[a], c.checked.ExprTypes[a]
-	what := ""
-	switch {
-	case arg.Kind == ast.ExprLambda:
-		what = "is a closure, not a variable that holds one"
-	case t == nil || !t.isCallable():
-		return // reported where it was checked
-	case c.checked.NamedCallables[a] != nil:
-		what = "is a function's name, not a variable"
-	case t.Invoke == ast.ModeLet:
-		what = "is an fn, whose calls change nothing"
-	}
-	if what != "" {
-		if marked {
-			c.diags.Add(arg.Span, "argument %d to %q %s: write it without 'inout'", i+1, fnName, what)
-		}
-		return
-	}
-	sig := c.checked.MethodCalls[a]
-	temp := arg.Kind == ast.ExprCall && (sig == nil || !sig.View) // reported by lend: it needs a name first
-	if t.Invoke == ast.ModeInout && !marked && !temp {
-		c.diags.Add(arg.Span, "argument %d to %q requires 'inout' at call site: calling it may change what it captured", i+1, fnName)
 	}
 }
 
