@@ -234,9 +234,8 @@ func (p *Parser) parseStructDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 }
 
 // parseBorrowAccessor parses `borrow [i: usize](inout self) -> T { body }`, a scoped accessor that makes
-// `value[i]` valid for user types, or `borrow name(self) -> str { body }`, a method whose result is a view of
-// self. The first is stored as a method whose parameters are (self, i); its body returns a Ptr<T> to the
-// element (see SPEC 4.6).
+// `value[i]` valid for user types, or `borrow name(self) -> T { body }`, a method whose result is a place in self or a
+// view of it. The first is stored as a method whose parameters are (self, i) (see SPEC 4.6).
 func (p *Parser) parseBorrowAccessor(pub bool) ast.DeclID {
 	start := p.advance().Span // 'borrow'
 	if p.cur().Kind == lexer.Ident {

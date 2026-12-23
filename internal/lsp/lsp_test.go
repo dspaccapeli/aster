@@ -320,6 +320,8 @@ func TestHoverInferredTypesAndSignatures(t *testing.T) {
 		"}",
 		"",
 		"fn give<T: Eq + Sendable>(x: T, sink f: @sendable sink fn() -> T) {}",
+		"impl Point { borrow width(inout self) -> i32 { return self.x } }",
+		"fn wide(p: Point) -> i32 { return p.width() }",
 	}, "\n") + "\n"
 
 	dir := t.TempDir()
@@ -377,6 +379,10 @@ func TestHoverInferredTypesAndSignatures(t *testing.T) {
 	// Line 20: "    give(1, [sink z] || z)" -> hover on the captured `z` (char 18)
 	if h := hoverAt(20, 18); h == nil || !strings.Contains(h.Contents.Value, "z: i32") {
 		t.Fatalf("hover on captured `z`: got %+v, want z: i32", h)
+	}
+	// Line 25: hover on `width`, an accessor, shows the type of the place
+	if h := hoverAt(25, 38); h == nil || !strings.Contains(h.Contents.Value, "borrow width(inout self) -> i32") {
+		t.Fatalf("hover on `width` call: got %+v, want its accessor's signature", h)
 	}
 	// Empty line 4 -> null
 	if h := hoverAt(4, 0); h != nil {

@@ -390,10 +390,7 @@ func (e *Emitter) paramIsPtr(p types.ParamInfo, isExtern bool) bool {
 	if p.Mode == ast.ModeInout {
 		return true
 	}
-	if p.Mode == ast.ModeLet && p.Type != nil && !passByValue(p.Type) {
-		return true
-	}
-	return false
+	return p.Mode == ast.ModeLet && p.Type != nil && (p.ByRef || !passByValue(p.Type))
 }
 
 func (e *Emitter) cParamType(p types.ParamInfo, isExtern bool) string {
@@ -411,7 +408,7 @@ func (e *Emitter) cParamType(p types.ParamInfo, isExtern bool) string {
 	case ast.ModeInout:
 		return base + "*"
 	case ast.ModeLet:
-		if p.Type != nil && !passByValue(p.Type) {
+		if e.paramIsPtr(p, false) {
 			return "const " + base + "*"
 		}
 		return base
@@ -511,9 +508,10 @@ func (e *Emitter) cFnType(t *types.Type) string {
 func sigParam(sig *types.FnSig, i int) types.ParamInfo {
 	p := sig.Params[i]
 	if sig.View && p.IsSelf {
-		// A view accessor never mutates self itself; `inout self` only permits callers to mutate its elements.
+		// A named accessor never mutates self itself; `inout self` only permits callers to mutate what it gives.
 		p.Mode = ast.ModeLet
 	}
+	p.ByRef = sig.Borrow && p.IsSelf
 	return p
 }
 
@@ -1124,8 +1122,8 @@ func (e *Emitter) narrow(t *types.Type, expr string) string {
 }
 
 // panicLoc renders the file and line arguments of a runtime check for expression eid. The line is given
-// outright because a statement can become several C lines, which would make __LINE__ drift. An accessor is
-// the body of `v[i]`, so it blames the place that says `v[i]`, which its callers pass along.
+// outright because a statement can become several C lines, which would make __LINE__ drift. An accessor that
+// gives a place is the body of `v[i]` or `v.name()`, so it blames the place that says so, which its callers pass along.
 func (e *Emitter) panicLoc(eid ast.ExprID) string {
 	if e.curFn != nil && e.curFn.Borrow {
 		return "_file, _line"
@@ -1421,7 +1419,7 @@ func (e *Emitter) renderEffect(eid ast.ExprID) string {
 
 // isVoidCall reports whether eid is a call that returns nothing, which has no value in C.
 func (e *Emitter) isVoidCall(eid ast.ExprID) bool {
-	return e.file.Exprs[eid].Kind == ast.ExprCall && e.checked.ExprTypes[eid] == types.Unit
+	return e.file.Exprs[eid].Kind == ast.ExprCall && e.checked.ExprTypes[eid] == types.Unit && e.checked.PlaceCall(eid) == nil
 }
 
 func (e *Emitter) renderExpr(eid ast.ExprID) string {
@@ -1559,20 +1557,8 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		return fmt.Sprintf("(%s).%s", e.renderExpr(ex.LHS), MangleField(ex.Text))
 
 	case ast.ExprIndex:
-		if sig := e.checked.BorrowIndex[eid]; sig != nil && callsGeneric(sig) {
-			// The accessor returns a pointer to the element. An opaque element is that pointer.
-			p := e.genericCall(sig.Generic, sig.TypeArgs, []ast.ExprID{ex.LHS, ex.RHS}, e.panicLoc(eid))
-			if opaque(sig.PlaceType) {
-				return p
-			}
-			return fmt.Sprintf("(*(%s*)%s)", e.cType(sig.PlaceType, false), p)
-		}
 		if sig := e.checked.BorrowIndex[eid]; sig != nil {
-			// A user accessor returns a pointer to the element; the place is what it points at.
-			parts := e.renderOrdered([]ast.ExprID{ex.LHS, ex.RHS}, func(i int) (string, string) {
-				return e.renderCallArg([]ast.ExprID{ex.LHS, ex.RHS}[i], sig.Params[i], false), e.cParamType(sig.Params[i], false)
-			})
-			return fmt.Sprintf("(*(%s*)%s(%s, %s, %s))", e.cType(sig.PlaceType, false), e.fnCSymbol(sig), parts[0], parts[1], e.panicLoc(eid))
+			return e.renderPlace(eid, sig, []ast.ExprID{ex.LHS, ex.RHS})
 		}
 		recvT := e.checked.ExprTypes[ex.LHS]
 		if recvT == types.Str && e.file.Exprs[ex.RHS].Kind == ast.ExprRange {
@@ -1741,8 +1727,12 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		}
 		// The environments of closures lent to this call end with it.
 		out := "(void)0"
-		if t := e.checked.ExprTypes[eid]; t == types.Unit {
+		if t := e.checked.ExprTypes[eid]; e.isVoidCall(eid) {
 			e.preStmts = append(e.preStmts, call+";")
+		} else if e.checked.PlaceCall(eid) != nil && !opaque(t) {
+			at := e.freshTmp("at")
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s* %s = &%s;", e.cType(t, false), at, call))
+			out = "(*" + at + ")"
 		} else {
 			out = e.freshTmp("out")
 			e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.valCType(t), out, call))
@@ -1766,8 +1756,30 @@ func comparison(op lexer.Kind, call string) string {
 	return call
 }
 
+// renderPlace renders the place that accessor sig gives for args, self first: what the pointer it returns points at. A
+// place of opaque type is that pointer.
+func (e *Emitter) renderPlace(eid ast.ExprID, sig *types.FnSig, args []ast.ExprID) string {
+	var p string
+	if callsGeneric(sig) {
+		p = e.genericCall(sig.Generic, sig.TypeArgs, args, e.panicLoc(eid))
+	} else {
+		parts := e.renderOrdered(args, func(i int) (string, string) {
+			p := sigParam(sig, i)
+			return e.renderCallArg(args[i], p, false), e.cParamType(p, false)
+		})
+		p = fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(sig), strings.Join(parts, ", "), e.panicLoc(eid))
+	}
+	if opaque(sig.PlaceType) {
+		return p
+	}
+	return fmt.Sprintf("(*(%s*)%s)", e.cType(sig.PlaceType, false), p)
+}
+
 func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 	callee := e.file.Exprs[ex.LHS]
+	if sig := e.checked.PlaceCall(eid); sig != nil {
+		return e.renderPlace(eid, sig, append([]ast.ExprID{callee.LHS}, ex.Args...))
+	}
 	if ct, ok := e.checked.CallableCalls[eid]; ok {
 		return e.renderClosureCall(ex, ct)
 	}

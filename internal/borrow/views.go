@@ -23,26 +23,50 @@ func (c *checker) isTextPlace(eid ast.ExprID) bool {
 	case ast.ExprField:
 		_, isVariant := c.checked.VariantExprs[eid]
 		return !isVariant
+	case ast.ExprCall:
+		return c.checked.PlaceCall(eid) != nil
 	}
 	return false
 }
 
-// isSelfPlace reports whether eid is a field or element reached from self, such as self.items[i].value.
+// isSelfPlace reports whether eid is a place reached from self, such as self.items[i].value. A byte or a part of a str
+// is a value, not a place, and so is a view, though its elements are places.
 func (c *checker) isSelfPlace(eid ast.ExprID) bool {
+	switch e := c.file.Exprs[eid]; e.Kind {
+	case ast.ExprIndex:
+		if c.file.Exprs[e.RHS].Kind == ast.ExprRange || c.checked.ExprTypes[e.LHS] == types.Str {
+			return false
+		}
+	case ast.ExprCall:
+		if c.checked.PlaceCall(eid) == nil {
+			return false
+		}
+	}
+	return c.isInSelf(eid)
+}
+
+// isInSelf reports whether eid is reached from self through fields, elements and accessors.
+func (c *checker) isInSelf(eid ast.ExprID) bool {
 	e := c.file.Exprs[eid]
+	base := e.LHS
 	switch e.Kind {
 	case ast.ExprField:
 		if _, isVariant := c.checked.VariantExprs[eid]; isVariant {
 			return false
 		}
 	case ast.ExprIndex:
+	case ast.ExprCall:
+		if sig := c.checked.MethodCalls[eid]; sig == nil || !sig.View {
+			return false
+		}
+		base = c.file.Exprs[e.LHS].LHS
 	default:
 		return false
 	}
-	if lhs := c.file.Exprs[e.LHS]; lhs.Kind == ast.ExprIdent && lhs.Text == "self" {
+	if b := c.file.Exprs[base]; b.Kind == ast.ExprIdent && b.Text == "self" {
 		return true
 	}
-	return c.isSelfPlace(e.LHS)
+	return c.isInSelf(base)
 }
 
 // checkViewResult checks what a view accessor returns: something that lives as long as self does.
@@ -51,7 +75,7 @@ func (c *checker) checkViewResult(eid ast.ExprID) {
 		c.checkRead(eid)
 		return
 	}
-	if sig := c.checked.MethodCalls[eid]; sig != nil && sig.View && extractPath(c.checked, eid, ast.ModeLet).root == "self" {
+	if sig := c.checked.MethodCalls[eid]; sig != nil && sig.View && !sig.Borrow && extractPath(c.checked, eid, ast.ModeLet).root == "self" {
 		c.checkRead(eid)
 		return
 	}

@@ -26,13 +26,13 @@ extern "C" fn aster_atomic_store(raw: Ptr<unit>, v: i64)
 extern "C" fn aster_atomic_add(raw: Ptr<unit>, delta: i64) -> i64
 extern "C" fn aster_atomic_compare_exchange(raw: Ptr<unit>, expected: i64, desired: i64) -> bool
 
-// The value a Ptr<T> points at, as a place: `s[0]` can be passed `inout`.
+// The value a Ptr<T> points at, as a place: `s.value()` can be passed `inout`.
 struct Slot<T> {
     p: Ptr<T>,
 }
 
 impl<T> Slot<T> {
-    borrow [i: usize](self) -> T {
+    borrow value(inout self) -> T {
         return self.p
     }
 }
@@ -88,7 +88,7 @@ impl<T> Mutex<T> {
     pub fn lock<R>(self, f: inout fn(inout T) -> R) -> R {
         unsafe { aster_mutex_lock(self.raw) }
         var s = Slot<T> { p: self.value }
-        let r = f(inout s[0])
+        let r = f(inout s.value())
         unsafe { aster_mutex_unlock(self.raw) }
         return r
     }
@@ -136,7 +136,7 @@ impl<T> Shared<T> {
     // Runs f with the value and gives back its result.
     pub fn read<R>(self, f: inout fn(T) -> R) -> R {
         let s = Slot<T> { p: self.value }
-        return f(s[0])
+        return f(s.value())
     }
 }
 

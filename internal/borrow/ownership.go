@@ -175,7 +175,7 @@ func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
 		return
 	}
 	c.scopes = nil
-	c.body = body{inView: sig.View}
+	c.body = body{inView: sig.View && !sig.Borrow}
 	c.holds, c.writes = nil, nil
 	c.pushScope() // scope 0: parameters
 	for _, p := range sig.Params {
@@ -237,7 +237,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 				}
 				if c.checked.PlaceReturns[sid] {
 					if !c.isSelfPlace(s.Expr) {
-						c.diags.Add(c.file.Exprs[s.Expr].Span, "a borrow accessor must return a field or element of self, or a Ptr to the element")
+						c.diags.Add(c.file.Exprs[s.Expr].Span, "a borrow accessor must return a field or element of self, or a Ptr to one")
 					}
 					c.checkRead(s.Expr)
 					return
@@ -329,7 +329,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		// whichever arm runs, the value is gone afterwards and no drop flag is needed.
 		// A move-only value without a drop, such as Option<JoinHandle>, is owned the same way, with nothing to drop.
 		k := c.file.Exprs[s.Expr].Kind
-		owning := scrutT != nil && !scrutT.IsCopy && (s.Sink || k == ast.ExprCall || k == ast.ExprStructLit)
+		owning := scrutT != nil && !scrutT.IsCopy && (s.Sink || k == ast.ExprCall && c.checked.PlaceCall(s.Expr) == nil || k == ast.ExprStructLit)
 		c.holdsScope(func() {
 			switch {
 			case s.Sink:
@@ -504,6 +504,11 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 				c.diags.Add(e.Span, "cannot move non-@copy value out of slice index")
 				return
 			}
+		case ast.ExprCall:
+			if sig := c.checked.PlaceCall(eid); sig != nil {
+				c.diags.Add(e.Span, "cannot move out of %s(): it gives a place in the value it is called on; take a copy with clone()", sig.Name)
+				return
+			}
 		case ast.ExprTry:
 			c.checkTry(eid, e, true)
 			return
@@ -618,7 +623,7 @@ func (c *checker) visit(eid ast.ExprID) {
 
 	case ast.ExprCall:
 		c.checkCall(eid, e)
-		if sig := c.checked.MethodCalls[eid]; sig != nil && sig.View {
+		if sig := c.checked.MethodCalls[eid]; sig != nil && sig.View && !sig.Borrow {
 			if sl, path := c.holdPath(eid); sl != nil {
 				c.holds = append(c.holds, hold{slot: sl, path: path, owner: eid, view: sig.Name})
 			}
@@ -817,7 +822,7 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 	}
 	if paramOffset == 1 {
 		rt := c.checked.ExprTypes[callee.LHS]
-		recvRef := (sig.Params[0].Mode == ast.ModeInout && !sig.View) || (rt != nil && !rt.IsCopy)
+		recvRef := (sig.Params[0].Mode == ast.ModeInout && !sig.View) || sig.Borrow || (rt != nil && !rt.IsCopy)
 		ops = append(ops, operand{expr: callee.LHS, move: sig.Params[0].Mode == ast.ModeSink, ref: recvRef})
 	}
 	for i, a := range e.Args {
@@ -874,6 +879,11 @@ func (c *checker) checkSinkCallee(eid ast.ExprID) bool {
 	case ast.ExprIndex:
 		c.diags.Add(e.Span, "cannot call a sink fn inside a container: the call would use it up and leave a hole; take it out first, for example with pop()")
 		return false
+	case ast.ExprCall:
+		if sig := c.checked.PlaceCall(eid); sig != nil {
+			c.diags.Add(e.Span, "cannot call the sink fn that %s() gives: the call would use it up and leave a hole; take it out first, for example with take() from an Option field", sig.Name)
+			return false
+		}
 	}
 	return true
 }

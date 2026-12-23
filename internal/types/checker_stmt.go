@@ -153,8 +153,15 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			want = nil // a Ptr<T> to the element, or the element itself as a place in self
 		}
 		valType := c.checkExpr(s.Expr, want)
+		if c.curFn.View && c.curFn.Params[0].Mode == ast.ModeInout {
+			if from := c.readOnlyAccessor(s.Expr); from != nil {
+				c.diags.Add(c.file.Exprs[s.Expr].Span, "borrow accessor %q takes `inout self`, so its callers can change what it gives, but %q only lets them read this; take `self`", c.curFn.Name, from.Name)
+			}
+		}
 		if c.curFn.Borrow && valType == c.curFn.PlaceType && valType != Invalid {
 			c.checked.PlaceReturns[sid] = true
+		} else if c.curFn.Borrow && valType != Invalid && valType != c.curFn.Return {
+			c.diags.Add(s.Span, "this accessor gives a place of type %s, but this is %s: return a field or element of self, or a Ptr to one", c.curFn.PlaceType, valType)
 		} else if c.curFn.Return != Invalid && valType != Invalid && valType != c.curFn.Return {
 			c.diags.Add(s.Span, "cannot return value of type %s from function returning %s", valType, c.curFn.Return)
 		}
@@ -274,7 +281,7 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 		}
 		c.checkAssignableAt(e.LHS, nil, calling) // the fields are the element's
 	case ast.ExprCall:
-		// A view's elements can be changed only if the accessor declared `inout self` and the receiver is mutable.
+		// What a named accessor gives can be changed only if it declared `inout self` and the receiver is mutable.
 		// A Ptr's view is unchecked, like every Ptr operation.
 		if sig := c.checked.MethodCalls[target]; sig != nil && sig.View {
 			if sig.Params[0].Mode != ast.ModeInout {
@@ -292,6 +299,28 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 		c.diags.Add(e.Span, "the parameter is an inout callable, which the call may replace: pass a variable or field that holds one, not a closure")
 	default:
 		c.badTarget(e.Span, calling)
+	}
+}
+
+// readOnlyAccessor returns the accessor that makes the place or view at eid read-only, or nil if there is none.
+func (c *Checker) readOnlyAccessor(eid ast.ExprID) *FnSig {
+	for {
+		e := c.file.Exprs[eid]
+		switch e.Kind {
+		case ast.ExprField, ast.ExprIndex:
+			eid = e.LHS
+		case ast.ExprCall:
+			sig := c.checked.MethodCalls[eid]
+			if sig == nil || !sig.View {
+				return nil
+			}
+			if sig.Params[0].Mode != ast.ModeInout {
+				return sig
+			}
+			eid = c.file.Exprs[e.LHS].LHS
+		default:
+			return nil
+		}
 	}
 }
 
@@ -435,7 +464,7 @@ func (c *Checker) checkForEach(sid ast.StmtID, s ast.Stmt) {
 	case t.Kind == KindSlice:
 		elem = t.Elem
 		c.checked.ForEach[sid] = nil
-	case t.Kind == KindStruct && t.Methods["as_slice"] != nil && t.Methods["as_slice"].View && len(t.Methods["as_slice"].Params) == 1:
+	case t.Kind == KindStruct && t.Methods["as_slice"] != nil && t.Methods["as_slice"].Return.Kind == KindSlice && t.Methods["as_slice"].View && len(t.Methods["as_slice"].Params) == 1:
 		sig := t.Methods["as_slice"]
 		c.checkMethodVisible(t, sig, c.file.Exprs[s.Expr].Span)
 		elem = sig.Return.Elem
