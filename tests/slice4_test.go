@@ -52,10 +52,10 @@ fn main() -> i32 {
 	if err != nil {
 		t.Fatalf("CheckSource failed:\n%s", diagText)
 	}
-	defCount := strings.Count(cSrc, "aster_main_max(")
+	defCount := strings.Count(cSrc, "aster_main_F_max(")
 	// Expected: 1 forward proto + 1 function def + 2 call sites = 4 occurrences,
-	// and specifically only 1 function body opening `aster_main_max(...) {`.
-	bodyCount := strings.Count(cSrc, "void aster_main_max(")
+	// and specifically only 1 function body opening `aster_main_F_max(...) {`.
+	bodyCount := strings.Count(cSrc, "void aster_main_F_max(")
 	if bodyCount != 2 { // 1 prototype + 1 definition
 		t.Fatalf("expected 1 prototype + 1 single polymorphic definition of max (2 matches), got %d (total refs=%d)\nC:\n%s", bodyCount, defCount, cSrc)
 	}

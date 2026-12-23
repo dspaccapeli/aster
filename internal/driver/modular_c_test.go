@@ -112,6 +112,41 @@ fn main() -> i32 {
 	}
 }
 
+// An Aster function's name in C is its own, whatever its package and the C code around it are called.
+func TestFunctionNamesInCDoNotClash(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+	}{
+		{"the package's own C file", map[string]string{
+			"task/task.aster": "extern \"C\" fn aster_task_yield() -> i32\npub fn yield() -> i32 { unsafe { return aster_task_yield() } }\n",
+			"task/task.c":     "#include <runtime.h>\nint32_t aster_task_yield(void) { return 0; }\n",
+			"app/main.aster":  "import \"task\"\nfn main() -> i32 { return task.yield() }\n",
+		}},
+		{"the runtime", map[string]string{
+			"str/str.aster":  "pub fn retain(x: i32) -> i32 { return x }\n",
+			"app/main.aster": "import \"str\"\nfn main() -> i32 { return str.retain(0) }\n",
+		}},
+		{"a package inside another", map[string]string{
+			"a/a.aster":      "pub fn sb_c() -> i32 { return 1 }\n",
+			"a/b/b.aster":    "pub fn c() -> i32 { return 2 }\n",
+			"app/main.aster": "import \"a\"\nimport \"a/b\"\nfn main() -> i32 { return a.sb_c() + b.c() - 3 }\n",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeProject(t, tc.files)
+			opts := packageOptions(t)
+			opts.Output = filepath.Join(root, "app_bin")
+			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+				t.Fatalf("build: %v", err)
+			}
+			if out, err := exec.Command(opts.Output).CombinedOutput(); err != nil {
+				t.Fatalf("run: %v\n%s", err, out)
+			}
+		})
+	}
+}
+
 // TestPackageCompanionCFileAndIncrementalCache verifies that any package (not just std/*) can ship
 // companion .c/.h files, and editing a package's .c file rebuilds only that package.
 func TestPackageCompanionCFileAndIncrementalCache(t *testing.T) {

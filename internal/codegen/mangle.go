@@ -38,9 +38,11 @@ func SanitizePkgName(pkgPath string) string {
 	return sb.String()
 }
 
-// MangleFn produces a deterministic, C-safe symbol name for an Aster function.
+// MangleFn produces a deterministic, C-safe symbol name for an Aster function. The F keeps it apart from what C code calls
+// aster_<package>_<function>, in the runtime or in the package's own .c file. It also shows where the package's name ends,
+// since SanitizePkgName never writes _F: a function sb_c of package a is not c of package a/b.
 func MangleFn(pkgName, fnName string) string {
-	return fmt.Sprintf("aster_%s_%s", SanitizePkgName(pkgName), sanitizeIdent(fnName))
+	return fmt.Sprintf("aster_%s_F_%s", SanitizePkgName(pkgName), sanitizeIdent(fnName))
 }
 
 // MangleMethod produces a deterministic, C-safe symbol name for a method on a type.
