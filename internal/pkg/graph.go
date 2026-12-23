@@ -29,9 +29,18 @@ type Package struct {
 	// Immutable is true for std/* and content-addressed locked dependencies (git/url), which may be
 	// cached in the machine-wide shared build cache.
 	Immutable bool
+	// SourceRoot is set for std/* and locked dependencies, whose import paths say what their sources are wherever they
+	// are: it is the directory of the "std" or "@org/pkg" that ImportPath starts with. It is "" for the project's own,
+	// vendored and path packages.
+	SourceRoot string
 	// Link lists the installed C libraries named by `link` in the aster.pkg of the project or dependency this package
 	// belongs to.
 	Link []CLibrary
+}
+
+// SourceName names one of the package's files by its import path, as std/vec/vec.aster.
+func (p *Package) SourceName(file string) string {
+	return p.ImportPath + "/" + filepath.Base(file)
 }
 
 // Prelude is the package whose Option and Result every package sees without importing it.
@@ -78,6 +87,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		dir       string
 		depName   string
 		depRoot   string // the dependency's own root, which may hold its aster.pkg
+		srcRoot   string // see Package.SourceRoot
 		immutable bool
 	}
 
@@ -148,7 +158,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				}
 				cand := filepath.Join(base, subRel)
 				if isDir(cand) {
-					return resolved{dir: cand, depName: depName, depRoot: base, immutable: true}, nil
+					return resolved{dir: cand, depName: depName, depRoot: base, srcRoot: base, immutable: true}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in %s (looked in %s)", impPath, depName, cand)
 			}
@@ -211,7 +221,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			sub := strings.TrimPrefix(impPath, "std/")
 			cand := filepath.Join(opts.StdDir, filepath.FromSlash(sub))
 			if isDir(cand) {
-				return resolved{dir: cand, immutable: true}, nil
+				return resolved{dir: cand, srcRoot: opts.StdDir, immutable: true}, nil
 			}
 		}
 		if strings.HasPrefix(impPath, "@") {
@@ -331,6 +341,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			ImplicitPrelude: implicit,
 			DepName:         res.depName,
 			Immutable:       res.immutable,
+			SourceRoot:      res.srcRoot,
 			Link:            manifest.Link,
 		}
 		pkgs[impPath] = p

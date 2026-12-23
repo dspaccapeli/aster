@@ -226,8 +226,14 @@ func TestCheckoutStdEditTakesEffect(t *testing.T) {
 			t.Fatalf("with probe returning %d: %v\n%s", n, err, out)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(cache, "toolchain")); err == nil {
-		t.Error("the embedded std was unpacked, though the checkout has one")
+	copies, err := filepath.Glob(filepath.Join(cache, "toolchain", "*"))
+	if err != nil || len(copies) != 2 {
+		t.Errorf("want a copy of each version of the checkout's std, got %v, %v", copies, err)
+	}
+	for _, dir := range copies {
+		if _, err := os.Stat(filepath.Join(dir, "std", "io", "probe.aster")); err != nil {
+			t.Errorf("the embedded std was unpacked, though the checkout has one: %v", err)
+		}
 	}
 }
 

@@ -902,7 +902,8 @@ allow_unsafe = ["@aster/task"]
 - The compiler looks for `std/` and the runtime in `$ASTER_HOME`, the working directory and its parents, the source
   file's directory and its parents, and beside its own binary or in the folder above it. Failing those, it uses the
   copy embedded in its binary, unpacked into `<cache>/toolchain/<hash>/` on first use.
-  Aster restores this copy if it is missing or its contents have changed.
+  Aster restores this copy if it is missing or its contents have changed. A `std/` and runtime found on disk are copied
+  there too when something is compiled with them (§8.5).
 
 ### 7.2 Calling C
 
@@ -1107,6 +1108,35 @@ what the generated C computes besides them defined.
   (`-Wl,-cache_path_lto,<cache>/lto`). Without an lld from clang's LLVM release or a newer one (an older lld cannot
   read clang's bitcode), clang falls back to full LTO (`-flto`), which re-optimizes the whole program on one core at
   every link; gcc uses its own LTO (`-flto=auto`).
+
+### 8.5 Source Paths in Panics and Debug Information
+The objects of `std/*`, the runtime and locked dependencies are shared by every project on the machine (§7.1), so they do
+not depend on where their sources were when they were compiled. Moving or deleting a checkout neither recompiles anything
+nor makes a panic name a file that is gone.
+
+- **Panics** and the C compiler's messages name shared files by package, C files and headers included:
+  `std/vec/vec.aster:102`, `std/core/core.c:34`, `runtime/runtime.h:340`, `@org/pkg/file.aster:5`. The project's own,
+  vendored and `path` packages keep their paths, and so does a package of `std/` that is itself built or tested. Errors of
+  `aster check` and `aster build` in Aster code always give the file's path.
+- **Debug information** of a dev build leads to a copy in the shared cache, in a directory named after its contents, so
+  gdb and lldb show the sources that were compiled with nothing to set up, whatever has happened to the checkout since:
+
+  | Sources | Directory |
+  | :--- | :--- |
+  | `std/`, `runtime/` | `<cache>/toolchain/<hash>/`, for a checkout as for the copy embedded in the compiler |
+  | A locked dependency | `<cache>/src/<sha256>/`, with the SHA-256 in `aster.lock` |
+
+- **On another machine**, or once the cache is cleared, say where the sources are now. A standalone compiler of the same
+  version unpacks the same `<hash>`, and `aster env` prints where. A checkout of that version will do as well:
+  ```sh
+  (gdb)  set substitute-path <cache>/toolchain/<hash> /path/to/aster
+  (lldb) settings set target.source-map <cache>/toolchain/<hash> /path/to/aster
+  ```
+  To map everything to a copy of the cache, give the two cache directories instead. The debugger shows the old path: in
+  gdb `info source`, in lldb `source list -n <function>`.
+- C files that shared code reads from `std/` and the runtime count by their contents, not by path or time, when Aster
+  decides what to recompile (§7.2). The C files of locked dependencies need a compiler with `-fmacro-prefix-map`: gcc 8 or
+  clang 10.
 
 ---
 

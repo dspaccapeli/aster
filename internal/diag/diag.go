@@ -84,6 +84,21 @@ func (fs *FileSet) AddFiles(names []string, srcs [][]byte) *File {
 	return f
 }
 
+// Rename gives files the new names that names holds for them, in the positions asked for from now on.
+func (fs *FileSet) Rename(names map[string]string) {
+	rename := func(name *string) {
+		if to, ok := names[*name]; ok {
+			*name = to
+		}
+	}
+	for _, f := range fs.files {
+		rename(&f.Name)
+		for i := range f.parts {
+			rename(&f.parts[i].name)
+		}
+	}
+}
+
 // Excerpt is a piece of a source file, starting on the given line.
 type Excerpt struct {
 	File string `json:"file"`

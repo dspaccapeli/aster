@@ -3,6 +3,8 @@ package driver
 import (
 	"fmt"
 	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -50,9 +52,19 @@ func cDependencyFlags(flags []string, depFile string) ([]string, bool) {
 	return append(out, "-MD", "-MF", depFile), reliable
 }
 
-// cInputStamps records files read by the C compiler, or returns nil if the dependency data is incomplete.
-func cInputStamps(depFiles []string) map[string]string {
-	stamps := make(map[string]string)
+// cInputs are the files that the C compiler read for a package's objects.
+type cInputs struct {
+	// Stamps has the stamps of files by path.
+	Stamps map[string]string `json:"stamps,omitempty"`
+	// Shared has the hashes of files of std and the runtime by name, as std/core/core.c. The next build may find the
+	// same files in another directory.
+	Shared map[string]string `json:"shared,omitempty"`
+}
+
+// readCInputs records the files that depFiles list, or returns nil if the dependency data is incomplete. sharedDir is the
+// copy of std and the runtime that the C compiler read (see sharedSources), and inShared says that it ran there.
+func readCInputs(depFiles []string, sharedDir string, inShared bool) *cInputs {
+	in := &cInputs{Stamps: make(map[string]string), Shared: make(map[string]string)}
 	for _, depFile := range depFiles {
 		data, err := os.ReadFile(depFile)
 		if err != nil {
@@ -65,20 +77,37 @@ func cInputStamps(depFiles []string) map[string]string {
 			return nil
 		}
 		for _, f := range inputs {
+			name, shared := strings.CutPrefix(f, sharedDir+"/")
+			if shared || inShared && !filepath.IsAbs(f) {
+				data, err := os.ReadFile(filepath.Join(sharedDir, name))
+				if err != nil {
+					return nil
+				}
+				in.Shared[path.Clean(name)] = pkg.HashBytes(data)
+				continue
+			}
 			stamp, ok := fileStamp(f)
 			if !ok {
 				return nil
 			}
-			stamps[f] = stamp
+			in.Stamps[f] = stamp
 		}
 	}
-	return stamps
+	return in
 }
 
-// cInputsUnchanged reports whether every C input still has its stamp.
-func cInputsUnchanged(stamps map[string]string) bool {
-	for f, want := range stamps {
+// unchanged reports whether every file still is as it was, those of std and the runtime wherever this build has them.
+func (in *cInputs) unchanged(shared *sharedSources) bool {
+	if in == nil {
+		return true // no C but what the compiler generated
+	}
+	for f, want := range in.Stamps {
 		if stamp, ok := fileStamp(f); !ok || stamp != want {
+			return false
+		}
+	}
+	for name, want := range in.Shared {
+		if hash, ok := shared.hash(name); !ok || hash != want {
 			return false
 		}
 	}

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -70,7 +71,7 @@ type pkgMeta struct {
 	IsTest         bool              `json:"is_test,omitempty"`
 	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
 	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
-	CInputs        map[string]string `json:"c_inputs,omitempty"` // stamps of files the C compiler read
+	CInputs        *cInputs          `json:"c_inputs,omitempty"`
 }
 
 // identity is what a package's objects were built from: its sources, its dependencies' interfaces and the toolchain.
@@ -377,7 +378,11 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		return nil, err
 	}
 	// Key both local and shared global cache directories by toolchain so toggling --release, --cc, or sanitizers reuses prior builds.
-	cacheDir := filepath.Join(baseCacheDir, toolchain[:16])
+	// The paths are absolute, since the C compiler runs in another directory for some packages.
+	cacheDir, err := filepath.Abs(filepath.Join(baseCacheDir, toolchain[:16]))
+	if err != nil {
+		return nil, err
+	}
 	incDir := filepath.Join(cacheDir, "include")
 	if err := os.MkdirAll(incDir, 0755); err != nil {
 		return nil, err
@@ -385,8 +390,13 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 
 	globDir := cacheDir
 	globIncDir := incDir
+	sourcesDir := baseCacheDir
 	if gBase := resolveGlobalCacheDir(opts); gBase != "" && gBase != opts.CacheDir {
-		globDir = filepath.Join(gBase, "build", toolchain[:16])
+		sourcesDir = gBase
+		globDir, err = filepath.Abs(filepath.Join(gBase, "build", toolchain[:16]))
+		if err != nil {
+			return nil, err
+		}
 		globIncDir = filepath.Join(globDir, "include")
 		if err := os.MkdirAll(globIncDir, 0755); err != nil {
 			return nil, err
@@ -396,6 +406,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	// ThinLTO's cache of generated code sits with the machine-wide objects: most of a program's code is std's.
 	ccCfg.LTOCacheDir = filepath.Join(globDir, "lto")
 
+	shared := newSharedSources(pkgs, runtimeDir, sourcesDir)
 	allowedUnsafe := manifest.AllowUnsafeSet()
 	libs := make(cLibs)
 	ifaces := make(map[string]*pkg.Interface)
@@ -447,6 +458,13 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err != nil {
 			return nil, err
 		}
+		byName := p.SourceRoot != "" && !isMain // see sharedSources; whoever builds one of them itself is working on it
+		if byName {
+			src.names = make(map[string]string, len(p.Files))
+			for _, f := range p.Files {
+				src.names[f] = p.SourceName(f)
+			}
+		}
 
 		libCflags, err := libs.cflags(p)
 		if err != nil {
@@ -484,7 +502,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			meta.IsMain == isMain &&
 			meta.IsTest == (isMain && opts.TestMode) &&
 			maps.Equal(meta.DepIfaceHashes, depHashes) &&
-			cInputsUnchanged(meta.CInputs) &&
+			meta.CInputs.unchanged(shared) &&
 			allObjsExist && fileExists(ifacePath) && fileExists(headerPath) {
 			if err := checkAllowUnsafe(p, meta.UsesUnsafe, meta.UnsafeReason, allowedUnsafe); err != nil {
 				return nil, err
@@ -514,6 +532,21 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		var perType *pkg.Interface // only link-time optimization can make use of versions per type
 		if ccCfg.lto() != ltoNone {
 			perType = cp.iface
+		}
+		sharedDir, err := shared.dir()
+		if err != nil {
+			return nil, err
+		}
+		var ccDir string       // where the C compiler runs, if not in the working directory
+		var nameFlags []string // for the names of files
+		runtimeInc := filepath.Join(sharedDir, "runtime")
+		if byName {
+			ccDir, runtimeInc = sharedDir, "runtime"
+			if p, err = fromSharedDir(p); err != nil {
+				return nil, err
+			}
+			nameFlags = lockedNameFlags(ccCfg, p)
+			libCflags = slices.Concat(nameFlags, absIncludeFlags(libCflags))
 		}
 		var headerC, sourceC string
 		if isMain && opts.TestMode {
@@ -555,9 +588,15 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if pkgIncDir != incDir && pkgIncDir != globIncDir {
 			incDirs = append(incDirs, pkgIncDir)
 		}
-		incDirs = append(incDirs, runtimeDir, incDir)
-		if globIncDir != incDir {
+		incDirs = append(incDirs, runtimeInc)
+		if !prebuilt { // which uses no package of the project, and must not read a file that an old build left there
+			incDirs = append(incDirs, incDir)
+		}
+		if prebuilt || globIncDir != incDir {
 			incDirs = append(incDirs, globIncDir)
+		}
+		if ccDir != "" {
+			incDirs = append(incDirs, ".")
 		}
 
 		meta := pkgMeta{
@@ -570,7 +609,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			UsesUnsafe:     cp.usesUnsafe,
 			UnsafeReason:   cp.unsafeReason,
 		}
-		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles), reliableDeps: true}
+		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles), reliableDeps: true, inShared: byName}
 		// Track transitive includes for both wrappers and companion C, even without link.
 		depFlags := func(obj string) []string {
 			depFile := obj + ".d"
@@ -579,15 +618,15 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			pending.reliableDeps = pending.reliableDeps && reliable
 			return flags
 		}
-		var cflags []string
+		cflags := nameFlags
 		if codegen.CallsC(cp.checked) {
 			cflags = depFlags(objPath)
 		}
 		pkgIdx := len(metas)
-		jobs = append(jobs, compileJob{cFile: cPath, incDirs: incDirs, cflags: cflags, outObj: objPath, pkgIdx: pkgIdx, prebuilt: prebuilt})
+		jobs = append(jobs, compileJob{dir: ccDir, cFile: cPath, incDirs: incDirs, cflags: cflags, outObj: objPath, pkgIdx: pkgIdx, prebuilt: prebuilt})
 		for i, cf := range p.CFiles {
-			flags := append([]string{"-I", p.Dir, "-I", runtimeDir}, depFlags(cObjPaths[i])...)
-			jobs = append(jobs, compileJob{cFile: cf, incDirs: incDirs, cflags: flags, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
+			flags := append([]string{"-I", p.Dir, "-I", runtimeInc}, depFlags(cObjPaths[i])...)
+			jobs = append(jobs, compileJob{dir: ccDir, cFile: cf, incDirs: incDirs, cflags: flags, outObj: cObjPaths[i], pkgIdx: pkgIdx, prebuilt: prebuilt})
 		}
 		// If the compiler produces no dependency file, an old one must not vouch for the new object.
 		for _, depFile := range pending.depFiles {
@@ -610,9 +649,14 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		keyPath := obj + ".key"
 		if key, err := os.ReadFile(keyPath); err != nil || string(key) != toolchain || !fileExists(obj) {
 			_ = os.Remove(keyPath)
+			sharedDir, err := shared.dir()
+			if err != nil {
+				return nil, err
+			}
 			jobs = append(jobs, compileJob{
-				cFile:    src,
-				incDirs:  []string{runtimeDir},
+				dir:      sharedDir,
+				cFile:    "runtime/" + filepath.Base(src),
+				incDirs:  []string{"runtime"},
 				outObj:   obj,
 				pkgIdx:   -1,
 				keyPath:  keyPath,
@@ -650,7 +694,11 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 				continue
 			}
 			if len(m.depFiles) > 0 && m.reliableDeps {
-				m.meta.CInputs = cInputStamps(m.depFiles)
+				sharedDir, err := shared.dir()
+				if err != nil {
+					return nil, err
+				}
+				m.meta.CInputs = readCInputs(m.depFiles, sharedDir, m.inShared)
 			}
 			cacheable := len(m.depFiles) == 0 || m.meta.CInputs != nil
 			identity := m.meta.identity()
@@ -690,7 +738,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if opts.TestMode {
 			name += "_test"
 		}
-		outBin = filepath.Join(cacheDir, "bin", name)
+		outBin = filepath.Join(baseCacheDir, toolchain[:16], "bin", name)
 	}
 	linkStart := time.Now()
 	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, libs.linkFlags(pkgs), outBin)
@@ -704,6 +752,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 }
 
 type compileJob struct {
+	dir      string // where the C compiler runs, if not in the working directory
 	cFile    string
 	incDirs  []string
 	cflags   []string // of the installed C libraries the file uses
@@ -719,6 +768,7 @@ type pendingMeta struct {
 	meta             pkgMeta
 	depFiles         []string // where the C compiler lists the inputs of the package's C compilation
 	reliableDeps     bool     // false when a library directly forwards dependency options to the preprocessor
+	inShared         bool     // the C compiler ran in the directory of sharedSources
 	firstObj, endObj int      // the package's range of objects to link
 }
 
@@ -729,7 +779,7 @@ func compileJobsParallel(cfg CCConfig, jobs []compileJob) ([]error, time.Duratio
 	runJob := func(i int) {
 		j := jobs[i]
 		s := time.Now()
-		errs[i] = compileToObjectAtomic(cfg, j.cFile, j.incDirs, j.cflags, j.outObj, j.prebuilt)
+		errs[i] = compileToObjectAtomic(cfg, j.dir, j.cFile, j.incDirs, j.cflags, j.outObj, j.prebuilt)
 		times[i] = time.Since(s)
 	}
 	sum := func() time.Duration {
@@ -787,14 +837,14 @@ func fileExists(path string) bool {
 }
 
 // compileToObjectAtomic compiles cFile into a temp object in outObj's directory and renames it into place.
-func compileToObjectAtomic(cfg CCConfig, cFile string, includeDirs, cflags []string, outObj string, prebuilt bool) error {
+func compileToObjectAtomic(cfg CCConfig, dir, cFile string, includeDirs, cflags []string, outObj string, prebuilt bool) error {
 	f, err := os.CreateTemp(filepath.Dir(outObj), ".tmp-*.o")
 	if err != nil {
 		return err
 	}
 	f.Close()
 	defer os.Remove(f.Name()) // does nothing once it is renamed
-	if err := CompileToObject(cfg, cFile, includeDirs, cflags, f.Name(), prebuilt); err != nil {
+	if err := CompileToObject(cfg, dir, cFile, includeDirs, cflags, f.Name(), prebuilt); err != nil {
 		return err
 	}
 	return os.Rename(f.Name(), outObj)

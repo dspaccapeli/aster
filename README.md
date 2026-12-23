@@ -88,7 +88,7 @@ go build -o aster ./cmd/aster
 ./aster env                                    # print the version and where std, the runtime, the cache and the C compiler are
 ```
 
-The binary carries `std/` and `runtime/`, so it also works copied anywhere on its own: when it finds no checkout around it, it unpacks them into the cache on first use (`$ASTER_CACHE_DIR`, or else `~/.cache/aster/` on Linux and `~/Library/Caches/aster/` on macOS). Inside a checkout, the checkout's `std/` and `runtime/` are used, so edits to them take effect without rebuilding the compiler.
+The binary carries `std/` and `runtime/`, so it also works copied anywhere on its own: when it finds no checkout around it, it unpacks them into the cache on first use (`$ASTER_CACHE_DIR`, or else `~/.cache/aster/` on Linux and `~/Library/Caches/aster/` on macOS). Inside a checkout, the checkout's `std/` and `runtime/` are used, so edits to them take effect without rebuilding the compiler. Panics name them the same way in both cases (`std/vec/vec.aster:102`), and debuggers find the sources by themselves ([SPEC §8.5](SPEC.md#85-source-paths-in-panics-and-debug-information)).
 
 ### Calling installed C libraries
 

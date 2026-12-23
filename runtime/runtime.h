@@ -97,6 +97,9 @@ static inline AsterStr aster_str_lit(const char* ptr, size_t len) {
     return s;
 }
 
+/* What a panic in this header calls it. __FILE__ would say where the runtime was when the object was compiled. */
+#define ASTER_RUNTIME_H "runtime/runtime.h"
+
 _Noreturn static inline void aster_panic(const char* msg, const char* file, int line) {
     fflush(stdout);
     fprintf(stderr, "panic at %s:%d: %s\n", file, line, msg);
@@ -334,7 +337,7 @@ static inline void aster_format_float(char* buf, double v, bool single) {
 static inline void* aster_alloc(size_t size) {
     void* p = malloc(size == 0 ? 1 : size);
     if (!p) {
-        aster_panic("out of memory", __FILE__, __LINE__);
+        aster_panic("out of memory", ASTER_RUNTIME_H, __LINE__);
     }
     return p;
 }
@@ -342,7 +345,7 @@ static inline void* aster_alloc(size_t size) {
 static inline void* aster_realloc(void* ptr, size_t size) {
     void* p = realloc(ptr, size == 0 ? 1 : size);
     if (!p) {
-        aster_panic("out of memory", __FILE__, __LINE__);
+        aster_panic("out of memory", ASTER_RUNTIME_H, __LINE__);
     }
     return p;
 }
@@ -399,7 +402,7 @@ static inline AsterStr aster_str_from_bytes(const uint8_t* src, size_t len) {
         return aster_str_lit("", 0);
     }
     if (len > SIZE_MAX - sizeof(AsterTextBlock) - 1) {
-        aster_panic("allocation too large", __FILE__, __LINE__);
+        aster_panic("allocation too large", ASTER_RUNTIME_H, __LINE__);
     }
     AsterTextBlock* b = (AsterTextBlock*)aster_alloc(sizeof(AsterTextBlock) + len + 1);
     memcpy(b->bytes, src, len);
