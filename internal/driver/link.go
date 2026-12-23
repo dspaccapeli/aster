@@ -46,6 +46,9 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, l
 		objFiles[i] = o.path
 	}
 	if info, err := os.Stat(absOut); err == nil && !info.Mode().IsRegular() {
+		if info.IsDir() {
+			return false, fmt.Errorf("cannot write the program to %s: it is a directory; name another file with -o", absOut)
+		}
 		_ = os.Remove(recordPath)
 		if err := LinkObjects(cfg, objFiles, libFlags, absOut); err != nil {
 			return false, err

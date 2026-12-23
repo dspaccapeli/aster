@@ -328,7 +328,8 @@ func findToolchainSubdir(srcPath, sub, sentinel string, opts Options) (string, e
 	return filepath.Join(dir, sub), nil
 }
 
-// BuildProject compiles a multi-package project in topological order using `.iface` + `.h` + `.o` caching.
+// BuildProject compiles a multi-package project in topological order using `.iface` + `.h` + `.o` caching. Unless opts
+// say otherwise, the program goes in the entry package's directory and is named after it.
 func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) {
 	start := time.Now()
 	pkgs, manifest, resolvedEntry, err := discoverProject(rootDir, entryPkg, opts)
@@ -339,11 +340,17 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 	if manifest != nil {
 		buildRoot = manifest.Dir
 	}
+	if opts.Output == "" {
+		// Not next to the package's directory, which already has that name there.
+		entryDir := filepath.Join(rootDir, filepath.FromSlash(entryPkg))
+		opts.Output = filepath.Join(entryDir, codegen.SanitizePkgName(filepath.Base(entryDir)))
+	}
 	return buildPackages(pkgs, manifest, buildRoot, resolvedEntry, "", opts, start)
 }
 
-// buildPackages compiles and links packages listed dependencies first. Unless opts say otherwise, the local cache
-// and the program go in dir, while immutable std/*, runtime/, and locked dependencies share the global cache.
+// buildPackages compiles and links packages listed dependencies first. The program goes to opts.Output, or in the cache
+// with opts.CacheOutput. Unless opts say otherwise, the local cache goes in dir, while immutable std/*, runtime/, and
+// locked dependencies share the global cache.
 // When singleFile is non-empty, the entry package's own cached artifacts are isolated by filename so sibling
 // standalone files never overwrite each other.
 // start is when the build began, for the report's timings.
@@ -680,8 +687,6 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			name += "_test"
 		}
 		outBin = filepath.Join(cacheDir, "bin", name)
-	} else if outBin == "" {
-		outBin = filepath.Join(dir, codegen.SanitizePkgName(entryPkg))
 	}
 	linkStart := time.Now()
 	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, libs.linkFlags(pkgs), outBin)
