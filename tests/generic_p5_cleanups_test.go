@@ -39,7 +39,7 @@ fn main() -> i32 {
 
 func TestPlainFnValueForTypeParam(t *testing.T) {
 	const want = "42\n42\n21\n21\n10\n"
-	for _, san := range []string{"", "address"} {
+	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, fnAsTypeParamProgram, san))
 		if code != 0 || out != want {
 			t.Fatalf("sanitizer %q: exit %d, output %q, want %q", san, code, out, want)
@@ -100,7 +100,7 @@ fn main() -> i32 {
 
 func TestGenericSliceLiterals(t *testing.T) {
 	const want = "1\ndrop a\ndrop b\n1\ndrop a\ndrop c\ndrop d\n2\n"
-	for _, san := range []string{"", "address"} {
+	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericSliceLiteralProgram, san))
 		if code != 0 || out != want {
 			t.Fatalf("sanitizer %q: exit %d, output:\n%s\nwant:\n%s", san, code, out, want)

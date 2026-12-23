@@ -75,8 +75,8 @@ fn struct_and_vec_drop() {
 		t.Fatalf("BuildProject failed: %v", err)
 	}
 
-	// Run aster test (both plain and under AddressSanitizer).
-	for _, san := range []string{"", "address"} {
+	// Run aster test, plain and under the sanitizers.
+	for _, san := range append([]string{""}, sanitizerModes()...) {
 		var out bytes.Buffer
 		sum, err := driver.RunTests(appDir, driver.TestOptions{
 			Build:  testBuildOpts(san),

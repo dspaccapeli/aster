@@ -443,7 +443,7 @@ fn main() -> i32 {
 
 func TestOwnedClosuresToGenericMethods(t *testing.T) {
 	const want = "42\n14\ntrue\n5\n7\n"
-	for _, san := range []string{"", "address"} {
+	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericMethodClosures, san))
 		if code != 0 || out != want {
 			t.Fatalf("sanitizer %q: exit %d, output %q, want %q", san, code, out, want)
@@ -482,7 +482,7 @@ fn main() -> i32 {
 
 func TestLentClosureInsideGenericSinkFn(t *testing.T) {
 	const want = "drop ok\nok\n"
-	for _, san := range []string{"", "address"} {
+	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, lentInsideGenericSink, san))
 		if code != 0 || out != want {
 			t.Fatalf("sanitizer %q: exit %d, output %q, want %q", san, code, out, want)

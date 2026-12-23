@@ -28,14 +28,15 @@ func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, meth
 	}
 	pt := e.checked.ExprTypes[callee.LHS]
 	op := method[len("ptr."):]
-	recv := e.renderExpr(callee.LHS)
-	var args []string
-	if op == "write" {
-		args = []string{e.renderConsumed(ex.Args[0])} // copied into the slot right away
-	} else {
-		args = e.renderArgs(ex.Args)
-	}
-	val := e.ptrOp(op, pt, recv, eid, args)
+	ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
+	args := e.renderOrdered(ids, func(i int) (string, string) {
+		ct := e.valCType(e.checked.ExprTypes[ids[i]])
+		if op == "write" && i == 1 {
+			return e.renderConsumed(ids[i]), ct // copied into the slot right away
+		}
+		return e.renderExpr(ids[i]), ct
+	})
+	val := e.ptrOp(op, pt, args[0], eid, args[1:])
 	if (op == "read" || op == "take") && opaque(pt.Elem) && !consumed {
 		// val points into the slot, which may be freed or overwritten while the value is still in use: the value
 		// gets storage of its own. As for every other generic value made in storage, the copy is hoisted with the

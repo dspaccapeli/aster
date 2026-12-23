@@ -149,7 +149,7 @@ fn main() -> i32 {
 `,
 	})
 
-	for _, san := range []string{"", "address"} {
+	for _, san := range append([]string{""}, sanitizerModes()...) {
 		bopts := testBuildOpts(san)
 		bopts.Output = filepath.Join(tmp, "app_"+san)
 		rep, err := driver.BuildProject(tmp, "app", bopts)
