@@ -145,6 +145,15 @@ func hoverExpr(res *driver.AnalysisResult, eid ast.ExprID, off int) *Hover {
 			}
 			return makeHover(res.FileSet, e.Span, st.String())
 		}
+
+	case ast.ExprLambda:
+		if info := cf.Lambdas[eid]; info != nil {
+			for _, cp := range info.Captures {
+				if spanContains(cp.Span, off) {
+					return makeHover(res.FileSet, cp.Span, fmt.Sprintf("%s: %s", cp.Name, cp.Type))
+				}
+			}
+		}
 	}
 
 	if t := exprType(cf, eid); t != nil {
