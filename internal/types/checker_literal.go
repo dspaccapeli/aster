@@ -177,15 +177,12 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		return Invalid
 	}
 	switch e.Op {
-	case lexer.Plus, lexer.Minus, lexer.Star, lexer.Slash, lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
+	case lexer.Plus, lexer.Minus, lexer.Star, lexer.Slash:
 		if !lt.IsNumeric() || lt != rt {
 			c.diags.Add(e.Span, "operator %s requires matching number operands, got %s and %s", e.Op, lt, rt)
 			return Invalid
 		}
-		switch e.Op {
-		case lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
-			return Bool
-		case lexer.Slash:
+		if e.Op == lexer.Slash {
 			c.checkDivisor(e.RHS)
 		}
 		return lt
@@ -198,36 +195,21 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 			c.checkDivisor(e.RHS)
 		}
 		return lt
-	case lexer.Eq, lexer.NotEq:
+	case lexer.Eq, lexer.NotEq, lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
 		if lt != rt {
 			c.diags.Add(e.Span, "operator %s requires matching operand types, got %s and %s", e.Op, lt, rt)
 			return Invalid
 		}
-		switch {
-		case lt.IsNumeric(), lt == Bool, lt == Str, lt.Kind == KindPtr, lt.Kind == KindCFn:
-			return Bool
-		case lt.Kind == KindTypeParam:
-			eqTrait := c.checked.Traits["Eq"]
-			if eqTrait != nil && lt.HasBound(eqTrait) {
-				c.checked.TraitMethodCalls[eid] = TraitMethodRef{
-					TypeParam: lt,
-					Trait:     eqTrait,
-					Method:    eqTrait.Methods[0],
-				}
-				return Bool
-			}
-			c.diags.Add(e.Span, "operator %s does not work on %s: type parameter does not implement Eq", e.Op, lt)
-		case lt.Kind == KindStruct || lt.Kind == KindEnum:
-			if impl := c.checked.LookupTraitImpl("Eq", lt); impl != nil {
-				c.checked.MethodCalls[eid] = impl.Methods["eq"]
-				return Bool
-			}
-			_, why := c.has(lt, c.builtinTraits["Eq"])
-			c.diags.Add(e.Span, "operator %s does not work on %s: type does not implement Eq%s", e.Op, lt, because(why))
-		default:
-			c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, lt)
+		if lt.IsNumeric() {
+			return Bool // compared by the C operator, so that floats keep the order of IEEE 754
 		}
-		return Invalid
+		if e.Op != lexer.Eq && e.Op != lexer.NotEq {
+			return c.checkComparison(eid, e, lt, c.preludeTrait("Ord"))
+		}
+		if lt == Bool || lt == Str || lt.Kind == KindPtr || lt.Kind == KindCFn {
+			return Bool
+		}
+		return c.checkComparison(eid, e, lt, c.builtinTraits["Eq"])
 	case lexer.AndAnd, lexer.OrOr:
 		if lt != Bool || rt != Bool {
 			c.diags.Add(e.Span, "operator %s requires bool operands, got %s and %s", e.Op, lt, rt)
@@ -235,6 +217,34 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		}
 		return Bool
 	}
+	return Invalid
+}
+
+// checkComparison resolves a comparison of two values of type t to the only method of tr: Eq.eq, or std/core's Ord.cmp,
+// whose result says how they are ordered. tr is nil if the source is checked without std/core.
+func (c *Checker) checkComparison(eid ast.ExprID, e ast.Expr, t *Type, tr *TraitInfo) *Type {
+	if tr == nil {
+		c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, t)
+		return Invalid
+	}
+	if t.Kind == KindTypeParam {
+		if t.HasBound(tr) {
+			c.checked.TraitMethodCalls[eid] = TraitMethodRef{TypeParam: t, Trait: tr, Method: tr.Methods[0]}
+			return Bool
+		}
+		c.diags.Add(e.Span, "operator %s does not work on %s: type parameter does not implement %s", e.Op, t, c.traitLabel(tr))
+		return Invalid
+	}
+	if impl := c.checked.LookupTraitImpl(tr.Key(), t); impl != nil {
+		c.checked.MethodCalls[eid] = impl.Methods[tr.Methods[0].Name]
+		return Bool
+	}
+	if t.Kind != KindStruct && t.Kind != KindEnum {
+		c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, t)
+		return Invalid
+	}
+	_, why := c.has(t, tr)
+	c.diags.Add(e.Span, "operator %s does not work on %s: type does not implement %s%s", e.Op, t, c.traitLabel(tr), because(why))
 	return Invalid
 }
 

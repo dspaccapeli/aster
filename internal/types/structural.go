@@ -57,15 +57,21 @@ func (c *Checker) registerBuiltinTraits() {
 // without std/core has no Display.
 func (c *Checker) findStructuralTraits() {
 	c.structural = []*TraitInfo{c.builtinTraits["Eq"], c.builtinTraits["Hash"], c.builtinTraits["Clone"]}
-	var display *TraitInfo
-	if c.pkgPath == pkg.Prelude {
-		display = c.checked.Traits["Display"]
-	} else if c.prelude != nil {
-		display = c.prelude.traits["Display"]
-	}
-	if display != nil {
+	if display := c.preludeTrait("Display"); display != nil {
 		c.structural = append(c.structural, display)
 	}
+}
+
+// preludeTrait is the trait that std/core declares as name, whether or not this package imports it, or nil if the source
+// is checked without std/core. A trait of the same name in another package is a different one.
+func (c *Checker) preludeTrait(name string) *TraitInfo {
+	if c.pkgPath == pkg.Prelude {
+		return c.checked.Traits[name]
+	}
+	if c.prelude == nil {
+		return nil
+	}
+	return c.prelude.traits[name]
 }
 
 // registerSynthesizedImpl adds the impl of tr for target whose methods code generation writes.

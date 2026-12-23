@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/big"
 	"strconv"
+	"strings"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
@@ -218,8 +219,8 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 			}
 			return &pkg.ConstValue{Bool: ok}
 		}
-		differ := func(d bool) int {
-			if d {
+		number := func(b bool) int {
+			if b {
 				return 1
 			}
 			return 0
@@ -230,9 +231,9 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 		case e.Op == lexer.OrOr:
 			return &pkg.ConstValue{Bool: a.Bool || b.Bool}
 		case opT == Bool:
-			return cmp(differ(a.Bool != b.Bool))
+			return cmp(number(a.Bool) - number(b.Bool))
 		case opT == Str:
-			return cmp(differ(a.Str != b.Str))
+			return cmp(strings.Compare(a.Str, b.Str)) // by bytes, as std/core's Ord for str does
 		case opT.IsFloat():
 			switch e.Op {
 			case lexer.Plus:

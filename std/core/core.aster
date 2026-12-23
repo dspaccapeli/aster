@@ -1,3 +1,16 @@
+// The order of a type's values. `a < b`, `a <= b`, `a > b` and `a >= b` call it for every type but the numbers, which the
+// language compares itself.
+//
+// cmp returns a negative number if self comes before other, 0 if neither comes first, and a positive number if self comes
+// after other. Only the sign means something. An impl has to give one order for all values:
+//
+//   - a.cmp(b) and b.cmp(a) have opposite signs, or both are 0.
+//   - If a comes before b, and b before c, then a comes before c. Values that compare as 0 compare alike with any other.
+//   - If the type has Eq, a.cmp(b) is 0 exactly when a == b. A type ordered by only some of its fields compares the others
+//     last, or writes an Eq that leaves them out as well.
+//
+// The compiler does not check this. Compare numbers with their own cmp instead of subtracting them: a difference can
+// overflow and get the wrong sign. Floats have no Ord, because NaN comes neither before nor after any number.
 pub trait Ord {
     fn cmp(self, other: Self) -> i32
 }
