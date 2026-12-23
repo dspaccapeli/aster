@@ -805,12 +805,21 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
  run_sink([sink r] || { eat(r) })
  peek(r)`), `use of moved value "r"`},
 		{"move out of reusable", m(`let r = mk(1)
- keep([sink r] || { eat(r) })`), `cannot move "r" out of this closure: it can be called again and needs it then`},
+ keep([sink r] || { eat(r) })`), `cannot move "r" out of this closure: it can be called again and needs it then; only a sink fn may use up what it captured`},
 		{"move out of inout fn", m(`let r = mk(1)
  keep_mut([sink r] || { eat(r) })`), `cannot move "r" out of this closure: it can be called again and needs it then`},
 		{"move borrowed out", `fn e(r: R) { keep([sink r] || { peek(r) }) }`, `cannot move out of borrowed parameter "r"`},
 		{"a capture listed twice", m(`let n = 1
  run([n, n] || { let z = n })`), `"n" is listed twice`},
+		{"a kept closure that leaves a capture out of its list", m(`let r = mk(1)
+ keep([] || { peek(r) })`), "this closure uses \"r\" without capturing it: write `[sink r] |...|`"},
+		{"a kept closure without a list", m(`let r = mk(1)
+ keep(|| { peek(r) })`), "this closure uses \"r\" without capturing it: write `[sink r] |...|`"},
+		{"an fn changes what it owns", m(`var n = 0
+ keep([sink n] || { n += 1 })`), "this closure is called as a `fn`, which only reads what it captured, but here it changes \"n\"; only an `inout fn` can"},
+		{"a closure used after it moved", m(`let f: fn() = || {}
+ let g = f
+ f()`), `use of moved value "f"`},
 		{"unknown capture", m(`run([zz] || {})`), `undefined variable "zz" in capture list`},
 		{"capture a function", m(`run([mk] || {})`), `"mk" is not a variable, so a closure uses it without capturing it: leave it out of the list`},
 		{"sink fn borrow capture", m(`let n = 1
