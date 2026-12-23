@@ -513,8 +513,8 @@ fn parallel(f: @sendable fn()) { task.join([f] || f(), [f] || f()) }   // an err
 Callable types may mention type parameters anywhere: `f: fn(T)`, `struct Lazy<T> { f: fn() -> T }`, `Vec<inout fn(T)>`,
 and `Self` in a trait's methods. Closures may be written in generic functions and take values of their type parameters:
 `fn later<T>(sink x: T) -> sink fn() -> T { return [sink x] || x }`. An owned callable may itself be bound to a type
-parameter. A plain `x: T` then borrows it, which is not to be lent one: by its name, `fn show(f: fn())` does not fit an
-`fn(T)` with `T = fn()`, but `|f| show(f)` does.
+parameter. A plain `x: T` then borrows the owned callable, which is not the same as being lent one. So the name of
+`fn show(f: fn())` does not fit an `fn(T)` with `T = fn()`. Write `|f| show(f)` there.
 
 At a call, a closure's parameter types come from the type parameters that the arguments before it have bound, so the
 slice goes first: `count_if(xs, |x| ...)`. A type parameter that is only in the result
