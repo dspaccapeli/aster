@@ -19,7 +19,7 @@ struct Task {
 fn worker(sink t: Task) -> i32 {
     let res = geometry.dot(t.a, t.b)
     t.results.send(res)
-    t.sum.lock(|s| { s += res })
+    t.sum.lock([res] |s| { s += res })
     t.done.add(1)
     return res
 }
@@ -48,7 +48,7 @@ fn main() -> i32 {
     let h2 = thread.spawn([sink t2] || worker(t2))
 
     var r = 0
-    results.each(|v| { r += v }) // ends when both workers, and their senders, are gone
+    results.each([r] |v| { r += v }) // ends when both workers, and their senders, are gone
     let j1 = h1.join()
     let j2 = h2.join()
 

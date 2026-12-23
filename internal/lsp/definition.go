@@ -141,6 +141,15 @@ func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays ma
 			}
 		}
 		return defForTypeOrTraitName(res, e.Pkg, e.Text, overlays)
+
+	case ast.ExprLambda:
+		for _, lc := range e.Captures {
+			if spanContains(lc.Span, off) {
+				if sp, found := findLocalBinding(res.FileSet, file, lc.Name, off); found {
+					return spanToLSPLocation(res.FileSet, sp)
+				}
+			}
+		}
 	}
 
 	return nil

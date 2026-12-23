@@ -14,7 +14,6 @@ trait Ord {
 }
 
 @copy
-@derive(Eq)
 struct Score {
     val: i32,
 }
@@ -117,9 +116,9 @@ fn main() -> i32 {
 	}
 }
 
-func TestSlice04DeriveEqCloneDebug(t *testing.T) {
+func TestSlice04InferredEqCloneDisplay(t *testing.T) {
 	src := `
-@derive(Eq, Clone, Debug)
+import "std/io"
 struct Point {
     x: i32,
     y: i32,
@@ -132,7 +131,7 @@ fn dup<T: Clone>(x: T) -> T {
 fn main() -> i32 {
     let p1 = Point { x: 20, y: 22 }
     let p2 = dup(p1)
-    p2.debug_print()
+    io.print(p2)
     if p1.eq(p2) {
         return p2.x + p2.y // 42
     }
@@ -145,7 +144,7 @@ fn main() -> i32 {
 	}
 	wantOut := "Point { x: 20, y: 22 }"
 	if out != wantOut {
-		t.Fatalf("expected debug_print %q, got %q", wantOut, out)
+		t.Fatalf("expected %q, got %q", wantOut, out)
 	}
 }
 
@@ -194,14 +193,14 @@ fn main() -> i32 { return 0 }
 			wantErr: "returns bool, trait Ord expects i32",
 		},
 		{
-			name: "derive Eq with non-Eq field",
+			name: "comparing a type with a non-Eq field",
 			src: `
-struct Opaque { x: i32 }
-@derive(Eq)
+struct Opaque { x: fn() }
 struct Wrap { o: Opaque }
+fn same(a: Wrap, b: Wrap) -> bool { return a == b }
 fn main() -> i32 { return 0 }
 `,
-			wantErr: "cannot @derive(Eq)",
+			wantErr: `type does not implement Eq: its field "o" of type Opaque does not implement Eq: its field "x" of type fn() -> unit does not implement Eq`,
 		},
 	}
 

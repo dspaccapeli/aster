@@ -242,7 +242,7 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: tok.Text})
 	case lexer.LBracket:
 		if p.captureListAhead() {
-			return p.parseOwnedLambda()
+			return p.parseCapturingLambda()
 		}
 		// Slice literal: [e1, e2, ...]
 		p.advance()
@@ -346,17 +346,29 @@ func (p *Parser) captureListAhead() bool {
 	return false
 }
 
-// parseOwnedLambda parses a closure that owns its captures: `[sink a, b] |x| body`.
-func (p *Parser) parseOwnedLambda() ast.ExprID {
+// parseCapturingLambda parses a closure with a capture list: `[a, sink b] |x| body`.
+func (p *Parser) parseCapturingLambda() ast.ExprID {
 	lb := p.advance()
 	var caps []ast.LambdaCapture
 	for p.cur().Kind != lexer.RBracket && p.cur().Kind != lexer.EOF {
+		if tok := p.cur(); tok.Kind == lexer.KwInout {
+			p.advance()
+			p.diags.Add(tok.Span, "a capture is borrowed or taken with `sink`; an `inout fn` may change what it borrows, so leave `inout` out")
+		}
 		sink := p.accept(lexer.KwSink)
-		nameTok, ok := p.expect(lexer.Ident)
-		if !ok {
+		nameTok := p.cur()
+		if nameTok.Kind == lexer.KwSelf {
+			p.advance()
+		} else if _, ok := p.expect(lexer.Ident); !ok {
 			break
 		}
 		caps = append(caps, ast.LambdaCapture{Name: nameTok.Text, Sink: sink, Span: nameTok.Span})
+		if dot := p.cur(); dot.Kind == lexer.Dot {
+			p.diags.Add(dot.Span, "a capture names a whole variable, so write only %q here", nameTok.Text)
+			for p.accept(lexer.Dot) {
+				p.accept(lexer.Ident)
+			}
+		}
 		if !p.accept(lexer.Comma) {
 			break
 		}
@@ -367,15 +379,15 @@ func (p *Parser) parseOwnedLambda() ast.ExprID {
 	id := p.parseLambda()
 	if id != ast.NoExpr {
 		lam := &p.file.Exprs[id]
-		lam.Owned, lam.Captures = true, caps
+		lam.Captures = caps
 		lam.Span.Start = lb.Span.Start
 	}
 	return id
 }
 
 // parseLambda parses a closure expression: `|a, b| expr`, `|a: T| { stmts }` or `|| expr`.
-// Parameter types and modes are optional here; the checker takes them from the borrow fn(...) type the
-// closure is passed as.
+// Parameter types and modes are optional here; the checker takes them from the callable type expected where the
+// closure is written.
 func (p *Parser) parseLambda() ast.ExprID {
 	tok := p.cur()
 	var params []ast.LambdaParam
@@ -439,7 +451,7 @@ func (p *Parser) genericTypeExprAhead() bool {
 				next := p.peek(i + 1).Kind
 				return next == lexer.Dot || (next == lexer.LBrace && p.allowStructLit)
 			}
-		case lexer.Ident, lexer.KwSelfType, lexer.Comma, lexer.Dot, lexer.At, lexer.KwFn, lexer.KwBorrow, lexer.KwOwned, lexer.KwOnce, lexer.KwInout, lexer.KwSink, lexer.LParen, lexer.RParen, lexer.Arrow:
+		case lexer.Ident, lexer.KwSelfType, lexer.Comma, lexer.Dot, lexer.At, lexer.KwFn, lexer.KwBorrow, lexer.KwExtern, lexer.StrLit, lexer.KwInout, lexer.KwSink, lexer.LParen, lexer.RParen, lexer.Arrow:
 		default:
 			return false
 		}

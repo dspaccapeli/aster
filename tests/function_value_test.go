@@ -24,8 +24,8 @@ fn pick(first: bool) -> fn(i32) -> i32 {
     return inc
 }
 fn compose(g: fn(fn(i32) -> i32, i32) -> i32) -> i32 { return g(inc, 1) }
-fn first_of(fs: Slice<fn(i32) -> i32>) -> fn(i32) -> i32 { return fs[0] }
-fn each(f: borrow fn(i32)) { f(1) }
+fn first_of(fs: Slice<fn(i32) -> i32>, x: i32) -> i32 { return fs[0](x) }
+fn each(f: inout fn(i32)) { f(1) }
 
 fn main() -> i32 {
     let f = double
@@ -40,10 +40,9 @@ fn main() -> i32 {
     let d: i32 = r(cell)                     // 1
     let e: i32 = compose(apply)              // 2
     let fs: Slice<fn(i32) -> i32> = [inc, double]
-    let head = first_of(fs)
-    let g: i32 = head(4) + fs[1](4)          // 5 + 8
+    let g: i32 = first_of(fs, 4) + fs[1](4)  // 5 + 8
     var h: i32 = 0
-    each(|x| { h += f(x) + op.run(x) })      // 4
+    each([h, f, op] |x| { h += f(x) + op.run(x) })      // 4
     var v = pick(false)
     v = pick(true)
     return a + b + c + d + e + g + h + v(5)  // 41
@@ -58,7 +57,7 @@ fn main() -> i32 {
 func TestFnValueRejections(t *testing.T) {
 	const pre = `extern "C" fn abs(x: i32) -> i32
 fn inc(x: i32) -> i32 { return x + 1 }
-fn takes_scoped(f: borrow fn()) {}
+fn is_lent(f: fn()) {}
 struct R { v: i32 }
 fn eat(sink r: R) {}
 `
@@ -67,7 +66,7 @@ fn eat(sink r: R) {}
 fn main() -> i32 {
     t(inc)
     return 0
-}`, "expected fn(i64) -> i32"},
+}`, `function "inc" is fn(i32) -> i32, but fn(i64) -> i32 is expected`},
 		{"wrong argument type", `fn main() -> i32 {
     let f = inc
     return f(true)
@@ -75,19 +74,28 @@ fn main() -> i32 {
 		{"extern as a value inside unsafe", `fn main() -> i32 {
     unsafe { let f = abs }
     return 0
-}`, "cannot be used as a function value"},
-		{"function with a borrow fn parameter", `fn main() -> i32 {
-    let f = takes_scoped
+}`, `unsafe function "abs" cannot be used as a value`},
+		{"lending what was only lent", `fn main() -> i32 {
+    let f = is_lent
+    f([sink f] || {})
     return 0
-}`, "cannot be used as a function value"},
+}`, `this closure captures "f" as sink while it is already passed as read-only in the same call`},
 		{"sink through a fn value moves", `fn main() -> i32 {
     let f = eat
     let r = R { v: 1 }
     f(r)
     return r.v
 }`, "moved"},
-		{"calling a generic fn type", `fn g<T>(sink x: T, f: fn(sink T) -> i32) -> i32 { return f(x) }
-fn main() -> i32 { return 0 }`, "mentions a type parameter"},
+		{"a function value is moved, not copied", `fn main() -> i32 {
+    let f = inc
+    let g = f
+    return f(1)
+}`, `use of moved value "f"`},
+		{"function values cannot be compared", `fn main() -> i32 {
+    let f = inc
+    if f == f { return 1 }
+    return 0
+}`, "operator == does not work on fn(i32) -> i32"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

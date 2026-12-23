@@ -31,12 +31,15 @@ const (
 	KindStruct
 	KindEnum
 	KindSlice
-	KindFn
+	KindCFn // extern "C" fn(...) -> R: a bare C function pointer, copied and compared like any pointer
 	KindTypeParam
 	KindSelf
-	KindClosure // borrow fn(...) -> R: non-escaping closure; only a function parameter type
-	KindPtr     // Ptr<T>: unchecked typed pointer; its operations are unsafe
-	KindOwnedFn // owned fn(...) -> R, or once fn(...) -> R with Once: a closure that owns its captures
+	KindPtr // Ptr<T>: unchecked typed pointer; its operations are unsafe
+
+	// An Aster callable, fn(...) -> R, inout fn(...) -> R or sink fn(...) -> R, is one of two types with the same
+	// spelling. Which one a signature means follows from where the type stands (see Checker.resolveParamType).
+	KindFnLent  // a plain parameter `f: fn()` or `f: inout fn()`: lent for the call, so it can only be called or passed on
+	KindFnOwned // everywhere else: a value that owns what it captured, moved and dropped like any other
 )
 
 type FieldInfo struct {
@@ -66,7 +69,7 @@ type Type struct {
 	IsOption       bool
 	IsResult       bool
 	IsCopy         bool
-	HasDrop        bool
+	HasDrop        bool // it has a Drop of its own, besides dropping what it holds
 	DropFn         *FnSig
 	Methods        map[string]*FnSig
 	OriginPkg      string            // for an instance of a generic struct: the package that declares the template
@@ -74,13 +77,15 @@ type Type struct {
 	Unmet          map[string]string // for an instance: the methods it lacks because of an impl's bounds, and why
 	TypeParamIndex int               // for KindTypeParam
 	Bounds         []*TraitInfo      // for KindTypeParam: the traits it is bounded by, `T: Eq + Hash`
-	FnParams       []ParamInfo       // for KindFn and KindClosure
-	FnReturn       *Type             // for KindFn and KindClosure
-	Once           bool              // for KindOwnedFn: a once fn, used up by its call
-	Sendable       bool              // for a closure type: @sendable; for KindTypeParam: it has a Sendable bound
+	FnParams       []ParamInfo       // for the function kinds
+	FnReturn       *Type             // for the function kinds
+	Invoke         ast.ParamMode     // for KindFnLent and KindFnOwned: how a call uses it, as a method's self mode does
+	Sendable       bool              // for KindFnLent and KindFnOwned: @sendable; for KindTypeParam: it has a Sendable bound
 	Vouched        bool              // its package says `unsafe impl Sendable`
 	VouchedIf      []*Type           // for an instance that is Vouched: the arguments that must be Sendable for it to hold
 	NotSendable    string            // for an imported type: why it is not Sendable, or ""
+	DropsParts     bool              // for an imported type: something it holds needs to be dropped
+	Lacks          map[string]string // for a declared type: the structural traits it does not have, by trait key, and why
 }
 
 // NeedsDrop reports whether values of this type require running Drop (directly or recursively).
@@ -94,9 +99,15 @@ func (t *Type) NeedsDrop() bool {
 	if t.HasDrop {
 		return true
 	}
-	switch t.Kind {
-	case KindStr, KindOwnedFn:
+	return t.Kind == KindStr || t.Kind == KindFnOwned || t.partsNeedDrop()
+}
+
+// partsNeedDrop reports whether something that a value of this type holds requires running Drop.
+func (t *Type) partsNeedDrop() bool {
+	if t.DropsParts {
 		return true
+	}
+	switch t.Kind {
 	case KindStruct:
 		for _, f := range t.Fields {
 			if f.Type.NeedsDrop() {
@@ -229,7 +240,7 @@ type TraitInfo struct {
 }
 
 // Key identifies the trait across packages: its name qualified by the declaring package. Built-in
-// traits (Eq, Clone, Debug) belong to no package and keep their bare name.
+// traits (Eq, Hash, Clone) belong to no package and keep their bare name.
 func (tr *TraitInfo) Key() string {
 	if tr.PkgPath == "" {
 		return tr.Name
@@ -256,8 +267,8 @@ type TraitImpl struct {
 	Trait       *TraitInfo
 	Target      *Type
 	Methods     map[string]*FnSig
-	Synthesized bool // true for @derive(...) or primitive built-ins
-	IsBuiltin   bool // true for primitive built-in Eq/Clone/Debug
+	Synthesized bool // the compiler writes its methods: it was inferred, or is a primitive type's
+	IsBuiltin   bool // a primitive type's Eq, Hash or Clone
 	Imported    bool // true when loaded from an imported package's .iface
 	Span        diag.Span
 }
@@ -274,6 +285,7 @@ type FnSig struct {
 	Name       string
 	OwnerType  *Type // non-nil for methods in impl blocks
 	TraitName  string
+	TraitPkg   string // the package that declares the trait TraitName, or "" for a built-in one
 	DeclID     ast.DeclID
 	IsExtern   bool
 	IsTest     bool  // marked with @test
@@ -315,6 +327,7 @@ type CheckedFile struct {
 	TraitOrder       []*TraitInfo
 	TraitImpls       map[TraitImplKey]*TraitImpl
 	TraitImplOrder   []*TraitImpl
+	implsOf          map[*Type][]*TraitImpl         // TraitImplOrder by target
 	ExprTypes        []*Type                        // indexed by ast.ExprID
 	StmtTypes        []*Type                        // indexed by ast.StmtID (Let/Var/For)
 	Consts           map[string]*Constant           // constants declared here
@@ -326,9 +339,9 @@ type CheckedFile struct {
 	ForEach          map[ast.StmtID]*FnSig // `for x in v` over elements: v's as_slice accessor, or nil if v is a Slice
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
-	FnClosureExprs   map[ast.ExprID]*FnSig // ExprIdent naming a plain function passed where a borrow fn(...) -> R is expected
-	OwnedAsScoped    map[ast.ExprID]bool   // an owned fn passed where a borrow fn is expected: borrowed for the call
-	FnValExprs       map[ast.ExprID]*FnSig // ExprIdent referencing a function as a first-class fn pointer
+	NamedCallables   map[ast.ExprID]*FnSig // a named function used as an Aster callable
+	CFnPointers      map[ast.ExprID]*FnSig // a named function used as an extern "C" fn pointer
+	Lent             map[ast.ExprID]bool   // an owned callable passed for a parameter that is lent one
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
 	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)
@@ -336,14 +349,19 @@ type CheckedFile struct {
 	// FrozenScrutinee marks the StmtMatch whose scrutinee is a place no arm can change: a variable bound by let, a
 	// parameter that is not inout, or a field of one. Generic code then reads its tag and payload where they are.
 	FrozenScrutinee map[ast.StmtID]bool
-	ClosureTypes    map[string]*Type     // interned borrow fn(...) -> R types by canonical name
-	FnTypes         map[string]*Type     // interned fn(...) -> R types
-	FnPtrCalls      map[ast.ExprID]*Type // calls through a fn value (local, parameter or field), to that fn type
+	FnTypes         map[string]*Type     // interned function types (see InternFn)
+	CFnCalls        map[ast.ExprID]*Type // calls through an extern "C" fn pointer, to its type
 	Lambdas         map[ast.ExprID]*LambdaInfo
-	ClosureCalls    map[ast.ExprID]*Type // calls whose callee is a closure-typed local, to that closure type
-	CaptureIdents   map[ast.ExprID]bool  // identifiers that name a variable captured by the innermost enclosing lambda
+	CallableCalls   map[ast.ExprID]*Type    // calls of an Aster callable (a variable, field or any expression), to its type
+	CaptureIdents   map[ast.ExprID]*Capture // identifiers that name a capture of the innermost enclosing closure
 
 	instantiate func(inst *Type, args []*Type) *Type // the instance of inst's generic struct for args
+}
+
+func (cf *CheckedFile) addImpl(key TraitImplKey, impl *TraitImpl) {
+	cf.TraitImpls[key] = impl
+	cf.TraitImplOrder = append(cf.TraitImplOrder, impl)
+	cf.implsOf[impl.Target] = append(cf.implsOf[impl.Target], impl)
 }
 
 // LookupTraitImpl finds target's impl of the trait with the given Key.
@@ -392,7 +410,7 @@ func (cf *CheckedFile) InternPtr(elem *Type) *Type {
 	return t
 }
 
-// ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, borrow fn(T) -> R).
+// ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, fn(T) -> R).
 func ContainsTypeParam(t *Type) bool {
 	if t == nil {
 		return false
@@ -408,7 +426,7 @@ func ContainsTypeParam(t *Type) bool {
 				return true
 			}
 		}
-	case KindClosure, KindFn, KindOwnedFn:
+	case KindFnLent, KindFnOwned, KindCFn:
 		for _, p := range t.FnParams {
 			if ContainsTypeParam(p.Type) {
 				return true
@@ -437,7 +455,7 @@ func typeParamKey(ts ...*Type) string {
 			for _, a := range t.InstArgs {
 				walk(a)
 			}
-		case KindClosure, KindFn, KindOwnedFn:
+		case KindFnLent, KindFnOwned, KindCFn:
 			for _, p := range t.FnParams {
 				walk(p.Type)
 			}
@@ -485,7 +503,7 @@ func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
 				return cf.instantiate(t, args)
 			}
 		}
-	case KindClosure, KindFn, KindOwnedFn:
+	case KindFnLent, KindFnOwned, KindCFn:
 		changed := false
 		ps := make([]ParamInfo, len(t.FnParams))
 		for i, p := range t.FnParams {
@@ -501,9 +519,6 @@ func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
 		}
 		if !changed {
 			return t
-		}
-		if t.Kind == KindFn {
-			return cf.InternFn(ps, ret)
 		}
 		return cf.internLike(t, ps, ret)
 	}
@@ -532,32 +547,32 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 			}
 			return cf.instantiate(t, args)
 		}
-	case KindClosure, KindFn, KindOwnedFn:
+	case KindFnLent, KindFnOwned, KindCFn:
 		ps := make([]ParamInfo, len(t.FnParams))
 		for i, p := range t.FnParams {
 			ps[i] = ParamInfo{Mode: p.Mode, Type: cf.Substitute(p.Type, bindings)}
-		}
-		if t.Kind == KindFn {
-			return cf.InternFn(ps, cf.Substitute(t.FnReturn, bindings))
 		}
 		return cf.internLike(t, ps, cf.Substitute(t.FnReturn, bindings))
 	}
 	return t
 }
 
-// Capture is a variable from an enclosing scope that a lambda body refers to. Closures are
-// non-escaping and capture by reference: the environment holds a pointer to the variable.
+// Capture is an entry of a closure's capture list. `x` borrows the variable for the enclosing call: the environment
+// holds a pointer to it. `sink x` takes it as a sink parameter would: the environment holds a value of its own.
 type Capture struct {
-	Name             string
-	Type             *Type
-	Written          bool // the body assigns to it, or passes it as inout
-	FromOuterCapture bool // the variable is itself a capture of the enclosing lambda
-	Uses             []CaptureUse
+	Name      string
+	Type      *Type
+	Sink      bool
+	Written   bool         // the body changes it: it assigns to it, passes it as inout, or calls it as an inout fn
+	WrittenAt diag.Span    // the first such place
+	Outer     *Capture     // the enclosing closure's capture through which the variable is reached, or nil
+	Uses      []CaptureUse // for a borrowed capture
+	Span      diag.Span
 }
 
-// CaptureUse is one way the body touches a captured variable: the whole variable (no fields) or the
+// CaptureUse is one way the body touches a borrowed capture: the whole variable (no fields) or the
 // part of it reached through a chain of field accesses. Exclusivity is checked per use, so
-// `f(inout s.a, |x| s.b + x)` is fine while `f(inout s.a, |x| s.a + x)` is not.
+// `f(inout s.a, [s] |x| s.b + x)` is fine while `f(inout s.a, [s] |x| s.a + x)` is not.
 type CaptureUse struct {
 	Fields  []string
 	Written bool
@@ -565,93 +580,93 @@ type CaptureUse struct {
 
 // LambdaInfo is the checker's summary of one closure expression.
 type LambdaInfo struct {
-	Type     *Type // the borrow fn(...) -> R type the lambda was checked against
+	Type     *Type // the callable type the closure was checked against, lent or owned
 	Params   []ParamInfo
-	Captures []*Capture     // in order of first use
-	Owned    bool           // an owned or once fn: its environment holds the values of List
-	List     []OwnedCapture // an owned closure's capture list, in the order written
+	Captures []*Capture // the capture list, in the order written
 }
 
-// OwnedCapture is an entry of an owned closure's capture list: the variable is moved (Sink) or copied into the
-// closure's environment.
-type OwnedCapture struct {
-	Name string
-	Type *Type
-	Sink bool
-}
-
-// InternFn returns the canonical fn(...) -> R type, so that two mentions of one signature are the
-// same type. The key uses the component types' identities: names alone would confuse equally named
-// types from different packages.
-func (cf *CheckedFile) InternFn(params []ParamInfo, ret *Type) *Type {
-	var key strings.Builder
-	parts := make([]string, len(params))
-	ps := make([]ParamInfo, len(params))
-	for i, p := range params {
-		parts[i] = p.Type.String()
-		if p.Mode != ast.ModeLet {
-			parts[i] = p.Mode.String() + " " + p.Type.String()
-		}
-		ps[i] = ParamInfo{Mode: p.Mode, Type: p.Type}
-		fmt.Fprintf(&key, "%d:%p,", p.Mode, p.Type)
+// InternFn returns the canonical function type of the given kind, so that two mentions of one type are the same Type.
+// Its name is what .iface files hold and is told apart by how each parameter is taken (see paramString), but a lent
+// and an owned callable have the same one: the place that a type stands in says which it is.
+func (cf *CheckedFile) InternFn(kind Kind, invoke ast.ParamMode, sendable bool, params []ParamInfo, ret *Type) *Type {
+	t := newFnType(kind, invoke, sendable, params, ret)
+	mentioned := []*Type{ret}
+	for _, p := range params {
+		mentioned = append(mentioned, p.Type)
 	}
-	fmt.Fprintf(&key, "->%p", ret)
-	if existing, ok := cf.FnTypes[key.String()]; ok {
+	key := t.Name + typeParamKey(mentioned...)
+	if kind == KindFnLent {
+		key = "lent " + key
+	}
+	if existing, ok := cf.FnTypes[key]; ok {
 		return existing
 	}
-	if cf.FnTypes == nil {
-		cf.FnTypes = make(map[string]*Type)
+	cf.FnTypes[key] = t
+	if kind == KindCFn {
+		cf.TypeOrder = append(cf.TypeOrder, t) // its C typedef comes before what uses it
 	}
-	t := &Type{Kind: KindFn, Name: "fn(" + strings.Join(parts, ", ") + ") -> " + ret.String(), IsCopy: true, FnParams: ps, FnReturn: ret}
-	cf.FnTypes[key.String()] = t
-	cf.TypeOrder = append(cf.TypeOrder, t)
 	return t
 }
 
-// internLike returns the closure type of t's kind with the given signature.
-func (cf *CheckedFile) internLike(t *Type, params []ParamInfo, ret *Type) *Type {
-	return cf.internClosureKind(params, ret, t.Kind, t.Once, t.Sendable)
-}
-
-// internClosureKind returns the canonical closure type of the given kind, with once and sendable as its type says.
-func (cf *CheckedFile) internClosureKind(params []ParamInfo, ret *Type, kind Kind, once, sendable bool) *Type {
+func newFnType(kind Kind, invoke ast.ParamMode, sendable bool, params []ParamInfo, ret *Type) *Type {
 	parts := make([]string, len(params))
+	ps := make([]ParamInfo, len(params))
 	for i, p := range params {
-		if p.Mode != ast.ModeLet {
-			parts[i] = p.Mode.String() + " " + p.Type.String()
-		} else {
-			parts[i] = p.Type.String()
-		}
+		parts[i] = paramString(p.Mode, p.Type)
+		ps[i] = ParamInfo{Mode: p.Mode, Type: p.Type}
 	}
-	prefix := "borrow"
-	if kind == KindOwnedFn {
-		prefix = "owned"
-		if once {
-			prefix = "once"
-		}
+	prefix := ""
+	if kind == KindCFn {
+		prefix = `extern "C" `
 	}
 	if sendable {
-		prefix = "@sendable " + prefix
+		prefix = "@sendable "
 	}
-	name := prefix + " fn(" + strings.Join(parts, ", ") + ") -> " + ret.String()
-	key := name
-	{
-		var tys []*Type
-		for _, p := range params {
-			tys = append(tys, p.Type)
-		}
-		key += typeParamKey(append(tys, ret)...)
+	if invoke != ast.ModeLet {
+		prefix += invoke.String() + " "
 	}
-	if existing, ok := cf.ClosureTypes[key]; ok {
-		return existing
+	name := prefix + "fn(" + strings.Join(parts, ", ") + ") -> " + ret.String()
+	return &Type{Kind: kind, Name: name, IsCopy: kind != KindFnOwned, FnParams: ps, FnReturn: ret, Invoke: invoke, Sendable: sendable}
+}
+
+// internLike returns the function type that differs from t only in its signature.
+func (cf *CheckedFile) internLike(t *Type, params []ParamInfo, ret *Type) *Type {
+	return cf.InternFn(t.Kind, t.Invoke, t.Sendable, params, ret)
+}
+
+// isCallable reports whether t is an Aster callable, lent or owned.
+func (t *Type) isCallable() bool { return t.Kind == KindFnLent || t.Kind == KindFnOwned }
+
+// asParam returns the type that a parameter has if its mode and type are written like this. It is the one place that
+// decides whether a callable is lent or owned: `f: fn()` and `f: inout fn()` are lent one for the call. `sink f`,
+// `inout f` and every type that is not a parameter's own mean a value with an owner, and so does `f: sink fn()`, since
+// only its owner can call a sink fn: that parameter borrows the value.
+func (cf *CheckedFile) asParam(mode ast.ParamMode, t *Type) *Type {
+	if t.Kind == KindFnOwned && mode == ast.ModeLet && t.Invoke != ast.ModeSink {
+		return cf.InternFn(KindFnLent, t.Invoke, t.Sendable, t.FnParams, t.FnReturn)
 	}
-	ps := make([]ParamInfo, len(params))
-	for i, p := range params {
-		ps[i] = ParamInfo{Mode: p.Mode, Type: p.Type}
-	}
-	t := &Type{Kind: kind, Name: name, IsCopy: kind == KindClosure, FnParams: ps, FnReturn: ret, Once: once, Sendable: sendable}
-	cf.ClosureTypes[key] = t
 	return t
+}
+
+// paramString writes a parameter of a function type as source would, with a callable in parentheses where a leading
+// inout or sink could be read as the mode of the parameter.
+//
+// One type has no spelling in source: fn(T) for T = fn(), whose plain parameter borrows an owned callable, while that of
+// the written fn(fn()) is lent one. They must stay apart, also in name, because of T = inout fn(): several can borrow
+// one at the same time, so none may call it, but whoever is lent one has it alone and may.
+func paramString(mode ast.ParamMode, t *Type) string {
+	if !t.isCallable() {
+		return modedType(mode, t)
+	}
+	switch {
+	case mode != ast.ModeLet:
+		return mode.String() + " (" + t.String() + ")"
+	case t.Kind == KindFnOwned && t.Invoke != ast.ModeSink:
+		return "borrowed (" + t.String() + ")"
+	case t.Invoke != ast.ModeLet:
+		return "(" + t.String() + ")"
+	}
+	return t.String()
 }
 
 // HasBound reports whether type parameter t is bounded by trait tr.

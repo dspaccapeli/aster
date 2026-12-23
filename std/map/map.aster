@@ -203,7 +203,7 @@ impl<K: Eq + Hash, V> Map<K, V> {
 
     // Single-lookup insert or update: if k is present, runs f on its value; otherwise inserts init()
     // using the already-computed hash.
-    pub fn update(inout self, sink k: K, init: borrow fn() -> V, f: borrow fn(inout V)) {
+    pub fn update(inout self, sink k: K, init: inout fn() -> V, f: inout fn(inout V)) {
         let h = k.hash()
         match self.find_with_hash(k, h) {
             Option.Some(p) => {

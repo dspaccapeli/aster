@@ -2,7 +2,6 @@ import "std/io"
 import "geometry"
 
 @copy
-@derive(Eq, Clone, Debug)
 pub struct P {
     pub x: i32,
     y: i32,

@@ -10,6 +10,9 @@ release-mode run time close to C. Treat the numbers as indicative, since they de
 ```sh
 go run ./bench/buildbench                      # synthetic project: 10 library packages of 100 functions + an app
 go run ./bench/buildbench -pkgs 20 -fns 150     # bigger (about 57k lines)
+go run ./bench/buildbench -closures             # functions that take, make and call closures of every kind
+go run ./bench/buildbench -types 60             # 10 packages of 60 structs and enums that only hold data
+go run ./bench/buildbench -types 60 -traits     # the same, each compared, hashed, cloned and printed
 go run ./bench/buildbench -project examples/parallel_workers -entry app
 ```
 
@@ -28,8 +31,11 @@ go run ./bench/buildbench -project examples/parallel_workers -entry app
 | `no-op` | Nothing |
 | `edit-entry` | A comment added in the entry package: that package recompiles |
 | `edit-leaf` | A function body in the package everything depends on: only it recompiles (synthetic project only) |
+| `edit-iface` | A `pub fn` added to that package: what imports it recompiles too (synthetic project only) |
+| `check` | Not a build: the time `aster check` takes for the whole program |
 
-It uses private caches, so the machine-wide cache is left alone.
+It uses private caches, so the machine-wide cache is left alone. Besides the median of `-reps` builds it prints the
+fastest and the slowest, the size of the generated C and of the objects, and the peak memory of both compilers.
 
 ### Driver benchmarks
 
@@ -130,6 +136,38 @@ in the kernel), before and after the current profiles:
 
 A dev build's first compile of std costs about 180 ms more, once per machine; in exchange dev binaries spend less time
 in unoptimized std code (`sieve` 2.5 s to 1.1 s, `wordcount` 0.67 s to 0.44 s).
+
+### Structural traits (Apple M-series, 8 cores, Apple clang)
+
+Every struct and enum has `Eq`, `Hash`, `Clone` and `Display` when what it holds does ([SPEC.md](../SPEC.md) §6.1). This
+compares builds with the last compiler that asked for them with `@derive`, b599657. Each time is the mean of the medians
+of two rounds of 5 to 7 dev builds, alternating between the compilers. The C and objects are the project's own:
+
+| Project | Cold | Cold, std cached | No-op | Edit in `app` | Edit in the bottom package | C | Objects |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 packages of 100 functions | 450 → 425 ms | 350 → 350 ms | 14 → 15 ms | 96 → 98 ms | 150 → 148 ms | 2,806 → 2,534 KB | 1,198 → 1,199 KB |
+| 20 packages of 150 functions | 937 → 910 ms | 806 → 826 ms | 42 → 45 ms | 134 → 138 ms | 216 → 208 ms | 8,150 → 7,592 KB | 3,521 → 3,522 KB |
+| `examples/parallel_workers` | 237 → 237 ms | 91 → 92 ms | 4 → 4 ms | 89 → 90 ms | – | 67 → 19 KB | 24 → 31 KB |
+| `-types 60 -traits`: every trait used | 698 → 680 ms | 669 → 656 ms | 14 → 12 ms | 108 → 102 ms | 258 → 262 ms | 5,077 → 5,175 KB | 4,744 → 5,161 KB |
+| `-types 60`: no trait asked for or used | 360 → 436 ms | 274 → 396 ms | 9 → 10 ms | 97 → 102 ms | 124 → 165 ms | 1,240 → 1,805 KB | 881 → 2,000 KB |
+
+In release builds (rounds of 3), 10 packages of 100 functions took 4,365 → 4,298 ms from cold and 3,922 → 3,958 ms after an
+edit in the bottom package, and `-types 60` without traits 417 → 634 ms and 154 → 262 ms.
+
+- The methods of a type that is not `pub`, those of numbers and `str`, and all witness tables are emitted only when the package
+  uses them. Ordinary projects build as fast as before, from less C, since a package no longer has its own copy of the
+  methods of every number type.
+- The methods of a `pub` type are always compiled, in its package, since another package may call them. The `-types 60` row
+  is the worst case: 600 types, half of them `pub`, and little other code, with none of them ever compared, hashed, cloned
+  or printed. Each `pub` type costs about 0.4 ms of a build from cached std (0.7 ms in release).
+- The methods of a generic type are compiled once, however many instances there are (`TestInferredGenericImplsAreCompiledOnce`).
+
+To repeat it, copy this version of `bench/buildbench/main.go` into a checkout of b599657 and run there
+
+```sh
+go run ./bench/buildbench -types 60 -profiles dev -reps 5
+go run ./bench/buildbench -types 60 -traits -derive -profiles dev -reps 5     # with @derive and debug_print()
+```
 
 ### Against Go and Rust, 57k lines
 

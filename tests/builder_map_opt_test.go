@@ -39,11 +39,11 @@ fn main() -> i32 {
         kb.push("k")
         kb.push(i % 25)
         let k = kb.into_str()
-        groups.update(k, || {
+        groups.update(k, [i] || {
             var v = vec.Vec<i32>.new()
             v.push(i)
             return v
-        }, |v| {
+        }, [i] |v| {
             v.push(i)
         })
     }

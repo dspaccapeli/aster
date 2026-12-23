@@ -51,6 +51,15 @@ func MangleMethod(pkgName, typeName, traitName, methodName string) string {
 	return fmt.Sprintf("aster_%s_M_%s_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName), sanitizeIdent(methodName))
 }
 
+// traitSym names a trait in the symbols of package pkg. A type may implement two traits of one name, such as its package's
+// own Display and core.Display, so a trait that is neither built in nor declared in pkg is named with its package.
+func traitSym(pkg, traitPkg, trait string) string {
+	if traitPkg == "" || traitPkg == pkg {
+		return sanitizeIdent(trait)
+	}
+	return SanitizePkgName(traitPkg) + "_" + sanitizeIdent(trait)
+}
+
 // MangleDrop produces the C helper name for dropping values of a type.
 func MangleDrop(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_drop_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName))

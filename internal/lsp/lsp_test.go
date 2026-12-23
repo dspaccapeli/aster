@@ -316,9 +316,10 @@ func TestHoverInferredTypesAndSignatures(t *testing.T) {
 		"    let s = p.sum()",
 		"    let z = add(s, 3)",
 		"    give(1, || 2)",
+		"    give(1, [sink z] || z)",
 		"}",
 		"",
-		"fn give<T: Eq + Sendable>(x: T, sink f: @sendable once fn() -> T) {}",
+		"fn give<T: Eq + Sendable>(x: T, sink f: @sendable sink fn() -> T) {}",
 	}, "\n") + "\n"
 
 	dir := t.TempDir()
@@ -370,8 +371,12 @@ func TestHoverInferredTypesAndSignatures(t *testing.T) {
 		t.Fatalf("hover on `s` arg: got %+v, want i32", h)
 	}
 	// Line 19: "    give(1, || 2)" -> hover on `give` (char 5)
-	if h := hoverAt(19, 5); h == nil || !strings.Contains(h.Contents.Value, "fn give<T: Eq + Sendable>(x: T, sink f: @sendable once fn() -> T)") {
+	if h := hoverAt(19, 5); h == nil || !strings.Contains(h.Contents.Value, "fn give<T: Eq + Sendable>(x: T, sink f: @sendable sink fn() -> T)") {
 		t.Fatalf("hover on `give` call: got %+v, want its Sendable bound and @sendable closure", h)
+	}
+	// Line 20: "    give(1, [sink z] || z)" -> hover on the captured `z` (char 18)
+	if h := hoverAt(20, 18); h == nil || !strings.Contains(h.Contents.Value, "z: i32") {
+		t.Fatalf("hover on captured `z`: got %+v, want z: i32", h)
 	}
 	// Empty line 4 -> null
 	if h := hoverAt(4, 0); h != nil {
@@ -435,6 +440,7 @@ func TestDefinitionLocalAndCrossPackage(t *testing.T) {
 		"    let c = helper(a)",
 		"    let v = geometry.Vec2 { x: b, y: c }",
 		"    let d = geometry.dot(v, v)",
+		"    let f: fn() -> i32 = [sink d] || d",
 		"}",
 	}, "\n") + "\n"
 	if err := os.WriteFile(appPath, []byte(appSrc), 0o644); err != nil {
@@ -489,6 +495,10 @@ func TestDefinitionLocalAndCrossPackage(t *testing.T) {
 	// Parameter `n` in `return n + 1` (line 14, char 11) -> line 13 `n: i32`
 	if loc := defAt(14, 11); loc == nil || loc.URI != appURI || loc.Range.Start.Line != 13 {
 		t.Fatalf("def for param `n`: got %+v, want line 13", loc)
+	}
+	// Captured `d` in `[sink d]` (line 24, char 31) -> line 23 `let d`
+	if loc := defAt(24, 31); loc == nil || loc.URI != appURI || loc.Range.Start.Line != 23 {
+		t.Fatalf("def for captured `d`: got %+v, want line 23", loc)
 	}
 	// Cross-package function `geometry.dot` (line 23, char 22) -> geomURI line 5 `pub fn dot`
 	if loc := defAt(23, 22); loc == nil || loc.URI != geomURI || loc.Range.Start.Line != 5 {

@@ -133,7 +133,7 @@ fn big(x: u32) -> u32 { return x + 4000000000 }
 fn narrow(x: u8) -> u8 { return x }
 fn half(x: f64) -> f64 { return x / 2 }
 fn second<T>(x: T, sink y: T) -> T { return y }
-fn apply(f: borrow fn(i32) -> i32) -> i32 { return f(1) }
+fn apply(f: fn(i32) -> i32) -> i32 { return f(1) }
 fn main() -> i32 {
 `)
 	for i, tc := range cases {
@@ -236,7 +236,7 @@ func TestNumberAndConstantErrors(t *testing.T) {
 		{stmt("match \"a\" { _ => {} }"), "match works on enums"},
 		{stmt("match 3 { 1 => {}, 0x1 => {}, _ => {} }"), "duplicate pattern 1"},
 		{stmt("const X = 1"), "constants are declared outside functions"},
-		{"struct P { x: i32 }\nfn f(a: P, b: P) -> bool { return a == b }" + main, "does not implement Eq"},
+		{"struct P { x: fn() }\nfn f(a: P, b: P) -> bool { return a == b }" + main, "does not implement Eq"},
 
 		{"const A = B\nconst B = A" + main, "defined in terms of itself"},
 		{"const A: u8 = 255 + 1" + main, "constant 256 does not fit in u8"},

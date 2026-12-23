@@ -28,9 +28,9 @@ fn main() -> i32 {
     var total: i64 = 0
     var letters = 0
     var rounds = 0
-    while sync.select(|s| {
-        s.recv(nums, |n| { total += n })
-        s.recv(words, |w| { letters += w.len() as i32 })
+    while sync.select([nums, total, words, letters] |s| {
+        s.recv(nums, [total] |n| { total += n })
+        s.recv(words, [letters] |w| { letters += w.len() as i32 })
     }) {
         rounds += 1
     }
@@ -49,14 +49,14 @@ fn main() -> i32 {
     for i in 0..1000 {
         ta.send(1)
         tb.send(2)
-        sync.select(|s| {
-            s.recv(a, |v| { from_a += 1 })
-            s.recv(b, |v| { from_b += 1 })
+        sync.select([a, from_a, b, from_b] |s| {
+            s.recv(a, [from_a] |v| { from_a += 1 })
+            s.recv(b, [from_b] |v| { from_b += 1 })
         })
         // Empty whichever is still full.
-        sync.select(|s| {
-            s.recv(a, |v| { from_a += 0 })
-            s.recv(b, |v| { from_b += 0 })
+        sync.select([a, from_a, b, from_b] |s| {
+            s.recv(a, [from_a] |v| { from_a += 0 })
+            s.recv(b, [from_b] |v| { from_b += 0 })
         })
     }
     io.println(from_a > 300 && from_b > 300)
@@ -65,29 +65,29 @@ fn main() -> i32 {
     let idle = sync.Receiver<i32>.new(1)
     let keep = idle.sender()
     var which = 0
-    sync.select(|s| {
-        s.recv(idle, |v| { which = 1 })
-        s.timeout(500, || { which = 2 })
-        s.timeout(20, || { which = 3 })
+    sync.select([idle, which] |s| {
+        s.recv(idle, [which] |v| { which = 1 })
+        s.timeout(500, [which] || { which = 2 })
+        s.timeout(20, [which] || { which = 3 })
     })
     io.println(which)
 
     // timeout(0) is a default: it runs only when nothing is ready.
     var dflt = 0
-    sync.select(|s| {
-        s.recv(idle, |v| { dflt = 1 })
-        s.timeout(0, || { dflt = 2 })
+    sync.select([idle, dflt] |s| {
+        s.recv(idle, [dflt] |v| { dflt = 1 })
+        s.timeout(0, [dflt] || { dflt = 2 })
     })
     keep.send(7)
-    sync.select(|s| {
-        s.recv(idle, |v| { dflt += v })
-        s.timeout(0, || { dflt = 100 })
+    sync.select([idle, dflt] |s| {
+        s.recv(idle, [dflt] |v| { dflt += v })
+        s.timeout(0, [dflt] || { dflt = 100 })
     })
     io.println(dflt)
 
     // Once every stream has ended, select is false.
     core.drop(keep)
-    io.println(sync.select(|s| { s.recv(idle, |v| {}) }))
+    io.println(sync.select([idle] |s| { s.recv(idle, |v| {}) }))
 
     // Four threads select on one channel; each value goes to one of them.
     let jobs = sync.Receiver<i64>.new(8)
@@ -99,8 +99,8 @@ fn main() -> i32 {
         let acc = sum.clone()
         workers.push(thread.spawn([sink rx, sink acc] || {
             var n = 0
-            while sync.select(|s| {
-                s.recv(rx, |j| {
+            while sync.select([rx, acc, n] |s| {
+                s.recv(rx, [acc, n] |j| {
                     acc.add(j)
                     n += 1
                 })

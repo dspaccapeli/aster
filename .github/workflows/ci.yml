@@ -1,5 +1,6 @@
 name: CI
 
+# What a merge and a release wait for. macOS is tested in macos.yml.
 on:
   push:
     branches: [master]
@@ -36,24 +37,6 @@ jobs:
           CC: gcc
           ASTER_TEST_SANITIZERS: "1"
         run: go test ./tests
-
-  macos:
-    name: macOS (clang + sanitizers)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Go vet
-        run: go vet ./...
-
-      - name: Tests and sanitizers (clang ASan, TSan, UBSan)
-        env:
-          ASTER_TEST_SANITIZERS: "1"
-        run: go test ./...
 
   tree-sitter:
     name: Tree-sitter grammar

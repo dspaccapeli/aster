@@ -53,43 +53,43 @@ fn discard<T>(sink x: T) {
 }
 
 // 2. Owned closure temporary passed to let param must be dropped.
-fn call_owned(f: owned fn() -> i32) -> i32 {
+fn call_owned(f: fn() -> i32) -> i32 {
     return f()
 }
 
-// 3. OwnedAsScoped temporary must be evaluated once and dropped.
-fn call_scoped(f: borrow fn() -> i32) -> i32 {
+// 3. An owned closure lent without a name must be evaluated once and dropped.
+fn call_lent(f: fn() -> i32) -> i32 {
     return f()
 }
 
-fn make_owned(sink t: Tracked, calls: sync.Atomic) -> owned fn() -> i32 {
+fn make_owned(sink t: Tracked, calls: sync.Atomic) -> fn() -> i32 {
     calls.add(1)
     return [sink t] || { return t.drops.load() as i32 }
 }
 
-// 4. once fn callee must be dropped if a later argument returns early via ?.
+// 4. sink fn callee must be dropped if a later argument returns early via ?.
 fn fail_arg() -> Result<i32, i32> {
     return Result.Err(99)
 }
 
 fn try_once(sink t: Tracked) -> Result<i32, i32> {
-    let f: once fn(i32) -> i32 = [sink t] |n| { return n }
+    let f: sink fn(i32) -> i32 = [sink t] |n| { return n }
     return Result.Ok(f(fail_arg()?))
 }
 
 // 5. renderClosureCall non-ident callee evaluated once.
-fn make_adder(calls: sync.Atomic) -> once fn(i32) -> i32 {
+fn make_adder(calls: sync.Atomic) -> sink fn(i32) -> i32 {
     calls.add(1)
     return |x| x + 5
 }
 
 // 6. ExprTry (?) inside a closure returning generic R (lamRetOut).
-fn with_fallback<R>(sink fallback: R, f: borrow fn() -> R) -> R {
+fn with_fallback<R>(sink fallback: R, f: fn() -> R) -> R {
     return f()
 }
 
 fn lock_try(ok_flag: bool) -> Result<i32, i32> {
-    return with_fallback(Result<i32, i32>.Ok(0), || {
+    return with_fallback(Result<i32, i32>.Ok(0), [ok_flag] || {
         if !ok_flag {
             let v = fail_arg()?
             return Result.Ok(v)
@@ -98,10 +98,10 @@ fn lock_try(ok_flag: bool) -> Result<i32, i32> {
     })
 }
 
-// 7. Generic scoped closure capturing and receiving opaque Option<T>.
-fn map_opt<T>(sink o: Option<T>, f: borrow fn(Option<T>) -> i32) -> i32 {
+// 7. Generic lent closure capturing and receiving opaque Option<T>.
+fn map_opt<T>(sink o: Option<T>, f: fn(Option<T>) -> i32) -> i32 {
     let held = o
-    return call_scoped(|| f(held))
+    return call_lent([f, held] || f(held))
 }
 
 // 8. Empty marker trait (both concrete and generic impl).
@@ -120,10 +120,8 @@ fn local_shadows_pkg() -> usize {
     return vec.len()
 }
 
-// 10. Private @derive structs and private generic drops declared before their field types.
-@derive(Eq)
+// 10. Private structs with inferred impls and private generic drops declared before their field types.
 struct OuterPriv { inner: InnerPriv }
-@derive(Eq)
 struct InnerPriv { v: i32 }
 
 struct GenOuter<T> { inner: GenInner<T> }
@@ -141,12 +139,12 @@ fn main() -> i32 {
     let _ = call_owned([sink t2] || 1)
     if drops.load() != 2 { return 11 }
 
-    // Test 3: OwnedAsScoped temporary evaluated once and dropped
+    // Test 3: an owned closure lent without a name is evaluated once and dropped
     let made = sync.Atomic.new(0)
-    let _ = call_scoped(make_owned(Tracked { drops: drops.clone() }, made.clone()))
+    let _ = call_lent(make_owned(Tracked { drops: drops.clone() }, made.clone()))
     if made.load() != 1 || drops.load() != 3 { return 12 }
 
-    // Test 4: once fn dropped when later arg triggers ?
+    // Test 4: sink fn dropped when later arg triggers ?
     match try_once(Tracked { drops: drops.clone() }) {
         Result.Ok(v) => { return 13 }
         Result.Err(e) => {
@@ -169,7 +167,7 @@ fn main() -> i32 {
         Result.Err(e) => { return 19 }
     }
 
-    // Test 7: opaque Option<T> in generic scoped closure
+    // Test 7: opaque Option<T> in generic lent closure
     let got = map_opt(Option.Some(42), |o| {
         match o {
             Option.Some(v) => { return v }
@@ -185,7 +183,7 @@ fn main() -> i32 {
     // Test 9: local shadows pkg alias
     if local_shadows_pkg() != 2 { return 22 }
 
-    // Test 10: private @derive and private generic drop forward prototypes
+    // Test 10: private inferred impls and private generic drop forward prototypes
     let a = OuterPriv { inner: InnerPriv { v: 7 } }
     let b = OuterPriv { inner: InnerPriv { v: 7 } }
     if !a.eq(b) { return 23 }

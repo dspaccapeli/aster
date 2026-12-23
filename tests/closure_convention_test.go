@@ -37,39 +37,39 @@ impl core.Display for Res {
 struct P { a: i64, b: i64, c: i64 }
 
 // Closures whose types mention a type parameter, in fields, results and containers.
-struct Lazy<T> { f: owned fn() -> T }
+struct Lazy<T> { f: fn() -> T }
 impl<T> Lazy<T> {
     fn get(self) -> T { return self.f() }
 }
-struct Event<T> { hs: vec.Vec<owned fn(T) -> i64> }
+struct Event<T> { hs: vec.Vec<fn(T) -> i64> }
 impl<T> Event<T> {
     fn new() -> Event<T> { return Event { hs: vec.Vec.new() } }
-    fn on(inout self, sink h: owned fn(T) -> i64) { self.hs.push(h) }
+    fn on(inout self, sink h: fn(T) -> i64) { self.hs.push(h) }
     fn fire(self, x: T) -> i64 {
         var sum = 0 as i64
         for h in self.hs { sum += h(x) }
         return sum
     }
 }
-fn same<T>(sink f: owned fn(T) -> T) -> owned fn(T) -> T { return f }
-fn once_of<T>(sink x: T) -> once fn() -> T { return [sink x] || x }
-fn maybe<T>(sink x: T, yes: bool) -> Option<once fn() -> Option<T>> {
+fn same<T>(sink f: fn(T) -> T) -> fn(T) -> T { return f }
+fn once_of<T>(sink x: T) -> sink fn() -> T { return [sink x] || x }
+fn maybe<T>(sink x: T, yes: bool) -> Option<sink fn() -> Option<T>> {
     if !yes { return Option.None }
     return Option.Some([sink x] || Option.Some(x))
 }
-fn compose<A, B, C>(sink f: owned fn(sink A) -> B, sink g: owned fn(sink B) -> C) -> owned fn(sink A) -> C {
+fn compose<A, B, C>(sink f: fn(sink A) -> B, sink g: fn(sink B) -> C) -> fn(sink A) -> C {
     return [sink f, sink g] |x| g(f(x))
 }
 
 // Existing closures and named functions handed to generic code.
-fn inner<A, B>(a: A, f: borrow fn(A) -> B) -> B { return f(a) }
-fn outer<T>(x: T, f: borrow fn(T) -> i64) -> i64 { return inner(x, f) }
-fn give<A, B>(sink a: A, sink f: once fn(sink A) -> B) -> B { return f(a) }
-fn give2<T>(sink x: T, sink f: once fn(sink T) -> i64) -> i64 { return give(x, f) }
-fn each<T>(xs: Slice<T>, f: borrow fn(T)) { for x in xs { f(x) } }
-fn bump<T>(inout x: T, f: borrow fn(inout T)) { f(inout x) }
-fn over<T>(xs: Slice<T>, f: borrow fn(Slice<T>) -> usize) -> usize { return f(xs) }
-fn concrete(x: i64, f: borrow fn(i64) -> i64) -> i64 { return inner(x, f) }
+fn inner<A, B>(a: A, f: fn(A) -> B) -> B { return f(a) }
+fn outer<T>(x: T, f: fn(T) -> i64) -> i64 { return inner(x, f) }
+fn give<A, B>(sink a: A, sink f: sink fn(sink A) -> B) -> B { return f(a) }
+fn give2<T>(sink x: T, sink f: sink fn(sink T) -> i64) -> i64 { return give(x, f) }
+fn each<T>(xs: Slice<T>, f: fn(T)) { for x in xs { f(x) } }
+fn bump<T>(inout x: T, f: fn(inout T)) { f(inout x) }
+fn over<T>(xs: Slice<T>, f: fn(Slice<T>) -> usize) -> usize { return f(xs) }
+fn concrete(x: i64, f: fn(i64) -> i64) -> i64 { return inner(x, f) }
 fn inc(x: i64) -> i64 { return x + 1 }
 fn add1(inout x: i64) { x += 1 }
 fn show(r: Res) {
@@ -82,27 +82,27 @@ fn third(p: P) -> i64 { return p.c }
 fn make() -> Res { return Res { name: "made" } }
 struct Reg<T> { v: T }
 impl<T> Reg<T> {
-    fn on(self, f: owned fn(T) -> i64) -> i64 { return f(self.v) }
-    fn lend(self, f: borrow fn(T) -> i64) -> i64 { return f(self.v) }
+    fn on(self, f: fn(T) -> i64) -> i64 { return f(self.v) }
+    fn lend(self, f: fn(T) -> i64) -> i64 { return f(self.v) }
 }
 
 // Self inside the closure types of a trait.
 trait Obs {
-    fn each(self, sink f: owned fn(Self) -> i64) -> i64
-    fn later(self) -> owned fn() -> Self
+    fn each(self, sink f: fn(Self) -> i64) -> i64
+    fn later(self) -> fn() -> Self
 }
 impl Obs for P {
-    fn each(self, sink f: owned fn(P) -> i64) -> i64 { return f(self) }
-    fn later(self) -> owned fn() -> P {
+    fn each(self, sink f: fn(P) -> i64) -> i64 { return f(self) }
+    fn later(self) -> fn() -> P {
         let p = self
-        return [p] || p
+        return [sink p] || p
     }
 }
 impl Obs for i64 {
-    fn each(self, sink f: owned fn(i64) -> i64) -> i64 { return f(self) }
-    fn later(self) -> owned fn() -> i64 {
+    fn each(self, sink f: fn(i64) -> i64) -> i64 { return f(self) }
+    fn later(self) -> fn() -> i64 {
         let p = self
-        return [p] || p
+        return [sink p] || p
     }
 }
 trait Num { fn num(self) -> i64 }
@@ -116,16 +116,16 @@ fn watch<T: Obs + Num>(x: T) -> i64 {
 
 fn main() -> i32 {
     let k = 2 as i64
-    let l = Lazy<i64> { f: [k] || k + 40 }
+    let l = Lazy<i64> { f: [sink k] || k + 40 }
     io.println(l.get())
     io.println(l.f())
     let lr = Lazy<Res> { f: || Res { name: "lazy" } }
     io.println(lr.get())
 
     var e: Event<i64> = Event.new()
-    e.on([k] |x| x * k)
+    e.on([sink k] |x| x * k)
     e.on(inc)
-    let h: owned fn(i64) -> i64 = |x| x - 1
+    let h: fn(i64) -> i64 = |x| x - 1
     e.on(h)
     io.println(e.fire(10))
     for g in e.hs { io.println(g(1)) }
@@ -134,7 +134,7 @@ fn main() -> i32 {
     ep.on(|p| p.a)
     io.println(ep.fire(P { a: 1, b: 2, c: 3 }))
 
-    let sf: owned fn(i64) -> i64 = [k] |x| x + k
+    let sf: fn(i64) -> i64 = [sink k] |x| x + k
     let s = same(sf)
     io.println(s(5))
     let o = once_of(Res { name: "once" })
@@ -147,20 +147,20 @@ fn main() -> i32 {
         }
         Option.None => return 1
     }
-    let len: owned fn(sink str) -> i64 = |t| t.len() as i64
-    let twice: owned fn(sink i64) -> i64 = |n| n + n
+    let len: fn(sink str) -> i64 = |t| t.len() as i64
+    let twice: fn(sink i64) -> i64 = |n| n + n
     let both = compose(len, twice)
     io.println(both("abcd"))
 
     io.println(outer("abc", |t| t.len() as i64 + 39))
     io.println(give2("abcd", |t| t.len() as i64))
     io.println(inner(41 as i64, inc))
-    io.println(concrete(1, |x| x + k))
+    io.println(concrete(1, [k] |x| x + k))
     io.println(inner(P { a: 4, b: 5, c: 6 }, third))
-    let kept: owned fn(i64) -> i64 = [k] |x| x * k
+    let kept: fn(i64) -> i64 = [sink k] |x| x * k
     io.println(inner(8 as i64, kept))
     io.println(give(Res { name: "given" }, name_of))
-    let ds: once fn(sink Res) -> str = name_of
+    let ds: sink fn(sink Res) -> str = name_of
     io.println(give(Res { name: "moved" }, ds))
     let rs = [Res { name: "x" }, Res { name: "y" }]
     each(rs, show)
@@ -226,16 +226,16 @@ func TestGenericClosuresAcrossPackages(t *testing.T) {
 	runClosureProgram(t, map[string]string{"lib/lib.aster": `
 import "std/vec"
 pub fn dbl(x: i64) -> i64 { return x * 2 }
-pub struct Lazy<T> { pub f: owned fn() -> T }
+pub struct Lazy<T> { pub f: fn() -> T }
 impl<T> Lazy<T> {
-    pub fn of(sink f: owned fn() -> T) -> Lazy<T> { return Lazy { f: f } }
+    pub fn of(sink f: fn() -> T) -> Lazy<T> { return Lazy { f: f } }
     pub fn get(self) -> T { return self.f() }
-    pub fn map<U>(sink self, sink g: owned fn(sink T) -> U) -> Lazy<U> {
+    pub fn map<U>(sink self, sink g: fn(sink T) -> U) -> Lazy<U> {
         let me = self
         return Lazy { f: [sink me, sink g] || g(me.f()) }
     }
 }
-pub enum Step<T> { Done(T), More(once fn() -> Step<T>) }
+pub enum Step<T> { Done(T), More(sink fn() -> Step<T>) }
 pub fn run<T>(sink s: Step<T>) -> T {
     match sink s {
         Step.Done(v) => return v
@@ -243,21 +243,21 @@ pub fn run<T>(sink s: Step<T>) -> T {
     }
 }
 pub trait Same {
-    fn all(self, n: i64) -> owned fn(Self) -> bool
+    fn all(self, n: i64) -> fn(Self) -> bool
 }
-pub fn chain<T>(fs: vec.Vec<owned fn(T) -> T>, x: T, n: usize) -> T { return fs[n](x) }
+pub fn chain<T>(fs: vec.Vec<fn(T) -> T>, x: T, n: usize) -> T { return fs[n](x) }
 `, "app/main.aster": `
 import "std/io"
 import "std/vec"
 import "lib"
-fn conc(x: i64, f: borrow fn(i64) -> i64) -> i64 { return f(x) }
-fn gen<T>(x: T, f: borrow fn(T) -> T) -> T { return f(x) }
+fn conc(x: i64, f: fn(i64) -> i64) -> i64 { return f(x) }
+fn gen<T>(x: T, f: fn(T) -> T) -> T { return f(x) }
 @copy
 struct N { pad: i64, v: i64 }
 impl lib.Same for N {
-    fn all(self, n: i64) -> owned fn(N) -> bool {
+    fn all(self, n: i64) -> fn(N) -> bool {
         let m = self
-        return [m, n] |x| x.v == m.v + n
+        return [sink m, sink n] |x| x.v == m.v + n
     }
 }
 fn go<T: lib.Same>(x: T, y: T) -> bool {
@@ -266,18 +266,18 @@ fn go<T: lib.Same>(x: T, y: T) -> bool {
 }
 fn count(n: i64, sum: i64) -> lib.Step<i64> {
     if n == 0 { return lib.Step.Done(sum) }
-    return lib.Step.More([n, sum] || count(n - 1, sum + n))
+    return lib.Step.More([sink n, sink sum] || count(n - 1, sum + n))
 }
-fn hi(f: borrow fn(owned fn(i64) -> i64) -> i64) -> i64 {
+fn hi(f: fn(fn(i64) -> i64) -> i64) -> i64 {
     let k = 5 as i64
-    let g: owned fn(i64) -> i64 = [k] |x| x + k
+    let g: fn(i64) -> i64 = [sink k] |x| x + k
     return f(g)
 }
-fn hig<T>(x: T, sink g: owned fn(T) -> T, f: borrow fn(owned fn(T) -> T, T) -> T) -> T { return f(g, x) }
+fn hig<T>(x: T, sink g: fn(T) -> T, f: fn(fn(T) -> T, T) -> T) -> T { return f(g, x) }
 fn main() -> i32 {
     io.println(conc(4, lib.dbl))
     io.println(gen(4 as i64, lib.dbl))
-    let o: owned fn(i64) -> i64 = lib.dbl
+    let o: fn(i64) -> i64 = lib.dbl
     io.println(o(4))
     let l = lib.Lazy<i64> { f: || 21 }
     let m = l.map(|x| N { pad: x, v: x * 2 })
@@ -289,7 +289,7 @@ fn main() -> i32 {
     io.println(lib.run(count(1000, 0)))
     io.println(hi(|g| g(g(1))))
     io.println(hig("abcd", |t| t[1..t.len()], |g, t| g(g(t))))
-    var fs: vec.Vec<owned fn(str) -> str> = vec.Vec.new()
+    var fs: vec.Vec<fn(str) -> str> = vec.Vec.new()
     fs.push(|t| t[0..2])
     io.println(lib.chain(fs, "xyz", 0))
     return 0
@@ -297,29 +297,35 @@ fn main() -> i32 {
 `}, "8\n8\n8\n42\n63\nzz\ntrue\n500500\n11\ncd\nxy\n")
 }
 
-// Generic code cannot call a plain fn(T), but may keep it and hand it back to code that can.
-func TestGenericCodeCarriesFnPointers(t *testing.T) {
+// Generic code can keep an fn(T) that it is given, call it and hand it back.
+func TestGenericCodeCarriesFnValues(t *testing.T) {
 	runClosureProgram(t, map[string]string{"app/main.aster": `
 import "std/io"
 @copy
 struct P { a: i64, b: i64, c: i64 }
 struct Op<T> { f: fn(T) -> T }
 impl<T> Op<T> {
-    fn set(inout self, f: fn(T) -> T) { self.f = f }
-    fn get(self) -> fn(T) -> T { return self.f }
+    fn set(inout self, sink f: fn(T) -> T) { self.f = f }
+    fn run(self, x: T) -> T { return self.f(x) }
+    fn get(sink self) -> fn(T) -> T {
+        var f = self.f_or_self()
+        return f
+    }
+    fn f_or_self(sink self) -> fn(T) -> T { return [sink self] |x| self.f(x) }
 }
-fn keep<T>(x: T, f: fn(T) -> T) -> Op<T> { return Op { f: f } }
-fn pick<T>(f: fn(T) -> T, g: fn(T) -> T, first: bool) -> fn(T) -> T {
+fn keep<T>(x: T, sink f: fn(T) -> T) -> Op<T> { return Op { f: f } }
+fn pick<T>(sink f: fn(T) -> T, sink g: fn(T) -> T, first: bool) -> fn(T) -> T {
     if first { return f }
     return g
 }
-fn both<T>(f: fn(T) -> T, g: fn(T) -> T) -> fn(T) -> T { return pick(g, f, true) }
+fn both<T>(sink f: fn(T) -> T, sink g: fn(T) -> T) -> fn(T) -> T { return pick(g, f, true) }
 fn inc(x: i64) -> i64 { return x + 1 }
 fn dec(x: i64) -> i64 { return x - 1 }
 fn flip(p: P) -> P { return P { a: p.c, b: p.b, c: p.a } }
 fn main() -> i32 {
     var o = keep(1 as i64, inc)
     io.println((o.f)(41))
+    io.println(o.run(41))
     o.set(dec)
     let g = o.get()
     io.println(g(43))
@@ -330,7 +336,7 @@ fn main() -> i32 {
     io.println(k(P { a: 1, b: 2, c: 42 }).a)
     return 0
 }
-`}, "42\n42\n42\n42\n")
+`}, "42\n42\n42\n42\n42\n")
 }
 
 // A field of a call's result, passed on as an argument, is a value and not a place.
@@ -351,8 +357,8 @@ fn deep() { io.println(out().i.p.b)
 `}, "42\n8\ns\n")
 }
 
-// A borrow fn may return a type built from a type parameter, which a closure's body or a named function can fix.
-func TestBorrowFnReturningOption(t *testing.T) {
+// An fn may return a type built from a type parameter, which a closure's body or a named function can fix.
+func TestFnReturningOption(t *testing.T) {
 	runClosureProgram(t, map[string]string{"app/main.aster": `
 import "std/io"
 import "std/vec"
@@ -360,7 +366,7 @@ struct Res { name: str }
 impl Drop for Res {
     fn drop(inout self) { io.println("drop") }
 }
-fn filter_map<T, U>(xs: Slice<T>, f: borrow fn(T) -> Option<U>) -> vec.Vec<U> {
+fn filter_map<T, U>(xs: Slice<T>, f: fn(T) -> Option<U>) -> vec.Vec<U> {
     var out: vec.Vec<U> = vec.Vec.new()
     for x in xs {
         match f(x) {
@@ -370,7 +376,7 @@ fn filter_map<T, U>(xs: Slice<T>, f: borrow fn(T) -> Option<U>) -> vec.Vec<U> {
     }
     return out
 }
-fn attempt<T, E>(f: borrow fn() -> Result<T, E>, sink other: T) -> T {
+fn attempt<T, E>(f: fn() -> Result<T, E>, sink other: T) -> T {
     match f() {
         Result.Ok(v) => return v
         Result.Err(e) => return other
@@ -380,7 +386,7 @@ fn half(x: i64) -> Option<i64> {
     if x % 2 == 0 { return Option.Some(x / 2) }
     return Option.None
 }
-fn twice(f: borrow fn(i64) -> Option<i64>, x: i64) -> Option<i64> {
+fn twice(f: fn(i64) -> Option<i64>, x: i64) -> Option<i64> {
     let a = f(x)?
     return f(a)
 }
@@ -410,8 +416,8 @@ fn main() -> i32 {
 func TestClosureCallsInConditions(t *testing.T) {
 	runClosureProgram(t, map[string]string{"app/main.aster": `
 import "std/io"
-struct H { f: owned fn(i64) -> bool }
-fn run(f: borrow fn(i64) -> bool, g: borrow fn(i64) -> i64, h: H) -> i64 {
+struct H { f: fn(i64) -> bool }
+fn run(f: inout fn(i64) -> bool, g: fn(i64) -> i64, h: H) -> i64 {
     var i = 0 as i64
     while f(i) && h.f(i) { i += 1 }
     if i > 100 && f(1000) { return 0 }
@@ -429,7 +435,7 @@ fn run(f: borrow fn(i64) -> bool, g: borrow fn(i64) -> i64, h: H) -> i64 {
 }
 fn main() -> i32 {
     var calls = 0
-    let r = run(|x| {
+    let r = run([calls] |x| {
         calls += 1
         if x >= 1000 { io.println("wrongly called") }
         return x < 5

@@ -110,9 +110,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel]
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    steps:
+    steps: &install-steps
       - name: Install clang and gcc
         if: runner.os == 'Linux'
         run: |
@@ -139,6 +139,20 @@ jobs:
             CC=gcc aster run
             CC=gcc aster test
           fi
+
+  # `latest` does not wait for this one, since GitHub does not always have a macOS runner free.
+  install-macos:
+    name: Install from release (${{ matrix.os }})
+    needs: build
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps: *install-steps
 
   install-container:
     name: Install from release (${{ matrix.name }})

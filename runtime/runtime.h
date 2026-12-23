@@ -45,9 +45,9 @@ typedef struct {
     void* env;
 } AsterClosure;
 
-/* A closure that owns its captures (`owned fn` or `once fn`): `env` is a heap block holding them, or NULL if there
-   are none, and `drop_env` drops them and frees it. A once fn's body takes the captures and frees `env` itself, so
-   calling one uses it up. The first two fields match AsterClosure, so an owned fn can be lent as a borrow fn. */
+/* A callable value (`fn`, `inout fn` or `sink fn`), which owns its captures: `env` is a heap block holding them, or
+   NULL if there are none, and `drop_env` drops them and frees it. The body of a sink fn takes the captures and frees
+   `env` itself, so calling one uses it up. The first two fields match AsterClosure, so the others can be lent. */
 typedef struct {
     void (*fn)(void);
     void* env;
@@ -269,12 +269,6 @@ static inline void aster_format_float(char* buf, double v, bool single) {
         int decimals = digits - 1 - exp;
         snprintf(buf, ASTER_FLOAT_BUF, "%.*f", decimals > 0 ? decimals : 0, v);
     }
-}
-
-static inline void aster_print_float(double v, bool single) {
-    char buf[ASTER_FLOAT_BUF];
-    aster_format_float(buf, v, single);
-    fputs(buf, stdout);
 }
 
 static inline void* aster_alloc(size_t size) {

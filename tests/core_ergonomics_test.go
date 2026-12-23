@@ -28,7 +28,6 @@ impl Drop for Tracked {
     }
 }
 
-@derive(Eq, Clone)
 struct Pair {
     k: str,
     v: i32,
@@ -187,7 +186,7 @@ func TestCoreErgonomicsRejections(t *testing.T) {
 		},
 		{
 			"Slice.get without Clone",
-			"struct NoClone { x: i32 }\nfn main() -> i32 { let s = [NoClone { x: 1 }]; let _ = s.get(0); return 0 }\n",
+			"struct NoClone { f: fn() }\nfn nop() {}\nfn main() -> i32 { let s = [NoClone { f: nop }]; let _ = s.get(0); return 0 }\n",
 			`does not implement trait "Clone"`,
 		},
 	}

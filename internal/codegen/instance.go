@@ -122,16 +122,13 @@ func (e *Emitter) witnessExpr(t *types.Type, tr *types.TraitInfo) string {
 	if types.ContainsTypeParam(t) {
 		return e.localWitness(impl)
 	}
-	if t.InstArgs != nil {
-		return e.instanceWitness(impl)
-	}
-	return "(&" + MangleWitnessInst(e.pkgOf(impl.PkgPath), targetSym(e.pkgOf(impl.PkgPath), t), tr.Name) + ")"
+	return e.concreteWitness(impl)
 }
 
 // instanceFn names the C function for method s of a concrete instance, emitting it on first use: a wrapper with the
 // instance's C types that calls the generic method compiled once.
 func (e *Emitter) instanceFn(s *types.FnSig) string {
-	name := "aster_IW_" + sanitizeIdent(e.cType(s.OwnerType, false)) + "_" + sanitizeIdent(s.TraitName) + "_" + sanitizeIdent(s.Name)
+	name := "aster_IW_" + sanitizeIdent(e.cType(s.OwnerType, false)) + "_" + traitSym(s.PkgPath, s.TraitPkg, s.TraitName) + "_" + sanitizeIdent(s.Name)
 	if e.wrappers[name] {
 		return name
 	}
@@ -154,7 +151,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	case g.Return.Kind == types.KindSlice && e.cType(g.Return, false) != e.cType(s.Return, false):
 		ret = fmt.Sprintf("%s s = ", e.cType(g.Return, false))
 		post = append(post, fmt.Sprintf("return (%s){ .ptr = s.ptr, .len = s.len };", e.cType(s.Return, false)))
-	case genericFnPtr(g.Return) || genericPtr(g.Return):
+	case genericPtr(g.Return):
 		ret = fmt.Sprintf("return (%s)", e.cType(s.Return, false))
 	case g.Return != types.Unit:
 		ret = "return "
@@ -176,7 +173,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 				v = fmt.Sprintf("(%s){ .ptr = %s.ptr, .len = %s.len }", gct, v, v)
 			}
 		}
-		if genericFnPtr(gp.Type) || genericPtr(gp.Type) {
+		if genericPtr(gp.Type) {
 			v = fmt.Sprintf("(%s)%s", e.cParamType(gp, false), v)
 		}
 		args = append(args, v)
@@ -222,8 +219,6 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 			return e.renderGenericValueArg(arg, p), ct
 		case p.Type.Kind == types.KindSlice:
 			return e.renderGenericSliceArg(arg, p), ct
-		case genericFnPtr(p.Type) && !e.paramIsPtr(p, false):
-			return fmt.Sprintf("((%s)%s)", ct, e.renderExpr(arg)), ct
 		case genericPtr(p.Type):
 			// A Ptr mentioning a type parameter (such as Ptr<Holder<T>>, Ptr<Ptr<T>>, or inout Ptr<T>) has an erased
 			// pointer type in generic code that differs from the caller's concrete pointer type: C converts it only
@@ -245,16 +240,10 @@ func (e *Emitter) genericCall(g *types.FnSig, targs []*types.Type, args []ast.Ex
 			return fmt.Sprintf("((%s){ .ptr = %s.ptr, .len = %s.len })", want, tmp, tmp)
 		}
 	}
-	if genericFnPtr(g.Return) || genericPtr(g.Return) {
+	if genericPtr(g.Return) {
 		return fmt.Sprintf("((%s)%s)", e.cType(e.checked.Substitute(g.Return, targs), false), call)
 	}
 	return call
-}
-
-// genericFnPtr reports whether t is a fn type that mentions a type parameter. Its C type in generic code is only a
-// name for the pointer, which such code passes along but never calls: it does not know the function's real C type.
-func genericFnPtr(t *types.Type) bool {
-	return t.Kind == types.KindFn && types.ContainsTypeParam(t)
 }
 
 // genericPtr reports whether t is a Ptr that mentions a type parameter. Its C type in generic code may point to an
@@ -303,7 +292,7 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 	fields := []string{fmt.Sprintf(".ctx = &_gi%d", n)}
 	for _, m := range impl.Trait.Methods {
 		g := impl.Methods[m.Name].Generic
-		fields = append(fields, fmt.Sprintf(".m_%s = %s", m.Name, adapterName(g)))
+		fields = append(fields, fmt.Sprintf(".m_%s = %s", m.Name, e.adapter(impl.Trait, m, g)))
 	}
 	wt := e.witnessType(impl.Trait)
 	c := &e.descs.code
@@ -314,72 +303,58 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 	return name
 }
 
-// adapterName names the function through which a witness table built at run time calls generic trait method g.
-func adapterName(g *types.FnSig) string {
-	return "aster_" + SanitizePkgName(g.PkgPath) + "_WA_" + sanitizeIdent(g.OwnerType.BaseName) + "_" + sanitizeIdent(g.TraitName) + "_" + sanitizeIdent(g.Name)
-}
-
-// emitAdapters emits, for each trait method of a generic struct declared here, the function that a witness table built
-// at run time calls: it takes the table and reads back the descriptors and witnesses that the method needs. The header
-// declares those of pub types; with protos, the .c file declares the others.
-func (e *Emitter) emitAdapters(header, protos bool) {
-	for _, tm := range e.checked.Templates {
-		for _, gi := range tm.Impls {
-			if gi.Trait == nil {
-				continue
-			}
-			for _, tmeth := range gi.Trait.Methods {
-				var g *types.FnSig
-				for _, m := range gi.Methods {
-					if m.Name == tmeth.Name {
-						g = m
-					}
-				}
-				if g == nil {
-					continue
-				}
-				linkage := "static "
-				if tm.Pub {
-					linkage = ""
-				}
-				proto := fmt.Sprintf("%s%s", linkage, e.witnessFnProto(tmeth, adapterName(g)))
-				if header || protos {
-					if tm.Pub == header {
-						e.line("%s;", proto)
-					}
-					continue
-				}
-				e.line("%s {", proto)
-				e.indent++
-				e.line("const void* const* ctx = (const void* const*)((const char*)_w + sizeof(%s));", e.witnessType(gi.Trait))
-				var args []string
-				k := 0
-				for _, tp := range g.TypeParams {
-					args = append(args, fmt.Sprintf("(const AsterTypeInfo*)ctx[%d]", k))
-					k++
-					for _, b := range tp.Bounds {
-						args = append(args, fmt.Sprintf("(const %s*)ctx[%d]", e.witnessType(b), k))
-						k++
-					}
-				}
-				if tmeth.Return == types.SelfType {
-					args = append(args, "out_ret")
-				}
-				for i := range tmeth.Params {
-					args = append(args, fmt.Sprintf("a%d", i))
-				}
-				call := fmt.Sprintf("%s(%s)", e.fnCSymbol(g), strings.Join(args, ", "))
-				if tmeth.Return == types.Unit || tmeth.Return == types.SelfType {
-					e.line("%s;", call)
-				} else {
-					e.line("return %s;", call)
-				}
-				e.indent--
-				e.line("}")
-				e.sb.WriteByte('\n')
+// adapter names the function through which a witness table built at run time calls generic trait method g, which its
+// trait declares as decl, emitting it on first use. It takes the table and reads back the descriptors and witnesses that
+// g needs. Every package that uses it has its own.
+func (e *Emitter) adapter(tr *types.TraitInfo, decl, g *types.FnSig) string {
+	name := "aster_" + SanitizePkgName(g.PkgPath) + "_WA_" + sanitizeIdent(g.OwnerType.BaseName) + "_" + traitSym(g.PkgPath, g.TraitPkg, g.TraitName) + "_" + sanitizeIdent(g.Name)
+	if e.wrappers[name] {
+		return name
+	}
+	e.wrappers[name] = true
+	proto := "static " + e.witnessFnProto(decl, name)
+	fmt.Fprintf(&e.wrapProtos, "%s;\n", proto)
+	e.wrapDefs.WriteString(e.aside(func() {
+		e.line("%s {", proto)
+		e.indent++
+		e.line("const void* const* ctx = (const void* const*)((const char*)_w + sizeof(%s));", e.witnessType(tr))
+		var args []string
+		k := 0
+		for _, tp := range g.TypeParams {
+			args = append(args, fmt.Sprintf("(const AsterTypeInfo*)ctx[%d]", k))
+			k++
+			for _, b := range tp.Bounds {
+				args = append(args, fmt.Sprintf("(const %s*)ctx[%d]", e.witnessType(b), k))
+				k++
 			}
 		}
-	}
+		if decl.Return == types.SelfType {
+			args = append(args, "out_ret")
+		}
+		for i := range decl.Params {
+			args = append(args, fmt.Sprintf("a%d", i))
+		}
+		call := fmt.Sprintf("%s(%s)", e.fnCSymbol(g), strings.Join(args, ", "))
+		if decl.Return == types.Unit || decl.Return == types.SelfType {
+			e.line("%s;", call)
+		} else {
+			e.line("return %s;", call)
+		}
+		e.indent--
+		e.line("}")
+		e.sb.WriteByte('\n')
+	}))
+	return name
+}
+
+// aside returns the C that emit writes at the top level, whatever is being emitted now.
+func (e *Emitter) aside(emit func()) string {
+	saved, savedIndent := e.sb, e.indent
+	e.sb, e.indent = &strings.Builder{}, 0
+	emit()
+	text := e.sb.String()
+	e.sb, e.indent = saved, savedIndent
+	return text
 }
 
 // witnessFnProto is the prototype of a function stored in a witness table for trait method m.
@@ -445,7 +420,7 @@ func (e *Emitter) emitTemplateDrops(header, privProtos bool) {
 			e.line("const AsterTypeInfo* %s = _ti->layout->args[%d];", e.typeInfoExpr(a), first+i)
 		}
 		e.tparams = self.InstArgs
-		e.withDescriptors(e.sb.Len(), func() {
+		e.withDescriptors(func() {
 			if self.DropFn != nil {
 				e.line("%s(%s);", e.fnCSymbol(self.DropFn.Generic), strings.Join(append(e.hiddenArgs(self.DropFn.Generic, self.DropFn.TypeArgs), "self"), ", "))
 			}
@@ -474,43 +449,41 @@ func (e *Emitter) emitTemplateDrops(header, privProtos bool) {
 	}
 }
 
-// emitDerivedGeneric emits the methods that @derive writes for each generic struct or enum declared here, compiled once
-// like the others: a part whose type mentions a type parameter is reached through the descriptor, and every part's
-// method is called through its witness table. In the header it declares those of pub types; with protos, those of the
-// others; otherwise it defines them all.
-func (e *Emitter) emitDerivedGeneric(header, protos bool) {
+// emitInferredGeneric emits the methods of the inferred impls of each pub generic struct or enum declared here, or
+// declares them in the header. Those of the others are emitted on first use.
+func (e *Emitter) emitInferredGeneric(header bool) {
 	for _, tm := range e.checked.Templates {
-		for _, gi := range tm.Impls {
-			if !gi.Derived {
-				continue
-			}
+		if !tm.Pub {
+			continue
+		}
+		for _, gi := range tm.Inferred {
 			for _, g := range gi.Methods {
-				linkage := "static "
-				if tm.Pub {
-					linkage = ""
+				if header {
+					e.line("%s;", e.fnProtoString(g, e.fnCSymbol(g), false))
+				} else {
+					e.emitInferredMethod(tm, gi, g, "")
 				}
-				proto := linkage + e.fnProtoString(g, e.fnCSymbol(g), false)
-				if header || protos {
-					if tm.Pub == header {
-						e.line("%s;", proto)
-					}
-					continue
-				}
-				e.line("%s {", proto)
-				e.indent++
-				e.tparams = gi.Params
-				e.withDescriptors(e.sb.Len(), func() { e.derivedBody(tm, gi, g) })
-				e.tparams = nil
-				e.indent--
-				e.line("}")
-				e.sb.WriteByte('\n')
 			}
 		}
 	}
 }
 
-// derivedBody writes the body of derived method g of gi.
-func (e *Emitter) derivedBody(tm *types.Template, gi *types.GenericImpl, g *types.FnSig) {
+// emitInferredMethod emits method g of gi, an inferred impl of generic type tm, compiled once like the others: a part
+// whose type mentions a type parameter is reached through the descriptor, and every part's method is called through its
+// witness table.
+func (e *Emitter) emitInferredMethod(tm *types.Template, gi *types.GenericImpl, g *types.FnSig, linkage string) {
+	e.line("%s%s {", linkage, e.fnProtoString(g, e.fnCSymbol(g), false))
+	e.indent++
+	e.tparams = gi.Params
+	e.withDescriptors(func() { e.inferredBody(tm, gi, g) })
+	e.tparams = nil
+	e.indent--
+	e.line("}")
+	e.sb.WriteByte('\n')
+}
+
+// inferredBody writes the body of method g of gi, an inferred impl.
+func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *types.FnSig) {
 	t := gi.Target
 	tr := gi.Trait
 	call := func(pt *types.Type, args ...string) string {
@@ -596,29 +569,16 @@ func (e *Emitter) derivedBody(tm *types.Template, gi *types.GenericImpl, g *type
 		e.line("default: break;")
 		e.line("}")
 		e.line("return h;")
-	case "Debug":
-		if !isEnum {
-			e.line("printf(\"%s { \");", tm.Name)
-			parts(func(i int, pt *types.Type, at func(string) string, name string) {
-				if i > 0 {
-					e.line("printf(\", \");")
-				}
-				e.line("printf(\"%s: \");", name)
-				e.line("%s;", call(pt, at(self)))
-			})
-			e.line("printf(\" }\");")
-			return
-		}
-		e.line("switch (%s) {", tag(self))
-		for i, v := range t.Variants {
-			if v.Payload == nil || v.Payload == types.Unit {
-				e.line("case %d: printf(\"%s.%s\"); break;", i, tm.Name, v.Name)
-				continue
+	case "Display":
+		w := e.newDisplayWriter(tr, g)
+		w.value(t, tm.Name, tag(self), func(i int) string {
+			at := payload(self)
+			if !isEnum {
+				at = field(self, t.Fields[i])
 			}
-			e.line("case %d: printf(\"%s.%s(\"); %s; printf(\")\"); break;", i, tm.Name, v.Name, call(v.Payload, payload(self)))
-		}
-		e.line("default: break;")
-		e.line("}")
+			pt, _ := partOf(t, i)
+			return call(pt, at, w.builder)
+		})
 	}
 	for _, p := range gi.Params {
 		e.line("(void)%s;", e.typeInfoExpr(p))

@@ -15,7 +15,7 @@ fn clear(inout o: Option<R>) -> i32 {
 }
 fn eat(sink r: R) -> i32 { return r.id }
 fn two(r: R, n: i32) -> i32 { return r.id }
-fn call(f: borrow fn() -> i32) -> i32 { return f() }
+fn call(f: inout fn() -> i32) -> i32 { return f() }
 `
 
 // `?` hands out the payload of its operand, so the operand must be moved or left alone meanwhile.
@@ -31,8 +31,8 @@ func TestTryRejections(t *testing.T) {
 		{"moved after", "let n = peek(o?) + eat(o?)", same},
 		{"changed before a move", "let n = clear(inout o) + eat(o?)", same},
 		{"changed in a nested call", "let n = two(o?, clear(inout o))", same},
-		{"changed by an earlier closure", "let n = call(|| clear(inout o)) + peek(o?)", same},
-		{"changed by a later closure", "let n = peek(o?) + call(|| clear(inout o))", same},
+		{"changed by an earlier closure", "let n = call([o] || clear(inout o)) + peek(o?)", same},
+		{"changed by a later closure", "let n = peek(o?) + call([o] || clear(inout o))", same},
 		{"out of a field", "let w = W { o: mko(), n: 0 }\n let a = w.o?", "partial move"},
 	}
 	for _, tc := range cases {
@@ -100,7 +100,7 @@ func TestMatchedValueCannotChangeInsideItsArm(t *testing.T) {
 		{"passed inout", "o", "let n = clear(inout o)"},
 		{"moved", "o", "let p = o"},
 		{"moved by ?", "o", "let p = o?"},
-		{"changed by a closure", "o", "let n = call(|| clear(inout o))"},
+		{"changed by a closure", "o", "let n = call([o] || clear(inout o))"},
 		{"field assigned", "w.o", "w.o = Option.None"},
 		{"owner of the field assigned", "w.o", "w = W { o: Option.None, n: 1 }"},
 		{"field passed inout", "w.o", "let n = clear(inout w.o)"},

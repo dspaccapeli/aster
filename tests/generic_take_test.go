@@ -33,34 +33,34 @@ fn name_of(r: Res) -> str { return r.name }
 fn blen(b: mem.Buffer) -> i32 { return b.len() as i32 }
 
 // The slot is freed, then overwritten, after the taken value was passed on.
-fn use_after_free<T>(sink x: T, p: Ptr<T>, f: borrow fn(T) -> str) {
+fn use_after_free<T>(sink x: T, p: Ptr<T>, f: fn(T) -> str) {
     unsafe { p.free() }
     io.println(f(x))
 }
-fn use_after_write<T>(sink x: T, p: Ptr<T>, sink y: T, f: borrow fn(T) -> str) {
+fn use_after_write<T>(sink x: T, p: Ptr<T>, sink y: T, f: fn(T) -> str) {
     unsafe { p.write(y) }
     io.println(f(x))
 }
-fn take_arg_free<T>(p: Ptr<T>, f: borrow fn(T) -> str) {
+fn take_arg_free<T>(p: Ptr<T>, f: fn(T) -> str) {
     unsafe { use_after_free(p.take(), p, f) }
 }
-fn take_arg_write<T>(p: Ptr<T>, sink y: T, f: borrow fn(T) -> str) {
+fn take_arg_write<T>(p: Ptr<T>, sink y: T, f: fn(T) -> str) {
     unsafe { use_after_write(p.take(), p, y, f) }
 }
-fn take_arg_count<T>(p: Ptr<T>, f: borrow fn(T) -> i32) -> i32 {
+fn take_arg_count<T>(p: Ptr<T>, f: fn(T) -> i32) -> i32 {
     unsafe { return count_after_free(p.take(), p, f) }
 }
-fn count_after_free<T>(sink x: T, p: Ptr<T>, f: borrow fn(T) -> i32) -> i32 {
+fn count_after_free<T>(sink x: T, p: Ptr<T>, f: fn(T) -> i32) -> i32 {
     unsafe { p.free() }
     return f(x)
 }
 
 // A let parameter, which borrows the value instead of taking it.
-fn borrow_after_free<T>(x: T, p: Ptr<T>, f: borrow fn(T) -> str) {
+fn borrow_after_free<T>(x: T, p: Ptr<T>, f: fn(T) -> str) {
     unsafe { p.free() }
     io.println(f(x))
 }
-fn take_arg_borrowed<T>(p: Ptr<T>, f: borrow fn(T) -> str) {
+fn take_arg_borrowed<T>(p: Ptr<T>, f: fn(T) -> str) {
     unsafe { borrow_after_free(p.take(), p, f) }
 }
 
@@ -97,14 +97,14 @@ fn take_after_rewrite<T>(p: Ptr<T>, sink y: T) -> T {
 }
 
 // Consumers that copy the taken value out right away: a closure's result, a ?, a variable assigned to.
-fn call<T>(f: borrow fn() -> T) -> T { return f() }
+fn call<T>(f: fn() -> T) -> T { return f() }
 fn take_in_closure<T>(p: Ptr<T>) -> T {
-    unsafe { return call(|| p.take()) }
+    unsafe { return call([p] || p.take()) }
 }
 fn take_try<T>(p: Ptr<Option<T>>) -> Option<T> {
     unsafe { return Option.Some(p.take()?) }
 }
-fn take_assign<T>(sink first: T, p: Ptr<T>, f: borrow fn(T) -> str) {
+fn take_assign<T>(sink first: T, p: Ptr<T>, f: fn(T) -> str) {
     var x = first
     unsafe { x = p.take() }
     unsafe { p.free() }
@@ -112,14 +112,14 @@ fn take_assign<T>(sink first: T, p: Ptr<T>, f: borrow fn(T) -> str) {
 }
 
 // The taken value is kept in a let while the slot is freed or overwritten.
-fn take_let_free<T>(p: Ptr<T>, f: borrow fn(T) -> str) {
+fn take_let_free<T>(p: Ptr<T>, f: fn(T) -> str) {
     unsafe {
         let x = p.take()
         p.free()
         io.println(f(x))
     }
 }
-fn take_let_write<T>(p: Ptr<T>, sink y: T, f: borrow fn(T) -> str) {
+fn take_let_write<T>(p: Ptr<T>, sink y: T, f: fn(T) -> str) {
     unsafe {
         let x = p.take()
         p.write(y)

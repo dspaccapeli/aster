@@ -41,7 +41,6 @@ trait Scoreable {
 }
 
 @copy
-@derive(Eq, Clone, Debug)
 struct Player {
     id: i32,
     points: i32,
@@ -59,13 +58,12 @@ fn pick_higher<T: Scoreable>(sink a: T, sink b: T) -> T {
 
 fn main() -> i32 {
     let best = pick_higher(Player { id: 1, points: 30 }, Player { id: 2, points: 42 })
-    best.debug_print()
-    io.println("")
+    io.println(best) // Player { id: 2, points: 42 }
     return 0
 }
 ```
 
-More runnable programs in [examples/](examples): `hello.aster`, `c_interop` (calling C), `pipeline` (enums, `match`, `?`, `Drop`), `generics_traits`, `closures` (scoped & owned closures), and `parallel_workers` (multi-package, OS threads). Official external packages: [`@aster/task`](https://github.com/dspaccapeli/aster-task) and [`@aster/net`](https://github.com/dspaccapeli/aster-net).
+More runnable programs in [examples/](examples): `hello.aster`, `c_interop` (calling C), `pipeline` (enums, `match`, `?`, `Drop`), `generics_traits`, `closures` (lent, kept, stateful and one-shot closures), and `parallel_workers` (multi-package, OS threads). Official external packages: [`@aster/task`](https://github.com/dspaccapeli/aster-task) and [`@aster/net`](https://github.com/dspaccapeli/aster-net).
 
 ---
 
@@ -149,8 +147,9 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 
 ## Go deeper
 
-- **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 16 settled design decisions (**D1–D16**).
+- **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 17 settled design decisions (**D1–D17**).
 - **[SPEC.md](SPEC.md)** — Full language specification (syntax, types, ownership, traits, generics, concurrency, ABI).
+- **[docs/MIGRATING.md](docs/MIGRATING.md)** — What to change in a program after a breaking change to the language.
 - **[std/README.md](std/README.md)** — Minimal portable `std/` (12 packages) and official `@aster/*` packages.
 - **[bench/README.md](bench/README.md)** — Compiler and runtime benchmarks vs. C, Go, and Rust.
 

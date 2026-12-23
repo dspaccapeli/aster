@@ -290,11 +290,11 @@ fn t() {
 	if len(assigns) != 2 {
 		t.Fatalf("found %d assignments, want 2", len(assigns))
 	}
-	if op := a.plan.AssignDrops[assigns[0]]; op == nil || op.Name != "r" {
-		t.Fatalf("first reassignment should drop the old r, got %v", op)
+	if !a.plan.AssignDrops[assigns[0]] {
+		t.Fatalf("first reassignment should drop the old r")
 	}
-	if op := a.plan.AssignDrops[assigns[1]]; op != nil {
-		t.Fatalf("assigning to a moved variable must not drop, got drop of %q", op.Name)
+	if a.plan.AssignDrops[assigns[1]] {
+		t.Fatalf("assigning to a moved variable must not drop")
 	}
 	_, d := a.fn(t, "t")
 	if got := names(a.plan.BlockExits[d.Body]); got != "r" {

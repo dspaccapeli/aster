@@ -204,7 +204,7 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 			return Invalid
 		}
 		switch {
-		case lt.IsNumeric(), lt == Bool, lt == Str, lt.Kind == KindPtr, lt.Kind == KindFn:
+		case lt.IsNumeric(), lt == Bool, lt == Str, lt.Kind == KindPtr, lt.Kind == KindCFn:
 			return Bool
 		case lt.Kind == KindTypeParam:
 			eqTrait := c.checked.Traits["Eq"]
@@ -222,7 +222,8 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 				c.checked.MethodCalls[eid] = impl.Methods["eq"]
 				return Bool
 			}
-			c.diags.Add(e.Span, "operator %s does not work on %s: type does not implement Eq (add @derive(Eq) or impl Eq)", e.Op, lt)
+			_, why := c.has(lt, c.builtinTraits["Eq"])
+			c.diags.Add(e.Span, "operator %s does not work on %s: type does not implement Eq%s", e.Op, lt, because(why))
 		default:
 			c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, lt)
 		}
