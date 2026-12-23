@@ -26,7 +26,7 @@ fn main() -> i32 {
         let s = sum.clone()
         let n = count.clone()
         rs.push(thread.spawn([sink rx, sink s, sink n] || {
-            rx.each(inout [s, n] |v| {
+            rx.each([s, n] |v| {
                 s.add(v)
                 n.add(1)
             })
@@ -66,7 +66,7 @@ fn main() -> i32 {
         let rx = ch2.clone()
         let s = sum2.clone()
         hs.push(thread.spawn([sink rx, sink s] || {
-            rx.each(inout [s] |v| { s.add(v) })
+            rx.each([s] |v| { s.add(v) })
             return 0
         }))
     }
@@ -164,9 +164,9 @@ fn main() -> i32 {
         return 0
     })
     var total: i64 = 0
-    while sync.select(inout [a, total, b] |s| {
-        s.recv(a, inout [total] |v| { total += v })
-        s.recv(b, inout [total] |v| { total += v })
+    while sync.select([a, total, b] |s| {
+        s.recv(a, [total] |v| { total += v })
+        s.recv(b, [total] |v| { total += v })
     }) {}
     io.println(total)
     return 0

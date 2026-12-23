@@ -257,14 +257,24 @@ func (c *Checker) sameThread(d ast.Decl) bool {
 	return false
 }
 
-// asPlainFn is want if got is the @sendable kind of the callable type want, which can be used wherever want is expected,
-// and got otherwise. Both are the same in C.
-func (c *Checker) asPlainFn(got, want *Type) *Type {
-	if got == nil || want == nil || !got.isCallable() || !got.Sendable || want.Sendable || got.Kind != want.Kind || got.Invoke != want.Invoke {
+// weakened is want if got is a callable that can be used wherever want is expected (see weakensTo) and has its parameters
+// and result, and got otherwise. Both are the same in C.
+func (c *Checker) weakened(got, want *Type) *Type {
+	if got == nil || want == nil || !got.weakensTo(want) {
 		return got
 	}
-	if c.checked.InternFn(got.Kind, got.Invoke, false, got.FnParams, got.FnReturn) == want {
+	if c.checked.InternFn(got.Kind, want.Invoke, want.Sendable, got.FnParams, got.FnReturn) == want {
 		return want
 	}
 	return got
+}
+
+// weakensTo reports whether a callable like t can be kept as one like want, whatever their parameters: an @sendable one
+// as one that is not, and an owned fn as an inout fn, whose holder may call it in fewer places. One that is lent as an
+// inout fn goes through lend.
+func (t *Type) weakensTo(want *Type) bool {
+	if !t.isCallable() || t.Kind != want.Kind || want.Sendable && !t.Sendable {
+		return false
+	}
+	return t.Invoke == want.Invoke || t.Kind == KindFnValue && t.Invoke == ast.ModeLet && want.Invoke == ast.ModeInout
 }

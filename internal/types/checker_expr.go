@@ -442,7 +442,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		t = c.checkLambda(eid, e, expected)
 	}
 	if !c.exactType[eid] {
-		t = c.asPlainFn(t, expected)
+		t = c.weakened(t, expected)
 	}
 
 	c.checked.ExprTypes[eid] = t

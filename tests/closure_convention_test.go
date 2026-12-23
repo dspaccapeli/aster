@@ -435,7 +435,7 @@ fn run(f: inout fn(i64) -> bool, g: fn(i64) -> i64, h: H) -> i64 {
 }
 fn main() -> i32 {
     var calls = 0
-    let r = run(inout [calls] |x| {
+    let r = run([calls] |x| {
         calls += 1
         if x >= 1000 { io.println("wrongly called") }
         return x < 5

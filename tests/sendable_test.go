@@ -101,7 +101,7 @@ fn main() -> i32 {
 }`, `cannot capture "p": Pair is not Sendable: its part "t.cell" is a Ptr<i64>`},
 		{"a capture of a closure inside the closure", m(`let x = tally()
     let v: Slice<i64> = [1, 2]
-    both([x] || core.split_at(inout [1, 2], 1, inout [x] |a, b| x.bump()), || {})`), `cannot capture "x": ` + tallyWhy},
+    both([x] || core.split_at(inout [1, 2], 1, [x] |a, b| x.bump()), || {})`), `cannot capture "x": ` + tallyWhy},
 		{"a callable that was lent", sendableHead + `fn run(f: fn()) { both([f] || f(), [f] || f()) }
 fn main() -> i32 { return 0 }`, `cannot capture "f": fn() -> unit is not Sendable: it is a callable ` + noSay},
 
@@ -109,16 +109,16 @@ fn main() -> i32 { return 0 }`, `cannot capture "f": fn() -> unit is not Sendabl
     let t = thread.spawn([sink x] || 1)
     t.join()`), `cannot capture "x": ` + tallyWhy},
 		// An inout fn may change what it captured, so only one thread at a time may run it.
-		{"an inout fn used in two closures", sendableHead + `fn par(f: @sendable inout fn()) { both_mut(inout [f] || f(), inout [f] || f()) }
+		{"an inout fn used in two closures", sendableHead + `fn par(f: @sendable inout fn()) { both_mut([f] || f(), [f] || f()) }
 fn main() -> i32 { return 0 }`, `two closure arguments capture "f" as inout and inout`},
 		{"an inout fn passed twice", sendableHead + `fn par(f: @sendable inout fn()) { both_mut(inout f, inout f) }
 fn main() -> i32 { return 0 }`, `cannot pass "f" as inout while it is already passed as inout`},
-		{"passed and used", sendableHead + `fn par(f: @sendable inout fn()) { both_mut(inout f, inout [f] || f()) }
+		{"passed and used", sendableHead + `fn par(f: @sendable inout fn()) { both_mut(inout f, [f] || f()) }
 fn main() -> i32 { return 0 }`, `this closure captures "f" as inout while it is already passed as inout`},
 		{"lent to a thread and kept here", sendableHead + `fn mix(f: @sendable inout fn(), g: inout fn()) {}
 fn par(f: @sendable inout fn()) { mix(inout f, inout f) }
 fn main() -> i32 { return 0 }`, `cannot pass "f" as inout while it is already passed as inout`},
-		{"used two closures deep", sendableHead + `fn par(f: @sendable inout fn()) { both_mut(inout [f] || both_mut(inout [f] || f(), inout || {}), inout [f] || f()) }
+		{"used two closures deep", sendableHead + `fn par(f: @sendable inout fn()) { both_mut([f] || both_mut([f] || f(), || {}), [f] || f()) }
 fn main() -> i32 { return 0 }`, `two closure arguments capture "f" as inout and inout`},
 
 		// Generic code.
@@ -292,12 +292,12 @@ fn both(f: @sendable fn(), g: @sendable fn()) { f()
     g() }
 fn both_mut(f: @sendable inout fn(), g: @sendable inout fn()) { f()
     g() }
-fn relay(f: @sendable inout fn()) { both_mut(inout f, inout || {}) // one thread at a time
-    both_mut(inout [f] || { both_mut(inout f, inout || {})
-        f() }, inout || {}) }
+fn relay(f: @sendable inout fn()) { both_mut(inout f, || {}) // one thread at a time
+    both_mut([f] || { both_mut(inout f, || {})
+        f() }, || {}) }
 fn many(f: @sendable fn()) { both(f, f)                 // a fn only reads what it captured
     both([f] || f(), [f] || f())
-    both_mut(inout [f] || f(), inout f) }
+    both_mut([f] || f(), f) }
 fn twice(f: fn() -> i64) -> i64 { return f() + f() }
 fn make(n: i64) -> @sendable fn() -> i64 { return [sink n] || n }
 fn forget(n: i64) -> fn() -> i64 { return make(n) }
@@ -347,7 +347,7 @@ fn main() -> i32 {
     let tx = rx.sender()
     let worker = thread.spawn([sink tx] || { tx.send("click")
         return 0 })
-    rx.each(inout [button] |msg| button.click())
+    rx.each([button] |msg| button.click())
     worker.join()
 
     let p = Pair { n: 5, raw: Ptr<i64>.null() }
@@ -355,7 +355,7 @@ fn main() -> i32 {
     both([n] || io.println(n), || {})                     // p itself has a Ptr
 
     var runs: i64 = 0
-    relay(inout [runs] || { runs += 1 })
+    relay([runs] || { runs += 1 })
     let seen = sync.Atomic.new(0)
     let mark = seen.clone()
     many([sink mark] || { mark.add(1) })
@@ -472,7 +472,7 @@ fn on_event(sink f: fn()) {
 }
 fn main() -> i32 {
     var n = 0
-    unsafe { apply_twice(inout [n] || { n += 1 }); apply_twice(inout noop) }
+    unsafe { apply_twice([n] || { n += 1 }); apply_twice(noop) }
     on_event(|| {})
     io.println(n)
     return 0

@@ -18,7 +18,7 @@ pub fn each(n: i64, f: inout fn(i64)) {
 
 pub fn count(n: i64, pred: fn(i64) -> bool) -> i64 {
     var hits: i64 = 0
-    each(n, inout [pred, hits] |i| {
+    each(n, [pred, hits] |i| {
         if pred(i) { hits += 1 }
     })
     return hits
@@ -55,7 +55,7 @@ pub fn later<T>(sink x: T) -> sink fn() -> T {
 const closureFn = `
 pub fn f$I(x: i64) -> i64 {
     var acc: i64 = $PREV
-    calls.each($N, inout [acc] |jj| { acc = acc * $M + jj })
+    calls.each($N, [acc] |jj| { acc = acc * $M + jj })
     let hits = calls.count($N, [acc] |j| (acc + j) % 3 == 0)
     let add = calls.adder(hits)
     var next = calls.counter(hits)

@@ -85,7 +85,7 @@ impl<T: Sendable> Mutex<T> {
 impl<T> Mutex<T> {
     // Runs f with the lock held and gives back its result. Other threads wait meanwhile. Locking the same mutex again
     // inside f panics.
-    pub fn lock<R>(self, f: fn(inout T) -> R) -> R {
+    pub fn lock<R>(self, f: inout fn(inout T) -> R) -> R {
         unsafe { aster_mutex_lock(self.raw) }
         var s = Slot<T> { p: self.value }
         let r = f(inout s[0])
@@ -134,7 +134,7 @@ impl<T: Sendable> Shared<T> {
 
 impl<T> Shared<T> {
     // Runs f with the value and gives back its result.
-    pub fn read<R>(self, f: fn(T) -> R) -> R {
+    pub fn read<R>(self, f: inout fn(T) -> R) -> R {
         let s = Slot<T> { p: self.value }
         return f(s[0])
     }

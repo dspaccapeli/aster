@@ -130,7 +130,7 @@ them in that order on every run.
 | :--- | :--- |
 | `Map<K, V>.new()`, `len`, `is_empty`, `clear` | An empty map does not allocate |
 | `insert(sink k: K, sink v: V)` | Adds `k`, or gives it the value `v` if it is there already |
-| `update(sink k: K, init: fn() -> V, f: fn(inout V))` | Single-lookup insert or update: runs `f(inout v)` if `k` is present, otherwise inserts `init()` |
+| `update(sink k: K, init: inout fn() -> V, f: inout fn(inout V))` | Single-lookup insert or update: runs `f(inout v)` if `k` is present, otherwise inserts `init()` |
 | `m[k]` | The value, to read or change (`m[k] += 1`). Panics if `k` is missing; `m[k] = v` does not add a key |
 | `contains(k)`, `remove(k) -> bool` | `remove` says whether `k` was there. The last entry takes the removed one's place |
 | `get(k) -> Option<V>` | A copy of the value, or `None`. Needs `V: Clone` |
@@ -163,7 +163,7 @@ and threads share through `std/sync`, whose waits park a task instead of blockin
 | :--- | :--- |
 | `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(job))` |
 | `Task<T>.join(sink self) -> T` | Waits for the task and returns its result; dropping a `Task<T>` without joining lets it finish on its own and drops its result |
-| `join(f: @sendable inout fn(), g: @sendable inout fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done: `task.join(inout [a] \|\| { a += 1 }, inout [b] \|\| { b += 1 })`. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
+| `join(f: @sendable inout fn(), g: @sendable inout fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done: `task.join([a] \|\| { a += 1 }, [b] \|\| { b += 1 })`. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
 | `sleep(ms: i64)` | Waits `ms` milliseconds while other tasks run |
 | `yield()` | Lets other tasks run first |
 
@@ -195,14 +195,14 @@ move to threads with a `sink` capture, and what they share is freed with the las
 | Item | Description |
 | :--- | :--- |
 | `Mutex<T>.new(sink v: T)` | A value threads change one at a time |
-| `m.lock<R>(f: fn(inout T) -> R) -> R` | Runs `f` with the lock held and returns its result: `m.lock(\|n\| { n += 1 })`, `let v = m.lock(\|n\| n)`. Locking it again inside `f` panics. |
-| `Shared<T>.new(sink v: T)`, `s.read<R>(f: fn(T) -> R) -> R` | A value threads read and nobody changes |
+| `m.lock<R>(f: inout fn(inout T) -> R) -> R` | Runs `f` with the lock held and returns its result: `m.lock(\|n\| { n += 1 })`, `let v = m.lock(\|n\| n)`. Locking it again inside `f` panics. |
+| `Shared<T>.new(sink v: T)`, `s.read<R>(f: inout fn(T) -> R) -> R` | A value threads read and nobody changes |
 | `Atomic.new(v: i64)` | `load`, `store`, `add` (returns the new value), `compare_exchange(expected, desired) -> bool` |
 | `Receiver<T>.new(capacity)` | A bounded channel, seen from its receiving end |
 | `rx.sender() -> Sender<T>` | A sender for it; clone either end for more |
 | `tx.send(sink v: T) -> Option<T>` | Queues `v`, waiting while the channel is full; `Some(v)` gives it back if no receiver is left |
 | `rx.recv() -> Option<T>` | The next value, waiting for one; `None` once every sender is gone and the queue is empty |
-| `rx.each(f: inout fn(sink T))` | Runs `f` on each value until the stream ends: `rx.each(inout [sum] \|n\| { sum += n })` |
+| `rx.each(f: inout fn(sink T))` | Runs `f` on each value until the stream ends: `rx.each([sum] \|n\| { sum += n })` |
 | `select(body: inout fn(inout Select)) -> bool` | Waits until one case named in `body` can run, runs it and returns `true`; `false` once every channel ended and there is no timeout. `body` may run several times, so it should only name cases. |
 | `s.recv<T>(rx: Receiver<T>, f: inout fn(sink T))` | A case: a value from `rx` |
 | `s.send<T>(tx: Sender<T>, f: inout fn() -> T)` | A case: sends the value returned by `f` once `tx` has room (`f` only runs if this case is chosen; pair with `Option.take()` for non-`@copy` values) |

@@ -19,7 +19,7 @@ fn for_each(xs: Slice<i32>, f: inout fn(i32)) {
 
 fn count_where(xs: Slice<i32>, pred: fn(i32) -> bool) -> i32 {
     var n: i32 = 0
-    for_each(xs, inout [pred, n] |x| {
+    for_each(xs, [pred, n] |x| {
         if pred(x) {
             n += 1
         }
@@ -76,7 +76,7 @@ fn main() -> i32 {
     var xs: Slice<i32> = [5, 3, 9, 1, 7]
 
     var total: i32 = 0
-    for_each(xs, inout [total] |x| { total += x })   // 25
+    for_each(xs, [total] |x| { total += x })   // 25
 
     let limit: i32 = 4
     let big = count_where(xs, [limit] |x| x > limit) // 3 (5, 9, 7)
@@ -91,7 +91,7 @@ fn main() -> i32 {
 
     var acc: i32 = 0
     let r = Report { lines: 4 }
-    r.each_line(inout [acc] |i| { acc += i * 10 })   // 0 + 10 + 20 + 30
+    r.each_line([acc] |i| { acc += i * 10 })   // 0 + 10 + 20 + 30
 
     let add10 = make_adder(10)
     let sum = add10(32)                              // 42 (the closure owns its n, so it outlives make_adder)

@@ -48,10 +48,10 @@ pub struct Select {
 // Waits until one of the cases body gives can run, runs it, and returns true; returns false if every channel it
 // waits on has ended and it has no timeout.
 //
-//     while sync.select(inout [jobs, quit, stop] |s| {
-//         s.recv(jobs, inout |job| run(job))
-//         s.recv(quit, inout [stop] |q| { stop = true })
-//         s.timeout(5000, inout || io.eprintln("idle"))
+//     while sync.select([jobs, quit, stop] |s| {
+//         s.recv(jobs, |job| run(job))
+//         s.recv(quit, [stop] |q| { stop = true })
+//         s.timeout(5000, || io.eprintln("idle"))
 //     }) { if stop { break } }
 //
 // body may run several times, so it should only call s's methods; one case's closure runs, once. Each call starts

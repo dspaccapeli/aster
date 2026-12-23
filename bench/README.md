@@ -242,7 +242,7 @@ go test ./internal/driver -run '^$' -bench . -benchtime 7x
 -pub fn count(n: i64, pred: fn(i64) -> bool) -> i64 {
 +pub fn count(n: i64, pred: borrow fn(i64) -> bool) -> i64 {
      var hits: i64 = 0
--    each(n, inout [pred, hits] |i| {
+-    each(n, [pred, hits] |i| {
 +    each(n, |i| {
          if pred(i) { hits += 1 }
 @@ -26,14 +27,12 @@
@@ -278,7 +278,7 @@ go test ./internal/driver -run '^$' -bench . -benchtime 7x
      return [sink x] || x
 @@ -57,8 +56,8 @@
      var acc: i64 = $PREV
--    calls.each($N, inout [acc] |jj| { acc = acc * $M + jj })
+-    calls.each($N, [acc] |jj| { acc = acc * $M + jj })
 -    let hits = calls.count($N, [acc] |j| (acc + j) % 3 == 0)
 +    calls.each($N, |jj| { acc = acc * $M + jj })
 +    let hits = calls.count($N, |j| (acc + j) % 3 == 0)

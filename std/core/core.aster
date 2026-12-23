@@ -132,8 +132,8 @@ pub fn slice_get<T: Clone>(s: Slice<T>, i: usize) -> Option<T> {
 // Runs f with the two halves of s, s[0..mid] and s[mid..], which f may change at the same time, as when sorting them
 // on two tasks:
 //
-//     core.split_at(inout v.as_slice(), mid, inout |a, b| {
-//         task.join(inout [a] || sort(inout a), inout [b] || sort(inout b))
+//     core.split_at(inout v.as_slice(), mid, |a, b| {
+//         task.join([a] || sort(inout a), [b] || sort(inout b))
 //     })
 //
 // Panics if mid is past the end.

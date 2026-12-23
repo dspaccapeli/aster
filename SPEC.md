@@ -347,7 +347,7 @@ outlive the call it is written in, and one that is kept owns everything it holds
 fn count_where(xs: Slice<i32>, pred: fn(i32) -> bool) -> i32 { ... }
 
 let n = count_where(xs, [limit] |x| x > limit)            // reads `limit` during this call
-for_each(xs, inout [total] |x| { total += x })            // changes `total` during this call
+for_each(xs, [total] |x| { total += x })                  // changes `total` during this call
 fn adder(n: i32) -> fn(i32) -> i32 { return [sink n] |x| x + n }     // owns a copy of n
 let h = thread.spawn([sink job] || work(job))             // owns job, on another thread
 ```
@@ -419,8 +419,9 @@ let run = job.run.take().unwrap()
 run()                                // `run` is moved
 ```
 
-A call writes `inout` for a lent `inout fn`, as for any `inout` parameter, and also before a closure written there:
-`repeat(10, inout [n] || { n += 1 })`, `repeat(10, inout next)`.
+A call writes `inout` before a variable or field that holds an `inout fn`, since lending it may change it, as for any
+`inout` parameter: `repeat(10, inout next)`. Nothing else takes it there. A closure written in the call and a function's
+name are not variables, and calling an `fn` changes nothing: `repeat(10, [n] || { n += 1 })`, `repeat(10, tick)`.
 
 #### Writing a closure
 
@@ -438,7 +439,7 @@ list. Functions, constants and types need no capture.
   lent can do this.
 - `[sink x]` **takes** `x`, as a `sink` parameter does: a `@copy` value is copied, a `str` is shared, and anything else
   moves. Changing it in the closure does not change the variable.
-- A lent closure may do both: `each(xs, inout [count, sink config] |x| ...)`. What it took is dropped right after the
+- A lent closure may do both: `each(xs, [count, sink config] |x| ...)`. What it took is dropped right after the
   call, also if it never ran, or if a later argument returned early with `?`.
 - A closure that is kept takes everything. It cannot take a slice or a lent callable, which only borrow.
 
@@ -476,9 +477,10 @@ result must be exactly those of the type. It is move-only like any other, but th
 
 | From | To | |
 | :--- | :--- | :--- |
-| `fn` | a lent `inout fn` | Yes, `inout f`. It need not be a `var`, since nothing changes |
+| `fn` | a lent `inout fn` | Yes, written `f`. It need not be a `var`, since nothing changes |
+| `fn` | an owned `inout fn` | Yes, it moves |
 | `@sendable fn` and so on | the same without `@sendable` | Yes, lent or moved |
-| `fn`, `inout fn` | an owned `sink fn`, or `fn` an owned `inout fn` | No; wrap it: `[sink f] \|\| f()` |
+| `fn`, `inout fn` | an owned `sink fn` | No; wrap it: `[sink f] \|\| f()` |
 | `inout fn` | `fn` | No: its calls change what it holds |
 | `sink fn` | `fn`, `inout fn` | No: they may be called again |
 | lent | owned | No |
@@ -498,7 +500,7 @@ What several threads may do at once follows from the type. They can all run one 
 `@sendable sink fn` moves to the thread that runs it.
 
 ```sway
-fn parallel(f: @sendable fn()) { task.join(inout [f] || f(), inout [f] || f()) }   // an error for `inout fn`
+fn parallel(f: @sendable fn()) { task.join([f] || f(), [f] || f()) }   // an error for `inout fn`
 ```
 
 #### Generic code
@@ -510,7 +512,7 @@ parameter.
 
 At a call, a closure's parameter types come from the type parameters that the arguments before it have bound, so the
 slice goes first: `count_if(xs, |x| ...)`. A type parameter that is only in the result
-(`fn lock<R>(self, f: fn(inout T) -> R) -> R`) is given by the closure's expression or by its `return`s, which must
+(`fn lock<R>(self, f: inout fn(inout T) -> R) -> R`) is given by the closure's expression or by its `return`s, which must
 agree; a closure that returns nothing binds it to `unit`. A function's name and an existing callable fix the type
 parameters that their types mention: `map_all(xs, double)`.
 
@@ -1055,13 +1057,13 @@ let h = thread.spawn([sink t] || {
 let jobs = sync.Receiver<Job>.new(64)      // a bounded channel
 let tx = jobs.sender()
 tx.send(job)                               // waits while 64 are queued
-jobs.each(inout |job| run(job))                // until every sender is gone
+jobs.each(|job| run(job))                  // until every sender is gone
 ```
 
-- `Mutex<T>.lock<R>(self, f: fn(inout T) -> R) -> R` runs `f` with the lock held. `f` cannot keep the value
+- `Mutex<T>.lock<R>(self, f: inout fn(inout T) -> R) -> R` runs `f` with the lock held. `f` cannot keep the value
   (it is `inout`, §3.2), so no guard outlives the lock. Locking the same mutex again inside `f` panics rather than
   deadlocks. A panic aborts (D2), so there is no poisoning.
-- `Shared<T>.read<R>(self, f: fn(T) -> R) -> R` reads a value nobody changes.
+- `Shared<T>.read<R>(self, f: inout fn(T) -> R) -> R` reads a value nobody changes.
 - `Atomic` holds an `i64`: `load`, `store`, `add` (returns the new value), `compare_exchange`.
 - `Receiver<T>.new(capacity)` makes a channel; `sender()` adds a sender. `send(sink v: T) -> Option<T>` waits while the
   channel is full and gives `v` back, as `Some(v)`, if no receiver is left. `recv() -> Option<T>` waits for a value and
@@ -1076,10 +1078,10 @@ jobs.each(inout |job| run(job))                // until every sender is gone
   `body` should only call `s`'s methods. Each call tries a random case first, so no channel is starved.
 
 ```sway
-while sync.select(inout [jobs, quit, stop] |s| {
-    s.recv(jobs, inout |job| run(job))
-    s.recv(quit, inout [stop] |q| { stop = true })
-    s.timeout(5000, inout || io.eprintln("idle"))
+while sync.select([jobs, quit, stop] |s| {
+    s.recv(jobs, |job| run(job))
+    s.recv(quit, [stop] |q| { stop = true })
+    s.timeout(5000, || io.eprintln("idle"))
 }) { if stop { break } }
 ```
 
@@ -1096,8 +1098,8 @@ fn scale(inout s: Slice<f64>, k: f64) {
         for i in 0..s.len() { s[i] *= k }
         return
     }
-    core.split_at(inout s, s.len() / 2, inout [k] |lo, hi| {  // two halves that can be changed at the same time
-        task.join(inout [lo, k] || scale(inout lo, k), inout [hi, k] || scale(inout hi, k))
+    core.split_at(inout s, s.len() / 2, [k] |lo, hi| {  // two halves that can be changed at the same time
+        task.join([lo, k] || scale(inout lo, k), [hi, k] || scale(inout hi, k))
     })
 }
 scale(inout v.as_slice(), 2.0)

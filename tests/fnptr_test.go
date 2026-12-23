@@ -42,7 +42,7 @@ fn main() -> i32 {
     let fs: Slice<fn(i32) -> i32> = [inc, double]
     let g: i32 = first_of(fs, 4) + fs[1](4)  // 5 + 8
     var h: i32 = 0
-    each(inout [h, f, op] |x| { h += f(x) + op.run(x) })      // 4
+    each([h, f, op] |x| { h += f(x) + op.run(x) })      // 4
     var v = pick(false)
     v = pick(true)
     return a + b + c + d + e + g + h + v(5)  // 41

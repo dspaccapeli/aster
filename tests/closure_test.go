@@ -61,7 +61,7 @@ fn twice(xs: Slice<i32>, f: inout fn(i32)) {
 
 // calling a closure from inside another closure (nested capture)
 fn outer(xs: Slice<i32>, f: inout fn(i32)) {
-    each(xs, inout [f] |x| { f(x * 10) })
+    each(xs, [f] |x| { f(x * 10) })
 }
 
 struct Acc { total: i32 }
@@ -79,13 +79,13 @@ impl Acc {
 fn main() -> i32 {
     let xs: Slice<i32> = [1, 2, 3, 4]
     var sum: i32 = 0
-    each(xs, inout [sum] |x| { sum += x })                       // 10
+    each(xs, [sum] |x| { sum += x })                       // 10
 
     var sum2: i32 = 0
-    twice(xs, inout [sum2] |x| { sum2 += x })                     // 20
+    twice(xs, [sum2] |x| { sum2 += x })                     // 20
 
     var sum3: i32 = 0
-    outer(xs, inout [sum3] |x| { sum3 += x })                     // 100
+    outer(xs, [sum3] |x| { sum3 += x })                     // 100
 
     let keep = make(4)                               // captured Drop value: borrowed, never dropped by the closure
     let n = with_owner([keep] |o| {
@@ -105,7 +105,7 @@ fn main() -> i32 {
 
     var acc = Acc { total: 0 }
     var calls: i32 = 0
-    acc.visit(xs, inout [calls] |x| { calls += 1
+    acc.visit(xs, [calls] |x| { calls += 1
         return x * 2 })                              // total 20, calls 4
 
     if sum == 10 && sum2 == 20 && sum3 == 100 && n == 24 && k == 9 && first_big == 3 && first_big2 == 3 && acc.total == 20 && calls == 4 {
@@ -179,7 +179,7 @@ fn main() -> i32 {
     return 0
 }`, "a i32 is expected here, not a closure"},
 		{"wrong arity", closureHeader + `fn main() -> i32 {
-    each([1, 2], inout |x, y| { })
+    each([1, 2], |x, y| { })
     return 0
 }`, "closure takes 2 parameter(s)"},
 		{"wrong body type", closureHeader + `fn main() -> i32 {
@@ -188,7 +188,7 @@ fn main() -> i32 {
     return v
 }`, "closure body has type bool"},
 		{"annotated parameter type must match", closureHeader + `fn main() -> i32 {
-    each([1, 2], inout |x: bool| { })
+    each([1, 2], |x: bool| { })
     return 0
 }`, "has type bool"},
 		{"lambda for a non-closure parameter", closureHeader + `fn main() -> i32 {
@@ -197,7 +197,7 @@ fn main() -> i32 {
 }`, "a R is expected here, not a closure"},
 		{"assigning a captured let", closureHeader + `fn main() -> i32 {
     let total: i32 = 0
-    each([1, 2], inout [total] |x| { total += x })
+    each([1, 2], [total] |x| { total += x })
     return total
 }`, "cannot assign to immutable variable"},
 		{"closure returning what it was lent", closureHeader + `fn f(g: fn() -> fn(i32)) {}
@@ -224,12 +224,12 @@ fn main() -> i32 { return 0 }`, `"f" is only lent to this function for the call`
 		{"closure writes what the call also reads", closureHeader + `fn two(a: i32, f: inout fn()) {}
 fn main() -> i32 {
     var v: i32 = 1
-    two(v, inout [v] || { v += 1 })
+    two(v, [v] || { v += 1 })
     return v
 }`, `this closure captures "v" as inout while it is already passed as read-only`},
 		{"closure writes what the call passes inout", closureHeader + `fn main() -> i32 {
     var v: i32 = 1
-    apply_mut(inout v, inout [v] |x| { v = 2
+    apply_mut(inout v, [v] |x| { v = 2
         return x })
     return v
 }`, "aliasing violation"},
@@ -242,18 +242,18 @@ fn main() -> i32 {
 		{"two closures capturing the same variable", closureHeader + `fn pair(f: inout fn(), g: inout fn()) {}
 fn main() -> i32 {
     var v: i32 = 1
-    pair(inout [v] || { v += 1 }, inout [v] || { v += 2 })
+    pair([v] || { v += 1 }, [v] || { v += 2 })
     return v
 }`, "two closure arguments capture"},
 		{"cannot move a captured value out", closureHeader + `fn main() -> i32 {
     let r = mk(1)
-    run(inout [r] || { take(r) })
+    run([r] || { take(r) })
     return 0
 }`, `cannot move "r" out of a closure that only borrows it`},
 		{"cannot capture a moved value", closureHeader + `fn main() -> i32 {
     let r = mk(1)
     take(r)
-    run(inout [r] || { let n = r.id })
+    run([r] || { let n = r.id })
     return 0
 }`, "which has been moved"},
 		{"closure parameter dropped exactly once", closureHeader + `fn main() -> i32 {
@@ -264,7 +264,7 @@ fn main() -> i32 {
 		{"loop control cannot cross the closure boundary", closureHeader + `fn main() -> i32 {
     var i: i32 = 0
     while i < 3 {
-        run(inout || { break })
+        run(|| { break })
         i += 1
     }
     return 0
@@ -289,7 +289,7 @@ func TestClosureCapturesDisjointFromCallArguments(t *testing.T) {
     var v: i32 = 1
     var w: i32 = 2
     apply(inout v, [w] |x| x + w)
-    each([1, 2], inout [w] |x| { w += x })
+    each([1, 2], [w] |x| { w += x })
     return v + w
 }`
 	if _, diagText, err := driver.CheckSource("ok.aster", []byte(src)); err != nil {
@@ -350,7 +350,7 @@ import "iter"
 
 fn main() -> i32 {
     var sum: i32 = 0
-    iter.each(3, inout [sum] |x| { sum += x })                               // 1+2+3 = 6
+    iter.each(3, [sum] |x| { sum += x })                               // 1+2+3 = 6
     let scale: i32 = 10
     let a = iter.Pt { x: 1, y: 2 }
     let b = iter.Pt { x: 3, y: 4 }
@@ -358,7 +358,7 @@ fn main() -> i32 {
     var g = iter.Grid { w: 2 }
     iter.edit(inout g, |h| { h.w += 3 })                        // w = 5
     var cols: i32 = 0
-    g.each_col(inout [cols] |c| { cols += c })                                // 0+1+2+3+4 = 10
+    g.each_col([cols] |c| { cols += c })                                // 0+1+2+3+4 = 10
     if sum == 6 && weighted == 46 && g.w == 5 && cols == 10 {
         return 42
     }
@@ -403,7 +403,7 @@ impl Ord for N {
 }
 fn main() -> i32 {
     var seen: i32 = 0
-    let r = pick(N { v: 5 }, N { v: 9 }, inout [seen] |d| { seen = d })
+    let r = pick(N { v: 5 }, N { v: 9 }, [seen] |d| { seen = d })
     if r.v == 9 && seen == -4 {
         return 42
     }

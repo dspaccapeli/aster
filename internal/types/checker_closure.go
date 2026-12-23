@@ -23,7 +23,7 @@ type lambdaCtx struct {
 }
 
 // inferReturn stands for the return type of a closure that a call infers from the closure's body, as in
-// `m.lock(inout |c| c.len())` for `lock<R>(self, f: inout fn(inout T) -> R) -> R`.
+// `m.lock(|c| c.len())` for `lock<R>(self, f: inout fn(inout T) -> R) -> R`.
 var inferReturn = &Type{Kind: KindInvalid, Name: "_"}
 
 func (c *Checker) resolveLocal(name string) (localVar, int, bool) {

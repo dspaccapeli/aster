@@ -57,9 +57,9 @@ func TestSliceRejections(t *testing.T) {
 		{"element used twice", body("let r = mk(1)\n let s: Slice<R> = [r, r]"), `use of moved value "r"`},
 		{"element used after", body("let r = mk(1)\n let s: Slice<R> = [r]\n let n = r.id"), `use of moved value "r"`},
 		{"element out of a parameter", "fn f(r: R) { let s: Slice<R> = [r] }\n" + body(""), "cannot move out of borrowed"},
-		{"unbound elements that need dropping", body("each([mk(1)], inout |r| {})"), "bind this slice to a variable first"},
+		{"unbound elements that need dropping", body("each([mk(1)], |r| {})"), "bind this slice to a variable first"},
 		{"read and changed in one call", body(owners + "both(s, inout s)"), "aliasing violation"},
-		{"changed while visited", body(owners + "each(s, inout [s] |r| { s[0] = mk(2) })"), "aliasing violation"},
+		{"changed while visited", body(owners + "each(s, [s] |r| { s[0] = mk(2) })"), "aliasing violation"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

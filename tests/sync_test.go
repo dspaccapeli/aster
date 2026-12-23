@@ -67,7 +67,7 @@ fn main() -> i32 {
         let tx = results.sender()
         workers.push(thread.spawn([sink rx, sink tx] || {
             var handled = 0
-            rx.each(inout [tx, handled] |job| {
+            rx.each([tx, handled] |job| {
                 tx.send(job.n * job.n)
                 handled += 1
             })
@@ -80,7 +80,7 @@ fn main() -> i32 {
     }
     core.drop(submit) // the workers' streams end, and so does results once they are gone
     var total: i64 = 0
-    results.each(inout [total] |sq| { total += sq })
+    results.each([total] |sq| { total += sq })
     io.println(total)
     io.println(join_all(workers))
 

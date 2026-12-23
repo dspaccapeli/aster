@@ -24,22 +24,21 @@ all of these: only closures that are kept had a list before, and one that is kep
 
 `owned` and `once` are ordinary names again. `@sendable` stays in front: `@sendable once fn() -> T` is `@sendable sink fn() -> T`.
 
-For a callback parameter, choose what the function needs. An `fn` can be called from several threads and while it is
-already running, so its closures may only read. If the callback is there for its effect, as in `each(f)`, use `inout fn`.
+For a callback parameter, use `inout fn` unless the function needs more. It takes every closure that the old type took. An
+`fn` can also be called from several threads, or while it is already running, so its closures may only read.
 
 ### Closures
 
 | Before | Now |
 | :--- | :--- |
-| `for_each(xs, \|x\| { total += x })` | `for_each(xs, inout [total] \|x\| { total += x })` |
+| `for_each(xs, \|x\| { total += x })` | `for_each(xs, [total] \|x\| { total += x })` |
 | `count(xs, \|x\| x > limit)` | `count(xs, [limit] \|x\| x > limit)` |
 | `return [n] \|x\| x + n` | `return [sink n] \|x\| x + n` |
 | `thread.spawn([sink job, id] \|\| ...)` | `thread.spawn([sink job, sink id] \|\| ...)` |
 | `f(x)`, `each(xs, f)` with `f: borrow fn` | The same for an `fn`; `each(xs, inout f)` to pass on an `inout fn` |
-| `task.join(\|\| left(), \|\| right())` | `task.join(inout \|\| left(), inout \|\| right())` |
 
 - Every closure lists what it uses, also `self`, and those lent for a call too. The error names what is missing.
-- An argument for an `inout fn` parameter says `inout`, before a closure as before a variable.
+- Only a variable or field that holds an `inout fn` is passed with `inout`. A closure, a function's name and an `fn` are not.
 - An `inout fn` has to be in a `var` to be called.
 - A variable of type `fn` or `inout fn` does not fit a `sink fn` parameter. Wrap it: `run([sink f] || f())`. A `sink fn` frees
   what it holds when it is called, and the other two do not, so the wrapper is a closure of its own that owns `f`. Closures
@@ -57,23 +56,14 @@ already running, so its closures may only read. If the callback is there for its
 
 | | Callback |
 | :--- | :--- |
-| `Option.map`, `Result.map`, `unwrap_or_else`, `Map.update`, `Mutex.lock`, `Shared.read` | `fn`. Their result is how a value gets out: `let v = m.lock(\|n\| n)` |
-| `core.split_at`, `Receiver.each`, `sync.select` and its cases | `inout fn` |
+| `Option.map`, `Result.map`, `unwrap_or_else`, `Map.update`, `Mutex.lock`, `Shared.read`, `core.split_at`, `Receiver.each`, `sync.select` and its cases | `inout fn` |
 | `thread.spawn`, `task.spawn` | `@sendable sink fn() -> T` |
 | `task.join` | `@sendable inout fn()` |
 
-A closure for one of the first kind can still change what it is given, such as the value in the mutex. If it changed a
-variable outside it, return the value instead:
+Closures passed to these may change what they captured, as before: `m.lock([seen] |n| { seen = n })`. They can still not
+move it out, so a move-only value goes in through an `Option`:
 
 ```sway
-m.lock(|n| { n += 1; seen = n })                 // before
-seen = m.lock(|n| { n += 1; return n })          // now
-```
-
-It cannot move something it captured either. To put a move-only value into a `Mutex`, which only `lock` reaches, hand it
-over in a `Mutex<Option<T>>`:
-
-```sway
-let slot = sync.Mutex<Option<Job>>.new(Option.Some(job))
-queue.lock([slot] |q| q.push(slot.lock(|s| s.take()).unwrap()))
+var slot = Option.Some(job)
+queue.lock([slot] |q| q.push(slot.take().unwrap()))
 ```

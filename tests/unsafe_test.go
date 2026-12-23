@@ -88,7 +88,7 @@ fn main() -> i32 {
     let s = S { v: -5 }
     unsafe { total += s.poke() }           // 9
     // a closure written inside an unsafe block may make unsafe calls
-    unsafe { each(inout [total] |x| { total += abs(x) }) } // 12
+    unsafe { each([total] |x| { total += abs(x) }) } // 12
     if total == 12 {
         return 42
     }
