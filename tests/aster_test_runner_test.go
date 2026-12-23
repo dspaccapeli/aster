@@ -42,7 +42,6 @@ fn main() -> i32 { return 0 }
 import "std/test"
 import "std/vec"
 
-@derive(Eq, Debug)
 struct Pair { a: i32, b: i32 }
 
 @test

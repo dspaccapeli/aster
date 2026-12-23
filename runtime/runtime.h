@@ -271,12 +271,6 @@ static inline void aster_format_float(char* buf, double v, bool single) {
     }
 }
 
-static inline void aster_print_float(double v, bool single) {
-    char buf[ASTER_FLOAT_BUF];
-    aster_format_float(buf, v, single);
-    fputs(buf, stdout);
-}
-
 static inline void* aster_alloc(size_t size) {
     void* p = malloc(size == 0 ? 1 : size);
     if (!p) {

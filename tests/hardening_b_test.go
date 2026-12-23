@@ -120,10 +120,8 @@ fn local_shadows_pkg() -> usize {
     return vec.len()
 }
 
-// 10. Private @derive structs and private generic drops declared before their field types.
-@derive(Eq)
+// 10. Private structs with inferred impls and private generic drops declared before their field types.
 struct OuterPriv { inner: InnerPriv }
-@derive(Eq)
 struct InnerPriv { v: i32 }
 
 struct GenOuter<T> { inner: GenInner<T> }
@@ -185,7 +183,7 @@ fn main() -> i32 {
     // Test 9: local shadows pkg alias
     if local_shadows_pkg() != 2 { return 22 }
 
-    // Test 10: private @derive and private generic drop forward prototypes
+    // Test 10: private inferred impls and private generic drop forward prototypes
     let a = OuterPriv { inner: InnerPriv { v: 7 } }
     let b = OuterPriv { inner: InnerPriv { v: 7 } }
     if !a.eq(b) { return 23 }

@@ -31,6 +31,16 @@ type TemplateIface struct {
 	Name   string         `json:"name"`
 	IsCopy bool           `json:"is_copy,omitempty"`
 	Source []diag.Excerpt `json:"source"`
+	// Inferred are the structural traits it has without an impl block in Source, and Lacks says why it does not have
+	// the others, by trait. Importers take both as they are.
+	Inferred []InferredIface   `json:"inferred,omitempty"`
+	Lacks    map[string]string `json:"lacks,omitempty"`
+}
+
+// InferredIface is an inferred impl of a generic type: for the instances whose type arguments all have Bounds.
+type InferredIface struct {
+	Trait  string   `json:"trait"`
+	Bounds []string `json:"bounds"`
 }
 
 type FieldIface struct {
@@ -40,12 +50,14 @@ type FieldIface struct {
 }
 
 type StructIface struct {
-	Name        string       `json:"name"`
-	IsCopy      bool         `json:"is_copy,omitempty"`
-	HasDrop     bool         `json:"has_drop,omitempty"`
-	NotSendable string       `json:"not_sendable,omitempty"`
-	Fields      []FieldIface `json:"fields,omitempty"`
-	Methods     []FnIface    `json:"methods,omitempty"`
+	Name        string            `json:"name"`
+	IsCopy      bool              `json:"is_copy,omitempty"`
+	HasDrop     bool              `json:"has_drop,omitempty"`    // it has a Drop of its own
+	DropsParts  bool              `json:"drops_parts,omitempty"` // something it holds needs to be dropped
+	NotSendable string            `json:"not_sendable,omitempty"`
+	Lacks       map[string]string `json:"lacks,omitempty"` // the structural traits it does not have, and why
+	Fields      []FieldIface      `json:"fields,omitempty"`
+	Methods     []FnIface         `json:"methods,omitempty"`
 }
 
 type VariantIface struct {
@@ -54,12 +66,14 @@ type VariantIface struct {
 }
 
 type EnumIface struct {
-	Name        string         `json:"name"`
-	IsCopy      bool           `json:"is_copy,omitempty"`
-	HasDrop     bool           `json:"has_drop,omitempty"`
-	NotSendable string         `json:"not_sendable,omitempty"`
-	Variants    []VariantIface `json:"variants,omitempty"`
-	Methods     []FnIface      `json:"methods,omitempty"`
+	Name        string            `json:"name"`
+	IsCopy      bool              `json:"is_copy,omitempty"`
+	HasDrop     bool              `json:"has_drop,omitempty"`    // it has a Drop of its own
+	DropsParts  bool              `json:"drops_parts,omitempty"` // a payload needs to be dropped
+	NotSendable string            `json:"not_sendable,omitempty"`
+	Lacks       map[string]string `json:"lacks,omitempty"` // the structural traits it does not have, and why
+	Variants    []VariantIface    `json:"variants,omitempty"`
+	Methods     []FnIface         `json:"methods,omitempty"`
 }
 
 type TypeParamIface struct {
@@ -94,8 +108,8 @@ type TraitIface struct {
 type ImplIface struct {
 	Trait       string    `json:"trait"`
 	Target      string    `json:"target"`
-	Synthesized bool      `json:"synthesized,omitempty"`
-	Methods     []FnIface `json:"methods,omitempty"`
+	Synthesized bool      `json:"synthesized,omitempty"` // inferred, not written in the package
+	Methods     []FnIface `json:"methods,omitempty"`     // left out if it is inferred: they are the trait's
 }
 
 func EncodeInterface(iface *Interface) ([]byte, error) {

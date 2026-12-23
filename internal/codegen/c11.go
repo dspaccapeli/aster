@@ -38,7 +38,9 @@ type Emitter struct {
 	wrappers   map[string]bool
 	wrapProtos strings.Builder
 	wrapDefs   strings.Builder
-	witDefs    strings.Builder // witness tables of concrete instances, emitted on first use
+	witDefs    strings.Builder   // witness tables of concrete types, emitted on first use
+	unused     map[string]func() // functions that nothing uses yet, by C name: each emits one (deferPrivate)
+	used       []func()          // those to emit, since something uses them
 }
 
 // fnState is the state of the function being emitted. A closure's body is emitted with one of its own.
@@ -56,13 +58,14 @@ type fnState struct {
 func newEmitter(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) *Emitter {
 	return &Emitter{
 		pkgName: pkgName, fs: fs, checked: checked, drops: drops, file: checked.File, fnState: fnState{sb: &strings.Builder{}},
-		tiDone: map[string]bool{}, wrappers: map[string]bool{},
+		tiDone: map[string]bool{}, wrappers: map[string]bool{}, unused: map[string]func(){},
 	}
 }
 
 // splice puts the on-demand definitions in place: descriptors and wrapper prototypes at mark, after the prototypes
 // they use, and the wrappers' bodies at the end.
 func (e *Emitter) splice(mark int) {
+	e.emitUsed()
 	text := e.sb.String()
 	e.sb.Reset()
 	e.sb.WriteString(text[:mark])
@@ -139,8 +142,7 @@ func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, d
 		}
 	}
 	h.emitTemplateDrops(true, false)
-	h.emitDerivedGeneric(true, false)
-	h.emitAdapters(true, false)
+	h.emitInferredGeneric(true)
 	for _, t := range h.checked.TypeOrder {
 		if t.Pub && t.PkgPath == pkgName && t.NeedsDrop() {
 			h.line("void %s(%s* self);", MangleDrop(pkgName, t.Name), h.cType(t, false))
@@ -149,22 +151,12 @@ func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, d
 			h.line("extern const AsterTypeInfo %s;", MangleTypeInfo(pkgName, t.Name))
 		}
 	}
-	for _, impl := range h.checked.TraitImplOrder {
-		if impl.Imported || impl.IsBuiltin || impl.Target.InstArgs != nil {
-			continue // an instance's witness tables are emitted by every package that uses them
+	h.eachSynthesized(func(impl *types.TraitImpl, sig *types.FnSig) {
+		if !private(impl) {
+			h.emitFnProto(sig, false)
+			h.sb.WriteString(";\n")
 		}
-		if impl.Target.Pub || impl.Target.PkgPath == "" {
-			if impl.Synthesized {
-				for _, tm := range impl.Trait.Methods {
-					h.emitFnProto(impl.Methods[tm.Name], false)
-					h.sb.WriteString(";\n")
-				}
-			}
-			h.line("extern const %s %s;",
-				h.witnessType(impl.Trait),
-				MangleWitnessInst(pkgName, targetSym(pkgName, impl.Target), impl.Trait.Name))
-		}
-	}
+	})
 	h.line("#endif // %s", guard)
 
 	// 2. Implementation (pkg.c)
@@ -194,34 +186,20 @@ func emitPackage(p *pkg.Package, fs *diag.FileSet, checked *types.CheckedFile, d
 			}
 		}
 	}
-	for _, impl := range c.checked.TraitImplOrder {
-		if impl.Imported || !impl.Synthesized {
-			continue
-		}
-		if impl.IsBuiltin || (!impl.Target.Pub && impl.Target.PkgPath == pkgName) {
-			for _, tm := range impl.Trait.Methods {
-				c.sb.WriteString("static ")
-				c.emitFnProto(impl.Methods[tm.Name], false)
-				c.sb.WriteString(";\n")
-			}
-		}
-	}
 	for _, t := range c.checked.TypeOrder {
 		if t.NeedsDrop() && !(t.Pub && t.PkgPath == pkgName) && !types.ContainsTypeParam(t) {
 			c.line("static void %s(%s* self);", MangleDrop(pkgName, t.Name), c.cType(t, false))
 		}
 	}
 	c.emitTemplateDrops(false, true)
-	c.emitDerivedGeneric(false, true)
-	c.emitAdapters(false, true)
 	c.sb.WriteByte('\n')
 	mark := c.sb.Len()
+	c.deferPrivate()
 	c.emitDropHelpers(true)
 	c.emitSynthesizedImpls()
-	c.emitWitnessInstances(true)
+	c.emitExportedTIs()
 	c.emitTemplateDrops(false, false)
-	c.emitDerivedGeneric(false, false)
-	c.emitAdapters(false, false)
+	c.emitInferredGeneric(false)
 
 	// Emit function bodies into a temporary buffer first so any fn-ptr thunks appear before them.
 	bodyBuf := &strings.Builder{}
@@ -555,10 +533,10 @@ func (e *Emitter) fnCSymbol(sig *types.FnSig) string {
 	}
 	pkg := e.pkgOf(sig.PkgPath)
 	if sig.OwnerType != nil && sig.OwnerType.InstArgs != nil {
-		return MangleMethod(pkg, sig.OwnerType.BaseName, sig.TraitName, sig.Name) // compiled once, for every instance
+		return e.use(MangleMethod(pkg, sig.OwnerType.BaseName, traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)) // compiled once, for every instance
 	}
 	if sig.OwnerType != nil {
-		return MangleMethod(pkg, targetSym(pkg, sig.OwnerType), sig.TraitName, sig.Name)
+		return e.use(MangleMethod(pkg, targetSym(pkg, sig.OwnerType), traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name))
 	}
 	return MangleFn(pkg, sig.Name)
 }
@@ -592,18 +570,12 @@ func (e *Emitter) emitFile() {
 			}
 		}
 	}
-	for _, impl := range e.checked.TraitImplOrder {
-		if !impl.Synthesized {
-			continue
-		}
-		for _, tm := range impl.Trait.Methods {
-			if impl.IsBuiltin {
-				e.sb.WriteString("static ")
-			}
-			e.emitFnProto(impl.Methods[tm.Name], false)
+	e.eachSynthesized(func(impl *types.TraitImpl, sig *types.FnSig) {
+		if !private(impl) {
+			e.emitFnProto(sig, false)
 			e.sb.WriteString(";\n")
 		}
-	}
+	})
 	for _, t := range e.checked.TypeOrder {
 		if t.NeedsDrop() && !types.ContainsTypeParam(t) {
 			e.line("static void %s(%s* self);", MangleDrop(e.pkgName, t.Name), e.cType(t, false))
@@ -611,20 +583,16 @@ func (e *Emitter) emitFile() {
 	}
 	e.emitTemplateDrops(true, false)
 	e.emitTemplateDrops(false, true)
-	for _, header := range []bool{true, false} {
-		e.emitDerivedGeneric(header, !header)
-		e.emitAdapters(header, !header)
-	}
+	e.emitInferredGeneric(true)
 	e.sb.WriteByte('\n')
 	mark := e.sb.Len()
 
-	// 3. Emit drop helper definitions, synthesized @derive impls, and static witness tables.
+	// 3. Emit drop helper definitions and synthesized impls.
+	e.deferPrivate()
 	e.emitDropHelpers(false)
 	e.emitSynthesizedImpls()
-	e.emitWitnessInstances(false)
 	e.emitTemplateDrops(false, false)
-	e.emitDerivedGeneric(false, false)
-	e.emitAdapters(false, false)
+	e.emitInferredGeneric(false)
 
 	// 4. Emit function and method definitions. Lifted closure bodies must precede the functions that
 	// create them, so the definitions go to a buffer first.
@@ -728,7 +696,7 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 	e.emitFnProto(sig, false)
 	e.sb.WriteString(" {\n")
 	e.indent++
-	e.withDescriptors(e.sb.Len(), func() {
+	e.withDescriptors(func() {
 		// The body is a block of its own, so a local may reuse a parameter's name, as in Aster.
 		e.writeIndent()
 		e.emitBlock(d.Body)

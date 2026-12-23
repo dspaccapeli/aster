@@ -12,13 +12,11 @@ import "std/io"
 import "std/core"
 
 @copy
-@derive(Eq)
 struct Point {
     x: i32,
     y: i32,
 }
 
-@derive(Eq)
 struct Named {
     name: str,
     id: i32,
@@ -34,7 +32,6 @@ impl Eq for Mod10 {
     }
 }
 
-@derive(Eq)
 enum Color {
     Red,
     Rgb(i32),
@@ -192,12 +189,12 @@ func TestEqOperatorErrors(t *testing.T) {
 	}{
 		{
 			"struct without Eq",
-			"struct S { x: i32 }\nfn f(a: S, b: S) -> bool { return a == b }" + main,
+			"struct S { x: fn() }\nfn f(a: S, b: S) -> bool { return a == b }" + main,
 			"does not implement Eq",
 		},
 		{
 			"enum without Eq",
-			"enum E { A, B }\nfn f(a: E, b: E) -> bool { return a != b }" + main,
+			"enum E { A, B(fn()) }\nfn f(a: E, b: E) -> bool { return a != b }" + main,
 			"does not implement Eq",
 		},
 		{
@@ -207,13 +204,12 @@ func TestEqOperatorErrors(t *testing.T) {
 		},
 		{
 			"Option of non-Eq",
-			"struct S { x: i32 }\nfn f(a: Option<S>, b: Option<S>) -> bool { return a == b }" + main,
+			"struct S { x: fn() }\nfn f(a: Option<S>, b: Option<S>) -> bool { return a == b }" + main,
 			"does not implement Eq",
 		},
 		{
 			"borrow hold on LHS during RHS move",
-			`@derive(Eq)
-struct Box { x: i32 }
+			`struct Box { x: i32 }
 fn take(sink b: Box) -> Box { return b }
 fn f(sink b: Box) -> bool { return b == take(b) }` + main,
 			"already in use",

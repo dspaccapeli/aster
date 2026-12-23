@@ -5,8 +5,8 @@
 //     b.push(42)
 //     let line = b.to_str()
 //
-// Text itself is `str`, which can be stored and shared. A Builder is only for making it. A type of your own gets
-// printed with `io.println` once it implements Display:
+// Text itself is `str`, which can be stored and shared. A Builder is only for making it. `io.println` prints a struct or
+// enum as `Point { x: 1, y: 2 }`. To print it another way, implement Display:
 //
 //     impl core.Display for Point {
 //         fn write(self, inout b: core.Builder) {
