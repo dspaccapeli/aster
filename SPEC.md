@@ -923,9 +923,10 @@ so the compiler checks the definition too. Keep private headers in a subdirector
   is `$ASTER_CACHE_DIR` or the platform's user cache directory under `aster/`. Locked dependency sources in its
   `src/` directory can remain.
 - The `aster_` prefix is reserved for native Aster C backends (§8). Extern declarations using this prefix call the
-  native ABI directly, with Aster-specific types and parameter modes, and bypass foreign header checks. Use other
-  names for ordinary C functions. Public native externs export their native signature to importing packages. Calls
-  to native backends still require `unsafe`, including imported calls.
+  native ABI directly, with Aster-specific types and parameter modes, and bypass foreign header checks. Use other names
+  for ordinary C functions. A backend may call its functions `aster_<package>_<function>`: the compiler names an Aster
+  function `aster_<package>_F_<function>`, so the two never clash. Public native externs export their native signature
+  to importing packages. Calls to native backends still require `unsafe`, including imported calls.
 
 ---
 
