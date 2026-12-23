@@ -62,7 +62,7 @@ int64_t aster_fs_write_bytes(int32_t fd, const uint8_t* buf, size_t n) {
 }
 
 int64_t aster_fs_write(int32_t fd, AsterStr s) {
-    return aster_fs_write_bytes(fd, (const uint8_t*)s.ptr, s.len);
+    return aster_fs_write_bytes(fd, (const uint8_t*)aster_str_ptr(&s), aster_str_len(&s));
 }
 
 int64_t aster_fs_seek(int32_t fd, int64_t offset, int32_t whence) {

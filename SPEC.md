@@ -978,6 +978,16 @@ so the compiler checks the definition too. Keep private headers in a subdirector
   for ordinary C functions. A backend may call its functions `aster_<package>_<function>`: the compiler names an Aster
   function `aster_<package>_F_<function>`, so the two never clash. Public native externs export their native signature
   to importing packages. Calls to native backends still require `unsafe`, including imported calls.
+- A `str` reaches a native backend as an `AsterStr`. What the struct holds is not part of the ABI and can change with any
+  version of Aster: a backend reads the text through functions of `runtime.h`, never through its fields.
+
+  | Function | |
+  | :--- | :--- |
+  | `aster_str_len(&s)`, `aster_str_ptr(&s)` | The length in bytes, and the bytes, for as long as the variable `s` keeps its value |
+  | `aster_cstr(s)` | The text as a C string, or `NULL` if it holds a zero byte |
+  | `aster_str_from_bytes(p, n)` | New text: a copy of `n` bytes |
+  | `aster_str_lit(p, n)` | Text that is never freed, such as a C string literal |
+  | `aster_str_retain(s)`, `aster_str_drop(&s)` | A copy to keep, and the end of one |
 
 ---
 

@@ -4,25 +4,26 @@
 
 #include <stddef.h>
 
-/* -1, 0 or 1: the order of the first bytes that differ, or else of the lengths. An empty str may have no pointer. */
+/* -1, 0 or 1: the order of the first bytes that differ, or else of the lengths. */
 int32_t aster_str_cmp(AsterStr a, AsterStr b) {
-    size_t n = a.len < b.len ? a.len : b.len;
+    size_t a_len = aster_str_len(&a), b_len = aster_str_len(&b), n = a_len < b_len ? a_len : b_len;
     if (n > 0) {
         /* Most texts that are sorted differ early: the first byte then saves the call. */
-        int c = (int)(uint8_t)a.ptr[0] - (int)(uint8_t)b.ptr[0];
+        const char *pa = aster_str_ptr(&a), *pb = aster_str_ptr(&b);
+        int c = (int)(uint8_t)pa[0] - (int)(uint8_t)pb[0];
         if (c == 0) {
-            c = memcmp(a.ptr, b.ptr, n);
+            c = memcmp(pa, pb, n);
         }
         if (c != 0) {
             return c < 0 ? -1 : 1;
         }
     }
-    return (a.len > b.len) - (a.len < b.len);
+    return (a_len > b_len) - (a_len < b_len);
 }
 
 void aster_str_copy(uint8_t* dst, AsterStr s) {
-    if (s.len > 0) {
-        memcpy(dst, s.ptr, s.len);
+    if (aster_str_len(&s) > 0) {
+        memcpy(dst, aster_str_ptr(&s), aster_str_len(&s));
     }
 }
 
@@ -49,14 +50,7 @@ AsterStr aster_builder_into_str(uint8_t* ptr, size_t len) {
         aster_builder_free(ptr);
         return aster_str_lit("", 0);
     }
-    AsterTextBlock* b = (AsterTextBlock*)(ptr - offsetof(AsterTextBlock, bytes));
-    atomic_init(&b->count, 1);
-    b->bytes[len] = 0;
-    AsterStr s;
-    s.ptr = b->bytes;
-    s.len = len;
-    s.block = b;
-    return s;
+    return aster_str_from_block((AsterTextBlock*)(ptr - offsetof(AsterTextBlock, bytes)), len);
 }
 
 static void builder_reserve_exact(uint8_t** ptr_io, size_t count, size_t* cap_io, size_t extra) {

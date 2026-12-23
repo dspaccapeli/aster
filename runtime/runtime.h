@@ -37,6 +37,17 @@ typedef struct {
     AsterTextBlock* block;
 } AsterStr;
 
+/* The text of a str, for the C code of packages: its length in bytes, and the bytes, which may include zeros. The pointer
+   is never NULL, and is good for as long as the variable that s points at keeps its value. Packages use these, and
+   aster_cstr for a C string, instead of the fields above: what an AsterStr holds can change without a new ABI version. */
+static inline size_t aster_str_len(const AsterStr* s) {
+    return s->len;
+}
+
+static inline const char* aster_str_ptr(const AsterStr* s) {
+    return s->ptr ? s->ptr : "";
+}
+
 /* A non-escaping closure: `fn` is the lifted body and `env` points at the creator's stack frame. Every closure is called
    as void fn(void* env, void* out_ret, void* param...), with a pointer to each argument and to storage for the result
    (NULL is allowed for unit). See SPEC §3.5. */
@@ -371,6 +382,17 @@ static inline void aster_str_drop(AsterStr* s) {
     }
 }
 
+/* The str for the first len bytes of block b, which becomes its own. They are followed by a zero byte. */
+static inline AsterStr aster_str_from_block(AsterTextBlock* b, size_t len) {
+    atomic_init(&b->count, 1);
+    b->bytes[len] = 0;
+    AsterStr s;
+    s.ptr = b->bytes;
+    s.len = len;
+    s.block = b;
+    return s;
+}
+
 /* New text: a copy of the len bytes at src, in a block of its own. */
 static inline AsterStr aster_str_from_bytes(const uint8_t* src, size_t len) {
     if (len == 0) {
@@ -380,14 +402,8 @@ static inline AsterStr aster_str_from_bytes(const uint8_t* src, size_t len) {
         aster_panic("allocation too large", __FILE__, __LINE__);
     }
     AsterTextBlock* b = (AsterTextBlock*)aster_alloc(sizeof(AsterTextBlock) + len + 1);
-    atomic_init(&b->count, 1);
     memcpy(b->bytes, src, len);
-    b->bytes[len] = 0;
-    AsterStr s;
-    s.ptr = b->bytes;
-    s.len = len;
-    s.block = b;
-    return s;
+    return aster_str_from_block(b, len);
 }
 
 /* A substring s[lo..hi], panicking if out of range. Returns a NUL-terminated str. */

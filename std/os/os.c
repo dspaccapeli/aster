@@ -20,7 +20,8 @@ AsterStr aster_os_arg(size_t i) {
 
 /* A variable's name as a C string, or NULL if it cannot be one. */
 static const char* env_name(AsterStr name) {
-    if (name.len == 0 || memchr(name.ptr, '=', name.len) != NULL) {
+    size_t len = aster_str_len(&name);
+    if (len == 0 || memchr(aster_str_ptr(&name), '=', len) != NULL) {
         return NULL;
     }
     return aster_cstr(name);
