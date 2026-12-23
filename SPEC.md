@@ -162,7 +162,7 @@ A number literal, or an operation on literals only, has no type of its own. It t
 the place it goes to, and is otherwise `i32`, or `f64` if it has a fraction or exponent. So `x / 2` works for a float `x`, and
 `let m: u32 = 1 << 31` is a `u32`. A literal that does not fit its type is a compile error.
 
-`==` and `!=` compare numbers, `bool`, `str` (by content), pointers, plain functions, and any struct, enum, or type parameter implementing `Eq` (via `Eq.eq`). A struct or enum has `Eq` by itself when all that it holds does (§6.1).
+`==` and `!=` compare numbers, `bool`, `str` (by content), pointers, C function pointers (`extern "C" fn`), and any struct, enum, or type parameter implementing `Eq` (via `Eq.eq`). A struct or enum has `Eq` by itself when all that it holds does (§6.1).
 
 Integer arithmetic wraps on overflow, including `MIN / -1` (which is `MIN`, with remainder 0). Dividing by zero, or taking a
 remainder by zero, panics; a literal or constant zero divisor is a compile error.
@@ -712,6 +712,9 @@ io.println(Shape.Circle(3))     // Shape.Circle(3), and Shape.Dot
 - **A type with an `impl Drop` of its own gets none of them.** It owns something that the compiler cannot see in its fields,
   such as an open file, so its package decides what a copy or a comparison means. A type that only holds things to drop,
   such as a `str`, is not affected.
+- **Callables and pointers have none of them**, so a type that holds an `fn`, an `inout fn`, a `sink fn`, an `extern "C" fn` or
+  a `Ptr` writes the ones that it needs. What a callable holds cannot be compared or copied, and `==` on two pointers
+  compares the addresses, not what is there.
 - **On a generic type**, each type parameter needs the trait (`Eq + Hash` for `Hash`), whether or not a field uses it.
 - **A type that leads back to itself** (`struct Node { children: vec.Vec<Node> }`) has none of them where the answer would
   depend on itself. Writing the impl for one type of the circle settles it for the others.

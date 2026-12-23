@@ -249,6 +249,38 @@ fn main() -> i32 {
     return 0
 }
 `, "4\nRow { id: 4 }\n"},
+
+	{"written impls for types that hold a callable", `import "std/core"
+import "std/io"
+import "std/vec"
+
+struct Button { name: str, on: inout fn(i32) -> i32 }
+impl Eq for Button { fn eq(self, other: Button) -> bool { return self.name == other.name } }
+impl core.Display for Button { fn write(self, inout b: core.Builder) { b.push(self.name) } }
+struct Panel { button: Button, n: i32 }
+
+struct Lazy<T> { f: fn() -> T, name: str }
+impl<T> Eq for Lazy<T> { fn eq(self, other: Lazy<T>) -> bool { return self.name == other.name } }
+struct Tag<T> { v: T, n: i32 }
+
+fn same<T: Eq>(a: T, b: T) -> bool { return a == b }
+fn lazy(sink s: str) -> Lazy<str> { return Lazy<str> { f: [sink s] || s, name: "l" } }
+
+fn main() -> i32 {
+    let k = 4
+    let p = Panel { button: Button { name: "ok", on: [sink k] |x| x + k }, n: 1 }
+    io.println(p == Panel { button: Button { name: "ok", on: |x| x }, n: 1 })
+    io.println(p)
+    let a: Tag<Lazy<str>> = Tag { v: lazy("a"), n: 1 }
+    let b: Tag<Lazy<str>> = Tag { v: lazy("b"), n: 1 }
+    io.println(same(a, b))
+    var v = vec.Vec<Lazy<str>>.new()
+    v.push(lazy("c"))
+    var w = vec.Vec<Lazy<str>>.new()
+    io.println(v == w)
+    return 0
+}
+`, "true\nPanel { button: ok, n: 1 }\ntrue\nfalse\n"},
 }
 
 func TestStructuralTraits(t *testing.T) {
@@ -294,6 +326,13 @@ fn f(p: P) { h(p) }`, `type P does not implement trait "Hash" required by "h": i
 		{"a function in a field", `struct P { f: fn() }
 fn f(a: P, b: P) -> bool { return a == b }`,
 			`operator == does not work on P: type does not implement Eq: its field "f" of type fn() -> unit does not implement Eq`},
+		{"an inout fn in a field", `struct P { f: inout fn() -> i32 }
+fn f(a: P) -> P { return a.clone() }`,
+			`type P has no method "clone" because it does not implement Clone: its field "f" of type inout fn() -> i32 does not implement Clone`},
+		{"a sink fn in a variant", `enum E { A, B(sink fn()) }
+fn f(a: E) -> u64 { return a.hash() }`, `its variant "B" of type sink fn() -> unit does not implement Eq`},
+		{"a C function pointer in a field", `struct P { f: extern "C" fn(i32) }
+fn f(a: P, b: P) -> bool { return a == b }`, `its field "f" of type extern "C" fn(i32) -> unit does not implement Eq`},
 		{"a raw pointer in a field", `struct P { p: Ptr<i32> }
 fn f(a: P) -> P { return a.clone() }`, `its field "p" of type Ptr<i32> does not implement Clone`},
 
@@ -419,6 +458,7 @@ pub struct Holds { pub r: Res }
 pub struct Node { pub v: i32, pub kids: vec.Vec<Node> }
 pub struct Loose<T> { pub v: T }
 impl<T: Eq> Eq for Loose<T> { fn eq(self, other: Loose<T>) -> bool { return true } }
+pub struct Hook { run: fn() -> str }
 `
 
 // The importer takes the traits of a type from its package's interface.
@@ -486,6 +526,8 @@ fn f(a: W) -> W { return a.clone() }`, `its field "h" of type lib.Holds does not
 		{"a generic type with a float", `fn f(a: lib.Weighed<i32>) -> u64 { return a.hash() }`, `its field "w" of type f64 does not implement Hash`},
 		{"a generic type with an Eq of its own", `fn f(a: lib.Loose<i32>) -> u64 { return a.hash() }`, `it has an Eq of its own`},
 		{"an argument without the trait", `fn f(a: lib.Box<fn()>) -> lib.Box<fn()> { return a.clone() }`, `because fn() -> unit does not implement Clone`},
+		{"a private callable", `fn f(a: lib.Hook, b: lib.Hook) -> bool { return a == b }`,
+			`its field "run" of type fn() -> str does not implement Eq`},
 		{"a type parameter without the bound", `fn f<T>(a: lib.Box<T>) -> lib.Box<T> { return a.clone() }`, `because T does not implement Clone`},
 		{"a method of two traits", `fn f(a: lib.Rec) -> i32 { return a.write() }`, `method "write" of lib.Rec is in both lib.Saved and std/core.Display`},
 		{"Clone does not make a type copied", `fn take(sink r: lib.Rec) {}
@@ -544,6 +586,7 @@ func TestInterfaceOfStructuralTraits(t *testing.T) {
 		"Secret": {"Clone (inferred)", "Eq (inferred)", "Hash (inferred)", "std/core.Display"},
 		"Holds":  nil,
 		"Node":   nil,
+		"Hook":   nil,
 	} {
 		slices.Sort(impls[target])
 		if !slices.Equal(impls[target], want) {
@@ -552,11 +595,11 @@ func TestInterfaceOfStructuralTraits(t *testing.T) {
 	}
 
 	for _, s := range iface.Structs {
-		own, parts := s.Name == "Res", slices.Contains([]string{"Rec", "Secret", "Session", "Holds", "Node"}, s.Name)
+		own, parts := s.Name == "Res", slices.Contains([]string{"Rec", "Secret", "Session", "Holds", "Node", "Hook"}, s.Name)
 		if s.HasDrop != own || s.DropsParts != parts {
 			t.Errorf("%s: has_drop %v, drops_parts %v", s.Name, s.HasDrop, s.DropsParts)
 		}
-		if lacking := s.Name == "Res" || s.Name == "Holds" || s.Name == "Node"; (len(s.Lacks) == 4) != lacking {
+		if lacking := slices.Contains([]string{"Res", "Holds", "Node", "Hook"}, s.Name); (len(s.Lacks) == 4) != lacking {
 			t.Errorf("%s lacks %v", s.Name, s.Lacks)
 		}
 	}
