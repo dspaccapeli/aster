@@ -50,7 +50,7 @@ Settled choices, with where they were made. Reopening one needs a reason that th
 
 | ID | Decision | Where |
 | :--- | :--- | :--- |
-| D1 | `str` is the one text type, immutable and shared with a count; `core.Builder` builds text. | SPEC §3.2 |
+| D1 | `str` is the one text type, immutable and shared with a count; `core.Builder` builds text. The C code of packages reads one through functions, not fields, so that what it holds can still change: threads that copy one text contend for its count (`bench/README.md`), and short text could be kept in the `str` itself. | SPEC §3.2, §7.2 |
 | D2 | Panics abort; there is no `recover` or unwinding. | SPEC §1 non-goals |
 | D3 | Generic code is checked and compiled once, with type descriptors and a witness table per bound (the Swift model). A release build then makes a version of the compiled body per type. It first had the shared body only, but a sort ran 7 times slower than in Rust (`bench/README.md`), and writing it by hand for one type hardly helped, since `Vec` is generic. A dev build keeps the shared body, which is what makes it fast to build (P1). There is no setting and no annotation (P5): a package makes the versions it uses, and falls back to the shared body where it cannot (SPEC §8.2). | SPEC §6.2, §8.2 |
 | D4 | References can't be stored in structs or returned; no lifetimes. | SPEC §1 |

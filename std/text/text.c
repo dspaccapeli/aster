@@ -6,12 +6,13 @@
 
 /* Parses a decimal floating-point number without leading/trailing whitespace. Returns true on success. */
 bool aster_parse_f64(AsterStr s, double* out) {
-    if (s.len == 0 || !s.ptr) {
+    const char* text = aster_str_ptr(&s);
+    if (aster_str_len(&s) == 0) {
         return false;
     }
     /* Reject whitespace, hex floats (0x...) and nan/inf spellings, which strtod takes: require a digit or dot after an
        optional sign. */
-    const char* p = s.ptr;
+    const char* p = text;
     if (*p == '+' || *p == '-') {
         p++;
     }
@@ -21,8 +22,8 @@ bool aster_parse_f64(AsterStr s, double* out) {
         return false;
     }
     char* end = NULL;
-    double v = strtod(s.ptr, &end);
-    if (end != s.ptr + s.len || !isfinite(v)) {
+    double v = strtod(text, &end);
+    if (end != text + aster_str_len(&s) || !isfinite(v)) {
         return false;
     }
     *out = v;

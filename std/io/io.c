@@ -4,8 +4,8 @@
 
 /* A single fwrite call, so that a line printed from one thread is never interleaved with output from another thread. */
 void aster_io_write(int32_t fd, AsterStr s) {
-    if (s.len > 0) {
-        fwrite(s.ptr, 1, s.len, fd == 2 ? stderr : stdout);
+    if (aster_str_len(&s) > 0) {
+        fwrite(aster_str_ptr(&s), 1, aster_str_len(&s), fd == 2 ? stderr : stdout);
     }
 }
 
