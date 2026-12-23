@@ -233,6 +233,9 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 					return c.checkGenericCall(eid, e, mSig, 1) // a method with type parameters of its own
 				}
 				c.checkCallArgs(e, mSig, 1)
+				if mSig.Borrow {
+					return mSig.PlaceType
+				}
 				return mSig.Return
 			}
 		}
@@ -337,7 +340,7 @@ func (c *Checker) checkMethodVisible(t *Type, sig *FnSig, span diag.Span) {
 		return
 	}
 	name := sig.Name
-	if sig.Borrow {
+	if name == "borrow[]" {
 		name = "borrow [i]"
 	}
 	c.diags.Add(span, "%q of %s.%s is private", name, t.OriginPkg, t.BaseName)

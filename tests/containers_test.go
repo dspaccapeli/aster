@@ -320,10 +320,6 @@ impl A { borrow t(self) -> Slice<i32> { let x = nums(1)
 impl A { borrow t(self, x: Slice<i32>) -> Slice<i32> { return x } }`},
 		{"accessor returning a literal slice", "must return a view of self", ``, `struct A { n: i32 }
 impl A { borrow t(self) -> Slice<i32> { return [1] } }`},
-		{"accessor of another type", "must return a Slice<T>", ``, `struct A { n: i32 }
-impl A { borrow t(self) -> i32 { return self.n } }`},
-		{"accessor of text", "A method that gives text returns a str", ``, `struct A { s: str }
-impl A { borrow t(self) -> str { return self.s } }`},
 		{"view operation in safe code", "is unsafe", ``, `fn f(p: Ptr<u8>) -> usize { return p.as_str(3).len() }`},
 		{"@copy struct with text", "@copy", ``, `@copy
 struct C { s: str }`},

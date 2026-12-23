@@ -50,7 +50,7 @@ func extractPath(checked *types.CheckedFile, eid ast.ExprID, mode ast.ParamMode)
 		p.span = e.Span
 		return p
 	case ast.ExprCall:
-		// A view is part of what it was taken from.
+		// What a named accessor gives is part of what it was called on.
 		if sig := checked.MethodCalls[eid]; sig != nil && sig.View {
 			p := extractPath(checked, checked.File.Exprs[e.LHS].LHS, mode)
 			p.truncated = true

@@ -229,6 +229,9 @@ type ParamInfo struct {
 	Name   string
 	Type   *Type
 	Span   diag.Span
+	// ByRef passes the caller's own value even where a copy would do. Only package codegen sets it, for the self of an
+	// accessor that gives a place in it.
+	ByRef bool
 }
 
 type TraitInfo struct {
@@ -290,9 +293,9 @@ type FnSig struct {
 	IsExtern   bool
 	IsTest     bool  // marked with @test
 	Unsafe     bool  // declared `unsafe fn`
-	Borrow     bool  // a `borrow [i](self) -> T` accessor: returns Ptr<T> to the element
-	View       bool  // a `borrow name(self) -> V` accessor: returns a view of self, valid for one statement
-	PlaceType  *Type // for a borrow accessor: T, the type of the place `value[i]`
+	Borrow     bool  // an accessor that gives a place, `borrow [i](self) -> T` or `borrow name(self) -> T`: returns a Ptr<T> to it
+	View       bool  // a named accessor, `borrow name(self) -> V`: what it gives is a part of self, valid for one statement
+	PlaceType  *Type // if Borrow: T, the type of the place
 	ABI        string
 	TypeParams []*Type // non-empty for generic functions, and for methods of a generic struct (its impl's parameters)
 	// For a method of an instance of a generic struct: the generic method, compiled once, and the instance's arguments
@@ -302,6 +305,15 @@ type FnSig struct {
 	Params   []ParamInfo
 	Return   *Type
 	Span     diag.Span
+}
+
+// PlaceCall returns the accessor through which the call eid, `v.name(...)`, gives a place in v, or nil if eid is anything
+// else. Such a call is a place as `v[i]` is, not a new value.
+func (cf *CheckedFile) PlaceCall(eid ast.ExprID) *FnSig {
+	if sig := cf.MethodCalls[eid]; sig != nil && sig.Borrow {
+		return sig
+	}
+	return nil
 }
 
 // IsRuntimeSymbol reports whether a C symbol uses the reserved Aster-native ABI.
@@ -335,7 +347,7 @@ type CheckedFile struct {
 	VariantExprs     map[ast.ExprID]VariantRef
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
 	BorrowIndex      map[ast.ExprID]*FnSig // v[i] on a user type: the borrow accessor it calls
-	PlaceReturns     map[ast.StmtID]bool   // `return self.f` in a borrow [i] accessor: the place, not a Ptr to it
+	PlaceReturns     map[ast.StmtID]bool   // `return self.f` in an accessor that gives a place: the place, not a Ptr to it
 	ForEach          map[ast.StmtID]*FnSig // `for x in v` over elements: v's as_slice accessor, or nil if v is a Slice
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures

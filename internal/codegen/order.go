@@ -95,7 +95,8 @@ func (e *Emitter) mayWrite(id ast.ExprID, vars map[string]bool) bool {
 				}
 			}
 			if sig := e.checked.MethodCalls[id]; sig != nil {
-				return sig.Params[0].Mode == ast.ModeInout && among(e.file.Exprs[x.LHS].LHS)
+				// A named accessor changes nothing itself, even one that takes `inout self`.
+				return sig.Params[0].Mode == ast.ModeInout && !sig.View && among(e.file.Exprs[x.LHS].LHS)
 			}
 			if ref, ok := e.checked.TraitMethodCalls[id]; ok {
 				return ref.Method.Params[0].Mode == ast.ModeInout && among(e.file.Exprs[x.LHS].LHS)

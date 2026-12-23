@@ -449,14 +449,17 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				c.diags.Add(md.Span, "a borrow accessor belongs in an inherent impl, not a trait impl")
 				continue
 			}
-			if ret.Kind != KindSlice && ret != Invalid {
-				c.diags.Add(md.Span, "borrow accessor %q must return a Slice<T>. A method that gives text returns a str, which is shared, not borrowed", md.Name)
-			}
 			if len(params) == 0 || !params[0].IsSelf || (params[0].Mode != ast.ModeLet && params[0].Mode != ast.ModeInout) {
 				c.diags.Add(md.Span, "borrow accessor %q must take `self` or `inout self` first", md.Name)
 				continue
 			}
+			// A Slice<T> is a view of what self holds. Anything else is a place in self: the body yields a Ptr<T> to it.
 			sig.View = true
+			if ret.Kind != KindSlice && ret != Invalid {
+				sig.Borrow = true
+				sig.PlaceType = ret
+				sig.Return = c.checked.InternPtr(ret)
+			}
 		} else if md.Borrow {
 			// borrow [i: I](self) -> T: the body yields a Ptr<T> to the element; `value[i]` is the place it points at.
 			if d.TraitName != "" {

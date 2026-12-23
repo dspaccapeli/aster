@@ -46,7 +46,7 @@ let   var     inout   sink    borrow  return
 if    else    while   for     in      match   break   continue
 true  false   self    Self    as      const
 ```
-`borrow` declares a container accessor (§4.6).
+`borrow` declares an accessor (§4.6).
 
 **Operators**, from the tightest binding to the loosest. Binary operators group to the left:
 
@@ -567,7 +567,7 @@ Because references cannot be stored in variables/structs or returned from functi
 - **Reassignment:** Assigning to a mutable `Alive` variable (`x = new_val`) drops the old value of `x` before writing `new_val`. Assigning to a `Moved` `var` variable re-initializes it to `Alive` without dropping.
 - **Temporaries:** A value that is never stored in a variable (`make().len()`) is dropped at the end of its statement, after the values created later in it. A `match` owns the value it matches if that is a temporary (§5.1). On the right of `&&` or `||` it is as soon as that side has run. If a `?` returns early, values still waiting to move into a call or literal (`S { a: make(), b: other()? }`) are dropped too.
 - **Evaluation order:** Operands, arguments, fields and elements are evaluated left to right. In an assignment the value comes before the target.
-- **Elements in a call:** While an element reached through a `borrow` accessor is being passed, later arguments may not change its container: `f(v[0], v.clear())` is an error.
+- **Elements in a call:** While an element, or another place that a `borrow` accessor gave, is being passed, later arguments may not change what it is in: `f(v[0], v.clear())` is an error.
 
 ### 4.6 `borrow` Accessors
 A type can give access to what it holds with `borrow` accessors in an inherent `impl`:
@@ -575,20 +575,29 @@ A type can give access to what it holds with `borrow` accessors in an inherent `
 pub borrow [i: usize](self) -> T { ... }          // v[i]
 pub borrow as_slice(inout self) -> Slice<T> { ... } // v.as_slice() (writable when v is mutable)
 pub borrow as_slice(self) -> Slice<T> { ... }       // m.as_slice() (read-only view)
+pub borrow leader(inout self) -> Player { ... }     // team.leader() (writable when team is mutable)
 ```
 - **`borrow [i: I]`** makes `value[i]` a place: it can be read, assigned, changed in part (`v[i].n += 1`) and passed as `inout`. Its body
   returns a `Ptr<T>` to the element, or the element itself as a field or element reached from `self`
   (`return self.entries[p].value`). A panic in it is reported at the line that says `value[i]`.
-- **`borrow name`** is called like a method and returns a *view*, a `Slice<T>`, of something `self` holds. The caller may use the
-  view or pass it to a call, but not keep it (§3.2). Its body must return a view of `self`: another accessor's result on `self` or a
-  part of it, or `p.as_slice(n)`. A method that gives text returns a `str`, which is shared rather than borrowed.
-- A view declared with `(self)` is **read-only** (as `Map.as_slice()` is, so keys cannot be mutated in place). A view declared with
-  `(inout self)` (as `Vec.as_slice()` is) may be called on any receiver to read, and its elements can be changed where what it came
-  from is mutable: `sort(inout v.as_slice())` and `v.as_slice()[0] = x` need a mutable `v`, and borrow it as `inout` for that call (§4.4).
+- **`borrow name`** is called like a method, with any further arguments, and gives a part of what `self` holds. Its return type says
+  which kind:
+  - A **place**, if the type is anything but a slice. `team.leader()` is then what `value[i]` is: `team.leader().points += 10`,
+    `team.leader() = p`, `promote(inout team.leader())`. It cannot be moved out or kept: `let p = team.leader()` is an error if `Player`
+    is not `@copy`. The body returns the same as that of `borrow [i: I]`, and a panic in it is reported at the caller's line too.
+  - A **view**, if the type is `Slice<T>`. The caller may use the view or pass it to a call, but not keep it (§3.2). The body returns
+    a view of `self`: another accessor's result on `self` or a part of it, or `p.as_slice(n)`.
+- What a named accessor gives is **read-only** if it is declared with `(self)` (as `Map.as_slice()` is, so keys cannot be mutated in
+  place). One declared with `(inout self)` (as `Vec.as_slice()` is) may be called on any receiver to read, and what it gives can be
+  changed where the receiver is mutable: `sort(inout v.as_slice())` and `v.as_slice()[0] = x` need a mutable `v`, and borrow it as
+  `inout` for that call (§4.4). So one accessor serves both reading and writing. Its body cannot change `self`,
+  and one with `(inout self)` cannot return what a read-only accessor gave it.
+- A named accessor borrows the whole of what it is called on, since its signature does not say which part it gives:
+  `f(inout team.leader(), team.name)` is an error.
 - While a view is in use, until the end of the statement, the value it came from cannot be changed or moved:
-  `f(v.as_slice(), grow(inout v))` is an error. In one call the exclusivity rule applies to it (`v.extend(v.as_slice())`).
-
-> **Implementation note:** a named accessor cannot return a place (`borrow first(self) -> T`) yet.
+  `f(v.as_slice(), grow(inout v))` is an error. In one call the exclusivity rule applies to it (`v.extend(v.as_slice())`). A place is
+  held only as an element is (§4.5).
+- A byte or a part of a `str` is a value, not a place, so no accessor can return one.
 
 ### 4.7 `unsafe`
 The compiler cannot check what foreign code or a raw pointer operation does, so it makes the caller say that it

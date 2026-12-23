@@ -34,7 +34,9 @@ func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
 		return false
 	}
 	switch e := c.file.Exprs[eid]; e.Kind {
-	case ast.ExprCall, ast.ExprStructLit, ast.ExprLambda:
+	case ast.ExprCall:
+		return c.checked.PlaceCall(eid) == nil
+	case ast.ExprStructLit, ast.ExprLambda:
 		return true
 	case ast.ExprIndex:
 		return c.file.Exprs[e.RHS].Kind == ast.ExprRange
@@ -176,12 +178,12 @@ func containsHold(hs []hold, owner ast.ExprID) bool {
 	return false
 }
 
-// isElementPlace reports whether an expression names a place inside an element that a user type's `borrow`
-// accessor returned. Unlike a variable, such a place can go away when its container changes.
+// isElementPlace reports whether an expression names a place that a user type's `borrow` accessor gave, or one inside it.
+// Unlike a variable, such a place can go away when its container changes.
 func (c *checker) isElementPlace(eid ast.ExprID) bool {
 	for {
 		e := c.file.Exprs[eid]
-		if _, ok := c.checked.BorrowIndex[eid]; ok {
+		if c.checked.BorrowIndex[eid] != nil || c.checked.PlaceCall(eid) != nil {
 			return true
 		}
 		if e.Kind != ast.ExprField && e.Kind != ast.ExprIndex {

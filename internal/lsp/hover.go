@@ -358,7 +358,15 @@ func formatFnSig(sig *types.FnSig) string {
 			fmt.Fprintf(&sb, "%q ", sig.ABI)
 		}
 	}
-	sb.WriteString("fn ")
+	ret := sig.Return
+	if sig.Borrow || sig.View {
+		sb.WriteString("borrow ")
+	} else {
+		sb.WriteString("fn ")
+	}
+	if sig.Borrow {
+		ret = sig.PlaceType
+	}
 	sb.WriteString(sig.Name)
 	if len(sig.TypeParams) > 0 {
 		sb.WriteByte('<')
@@ -398,9 +406,9 @@ func formatFnSig(sig *types.FnSig) string {
 		}
 	}
 	sb.WriteByte(')')
-	if sig.Return != nil && sig.Return.Kind != types.KindUnit {
+	if ret != nil && ret.Kind != types.KindUnit {
 		sb.WriteString(" -> ")
-		sb.WriteString(sig.Return.String())
+		sb.WriteString(ret.String())
 	}
 	return sb.String()
 }
