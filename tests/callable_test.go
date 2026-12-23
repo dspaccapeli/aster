@@ -605,7 +605,7 @@ func TestCallableUsesAccepted(t *testing.T) {
 		{"two closures that change two variables", m(`var a = 0
  var b = 0
  par([a] || { a += 1 }, [b] || { b += 1 })`)},
-		{"an fn view run by two closures", `fn parallel(f: @sendable fn()) { par([f] || f(), [f] || f()) }`},
+		{"a lent fn run by two closures", `fn parallel(f: @sendable fn()) { par([f] || f(), [f] || f()) }`},
 		{"the same, two closures deep", `fn parallel(f: @sendable fn()) { par([f] || par([f] || f(), f), [f] || f()) }`},
 		{"an owned fn run by two closures", m(`let f: @sendable fn() = || {}
  par([f] || f(), [f] || f())`)},
@@ -628,7 +628,7 @@ impl C { fn go(inout self) { self.f() } }`},
 		{"callable receives own capture", m(`var n = 0
  var f: inout fn(inout i32) = |x| { x += 1 }
  f(inout n)`)},
-		{"capture slice scoped", `fn e(s: Slice<i32>) { run([s] || { let z = s[0] }) }`},
+		{"capture slice in a lent closure", `fn e(s: Slice<i32>) { run([s] || { let z = s[0] }) }`},
 		{"reinit of var after sink", m(`var r = mk(1)
  keep([sink r] || { peek(r) })
  r = mk(2)
@@ -642,7 +642,7 @@ fn ap(f: fn(i32) -> i32) {}
 		{"generic binding owned callable by let", `fn ap<T>(x: T) {}
 ` + m(`let f: fn() = || {}
  ap(f)`)},
-		{"calling callable borrowed through generic then given to fn view", `fn ap<T>(x: T, g: fn(T)) { g(x) }
+		{"calling callable borrowed through generic then given to a lent fn", `fn ap<T>(x: T, g: fn(T)) { g(x) }
 ` + m(`let f: fn() = || {}
  ap(f, |h| h())`)},
 		{"the same with its type written", `fn ap<T>(x: T, g: fn(T)) { g(x) }
@@ -663,14 +663,14 @@ fn go(c: C) { par([c] || { let p = c.own.p }, || {}) }`},
  keep_mut([sink c] || { c() })`)},
 		{"captured let inout callable moved into sink closure", m(`let c = counter()
  run_sink([sink c] || { c() })`)},
-		{"pass fn view to inout view", `fn e(f: fn()) { run_mut(f) }`},
-		{"pass owned let fn to inout view", m(`let f: fn() = || {}
+		{"pass a lent fn as an inout fn", `fn e(f: fn()) { run_mut(f) }`},
+		{"pass an owned fn as an inout fn", m(`let f: fn() = || {}
  run_mut(f)`)},
-		{"pass a closure and a name to inout view", `fn nop() {}
+		{"pass a closure and a name as an inout fn", `fn nop() {}
 ` + m(`var n = 0
  run_mut([n] || { n += 1 })
  run_mut(nop)`)},
-		{"pass what a call gives to inout view", `fn make() -> fn() { return || {} }
+		{"pass what a call gives as an inout fn", `fn make() -> fn() { return || {} }
 ` + m(`run_mut(make())`)},
 		{"keep an fn as an inout fn", `struct H { f: inout fn() }
 fn give(sink f: @sendable fn()) -> inout fn() { return f }
@@ -718,22 +718,22 @@ func TestCallableRejections(t *testing.T) {
 	m := callableMain
 	lent := func(name string) string { return `"` + name + `" is only lent to this function for the call` }
 	for _, tc := range []struct{ name, src, want string }{
-		{"a view returned through a generic function", `fn escape(f: fn()) -> fn() { return identity(f) }`, lent("f")},
-		{"a view in Option", `fn e(f: fn()) { let o = Option.Some(f) }`, lent("f")},
-		{"a view in vec", `fn e(f: fn(), inout v: vec.Vec<fn()>) { v.push(f) }`, lent("f")},
-		{"a view in struct", `struct B { f: fn() }
+		{"a lent fn returned through a generic function", `fn escape(f: fn()) -> fn() { return identity(f) }`, lent("f")},
+		{"a lent fn in Option", `fn e(f: fn()) { let o = Option.Some(f) }`, lent("f")},
+		{"a lent fn in vec", `fn e(f: fn(), inout v: vec.Vec<fn()>) { v.push(f) }`, lent("f")},
+		{"a lent fn in struct", `struct B { f: fn() }
 fn e(f: fn()) -> B { return B { f: f } }`, lent("f")},
-		{"a view in Ptr", `fn e(f: fn(), p: Ptr<fn()>) { unsafe { p.write(f) } }`, lent("f")},
-		{"a view into inout slot", `fn e(f: fn(), inout s: fn()) { s = f }`, lent("f")},
-		{"a view as inout slot arg", `fn e(f: fn()) { slot(inout f) }`, lent("f")},
-		{"a view mut as slot", `fn e(f: inout fn()) { slot_mut(inout f) }`, lent("f")},
-		{"swap scoped", `fn e(f: inout fn(), inout g: inout fn()) { core.swap(inout f, inout g) }`, lent("f")},
-		{"a view to sink param", `fn e(f: fn()) { keep(f) }`, lent("f")},
-		{"a view captured with sink by owned", `fn e(f: fn()) { keep([sink f] || f()) }`, `a closure cannot own "f": it is only lent to this function, for the call`},
-		{"a view captured with borrow by owned", `fn e(f: fn()) { keep([f] || f()) }`, `a closure cannot own "f": it is only lent to this function, for the call`},
-		{"a view captured with sink in scoped", `fn e(f: fn()) { run([sink f] || f()) }`, `a closure cannot own "f": it is only lent to this function, for the call`},
-		{"a view replaced", `fn e(f: inout fn()) { f = || {} }`, lent("f")},
-		{"a view returned directly", `fn e(f: inout fn()) -> inout fn() { return f }`, lent("f")},
+		{"a lent fn in Ptr", `fn e(f: fn(), p: Ptr<fn()>) { unsafe { p.write(f) } }`, lent("f")},
+		{"a lent fn into inout slot", `fn e(f: fn(), inout s: fn()) { s = f }`, lent("f")},
+		{"a lent fn as inout slot arg", `fn e(f: fn()) { slot(inout f) }`, lent("f")},
+		{"a lent inout fn as slot", `fn e(f: inout fn()) { slot_mut(inout f) }`, lent("f")},
+		{"swap lent", `fn e(f: inout fn(), inout g: inout fn()) { core.swap(inout f, inout g) }`, lent("f")},
+		{"a lent fn to sink param", `fn e(f: fn()) { keep(f) }`, lent("f")},
+		{"a lent fn captured with sink by a kept closure", `fn e(f: fn()) { keep([sink f] || f()) }`, `a closure cannot own "f": it is only lent to this function, for the call`},
+		{"a lent fn captured with borrow by a kept closure", `fn e(f: fn()) { keep([f] || f()) }`, `a closure cannot own "f": it is only lent to this function, for the call`},
+		{"a lent fn captured with sink by a lent closure", `fn e(f: fn()) { run([sink f] || f()) }`, `a closure cannot own "f": it is only lent to this function, for the call`},
+		{"a lent fn replaced", `fn e(f: inout fn()) { f = || {} }`, lent("f")},
+		{"a lent fn returned directly", `fn e(f: inout fn()) -> inout fn() { return f }`, lent("f")},
 		{"borrow in returned", `fn e(n: i32) -> fn(i32) -> i32 { return [n] |x| x + n }`, "`[n]` only borrows \"n\", but this closure is kept as fn(i32) -> i32 and must own what it captures: write `[sink n]`"},
 		{"borrow in stored field", `struct B { f: fn() }
 ` + m(`let n = 1
@@ -761,7 +761,7 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
  run_mut([n] || { n += 1 })`), `cannot assign to immutable variable "n" (declared with let)`},
 		{"an inout fn lent without inout", m(`var f: inout fn() = || {}
  run_mut(f)`), `argument 1 to "run_mut" requires 'inout' at call site: calling it may change what it captured`},
-		{"an inout fn view lent without inout", `fn e(f: inout fn()) { run_mut(f) }`, `argument 1 to "run_mut" requires 'inout' at call site: calling it may change what it captured`},
+		{"a lent inout fn lent without inout", `fn e(f: inout fn()) { run_mut(f) }`, `argument 1 to "run_mut" requires 'inout' at call site: calling it may change what it captured`},
 		{"an inout fn in a field lent without inout", `struct H { f: inout fn() }
 ` + m(`var h = H { f: || {} }
  run_mut(h.f)`), `argument 1 to "run_mut" requires 'inout' at call site: calling it may change what it captured`},
@@ -790,7 +790,7 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
  run_sink(f)`), `argument 1 to "run_sink" has type fn() -> unit, expected sink fn() -> unit`},
 		{"sink fn to fn", m(`let f: sink fn() = || {}
  run(f)`), `a sink fn is used up by its call, so it cannot be passed as fn() -> unit, which may be called more than once`},
-		{"sink fn to inout fn view", m(`var f: sink fn() = || {}
+		{"sink fn to a lent inout fn", m(`var f: sink fn() = || {}
  run_mut(inout f)`), `a sink fn is used up by its call, so it cannot be passed as inout fn() -> unit, which may be called more than once`},
 		{"an fn variable where an inout fn may be put in", m(`var f: fn() = || {}
  slot_mut(inout f)`), `argument 1 to "slot_mut" has type fn() -> unit, expected inout fn() -> unit`},
@@ -824,12 +824,12 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
 		{"capture a function", m(`run([mk] || {})`), `"mk" is not a variable, so a closure uses it without capturing it: leave it out of the list`},
 		{"sink fn borrow capture", m(`let n = 1
  run_sink([n] || { let z = n })`), "`[n]` only borrows \"n\", but this closure is kept as sink fn() -> unit and must own what it captures: write `[sink n]`"},
-		{"a view in a variable", `fn e(f: fn()) { let g = f }`, lent("f")},
+		{"a lent fn in a variable", `fn e(f: fn()) { let g = f }`, lent("f")},
 		{"two closures that change one variable", m(`var a = 0
  par([a] || { a += 1 }, [a] || { a += 1 })`), `aliasing violation: two closure arguments capture "a" as inout and inout in the same call`},
 		{"one closure reads what the other changes", m(`var a = 0
  par([a] || { a += 1 }, [a] || { let z = a })`), `aliasing violation: two closure arguments capture "a" as read-only and inout in the same call`},
-		{"an inout fn view run by two closures", `fn parallel(f: @sendable inout fn()) { par([f] || f(), [f] || f()) }`, `aliasing violation: two closure arguments capture "f" as inout and inout in the same call`},
+		{"a lent inout fn run by two closures", `fn parallel(f: @sendable inout fn()) { par([f] || f(), [f] || f()) }`, `aliasing violation: two closure arguments capture "f" as inout and inout in the same call`},
 		{"a mutex replaced while it is locked", m(`var a = sync.Mutex<i32>.new(1)
  a.lock([a] |n| { a = sync.Mutex<i32>.new(2) })`), `aliasing violation: this closure captures "a" as inout while it is already passed as read-only in the same call`},
 		{"a map changed while it is updated", m(`var a = map.Map<i32, i32>.new()
@@ -878,7 +878,7 @@ impl C { fn go(self) { self.f() } }`, "calling an inout fn changes what it captu
  peek(r)`), `conditional move: variable "r" is moved in only one branch of if/else`},
 		{"loops moving", m(`let r = mk(1)
  for i in 0..2 { keep([sink r] || { peek(r) }) }`), `cannot move variable "r" defined outside loop`},
-		{"sink into scoped then used", m(`let r = mk(1)
+		{"sink into a lent closure then used", m(`let r = mk(1)
  run([sink r] || { peek(r) })
  peek(r)`), `use of moved value "r"`},
 		{"no conditional move in closure", m(`let r = mk(1)
@@ -910,7 +910,7 @@ struct C { f: fn() }`, `type "C" cannot be @copy because field "f" of type fn() 
  let h = thread.spawn([r] || peek(r))`), "`[r]` only borrows \"r\", but this closure is kept as @sendable sink fn() -> _ and must own what it captures: write `[sink r]`"},
 		{"mutable callable non-sendable across thread", m(`var f: inout fn() -> i32 = || 1
  let h = thread.spawn([sink f] || f())`), `this closure may run on another thread, so it cannot capture "f": inout fn() -> i32 is not Sendable: it is a callable whose type does not say @sendable, inout fn() -> i32`},
-		{"a view for a type parameter", `fn ap<T>(x: T) {}
+		{"a lent fn for a type parameter", `fn ap<T>(x: T) {}
 fn e(f: fn()) { ap(f) }`, lent("f")},
 		{"calling inout callable borrowed through generic", `fn ap<T>(x: T, g: fn(T)) { g(x) }
 ` + m(`var f: inout fn() = || {}
@@ -950,7 +950,7 @@ fn call(f: fn()) { f() }
 		{"a callback keeps what it is lent", `fn hi(f: inout fn((fn()))) {}
 ` + m(`var s: fn() = || {}
  hi([s] |g| { s = g })`), lent("g")},
-		{"a view in an Option argument", `fn hi(o: Option<fn()>, f: fn()) { hi(Option.Some(f), f) }`, lent("f")},
+		{"a lent fn in an Option argument", `fn hi(o: Option<fn()>, f: fn()) { hi(Option.Some(f), f) }`, lent("f")},
 		{"lend twice inout", `fn two(f: inout fn(), g: inout fn()) {}
 ` + m(`var a: inout fn() = || {}
  two(inout a, inout a)`), `aliasing violation: cannot pass "a" as inout while it is already passed as inout in the same call`},

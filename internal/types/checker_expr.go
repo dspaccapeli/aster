@@ -126,7 +126,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			if cp := c.noteCapture(e.Text, v, idx, &CaptureUse{Fields: c.identFields[eid]}, e.Span); cp != nil {
 				c.checked.CaptureIdents[eid] = cp
 			}
-			if t.Kind == KindFnView && !c.argOK[eid] {
+			if t.Kind == KindFnLent && !c.argOK[eid] {
 				c.diags.Add(e.Span, "%q is only lent to this function for the call: it can be called or passed on as an argument, but not stored, returned, copied or replaced; to keep a callable, take it with `sink %s: %s`", e.Text, e.Text, t)
 				t = Invalid
 			}

@@ -173,7 +173,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 						params = append(params, ParamInfo{Mode: mode, Type: resolveIfaceParam(mode, part, tparams)})
 					}
 				}
-				kind := KindFnValue
+				kind := KindFnOwned
 				if isC {
 					kind = KindCFn
 				}

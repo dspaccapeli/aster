@@ -8,10 +8,10 @@ import (
 	"aster-lang/internal/diag"
 )
 
-// Callables (SPEC §3.5). A closure, `[a, sink b] |x| expr`, lists every variable it uses from around it. Checked against a
-// scoped view it may borrow them: the environment lives on the caller's stack for the one call it is passed to, and no
-// lifetimes are needed because a view cannot be stored, returned or copied. Checked against a callable value it must
-// own them all, and is then a value like any other. How the callable is called, Type.Invoke, says what its body may do
+// Callables (SPEC §3.5). A closure, `[a, sink b] |x| expr`, lists every variable it uses from around it. One that is
+// lent to a call may borrow them: the environment lives on the caller's stack for that call, and no lifetimes are needed
+// because a lent callable cannot be stored, returned or copied. One that is owned must own them all, and is then a value
+// like any other. How the callable is called, Type.Invoke, says what its body may do
 // with its captures, as the mode of self does for a method: read them, change them, or use them up.
 
 type lambdaCtx struct {
@@ -153,11 +153,11 @@ func (c *Checker) unknownCapture(lc ast.LambdaCapture) {
 
 // checkCapture reports a variable of type t that a closure of type `as` cannot capture the way lc says.
 func (c *Checker) checkCapture(lc ast.LambdaCapture, t, as *Type) bool {
-	owner := as.Kind == KindFnValue
+	owner := as.Kind == KindFnOwned
 	switch {
 	case t.Kind == KindSlice && (owner || lc.Sink):
 		c.diags.Add(lc.Span, "a closure cannot own the slice %q: a slice only borrows its elements", lc.Name)
-	case t.Kind == KindFnView && (owner || lc.Sink):
+	case t.Kind == KindFnLent && (owner || lc.Sink):
 		c.diags.Add(lc.Span, "a closure cannot own %q: it is only lent to this function, for the call", lc.Name)
 	case owner && !lc.Sink:
 		c.diags.Add(lc.Span, "`[%s]` only borrows %q, but this closure is kept as %s and must own what it captures: write `[sink %s]`", lc.Name, lc.Name, as, lc.Name)
@@ -179,14 +179,14 @@ func (c *Checker) missingCaptures(e ast.Expr, expected *Type, ctx *lambdaCtx) {
 	}
 	for _, cp := range ctx.missing {
 		names = append(names, strconv.Quote(cp.Name))
-		if expected.Kind == KindFnValue {
+		if expected.Kind == KindFnOwned {
 			list = append(list, "sink "+cp.Name)
 		} else {
 			list = append(list, cp.Name)
 		}
 	}
 	how := "`" + ctx.missing[0].Name + "` borrows it for this call, `sink " + ctx.missing[0].Name + "` takes it"
-	if expected.Kind == KindFnValue {
+	if expected.Kind == KindFnOwned {
 		how = "it is kept as " + expected.String() + ", so it must own what it uses"
 	}
 	last := len(names) - 1
@@ -207,7 +207,7 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 		c.curFn.TypeParams = savedFn.TypeParams
 	}
 	c.loopDepth = 0
-	if expected.Kind == KindFnValue {
+	if expected.Kind == KindFnOwned {
 		// The closure can leave the unsafe block that made it, so its body must declare its own unsafe.
 		c.unsafeDepth = 0
 	}
@@ -277,12 +277,12 @@ func (c *Checker) namedFn(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type
 		c.diags.Add(e.Span, "unsafe function %q cannot be used as a value: call it from a function or closure that says why that is safe", e.Text)
 		return Invalid
 	}
-	own := c.checked.InternFn(KindFnValue, ast.ModeLet, false, sig.Params, sig.Return)
+	own := c.checked.InternFn(KindFnOwned, ast.ModeLet, false, sig.Params, sig.Return)
 	if expected == nil || !expected.isCallable() && expected.Kind != KindCFn {
 		c.checked.NamedCallables[eid] = sig
 		return own
 	}
-	if c.checked.InternFn(KindFnValue, ast.ModeLet, false, expected.FnParams, expected.FnReturn) != own {
+	if c.checked.InternFn(KindFnOwned, ast.ModeLet, false, expected.FnParams, expected.FnReturn) != own {
 		c.diags.Add(e.Span, "function %q is %s, but %s is expected", e.Text, own, expected)
 		return Invalid
 	}
@@ -295,8 +295,8 @@ func (c *Checker) namedFn(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type
 }
 
 // lend checks that argument i of a call of fnName, the callable got at a, may be called the way pt is, the type of a
-// parameter that is lent one, and returns the view with got's signature that the callee gets. Whether that is pt is for
-// the caller to compare.
+// parameter that is lent one, and returns the lent type with got's signature. Whether that is pt is for the caller to
+// compare.
 //
 // Only lending an inout fn that a variable or field of the caller's holds may change something of the caller's, so that
 // alone is written `inout`, and must be a place that can change. A closure or a function used by its name is no such
@@ -313,7 +313,7 @@ func (c *Checker) lend(a ast.ExprID, i int, callMode ast.ParamMode, got, pt *Typ
 	case pt.Sendable && !got.Sendable:
 		return got // reported as a type mismatch
 	}
-	if got.Kind == KindFnValue {
+	if got.Kind == KindFnOwned {
 		c.checked.Lent[a] = true
 	}
 	unchanged := ""
@@ -332,7 +332,7 @@ func (c *Checker) lend(a ast.ExprID, i int, callMode ast.ParamMode, got, pt *Typ
 	} else if callMode == ast.ModeInout {
 		c.diags.Add(arg.Span, "argument %d to %q is %s: write it without 'inout'", i+1, fnName, unchanged)
 	}
-	return c.checked.InternFn(KindFnView, pt.Invoke, pt.Sendable, got.FnParams, got.FnReturn)
+	return c.checked.InternFn(KindFnLent, pt.Invoke, pt.Sendable, got.FnParams, got.FnReturn)
 }
 
 func (cp *Capture) noteWrite(span diag.Span) {

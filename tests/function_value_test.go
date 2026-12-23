@@ -57,7 +57,7 @@ fn main() -> i32 {
 func TestFnValueRejections(t *testing.T) {
 	const pre = `extern "C" fn abs(x: i32) -> i32
 fn inc(x: i32) -> i32 { return x + 1 }
-fn takes_scoped(f: fn()) {}
+fn is_lent(f: fn()) {}
 struct R { v: i32 }
 fn eat(sink r: R) {}
 `
@@ -76,7 +76,7 @@ fn main() -> i32 {
     return 0
 }`, `unsafe function "abs" cannot be used as a value`},
 		{"lending what was only lent", `fn main() -> i32 {
-    let f = takes_scoped
+    let f = is_lent
     f([sink f] || {})
     return 0
 }`, `this closure captures "f" as sink while it is already passed as read-only in the same call`},

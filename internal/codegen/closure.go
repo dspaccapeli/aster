@@ -9,12 +9,12 @@ import (
 )
 
 // A closure lowers to a static C function that takes an environment pointer first, plus an environment struct with a
-// member for each capture: a pointer to a variable it borrows, or the value of one it acquired with `sink`. As a scoped
-// view it is an AsterClosure { fn, env } (see runtime.h) whose environment lives on the stack of the function that
-// creates it, which is sound because a view cannot escape the call it is passed to. As a value it is an
-// AsterOwnedClosure, whose environment is a heap block.
+// member for each capture: a pointer to a variable it borrows, or the value of one it took with `sink`. Lent to a
+// call, it is an AsterClosure { fn, env } (see runtime.h) whose environment lives on the stack of the function that
+// creates it, which is sound because what is lent cannot escape the call. Owned, it is an AsterOwnedClosure, whose
+// environment is a heap block.
 //
-// Every callable, view or value, is called by one C convention, so that generic code, which knows a T only through a
+// Every callable, lent or owned, is called by one C convention, so that generic code, which knows a T only through a
 // descriptor, and code that knows the type can call and make the same ones:
 //
 //	void fn(void* env, void* out_ret, [const] void* param...)
@@ -155,13 +155,14 @@ func (e *Emitter) captureSource(cp *types.Capture) string {
 // renderLambda lowers a closure expression: it emits the lifted function, with the environment struct and a function that
 // drops what the environment owns, and fills the environment where the closure is created, taking or pointing at each
 // variable of the capture list. Inside a generic function the environment also holds that function's descriptors and
-// witness tables. A value may outlive the call that they were built for, so they are kept for good (aster_type_keep).
+// witness tables. An owned closure may outlive the call that they were built for, so they are kept for good
+// (aster_type_keep).
 //
-// The result is an AsterOwnedClosure if the closure owns something that has to be dropped, even as a scoped view, which
-// renderExpr then lends from the hidden variable that owns it.
+// The result is an AsterOwnedClosure if the closure owns something that has to be dropped, even one written to be lent,
+// which renderExpr then lends from the hidden variable that owns it.
 func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	info := e.checked.Lambdas[eid]
-	onHeap := info.Type.Kind == types.KindFnValue
+	onHeap := info.Type.Kind == types.KindFnOwned
 	hasEnv := len(info.Captures) > 0 || len(e.tparams) > 0
 	hasDrop := onHeap && hasEnv || e.drops.Temps[eid] != ""
 	id := e.lamID
@@ -257,7 +258,7 @@ func (e *Emitter) emitEnvDrop(fnName, envType string, info *types.LambdaInfo, on
 	e.line("}")
 }
 
-// fillStackEnv declares the environment of a scoped closure on the stack, and returns a pointer to it.
+// fillStackEnv declares the environment of a lent closure on the stack, and returns a pointer to it.
 func (e *Emitter) fillStackEnv(envType string, info *types.LambdaInfo) string {
 	var inits []string
 	for _, cp := range info.Captures {
@@ -268,7 +269,7 @@ func (e *Emitter) fillStackEnv(envType string, info *types.LambdaInfo) string {
 			e.preStmts = append(e.preStmts, e.opaqueStorage(cp.Type, own), fmt.Sprintf("memcpy(%s, %s, %s->size);", own, src, e.typeInfoExpr(cp.Type)))
 			src = own
 		case cp.Sink:
-			src = e.acquired(cp, src)
+			src = e.taken(cp, src)
 		case opaque(cp.Type):
 			src = "(void*)" + src
 		default:
@@ -287,7 +288,7 @@ func (e *Emitter) fillStackEnv(envType string, info *types.LambdaInfo) string {
 	return "&" + env
 }
 
-// fillHeapEnv allocates the environment of a callable value and fills it. A value of a type known only through a
+// fillHeapEnv allocates the environment of an owned closure and fills it. A value of a type known only through a
 // descriptor follows the environment in the same block, which points at it, at an offset aligned for any type.
 func (e *Emitter) fillHeapEnv(envType string, info *types.LambdaInfo) string {
 	env := e.freshTmp("oenv")
@@ -311,7 +312,7 @@ func (e *Emitter) fillHeapEnv(envType string, info *types.LambdaInfo) string {
 				fmt.Sprintf("memcpy(%s, %s, %s->size);", dst, src, e.typeInfoExpr(cp.Type)))
 			continue
 		}
-		e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", dst, e.acquired(cp, src)))
+		e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", dst, e.taken(cp, src)))
 	}
 	for _, tp := range e.tparams {
 		for i, h := range e.hiddenParams(tp) {
@@ -325,8 +326,8 @@ func (e *Emitter) fillHeapEnv(envType string, info *types.LambdaInfo) string {
 	return env
 }
 
-// acquired is the value that a closure gets of its own from the variable src.
-func (e *Emitter) acquired(cp *types.Capture, src string) string {
+// taken is the value that a closure gets of its own from the variable src.
+func (e *Emitter) taken(cp *types.Capture, src string) string {
 	if cp.Type.Kind == types.KindStr {
 		return fmt.Sprintf("aster_str_retain(%s)", src) // a copy of the text: one more count
 	}
@@ -392,7 +393,7 @@ func (e *Emitter) emitLambdaFn(fnName, envType string, info *types.LambdaInfo, h
 	e.line("")
 }
 
-// renderNamedFn makes a callable of type t, view or value, of a function used by its name: a lifted function that ignores
+// renderNamedFn makes a callable of type t, lent or owned, of a function used by its name: a lifted function that ignores
 // its environment, which is NULL, and calls it.
 func (e *Emitter) renderNamedFn(sig *types.FnSig, t *types.Type) string {
 	id := e.lamID
@@ -412,7 +413,7 @@ func (e *Emitter) renderNamedFn(sig *types.FnSig, t *types.Type) string {
 		prologue = append(prologue, fmt.Sprintf("*(%s*)out_ret = %s;", e.cType(sig.Return, false), call))
 	}
 	fmt.Fprintf(&e.lifted, "static void %s(%s) {\n    (void)_envp;\n    %s\n}\n\n", name, strings.Join(params, ", "), strings.Join(prologue, "\n    "))
-	if t.Kind == types.KindFnValue {
+	if t.Kind == types.KindFnOwned {
 		return fmt.Sprintf("((AsterOwnedClosure){ (void (*)(void))%s, NULL, NULL })", name)
 	}
 	return fmt.Sprintf("((AsterClosure){ (void (*)(void))%s, NULL })", name)

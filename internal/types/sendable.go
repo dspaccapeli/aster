@@ -62,7 +62,7 @@ func (n notSendable) why(t *Type, path []string) string {
 		if !t.Sendable && !n.params {
 			return fmt.Sprintf("%sthe type parameter %s, which has no Sendable bound", part, t.Name)
 		}
-	case KindFnView, KindFnValue:
+	case KindFnLent, KindFnOwned:
 		if !t.Sendable {
 			return fmt.Sprintf("%sa callable whose type does not say @sendable, %s", part, t)
 		}
@@ -227,7 +227,7 @@ func callableForC(t *Type, seen map[*Type]bool) *Type {
 	}
 	seen[t] = true
 	switch t.Kind {
-	case KindFnView, KindFnValue, KindTypeParam:
+	case KindFnLent, KindFnOwned, KindTypeParam:
 		if !t.Sendable {
 			return t
 		}
@@ -303,5 +303,5 @@ func (t *Type) weakensTo(want *Type) bool {
 	if !t.isCallable() || t.Kind != want.Kind || want.Sendable && !t.Sendable {
 		return false
 	}
-	return t.Invoke == want.Invoke || t.Kind == KindFnValue && t.Invoke == ast.ModeLet && want.Invoke == ast.ModeInout
+	return t.Invoke == want.Invoke || t.Kind == KindFnOwned && t.Invoke == ast.ModeLet && want.Invoke == ast.ModeInout
 }

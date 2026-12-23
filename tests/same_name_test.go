@@ -67,7 +67,7 @@ func TestSameNamedTypesFromTwoPackages(t *testing.T) {
 		name, src string
 		want      int
 	}{
-		{"scoped callable", `fn main() -> i32 { return a.each(|v| v.x) * 10 + b.each(|v| v.q) }`, 12},
+		{"lent callable", `fn main() -> i32 { return a.each(|v| v.x) * 10 + b.each(|v| v.q) }`, 12},
 		{"fn", `fn fa(v: a.Pt) -> i32 { return v.x }
 fn fb(v: b.Pt) -> i32 { return v.q }
 fn main() -> i32 { return a.call(fa) * 10 + b.call(fb) }`, 12},
@@ -122,7 +122,7 @@ fn main() -> i32 {
 func TestSameNamedTypesAreNotInterchangeable(t *testing.T) {
 	const imports = "import \"a\"\nimport \"b\"\n"
 	cases := []struct{ name, src, wantErr string }{
-		{"scoped callable", `fn fwd(f: fn(a.Pt) -> i32) -> i32 { return b.each(f) }
+		{"lent callable", `fn fwd(f: fn(a.Pt) -> i32) -> i32 { return b.each(f) }
 fn main() -> i32 { return fwd(|v| v.x) }`, "has type fn(a.Pt) -> i32, expected fn(b.Pt) -> i32"},
 		{"ptr", `fn main() -> i32 {
     let s = Ptr<a.Pt>.null()

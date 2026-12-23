@@ -15,7 +15,7 @@ import (
 //     its statement, like an unnamed variable declared there.
 //   - A pending value has been evaluated and is about to move into a call or literal, as `a` is in
 //     `S { a: make(), b: other()? }`. It is dropped only if a later `?` returns before that happens.
-//   - The environment of a closure lent to a call, if it acquired something: `each(v, [sink r] |x| ...)`. It is
+//   - The environment of a closure lent to a call, if it took something: `each(v, [sink r] |x| ...)`. It is
 //     dropped once the call has returned, or by a later `?` among the call's arguments.
 //
 // All are slots in the innermost scope, so every early exit drops them along with the variables.
@@ -91,11 +91,11 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 	var pending []*varSlot
 	var elements []hold // containers an element of which is being passed
 	for i, op := range ops {
-		if info := c.checked.Lambdas[op.expr]; info != nil && info.Type.Kind == types.KindFnView {
+		if info := c.checked.Lambdas[op.expr]; info != nil && info.Type.Kind == types.KindFnLent {
 			c.checkRead(op.expr)
 			if ownsDroppable(info) {
 				t := info.Type
-				env := c.addTempOf(op.expr, c.checked.InternFn(types.KindFnValue, t.Invoke, t.Sendable, t.FnParams, t.FnReturn))
+				env := c.addTempOf(op.expr, c.checked.InternFn(types.KindFnOwned, t.Invoke, t.Sendable, t.FnParams, t.FnReturn))
 				pending = append(pending, env)
 				envs = append([]DropOp{{Name: env.name, Type: env.typ}}, envs...)
 			}
@@ -146,7 +146,7 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 	return envs
 }
 
-// ownsDroppable reports whether a closure acquired something that has to be dropped.
+// ownsDroppable reports whether a closure took something that has to be dropped.
 func ownsDroppable(info *types.LambdaInfo) bool {
 	return slices.ContainsFunc(info.Captures, func(cp *types.Capture) bool { return cp.Sink && cp.Type.NeedsDrop() })
 }

@@ -57,8 +57,8 @@ fn call_owned(f: fn() -> i32) -> i32 {
     return f()
 }
 
-// 3. OwnedAsScoped temporary must be evaluated once and dropped.
-fn call_scoped(f: fn() -> i32) -> i32 {
+// 3. An owned closure lent without a name must be evaluated once and dropped.
+fn call_lent(f: fn() -> i32) -> i32 {
     return f()
 }
 
@@ -98,10 +98,10 @@ fn lock_try(ok_flag: bool) -> Result<i32, i32> {
     })
 }
 
-// 7. Generic scoped closure capturing and receiving opaque Option<T>.
+// 7. Generic lent closure capturing and receiving opaque Option<T>.
 fn map_opt<T>(sink o: Option<T>, f: fn(Option<T>) -> i32) -> i32 {
     let held = o
-    return call_scoped([f, held] || f(held))
+    return call_lent([f, held] || f(held))
 }
 
 // 8. Empty marker trait (both concrete and generic impl).
@@ -141,9 +141,9 @@ fn main() -> i32 {
     let _ = call_owned([sink t2] || 1)
     if drops.load() != 2 { return 11 }
 
-    // Test 3: OwnedAsScoped temporary evaluated once and dropped
+    // Test 3: an owned closure lent without a name is evaluated once and dropped
     let made = sync.Atomic.new(0)
-    let _ = call_scoped(make_owned(Tracked { drops: drops.clone() }, made.clone()))
+    let _ = call_lent(make_owned(Tracked { drops: drops.clone() }, made.clone()))
     if made.load() != 1 || drops.load() != 3 { return 12 }
 
     // Test 4: sink fn dropped when later arg triggers ?
@@ -169,7 +169,7 @@ fn main() -> i32 {
         Result.Err(e) => { return 19 }
     }
 
-    // Test 7: opaque Option<T> in generic scoped closure
+    // Test 7: opaque Option<T> in generic lent closure
     let got = map_opt(Option.Some(42), |o| {
         match o {
             Option.Some(v) => { return v }

@@ -108,7 +108,7 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	names := make([]string, len(args))
 	generic := false
 	for i, a := range args {
-		if a.Kind == KindFnView {
+		if a.Kind == KindFnLent {
 			c.diags.Add(span, "%s is only lent for a call here, so it cannot be a type argument", a)
 			return Invalid
 		}

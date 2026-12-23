@@ -27,7 +27,7 @@ type varSlot struct {
 	dropAs  string // a pending move of the variable with this name (see temps.go); name is empty
 	element bool   // a for loop's variable, borrowed from the container
 	payload bool   // a payload bound by a match that borrows the matched value
-	kept    bool   // what an fn or inout fn acquired, and keeps for its next call
+	kept    bool   // what an fn or inout fn took, and keeps for its next call
 }
 
 func (sl *varSlot) dropName() string {
@@ -630,7 +630,7 @@ func (c *checker) visit(eid ast.ExprID) {
 }
 
 // checkLambda analyses a closure expression. What it borrows must be alive where it is created, and is a variable of an
-// outer body to its own, which may read and assign it but never move it out. What it acquires with `sink` moves into it,
+// outer body to its own, which may read and assign it but never move it out. What it takes with `sink` moves into it,
 // as into a sink parameter, and is a variable of its body: a sink fn owns it, may move it and drops it otherwise, while
 // the others keep it for their next call.
 func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
@@ -790,7 +790,7 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		if i+paramOffset < len(sig.Params) {
 			p := sig.Params[i+paramOffset]
 			mode = p.Mode
-			if p.Type.Kind == types.KindFnView && t != nil {
+			if p.Type.Kind == types.KindFnLent && t != nil {
 				mode = t.Invoke // to lend an inout fn is to change it, since the callee may call it; an fn is only read
 			}
 		}
@@ -835,7 +835,7 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 }
 
 // capturePaths returns what a closure passed to a call has to do with the variables around it, for the whole of that call:
-// it moves or copies what it acquires, and reads or changes what it borrows, with one path per way its body touches a
+// it moves or copies what it takes, and reads or changes what it borrows, with one path per way its body touches a
 // variable, so that a closure that uses only another field than the rest of the call is accepted.
 func capturePaths(info *types.LambdaInfo) []accessPath {
 	var paths []accessPath

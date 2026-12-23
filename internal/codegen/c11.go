@@ -374,7 +374,7 @@ func (e *Emitter) dropFn(t *types.Type) string {
 	if t.Kind == types.KindStr {
 		return "aster_str_drop"
 	}
-	if t.Kind == types.KindFnValue {
+	if t.Kind == types.KindFnOwned {
 		return "aster_owned_fn_drop"
 	}
 	return MangleDrop(e.pkgOf(t.PkgPath), t.Name)
@@ -482,9 +482,9 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 		return "AsterStr"
 	case types.KindCFn:
 		return e.cFnType(t)
-	case types.KindFnView:
+	case types.KindFnLent:
 		return "AsterClosure"
-	case types.KindFnValue:
+	case types.KindFnOwned:
 		return "AsterOwnedClosure"
 	case types.KindSlice:
 		return MangleSliceType(e.cType(t.Elem, false))
@@ -1468,8 +1468,8 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 	if name, ok := e.drops.Temps[eid]; ok {
 		// The value needs an owner until its statement is done: keep it in a hidden variable.
 		ct := e.valCType(e.checked.ExprTypes[eid])
-		if info := e.checked.Lambdas[eid]; info != nil && info.Type.Kind == types.KindFnView {
-			ct, lent = "AsterOwnedClosure", true // a scoped closure that owns some of its captures (see renderLambda)
+		if info := e.checked.Lambdas[eid]; info != nil && info.Type.Kind == types.KindFnLent {
+			ct, lent = "AsterOwnedClosure", true // a lent closure that owns some of its captures (see renderLambda)
 		}
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", ct, MangleLocal(name), val))
 		val = MangleLocal(name)

@@ -242,7 +242,7 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 	switch e.Kind {
 	case ast.ExprIdent:
 		v, idx, ok := c.resolveLocal(e.Text)
-		lent := ok && v.typ.Kind == KindFnView
+		lent := ok && v.typ.Kind == KindFnLent
 		if lent && !calling {
 			return // reading it here has reported that it is only lent
 		}

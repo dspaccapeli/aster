@@ -170,7 +170,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 			c.diags.Add(p.Span, "'self' parameter is only allowed in impl methods")
 			continue
 		}
-		// An extern "C" function may take a scoped callable too: calling it is unsafe, and the C side must not keep it.
+		// An extern "C" function may be lent a callable too: calling it is unsafe, and the C side must not keep it.
 		pt := c.resolveParamType(p.Type, p.Mode)
 		if d.Kind == ast.DeclExternFn && !sameThread {
 			c.requireSendableForC(pt, p.Span, fmt.Sprintf("extern %q parameter %q", d.ABI, p.Name))
@@ -666,7 +666,7 @@ func (c *Checker) resolveInstance(tm *Template, te ast.TypeExpr) *Type {
 	return c.instantiate(tm, args, te.Span)
 }
 
-// resolveFnType resolves a function type to a callable value, or to a C function pointer.
+// resolveFnType resolves a function type to an owned callable, or to a C function pointer.
 func (c *Checker) resolveFnType(te ast.TypeExpr) *Type {
 	params := make([]ParamInfo, 0, len(te.Args))
 	valid := true
@@ -683,7 +683,7 @@ func (c *Checker) resolveFnType(te ast.TypeExpr) *Type {
 		return Invalid
 	}
 	if te.Kind == ast.TypeFn {
-		return c.checked.InternFn(KindFnValue, te.Invoke, te.Sendable, params, ret)
+		return c.checked.InternFn(KindFnOwned, te.Invoke, te.Sendable, params, ret)
 	}
 	for i, p := range params {
 		if p.Mode != ast.ModeLet {

@@ -450,9 +450,9 @@ func (e *Emitter) needTI(t *types.Type, exportPub bool) string {
 		return "(&aster_ti_ptr)"
 	case types.KindSlice:
 		return "(&aster_ti_slice)"
-	case types.KindFnView:
+	case types.KindFnLent:
 		return "(&aster_ti_closure)"
-	case types.KindFnValue:
+	case types.KindFnOwned:
 		return "(&aster_ti_owned_fn)"
 	case types.KindUnit:
 		return "(&aster_ti_unit)"

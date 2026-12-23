@@ -38,8 +38,8 @@ const (
 
 	// An Aster callable, fn(...) -> R, inout fn(...) -> R or sink fn(...) -> R, is one of two types with the same
 	// spelling. Which one a signature means follows from where the type stands (see Checker.resolveParamType).
-	KindFnView  // a plain parameter `f: fn()` or `f: inout fn()`: lent for the call, so it can only be called or passed on
-	KindFnValue // everywhere else: a value that owns what it captured, moved and dropped like any other
+	KindFnLent  // a plain parameter `f: fn()` or `f: inout fn()`: lent for the call, so it can only be called or passed on
+	KindFnOwned // everywhere else: a value that owns what it captured, moved and dropped like any other
 )
 
 type FieldInfo struct {
@@ -79,8 +79,8 @@ type Type struct {
 	Bounds         []*TraitInfo      // for KindTypeParam: the traits it is bounded by, `T: Eq + Hash`
 	FnParams       []ParamInfo       // for the function kinds
 	FnReturn       *Type             // for the function kinds
-	Invoke         ast.ParamMode     // for KindFnView and KindFnValue: how a call uses it, as a method's self mode does
-	Sendable       bool              // for KindFnView and KindFnValue: @sendable; for KindTypeParam: it has a Sendable bound
+	Invoke         ast.ParamMode     // for KindFnLent and KindFnOwned: how a call uses it, as a method's self mode does
+	Sendable       bool              // for KindFnLent and KindFnOwned: @sendable; for KindTypeParam: it has a Sendable bound
 	Vouched        bool              // its package says `unsafe impl Sendable`
 	VouchedIf      []*Type           // for an instance that is Vouched: the arguments that must be Sendable for it to hold
 	NotSendable    string            // for an imported type: why it is not Sendable, or ""
@@ -98,7 +98,7 @@ func (t *Type) NeedsDrop() bool {
 		return true
 	}
 	switch t.Kind {
-	case KindStr, KindFnValue:
+	case KindStr, KindFnOwned:
 		return true
 	case KindStruct:
 		for _, f := range t.Fields {
@@ -331,7 +331,7 @@ type CheckedFile struct {
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
 	NamedCallables   map[ast.ExprID]*FnSig // a named function used as an Aster callable
 	CFnPointers      map[ast.ExprID]*FnSig // a named function used as an extern "C" fn pointer
-	Lent             map[ast.ExprID]bool   // a callable value passed for a scoped parameter: lent for the call
+	Lent             map[ast.ExprID]bool   // an owned callable passed for a parameter that is lent one
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
 	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)
@@ -410,7 +410,7 @@ func ContainsTypeParam(t *Type) bool {
 				return true
 			}
 		}
-	case KindFnView, KindFnValue, KindCFn:
+	case KindFnLent, KindFnOwned, KindCFn:
 		for _, p := range t.FnParams {
 			if ContainsTypeParam(p.Type) {
 				return true
@@ -439,7 +439,7 @@ func typeParamKey(ts ...*Type) string {
 			for _, a := range t.InstArgs {
 				walk(a)
 			}
-		case KindFnView, KindFnValue, KindCFn:
+		case KindFnLent, KindFnOwned, KindCFn:
 			for _, p := range t.FnParams {
 				walk(p.Type)
 			}
@@ -487,7 +487,7 @@ func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
 				return cf.instantiate(t, args)
 			}
 		}
-	case KindFnView, KindFnValue, KindCFn:
+	case KindFnLent, KindFnOwned, KindCFn:
 		changed := false
 		ps := make([]ParamInfo, len(t.FnParams))
 		for i, p := range t.FnParams {
@@ -531,7 +531,7 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 			}
 			return cf.instantiate(t, args)
 		}
-	case KindFnView, KindFnValue, KindCFn:
+	case KindFnLent, KindFnOwned, KindCFn:
 		ps := make([]ParamInfo, len(t.FnParams))
 		for i, p := range t.FnParams {
 			ps[i] = ParamInfo{Mode: p.Mode, Type: cf.Substitute(p.Type, bindings)}
@@ -542,7 +542,7 @@ func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 }
 
 // Capture is an entry of a closure's capture list. `x` borrows the variable for the enclosing call: the environment
-// holds a pointer to it. `sink x` acquires it as a sink parameter would: the environment holds a value of its own.
+// holds a pointer to it. `sink x` takes it as a sink parameter would: the environment holds a value of its own.
 type Capture struct {
 	Name      string
 	Type      *Type
@@ -564,14 +564,14 @@ type CaptureUse struct {
 
 // LambdaInfo is the checker's summary of one closure expression.
 type LambdaInfo struct {
-	Type     *Type // the callable type the closure was checked against: a scoped view or a value
+	Type     *Type // the callable type the closure was checked against, lent or owned
 	Params   []ParamInfo
 	Captures []*Capture // the capture list, in the order written
 }
 
 // InternFn returns the canonical function type of the given kind, so that two mentions of one type are the same Type.
-// Its name is what .iface files hold and is told apart by how each parameter is taken (see paramString), but a view and
-// a value have the same one: the place that a type stands in says which it is.
+// Its name is what .iface files hold and is told apart by how each parameter is taken (see paramString), but a lent
+// and an owned callable have the same one: the place that a type stands in says which it is.
 func (cf *CheckedFile) InternFn(kind Kind, invoke ast.ParamMode, sendable bool, params []ParamInfo, ret *Type) *Type {
 	t := newFnType(kind, invoke, sendable, params, ret)
 	mentioned := []*Type{ret}
@@ -579,8 +579,8 @@ func (cf *CheckedFile) InternFn(kind Kind, invoke ast.ParamMode, sendable bool, 
 		mentioned = append(mentioned, p.Type)
 	}
 	key := t.Name + typeParamKey(mentioned...)
-	if kind == KindFnView {
-		key = "view " + key
+	if kind == KindFnLent {
+		key = "lent " + key
 	}
 	if existing, ok := cf.FnTypes[key]; ok {
 		return existing
@@ -610,7 +610,7 @@ func newFnType(kind Kind, invoke ast.ParamMode, sendable bool, params []ParamInf
 		prefix += invoke.String() + " "
 	}
 	name := prefix + "fn(" + strings.Join(parts, ", ") + ") -> " + ret.String()
-	return &Type{Kind: kind, Name: name, IsCopy: kind != KindFnValue, FnParams: ps, FnReturn: ret, Invoke: invoke, Sendable: sendable}
+	return &Type{Kind: kind, Name: name, IsCopy: kind != KindFnOwned, FnParams: ps, FnReturn: ret, Invoke: invoke, Sendable: sendable}
 }
 
 // internLike returns the function type that differs from t only in its signature.
@@ -618,16 +618,16 @@ func (cf *CheckedFile) internLike(t *Type, params []ParamInfo, ret *Type) *Type 
 	return cf.InternFn(t.Kind, t.Invoke, t.Sendable, params, ret)
 }
 
-// isCallable reports whether t is an Aster callable, scoped or owned.
-func (t *Type) isCallable() bool { return t.Kind == KindFnView || t.Kind == KindFnValue }
+// isCallable reports whether t is an Aster callable, lent or owned.
+func (t *Type) isCallable() bool { return t.Kind == KindFnLent || t.Kind == KindFnOwned }
 
 // asParam returns the type that a parameter has if its mode and type are written like this. It is the one place that
 // decides whether a callable is lent or owned: `f: fn()` and `f: inout fn()` are lent one for the call. `sink f`,
 // `inout f` and every type that is not a parameter's own mean a value with an owner, and so does `f: sink fn()`, since
 // only its owner can call a sink fn: that parameter borrows the value.
 func (cf *CheckedFile) asParam(mode ast.ParamMode, t *Type) *Type {
-	if t.Kind == KindFnValue && mode == ast.ModeLet && t.Invoke != ast.ModeSink {
-		return cf.InternFn(KindFnView, t.Invoke, t.Sendable, t.FnParams, t.FnReturn)
+	if t.Kind == KindFnOwned && mode == ast.ModeLet && t.Invoke != ast.ModeSink {
+		return cf.InternFn(KindFnLent, t.Invoke, t.Sendable, t.FnParams, t.FnReturn)
 	}
 	return t
 }
@@ -645,7 +645,7 @@ func paramString(mode ast.ParamMode, t *Type) string {
 	switch {
 	case mode != ast.ModeLet:
 		return mode.String() + " (" + t.String() + ")"
-	case t.Kind == KindFnValue && t.Invoke != ast.ModeSink:
+	case t.Kind == KindFnOwned && t.Invoke != ast.ModeSink:
 		return "borrowed (" + t.String() + ")"
 	case t.Invoke != ast.ModeLet:
 		return "(" + t.String() + ")"

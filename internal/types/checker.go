@@ -46,7 +46,7 @@ type Checker struct {
 	exactType     map[ast.ExprID]bool       // an inout argument: what the callee stores in it must fit its own type
 	provingBounds map[TraitImplKey]bool
 	consts        map[string]*constDecl
-	argOK         map[ast.ExprID]bool // call arguments and callees: the places a scoped callable may appear
+	argOK         map[ast.ExprID]bool // call arguments and callees: the places a lent callable may appear
 	sliceInit     map[ast.ExprID]bool // slice literals that initialize a variable, which then owns their elements
 	layoutDone    map[*Type]bool      // types known not to contain themselves
 	fieldsReady   bool                // the fields of all declared types are resolved

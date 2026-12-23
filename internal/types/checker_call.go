@@ -254,7 +254,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		}
 		if recvT != nil && recvT.Kind == KindStruct {
 			for _, fld := range recvT.Fields {
-				if fld.Name == callee.Text && (fld.Type.Kind == KindCFn || fld.Type.Kind == KindFnValue) {
+				if fld.Name == callee.Text && (fld.Type.Kind == KindCFn || fld.Type.Kind == KindFnOwned) {
 					return c.checkValueCall(eid, e, callee.Text)
 				}
 			}
@@ -478,7 +478,7 @@ func hasUnbound(t *Type, bindings []*Type) bool {
 			}
 		}
 		return false
-	case KindFnView, KindFnValue, KindCFn:
+	case KindFnLent, KindFnOwned, KindCFn:
 		for _, p := range t.FnParams {
 			if hasUnbound(p.Type, bindings) {
 				return true
@@ -519,7 +519,7 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 			}
 			return true
 		}
-	case KindFnView, KindFnValue, KindCFn:
+	case KindFnLent, KindFnOwned, KindCFn:
 		if got.Kind != pt.Kind || pt.Invoke != got.Invoke || pt.Sendable != got.Sendable || len(pt.FnParams) != len(got.FnParams) {
 			return false
 		}
@@ -555,7 +555,7 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 // yet, or nil. It returns the argument's type, for the caller to compare.
 func (c *Checker) checkArg(e ast.Expr, i int, p ParamInfo, want *Type, fnName string) *Type {
 	a := e.Args[i]
-	c.argOK[a] = p.Type.Kind == KindFnView
+	c.argOK[a] = p.Type.Kind == KindFnLent
 	c.exactType[a] = p.Mode == ast.ModeInout
 	got := c.checkExpr(a, want)
 	if got == nil {
@@ -565,7 +565,7 @@ func (c *Checker) checkArg(e ast.Expr, i int, p ParamInfo, want *Type, fnName st
 	if i < len(e.ArgModes) {
 		mode = e.ArgModes[i]
 	}
-	if p.Type.Kind != KindFnView {
+	if p.Type.Kind != KindFnLent {
 		c.checkArgMode(a, i, mode, p.Mode, fnName)
 	} else if got.isCallable() {
 		return c.lend(a, i, mode, got, p.Type, fnName)
@@ -576,7 +576,7 @@ func (c *Checker) checkArg(e ast.Expr, i int, p ParamInfo, want *Type, fnName st
 // argMismatch reports argument i of a call of fnName, which has type got where a parameter of this mode wants want.
 func (c *Checker) argMismatch(a ast.ExprID, i int, fnName string, mode ast.ParamMode, got, want *Type) {
 	hint := ""
-	if got.Kind == KindFnValue && want.Kind == KindFnValue && got.Invoke != ast.ModeSink && want.Invoke == ast.ModeSink && mode == ast.ModeSink {
+	if got.Kind == KindFnOwned && want.Kind == KindFnOwned && got.Invoke != ast.ModeSink && want.Invoke == ast.ModeSink && mode == ast.ModeSink {
 		hint = "; to use it as one, wrap it in a closure that owns it, as in `[sink f] || f()`"
 	}
 	c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s%s", i+1, fnName, got, want, hint)

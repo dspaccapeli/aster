@@ -58,7 +58,7 @@ func (e *Emitter) calls(id ast.ExprID) bool {
 func (e *Emitter) readsVar(id ast.ExprID) bool {
 	return e.file.AnyExpr(id, func(id ast.ExprID, x ast.Expr) bool {
 		t := e.checked.ExprTypes[id]
-		return x.Kind == ast.ExprIdent && t != nil && t.Kind != types.KindCFn && t.Kind != types.KindFnView
+		return x.Kind == ast.ExprIdent && t != nil && t.Kind != types.KindCFn && t.Kind != types.KindFnLent
 	})
 }
 
