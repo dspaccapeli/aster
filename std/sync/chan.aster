@@ -3,7 +3,7 @@
 //     let rx = sync.Receiver<Job>.new(64)          // a bounded channel: send waits while 64 are queued
 //     let tx = rx.sender()
 //     thread.spawn([sink rx] || {
-//         rx.each(|job| run(job))            // until every sender is gone
+//         rx.each(|job| run(job))                  // until every sender is gone
 //         return 0
 //     })
 //     tx.send(job)

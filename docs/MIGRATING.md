@@ -24,8 +24,8 @@ all of these: only closures that are kept had a list before, and one that is kep
 
 `owned` and `once` are ordinary names again. `@sendable` stays in front: `@sendable once fn() -> T` is `@sendable sink fn() -> T`.
 
-For a callback parameter, use `inout fn` unless the function needs more. It takes every closure that the old type took. An
-`fn` can also be called from several threads, or while it is already running, so its closures may only read.
+For a callback parameter, use `inout fn` unless the function needs more, as SPEC §3.5 explains. It takes every closure that
+`borrow fn` took.
 
 ### Closures
 
