@@ -95,14 +95,12 @@ impl Ord for bool {
     }
 }
 
+extern "C" fn aster_str_cmp(a: str, b: str) -> i32
+
+// By bytes, which for UTF-8 is also the order of the code points. A str comes after its own beginnings.
 impl Ord for str {
     fn cmp(self, other: Self) -> i32 {
-        for i in 0..min(self.len(), other.len()) {
-            if self[i] != other[i] {
-                return cmp_u64(self[i] as u64, other[i] as u64)
-            }
-        }
-        return cmp_u64(self.len() as u64, other.len() as u64)
+        unsafe { return aster_str_cmp(self, other) }
     }
 }
 

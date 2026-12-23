@@ -1,8 +1,24 @@
-/* std/core: Builder allocation, zero-copy into_str, and number-to-text helpers. */
+/* std/core: the order of str, Builder allocation, zero-copy into_str, and number-to-text helpers. */
 
 #include "runtime.h"
 
 #include <stddef.h>
+
+/* -1, 0 or 1: the order of the first bytes that differ, or else of the lengths. An empty str may have no pointer. */
+int32_t aster_str_cmp(AsterStr a, AsterStr b) {
+    size_t n = a.len < b.len ? a.len : b.len;
+    if (n > 0) {
+        /* Most texts that are sorted differ early: the first byte then saves the call. */
+        int c = (int)(uint8_t)a.ptr[0] - (int)(uint8_t)b.ptr[0];
+        if (c == 0) {
+            c = memcmp(a.ptr, b.ptr, n);
+        }
+        if (c != 0) {
+            return c < 0 ? -1 : 1;
+        }
+    }
+    return (a.len > b.len) - (a.len < b.len);
+}
 
 void aster_str_copy(uint8_t* dst, AsterStr s) {
     if (s.len > 0) {

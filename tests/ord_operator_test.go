@@ -194,6 +194,72 @@ fn main() -> i32 {
 }
 `
 
+// str is ordered by its bytes as unsigned numbers, then by its length. Each pair is checked against a loop that does that.
+const strOrderProgram = `
+import "std/core"
+import "std/io"
+import "std/vec"
+
+fn by_bytes(a: str, b: str) -> i32 {
+    for i in 0..core.min(a.len(), b.len()) {
+        if a[i] < b[i] { return -1 }
+        if a[i] > b[i] { return 1 }
+    }
+    return a.len().cmp(b.len())
+}
+
+fn long(n: i32, last: str) -> str {
+    var b = core.Builder.new()
+    for i in 0..n { b.push("x") }
+    b.push(last)
+    return b.into_str()
+}
+
+fn main() -> i32 {
+    var xs: vec.Vec<str> = vec.Vec.new()
+    let word = "abcabd"
+    xs.push("")
+    xs.push(core.Builder.new().into_str())
+    xs.push(word[2..2].clone())
+    xs.push(word[0..3].clone())
+    xs.push(word[3..6].clone())
+    xs.push("ab")
+    xs.push("abc")
+    xs.push("abca")
+    xs.push("B")
+    xs.push("a\0")
+    xs.push("a\0b")
+    xs.push("a\0c")
+    xs.push("~")
+    xs.push("é")
+    xs.push("€")
+    xs.push("😀")
+    for n in [7, 8, 9, 63, 64, 65, 1000] {
+        xs.push(long(n, ""))
+        xs.push(long(n, "a"))
+        xs.push(long(n, "é"))
+    }
+    for a in xs {
+        for b in xs {
+            let want = by_bytes(a, b)
+            if a.cmp(b) != want { return 1 }
+            if (a < b) != (want < 0) || (a <= b) != (want <= 0) { return 2 }
+            if (a > b) != (want > 0) || (a >= b) != (want >= 0) { return 3 }
+            if (a == b) != (want == 0) { return 4 }
+        }
+    }
+    io.println("str-order-ok")
+    return 0
+}
+`
+
+func TestStrOrder(t *testing.T) {
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": strOrderProgram}), "app")
+	if code != 0 || strings.TrimSpace(out) != "str-order-ok" {
+		t.Fatalf("exit %d, output %q", code, out)
+	}
+}
+
 func TestOrdOperators(t *testing.T) {
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": ordOperatorProgram}), "app")
 	if code != 0 || strings.TrimSpace(out) != "ord-ok" {
@@ -206,6 +272,10 @@ func TestOrdOperatorsUnderSanitizers(t *testing.T) {
 		code, out := runSanitized(t, sanitizedProgram(t, ordOperatorProgram, san))
 		if code != 0 || strings.TrimSpace(out) != "ord-ok" {
 			t.Fatalf("%s: exit %d, output %q", san, code, out)
+		}
+		code, out = runSanitized(t, sanitizedProgram(t, strOrderProgram, san))
+		if code != 0 || strings.TrimSpace(out) != "str-order-ok" {
+			t.Fatalf("%s, str: exit %d, output %q", san, code, out)
 		}
 	}
 }
