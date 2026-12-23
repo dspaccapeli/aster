@@ -222,8 +222,8 @@ fn parse_digits(s: str, start: usize, limit: u64) -> Option<u64> {
 // Parses a base-10 signed 64-bit integer (optional leading '+' or '-'). Returns None on invalid input or overflow.
 pub fn parse_i64(s: str) -> Option<i64> {
     if starts_with(s, "-") {
-        // The magnitude is a u64, so that INT64_MIN (-9223372036854775808) parses. Negating wraps.
-        return Option.Some((0 - parse_digits(s, 1, 9223372036854775808)?) as i64)
+        // The magnitude is a u64, so that INT64_MIN (-9223372036854775808) parses. Negating it must wrap.
+        return Option.Some((parse_digits(s, 1, 9223372036854775808)? as i64).wrapping_mul(-1))
     }
     var start: usize = 0
     if starts_with(s, "+") {

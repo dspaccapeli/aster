@@ -102,8 +102,47 @@ static inline size_t aster_slice_range_check(size_t lo, size_t hi, size_t len, c
     return hi - lo;
 }
 
-/* Integer division. C leaves x / 0 and MIN / -1 undefined: the first panics, the second wraps like the
-   rest of Aster's integer arithmetic. */
+/* Addition, subtraction and multiplication, which panic if the result does not fit. They are C99 inline functions with
+   their one compiled copy in core.c: optimized code inlines them, and a dev build calls that copy, which is optimized.
+   Inlining them at -O0 too made objects 2.3 times as big, and programs slower than the calls do. */
+_Noreturn void aster_overflow(const char* op, const char* file, int line);
+#ifdef __TINYC__ /* has no overflow builtins */
+#define ASTER_SIGNED(T) ((T)-1 < 0)
+#define ASTER_OVERFLOWS_add(T, a, b, r) \
+    (*(r) = (T)((uint64_t)(a) + (uint64_t)(b)), ASTER_SIGNED(T) ? (((a) ^ *(r)) & ((b) ^ *(r))) < 0 : *(r) < (a))
+#define ASTER_OVERFLOWS_sub(T, a, b, r) \
+    (*(r) = (T)((uint64_t)(a) - (uint64_t)(b)), ASTER_SIGNED(T) ? (((a) ^ (b)) & ((a) ^ *(r))) < 0 : (a) < (b))
+#define ASTER_OVERFLOWS_mul(T, a, b, r) \
+    (*(r) = (T)((uint64_t)(a) * (uint64_t)(b)), \
+     ASTER_SIGNED(T) && (a) == (T)-1 ? (b) != 0 && *(r) == (b) : (a) != 0 && (T)(*(r) / (a)) != (b))
+#else
+#define ASTER_OVERFLOWS_add(T, a, b, r) __builtin_expect(__builtin_add_overflow((T)(a), (T)(b), r), 0)
+#define ASTER_OVERFLOWS_sub(T, a, b, r) __builtin_expect(__builtin_sub_overflow((T)(a), (T)(b), r), 0)
+#define ASTER_OVERFLOWS_mul(T, a, b, r) __builtin_expect(__builtin_mul_overflow((T)(a), (T)(b), r), 0)
+#endif
+#define ASTER_CHECKED_OP(T, name, op, word) \
+    inline T aster_##op##_##name(T a, T b, const char* file, int line) { \
+        T r; \
+        if (ASTER_OVERFLOWS_##op(T, a, b, &r)) aster_overflow(word, file, line); \
+        return r; \
+    }
+#define ASTER_CHECKED_OPS(T, name) \
+    ASTER_CHECKED_OP(T, name, add, "addition") \
+    ASTER_CHECKED_OP(T, name, sub, "subtraction") \
+    ASTER_CHECKED_OP(T, name, mul, "multiplication")
+ASTER_CHECKED_OPS(int8_t, i8)
+ASTER_CHECKED_OPS(int16_t, i16)
+ASTER_CHECKED_OPS(int32_t, i32)
+ASTER_CHECKED_OPS(int64_t, i64)
+ASTER_CHECKED_OPS(ptrdiff_t, isize)
+ASTER_CHECKED_OPS(uint8_t, u8)
+ASTER_CHECKED_OPS(uint16_t, u16)
+ASTER_CHECKED_OPS(uint32_t, u32)
+ASTER_CHECKED_OPS(uint64_t, u64)
+ASTER_CHECKED_OPS(size_t, usize)
+
+/* Integer division. C leaves x / 0 and MIN / -1 undefined: the first panics, and so does the second, whose result does
+   not fit. Its remainder is 0. */
 #define ASTER_DIV_COMMON(T, name, MINUS_ONE_DIV, MINUS_ONE_REM) \
     static inline T aster_div_##name(T a, T b, const char* file, int line) { \
         if (b == 0) aster_panic("division by zero", file, line); \
@@ -115,14 +154,14 @@ static inline size_t aster_slice_range_check(size_t lo, size_t hi, size_t len, c
         MINUS_ONE_REM \
         return (T)(a % b); \
     }
-#define ASTER_DIV_SIGNED(T, U, name) \
-    ASTER_DIV_COMMON(T, name, if (b == -1) return (T)((U)0 - (U)a);, if (b == -1) return 0;)
+#define ASTER_DIV_SIGNED(T, MIN, name) \
+    ASTER_DIV_COMMON(T, name, if (b == -1 && a == MIN) aster_overflow("division", file, line);, if (b == -1) return 0;)
 #define ASTER_DIV_UNSIGNED(T, name) ASTER_DIV_COMMON(T, name, , )
-ASTER_DIV_SIGNED(int8_t, uint8_t, i8)
-ASTER_DIV_SIGNED(int16_t, uint16_t, i16)
-ASTER_DIV_SIGNED(int32_t, uint32_t, i32)
-ASTER_DIV_SIGNED(int64_t, uint64_t, i64)
-ASTER_DIV_SIGNED(ptrdiff_t, size_t, isize)
+ASTER_DIV_SIGNED(int8_t, INT8_MIN, i8)
+ASTER_DIV_SIGNED(int16_t, INT16_MIN, i16)
+ASTER_DIV_SIGNED(int32_t, INT32_MIN, i32)
+ASTER_DIV_SIGNED(int64_t, INT64_MIN, i64)
+ASTER_DIV_SIGNED(ptrdiff_t, PTRDIFF_MIN, isize)
 ASTER_DIV_UNSIGNED(uint8_t, u8)
 ASTER_DIV_UNSIGNED(uint16_t, u16)
 ASTER_DIV_UNSIGNED(uint32_t, u32)

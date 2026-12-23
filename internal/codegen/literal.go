@@ -13,7 +13,7 @@ import (
 )
 
 // renderConst renders a literal or constant so that its C type is the C type of t. A bare `4000000000` would
-// be a long in C, and arithmetic on it would not wrap like a u32.
+// be a long in C, and a shift or bitwise operator on it would keep bits that a u32 does not have.
 func (e *Emitter) renderConst(t *types.Type, v *pkg.ConstValue) string {
 	switch {
 	case t == types.Bool:
@@ -106,6 +106,10 @@ func (e *Emitter) isPlace(eid ast.ExprID) bool {
 // result, and rhs the right operand.
 func (e *Emitter) renderArith(op lexer.Kind, t *types.Type, a, b string, rhs ast.ExprID) string {
 	switch op {
+	case lexer.Plus, lexer.Minus, lexer.Star:
+		if t.IsInt() {
+			return fmt.Sprintf("aster_%s_%s(%s, %s, %s)", checkedOp[op], t.Name, a, b, e.panicLoc(rhs))
+		}
 	case lexer.Slash, lexer.Percent:
 		if t.IsInt() {
 			return e.renderDivision(op, t, a, b, rhs)
@@ -131,6 +135,9 @@ func (e *Emitter) renderArith(op lexer.Kind, t *types.Type, a, b string, rhs ast
 	}
 	return e.narrow(t, fmt.Sprintf("(%s %s %s)", a, op.String(), b))
 }
+
+// checkedOp names the runtime's functions for the operators that panic on overflow.
+var checkedOp = map[lexer.Kind]string{lexer.Plus: "add", lexer.Minus: "sub", lexer.Star: "mul"}
 
 // compoundOp maps `op=` to the operator to apply.
 var compoundOp = map[lexer.Kind]lexer.Kind{

@@ -238,10 +238,12 @@ impl SystemTime {
         return self.nanos
     }
 
+    // Panics if it does not fit, which takes a date some 300 million years away.
     pub fn unix_millis(self) -> i64 {
         return self.secs * 1000 + ((self.nanos / 1000000) as i64)
     }
 
+    // Panics if it does not fit: before the year 1677 and after 2262.
     pub fn unix_nanos(self) -> i64 {
         return self.secs * 1000000000 + (self.nanos as i64)
     }
@@ -251,7 +253,7 @@ impl SystemTime {
         if self < earlier {
             return Option.None
         }
-        var secs: u64 = (self.secs as u64) - (earlier.secs as u64)
+        var secs: u64 = (self.secs as u64).wrapping_sub(earlier.secs as u64)
         var nanos: u64 = NS_PER_SEC + (self.nanos as u64) - (earlier.nanos as u64)
         if nanos >= NS_PER_SEC {
             nanos -= NS_PER_SEC
@@ -271,11 +273,11 @@ impl SystemTime {
             new_nanos -= 1000000000
             add_secs += 1
         }
-        let headroom: u64 = (I64_MAX as u64) - (self.secs as u64)
+        let headroom: u64 = (I64_MAX as u64).wrapping_sub(self.secs as u64)
         if add_secs > headroom {
             return Option.None
         }
-        let new_secs = ((self.secs as u64) + add_secs) as i64
+        let new_secs = (self.secs as u64).wrapping_add(add_secs) as i64
         return Option.Some(SystemTime { secs: new_secs, nanos: new_nanos })
     }
 
@@ -289,11 +291,11 @@ impl SystemTime {
             new_nanos = 1000000000 + self.nanos - d_nanos
             sub_secs += 1
         }
-        let headroom: u64 = (self.secs as u64) - (I64_MIN as u64)
+        let headroom: u64 = (self.secs as u64).wrapping_sub(I64_MIN as u64)
         if sub_secs > headroom {
             return Option.None
         }
-        let new_secs = ((self.secs as u64) - sub_secs) as i64
+        let new_secs = (self.secs as u64).wrapping_sub(sub_secs) as i64
         return Option.Some(SystemTime { secs: new_secs, nanos: new_nanos })
     }
 }
