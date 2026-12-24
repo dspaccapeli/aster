@@ -8,7 +8,8 @@ commit.
 
 **P1. Builds must be fast, like Go, not like Rust.** Build time is a feature that we measure, not a side effect.
 - Generic code is checked once, and a dev build compiles it once, not per type ([D3](#decisions)).
-- Packages compile separately. Editing a function body rebuilds only its own package.
+- Packages compile separately. Editing a function body rebuilds only its own package, and a change of its interface only
+  the packages that can see it (SPEC §7).
 - A design that adds build cost gives a number for it. Debug programs may run somewhat slower to keep builds fast (slice
   15 accepted up to 3× in debug and 1.5× in release; it measured at most 1.4×).
 

@@ -886,7 +886,16 @@ go on on another thread (§10.3).
 **Type identity.** A type is identified by its declaring package and name: `a.Pt` and `b.Pt` are unrelated, and so are
 `Slice<a.Pt>` and `Slice<b.Pt>`. The same holds for traits. A `.iface` file writes its own package's types bare and every
 other type qualified (`pkg/path.Name`). A package may expose types of its dependencies in its signatures; importers do not
-need to import those packages unless they name the types, but are rebuilt when any direct or indirect interface changes.
+need to import those packages unless they name the types.
+
+**What a change rebuilds.** A package sees the interfaces and headers of the packages it imports, of those that these
+mention, and so on, and it is rebuilt when one of them changes. A `.iface` file lists the packages that it and its header
+mention: in a signature, a field (also a private one, since importers need the size), a bound, an impl or the source of a
+generic type, and in a release build in what its generic functions call (§8.2). So a new `pub fn` in a package rebuilds
+what imports it, and the packages above those only if a type of that package can reach them. Neither the checker nor the
+C compiler is given any other interface or header, so nothing can be used that a rebuild would miss. A header defines only
+the types that its declarations need, and a type that only function bodies use is defined in the `.c` file: changing it
+rebuilds nothing else.
 
 ### 7.1 External packages (`aster.pkg`)
 

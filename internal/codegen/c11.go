@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"slices"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -43,6 +44,10 @@ type Emitter struct {
 	witDefs    strings.Builder     // witness tables of concrete types, emitted on first use
 	unused     map[string]deferred // functions that nothing uses yet, by C name: each emits one (deferPrivate)
 	used       []func()            // those to emit, since something uses them
+
+	// For a package's header: the types and traits that it names, or else nil.
+	named  map[*types.Type]bool
+	traits []*types.TraitInfo
 
 	// For a release build, which has a version of each generic function per type (pertype.go).
 	perType      bool
@@ -108,20 +113,20 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 	return e.sb.String()
 }
 
-// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package. If iface, the package's
-// interface, is given, the package makes a version of the generic functions it calls per type, and lists its own in iface
-// so that others can.
-func EmitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
-	return emitPackage(p, iface, fs, checked, drops, isMainPkg, false)
+// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package, and notes in iface, the
+// package's interface, which packages the header mentions. If perType, the package makes a version of the generic
+// functions it calls per type, and lists its own in iface so that others can.
+func EmitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
+	return emitPackage(p, iface, perType, fs, checked, drops, isMainPkg, false)
 }
 
 // EmitTestPackage generates a package header and implementation with a test-runner main() that
 // dispatches every @test function via --list, --run <name>, or sequentially when invoked with no args.
-func EmitTestPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
-	return emitPackage(p, iface, fs, checked, drops, false, true)
+func EmitTestPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
+	return emitPackage(p, iface, perType, fs, checked, drops, false, true)
 }
 
-func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
+func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
@@ -129,17 +134,9 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked
 	// 1. Header (pkg.h)
 	h := newEmitter(pkgName, fs, checked, drops)
 	h.sourceName = p.SourceName
-	h.perType = iface != nil
+	h.perType = perType
+	h.named = make(map[*types.Type]bool)
 	h.registerGenerics()
-	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
-	h.line("#ifndef %s", guard)
-	h.line("#define %s", guard)
-	h.line("#include \"runtime.h\"")
-	for _, dep := range p.Imports {
-		h.line("#include %q", SanitizePkgName(dep)+".h")
-	}
-	h.sb.WriteByte('\n')
-	h.emitTypes()
 	h.emitWitnessDecls(true)
 
 	// Exported prototypes & witness externs.
@@ -183,14 +180,19 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked
 		}
 	})
 	h.genericDecls()
+	inHeader, inSource := h.splitTypes()
 
 	// 2. Implementation (pkg.c)
 	c := newEmitter(pkgName, fs, checked, drops)
 	c.sourceName = p.SourceName
-	c.perType, c.typesDone = iface != nil, len(checked.TypeOrder)
+	c.perType, c.typesDone = perType, len(checked.TypeOrder)
 	c.registerGenerics()
 	c.line("#include %q", SanitizePkgName(pkgName)+".h")
+	for _, dep := range p.Imports {
+		c.line("#include %q", SanitizePkgName(dep)+".h")
+	}
 	c.sb.WriteByte('\n')
+	c.emitTypesOf(inSource, maps.Clone(h.named))
 	for _, did := range c.file.Top {
 		d := c.file.Decls[did]
 		switch d.Kind {
@@ -308,12 +310,78 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked
 		}
 	}
 	c.emitCCalls(p.Link, p.HFiles)
-	if iface != nil {
+	if perType {
 		c.listGenerics(iface)
 	}
+
+	// The header includes those of the packages it names something of and no others, so that iface.Mentions says which
+	// headers a package that includes this one reads.
+	for t := range h.named {
+		types.MentionType(iface, t)
+	}
+	for _, tr := range h.traits {
+		iface.Mention(tr.PkgPath)
+	}
+	decls := h.sb.String()
+	h.sb.Reset()
+	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
+	h.line("#ifndef %s", guard)
+	h.line("#define %s", guard)
+	h.line("#include \"runtime.h\"")
+	for _, path := range iface.Mentions {
+		h.line("#include %q", SanitizePkgName(path)+".h")
+	}
+	h.sb.WriteByte('\n')
+	h.emitTypesOf(inHeader, make(map[*types.Type]bool))
+	h.sb.WriteString(decls)
 	h.sb.WriteString(c.bodyProtos.String())
 	h.line("#endif // %s", guard)
 	return h.sb.String(), c.sb.String()
+}
+
+// splitTypes divides the package's types into those that its header has to define, for the pub types and for the
+// declarations written so far, and the rest, which only the package itself uses. A change of the latter leaves the header
+// as it is. It leaves the header's types in e.named, with everything they hold.
+func (e *Emitter) splitTypes() (inHeader, inSource []*types.Type) {
+	start := slices.Collect(maps.Keys(e.named))
+	clear(e.named)
+	var add func(t *types.Type)
+	add = func(t *types.Type) {
+		if t == nil || e.named[t] {
+			return
+		}
+		e.named[t] = true
+		if t.PkgPath != "" && t.PkgPath != e.pkgName {
+			return // its own package's header defines it
+		}
+		for _, f := range t.Fields {
+			add(f.Type)
+		}
+		for _, v := range t.Variants {
+			add(v.Payload)
+		}
+		add(t.Elem)
+		for _, p := range t.FnParams {
+			add(p.Type)
+		}
+		add(t.FnReturn)
+	}
+	for _, t := range start {
+		add(t)
+	}
+	for _, t := range e.checked.TypeOrder {
+		if t.Pub && t.PkgPath == e.pkgName {
+			add(t)
+		}
+	}
+	for _, t := range e.checked.TypeOrder {
+		if e.named[t] {
+			inHeader = append(inHeader, t)
+		} else {
+			inSource = append(inSource, t)
+		}
+	}
+	return inHeader, inSource
 }
 
 func (e *Emitter) pkgOf(p string) string {
@@ -449,6 +517,9 @@ func (e *Emitter) cParamType(p types.ParamInfo, isExtern bool) string {
 func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	if t == nil {
 		return "void"
+	}
+	if e.named != nil {
+		e.named[t] = true
 	}
 	switch t.Kind {
 	case types.KindUnit:

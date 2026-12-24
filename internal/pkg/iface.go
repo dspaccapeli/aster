@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
@@ -25,9 +26,22 @@ type Interface struct {
 	// Generics are the generic functions compiled here, private ones too, in a release build: it makes a version of each
 	// per type in the packages that call them, which need to know what they call in turn (codegen/pertype.go).
 	Generics []GenericIface `json:"generics,omitempty"`
-	// Deps are the interfaces of the packages this one imports, set by the driver. Types from them are
+	// Mentions are the other packages that this interface or the package's C header names something of, in order. A
+	// package that imports this one sees these as well, and what they mention, and is rebuilt when one of them changes.
+	Mentions []string `json:"mentions,omitempty"`
+	// Deps are the interfaces of the packages in Mentions, set by the driver. Types from them are
 	// written qualified ("pkg/path.Name") in this interface.
 	Deps []*Interface `json:"-"`
+}
+
+// Mention notes that the interface names something of package path.
+func (iface *Interface) Mention(path string) {
+	if path == "" || path == iface.PkgPath {
+		return
+	}
+	if i, found := slices.BinarySearch(iface.Mentions, path); !found {
+		iface.Mentions = slices.Insert(iface.Mentions, i, path)
+	}
 }
 
 // GenericIface is a generic function that packages can make a version of per type. Sym is its C symbol.

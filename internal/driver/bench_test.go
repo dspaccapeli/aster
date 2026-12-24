@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -152,8 +153,8 @@ func BenchmarkIncrementalBodyEdit(b *testing.B) {
 	}
 }
 
-// BenchmarkIncrementalInterfaceEdit is the contrasting worst case: adding a pub function to lib0
-// changes its interface, so every dependent package must be re-checked and recompiled.
+// BenchmarkIncrementalInterfaceEdit measures the next step up: adding a pub function to lib0 changes its interface, so
+// the package that imports it is re-checked and recompiled too. Those above do not see lib0, which no interface mentions.
 func BenchmarkIncrementalInterfaceEdit(b *testing.B) {
 	root := b.TempDir()
 	writeBenchProject(b, root, benchPkgs, benchFns)
@@ -173,8 +174,8 @@ func BenchmarkIncrementalInterfaceEdit(b *testing.B) {
 		if err != nil {
 			b.Fatalf("build failed:\n%v", err)
 		}
-		if len(rep.Recompiled) < 2 {
-			b.Fatalf("interface edit recompiled only %v, expected dependents too", rep.Recompiled)
+		if !slices.Equal(rep.Recompiled, []string{"lib0", "lib1"}) {
+			b.Fatalf("interface edit recompiled %v, want [lib0 lib1]", rep.Recompiled)
 		}
 	}
 }

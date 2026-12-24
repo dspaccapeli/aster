@@ -43,6 +43,9 @@ func (e *Emitter) hiddenParams(tp *types.Type) []hidden {
 // witnessType names the C struct of tr's witness tables. A built-in trait's belongs to no package, so that every
 // package agrees on it.
 func (e *Emitter) witnessType(tr *types.TraitInfo) string {
+	if e.named != nil {
+		e.traits = append(e.traits, tr)
+	}
 	if tr.PkgPath == "" {
 		return "aster_W_" + sanitizeIdent(tr.Name)
 	}

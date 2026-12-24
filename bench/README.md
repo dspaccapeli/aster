@@ -51,7 +51,7 @@ plus an app) in a temp directory and time `driver.BuildProject`:
 | `ColdBuildDev` / `ColdBuildRelease` | From-scratch build, dev versus `--release` |
 | `NoopRebuild` | Nothing changed: all packages cached, nothing linked |
 | `IncrementalBodyEdit` | One-line body edit in the bottom package: only that package recompiles (asserted) |
-| `IncrementalInterfaceEdit` | A new `pub fn` in the bottom package: dependents must recompile as well (asserted) |
+| `IncrementalInterfaceEdit` | A new `pub fn` in the bottom package: the package that imports it recompiles as well, and those above do not (asserted) |
 | `CheckOnly` | Front end only (`aster check`), on a 200-function package |
 
 The recompile sets are asserted, so a regression in the caching logic fails the benchmark instead of

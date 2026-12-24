@@ -43,6 +43,7 @@ type genericFn struct {
 // genericUse is a call of a generic function with types that mention the type parameters of the calling one.
 type genericUse struct {
 	sym  string
+	pkg  string // the package that declares it
 	args []*types.Type
 }
 
@@ -81,7 +82,7 @@ func (e *Emitter) genericFn(g *types.FnSig, targs []*types.Type) string {
 	if !ok {
 		k = len(e.gen.uses)
 		e.gen.at[key] = k
-		e.gen.uses = append(e.gen.uses, genericUse{sym, targs})
+		e.gen.uses = append(e.gen.uses, genericUse{sym, g.PkgPath, targs})
 	}
 	if e.inClosure {
 		return fmt.Sprintf("((__typeof__(&%s))_fn[%d])", sym, k)
@@ -319,11 +320,14 @@ func (e *Emitter) listGenerics(iface *pkg.Interface) {
 	for _, g := range e.genericOrder {
 		gi := pkg.GenericIface{Sym: g.sym}
 		for _, tp := range g.sig.TypeParams {
+			types.MentionType(iface, tp)
 			gi.Params = append(gi.Params, types.EncodeTypeParam(e.pkgName, tp))
 		}
 		for _, u := range g.uses {
 			ui := pkg.GenericUse{Sym: u.sym}
+			iface.Mention(u.pkg)
 			for _, a := range u.args {
+				types.MentionType(iface, a)
 				ui.Args = append(ui.Args, a.String())
 			}
 			gi.Uses = append(gi.Uses, ui)
