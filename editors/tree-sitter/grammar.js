@@ -460,7 +460,7 @@ module.exports = grammar({
     parenthesized_expression: $ => seq('(', $._expression, ')'),
 
     unary_expression: $ => prec(PREC.UNARY, seq(
-      field('operator', choice('-', '!')),
+      field('operator', choice('-', '!', '^')),
       field('operand', $._expression),
     )),
 
