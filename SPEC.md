@@ -496,8 +496,8 @@ result must be exactly those of the type. It is move-only like any other, but th
 | :--- | :--- | :--- |
 | `fn` | a lent `inout fn` | Yes, written `f`. It need not be a `var`, since nothing changes |
 | `fn` | an owned `inout fn` | Yes, it moves |
+| `fn`, `inout fn` | an owned `sink fn` | Yes, it moves. What can be called often can be called once |
 | `@sendable fn` and so on | the same without `@sendable` | Yes, lent or moved |
-| `fn`, `inout fn` | an owned `sink fn` | No; wrap it: `[sink f] \|\| f()` |
 | `inout fn` | `fn` | No: its calls change what it holds |
 | `sink fn` | `fn`, `inout fn` | No: they may be called again |
 | lent | owned | No |
