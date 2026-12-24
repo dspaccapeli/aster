@@ -2,7 +2,7 @@
 
 > **Status:** Draft v0.1. Sections marked **Implementation note** record where the current compiler and standard library differ from the design below.  
 > **Host Compiler:** Go  
-> **Backend:** C11 (`clang -O0` / `tcc` for dev; `clang -O2 -flto` for release)  
+> **Backend:** C11 (`clang -O0` for dev; `clang -O2 -flto` for release)  
 > **File Extension:** `.aster`
 
 ---
@@ -1095,7 +1095,6 @@ what the generated C computes besides them defined.
   clang ... -O0 -g -c pkg.c -o pkg.o                       # the project's packages
   clang ... -O2 -gline-tables-only -c std_core.c -o ...   # std, dependencies, runtime (gcc: -O2 -g1)
   clang *.o -lpthread -o app                              # skipped when nothing changed
-  # (or `tcc -c pkg.c -o pkg.o` on supported x86_64 targets)
   ```
 - **Release build (`--release`): fast to run.** Everything at `-O2`, with link-time optimization across packages so
   that generic std code is inlined where it is used, in a version for the type it is used with (§8.2).
@@ -1299,7 +1298,7 @@ for i in 0..10000 {
   recursion crashes on the guard page, as a thread's does.
 - A task spawned or woken by another task runs next on the same worker, so passing values between tasks takes no
   system call. Each worker has its own run queue, and a worker out of work steals half of another's, as in Go.
-- Where the runtime cannot switch stacks (a CPU other than arm64 and x86-64, or tcc), each task is an OS thread.
+- Where the runtime cannot switch stacks (a CPU other than arm64 and x86-64), each task is an OS thread.
 
 > **Implementation note:** a C call that blocks (reading a file, `io.read_line`) holds its worker, and so does
 > joining an OS thread's `JoinHandle` from a task. Sockets from `@aster/net` do not: they park the task (§10.4).

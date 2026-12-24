@@ -315,7 +315,7 @@ fn main() -> i32 {
 func TestGenericTakeEmitsTypeCorrectC(t *testing.T) {
 	cfg := driver.ResolveCC("")
 	real, err := exec.LookPath(cfg.Compiler)
-	if err != nil || filepath.Base(real) == "tcc" {
+	if err != nil {
 		t.Skip("needs clang or gcc")
 	}
 	command := "exec '" + real + "' -Werror=incompatible-pointer-types"
