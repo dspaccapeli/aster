@@ -1,0 +1,546 @@
+// std/json: reading and writing JSON (RFC 8259).
+//
+//     let doc = json.parse(text)?
+//     let name = doc["user"]["name"].as_str()
+//
+//     var point = map.Map<str, json.Value>.new()
+//     point.insert("x", json.Value.Int(1))
+//     io.println(json.Value.Object(point)) // {"x":1}
+//
+// The text for programs to read is what a Value prints as, so `core.to_str(v)` gives it. `pretty(v)` is for people.
+
+import "std/core"
+import "std/map"
+import "std/text"
+import "std/vec"
+
+// How deep arrays and objects can be nested in a text that `parse` takes. Reading and dropping them uses the stack, which is
+// small in some threads.
+const MAX_DEPTH: usize = 128
+
+pub enum Value {
+    Null,
+    Bool(bool),
+    Int(i64), // a number without a fraction or an exponent that fits
+    Float(f64), // any other number
+    Str(str),
+    Array(vec.Vec<Value>),
+    Object(map.Map<str, Value>), // its members, in the order of the text
+}
+
+// What is wrong with a text, and where. Lines and columns count from 1, and a column is a byte.
+pub struct Error {
+    pub line: usize,
+    pub column: usize,
+    pub message: str,
+}
+
+impl core.Display for Error {
+    fn write(self, inout b: core.Builder) {
+        b.push(text.format("line {}, column {}: {}", [core.to_str(self.line), core.to_str(self.column), self.message]))
+    }
+}
+
+impl Value {
+    // The text, unless this is something else than a string.
+    pub fn as_str(self) -> Option<str> {
+        match self {
+            Value.Str(s) => return Option.Some(s)
+            _ => return Option.None
+        }
+    }
+
+    pub fn as_i64(self) -> Option<i64> {
+        match self {
+            Value.Int(n) => return Option.Some(n)
+            _ => return Option.None
+        }
+    }
+
+    // Any number, rounded if it is an Int that an f64 cannot hold.
+    pub fn as_f64(self) -> Option<f64> {
+        match self {
+            Value.Int(n) => return Option.Some(n as f64)
+            Value.Float(x) => return Option.Some(x)
+            _ => return Option.None
+        }
+    }
+
+    pub fn as_bool(self) -> Option<bool> {
+        match self {
+            Value.Bool(b) => return Option.Some(b)
+            _ => return Option.None
+        }
+    }
+
+    pub fn is_null(self) -> bool {
+        match self {
+            Value.Null => return true
+            _ => return false
+        }
+    }
+
+    // A copy of the member called `name`. None if there is none, or this is not an object.
+    pub fn get(self, name: str) -> Option<Value> {
+        match self {
+            Value.Object(members) => return members.get(name)
+            _ => return Option.None
+        }
+    }
+
+    // The member called `name`, in place. Panics if there is none, or this is not an object.
+    pub borrow [name: str](self) -> Value {
+        match self {
+            Value.Object(members) => return members[name]
+            _ => panic("this JSON value is not an object")
+        }
+    }
+}
+
+impl Clone for Value {
+    fn clone(self) -> Value {
+        match self {
+            Value.Null => return Value.Null
+            Value.Bool(b) => return Value.Bool(b)
+            Value.Int(n) => return Value.Int(n)
+            Value.Float(x) => return Value.Float(x)
+            Value.Str(s) => return Value.Str(s)
+            Value.Array(items) => return Value.Array(items.clone())
+            Value.Object(members) => return Value.Object(members.clone())
+        }
+    }
+}
+
+// Objects are equal whatever order their members are in. 1 and 1.0 are not: one is an Int, the other a Float.
+impl Eq for Value {
+    fn eq(self, other: Value) -> bool {
+        match self {
+            Value.Null => return other.is_null()
+            Value.Bool(a) => match other {
+                Value.Bool(b) => return a == b
+                _ => return false
+            }
+            Value.Int(a) => match other {
+                Value.Int(b) => return a == b
+                _ => return false
+            }
+            Value.Float(a) => match other {
+                Value.Float(b) => return a == b
+                _ => return false
+            }
+            Value.Str(a) => match other {
+                Value.Str(b) => return a == b
+                _ => return false
+            }
+            Value.Array(a) => match other {
+                Value.Array(b) => return a == b
+                _ => return false
+            }
+            Value.Object(a) => match other {
+                Value.Object(b) => return a == b
+                _ => return false
+            }
+        }
+    }
+}
+
+// --- Writing ---
+
+// JSON without spaces, on one line. JSON has no number for a Float that is infinite or not a number, so that is null.
+impl core.Display for Value {
+    fn write(self, inout b: core.Builder) {
+        write_value(self, inout b, false, 0)
+    }
+}
+
+// JSON with every item and member on a line of its own, indented by two spaces for each level.
+pub fn pretty(v: Value) -> str {
+    var b = core.Builder.new()
+    write_value(v, inout b, true, 0)
+    return b.into_str()
+}
+
+fn write_value(v: Value, inout b: core.Builder, pretty: bool, depth: usize) {
+    match v {
+        Value.Null => b.push("null")
+        Value.Bool(x) => b.push(x)
+        Value.Int(n) => b.push(n)
+        Value.Float(x) => write_float(x, inout b)
+        Value.Str(s) => write_str(s, inout b)
+        Value.Array(items) => {
+            b.push("[")
+            for i in 0..items.len() {
+                next_line(i > 0, inout b, pretty, depth + 1)
+                write_value(items[i], inout b, pretty, depth + 1)
+            }
+            if !items.is_empty() {
+                next_line(false, inout b, pretty, depth)
+            }
+            b.push("]")
+        }
+        Value.Object(members) => {
+            b.push("{")
+            var first = true
+            for m in members {
+                next_line(!first, inout b, pretty, depth + 1)
+                first = false
+                write_str(m.key, inout b)
+                b.push(":")
+                if pretty {
+                    b.push(" ")
+                }
+                write_value(m.value, inout b, pretty, depth + 1)
+            }
+            if !first {
+                next_line(false, inout b, pretty, depth)
+            }
+            b.push("}")
+        }
+    }
+}
+
+fn next_line(comma: bool, inout b: core.Builder, pretty: bool, depth: usize) {
+    if comma {
+        b.push(",")
+    }
+    if pretty {
+        b.push("\n")
+        for i in 0..depth {
+            b.push("  ")
+        }
+    }
+}
+
+fn write_float(x: f64, inout b: core.Builder) {
+    if x - x != 0.0 { // infinite or not a number
+        b.push("null")
+        return
+    }
+    let digits = core.to_str(x)
+    b.push(digits)
+    if !text.contains(digits, ".") && !text.contains(digits, "e") {
+        b.push(".0") // so that it is a Float when it is read again
+    }
+}
+
+fn write_str(s: str, inout b: core.Builder) {
+    let hex = "0123456789abcdef"
+    b.push("\"")
+    var start: usize = 0 // of what is still to be written
+    for i in 0..s.len() {
+        let c = s[i]
+        if c >= ' ' && c != '"' && c != '\\' {
+            continue
+        }
+        b.push(s[start..i])
+        start = i + 1
+        match c {
+            '"' => b.push("\\\"")
+            '\\' => b.push("\\\\")
+            '\n' => b.push("\\n")
+            '\r' => b.push("\\r")
+            '\t' => b.push("\\t")
+            _ => {
+                let low = (c & 15) as usize
+                b.push(escape_start(c))
+                b.push(hex[low..low + 1])
+            }
+        }
+    }
+    b.push(s[start..s.len()])
+    b.push("\"")
+}
+
+// The escape of control character c without its last digit.
+fn escape_start(c: u8) -> str {
+    if c >= 16 {
+        return "\\u001"
+    }
+    return "\\u000"
+}
+
+// --- Reading ---
+
+// Reads one JSON value, with nothing but space around it. If an object has two members of one name, the last counts.
+pub fn parse(s: str) -> Result<Value, Error> {
+    var p = Parser { text: s, at: 0, depth: 0 }
+    let v = p.value()?
+    p.skip_space()
+    if p.at < s.len() {
+        return Result.Err(p.error("expected the end of the text"))
+    }
+    return Result.Ok(v)
+}
+
+struct Parser {
+    text: str,
+    at: usize,
+    depth: usize,
+}
+
+impl Parser {
+    // The next byte, or 0 at the end. JSON has no 0 byte anywhere.
+    fn peek(self) -> u8 {
+        if self.at < self.text.len() {
+            return self.text[self.at]
+        }
+        return 0
+    }
+
+    // Steps over the next byte if it is c.
+    fn accept(inout self, c: u8) -> bool {
+        if self.peek() != c {
+            return false
+        }
+        self.at += 1
+        return true
+    }
+
+    fn skip_space(inout self) {
+        while true {
+            match self.peek() {
+                ' ' | '\t' | '\n' | '\r' => self.at += 1
+                _ => return
+            }
+        }
+    }
+
+    // The error at the place where the parser is.
+    fn error(self, message: str) -> Error {
+        var line: usize = 1
+        var start: usize = 0
+        for i in 0..self.at {
+            if self.text[i] == '\n' {
+                line += 1
+                start = i + 1
+            }
+        }
+        return Error { line: line, column: self.at - start + 1, message: message }
+    }
+
+    fn value(inout self) -> Result<Value, Error> {
+        self.skip_space()
+        match self.peek() {
+            '{' => return self.object()
+            '[' => return self.array()
+            '"' => return Result.Ok(Value.Str(self.string()?))
+            't' => return self.word("true", Value.Bool(true))
+            'f' => return self.word("false", Value.Bool(false))
+            'n' => return self.word("null", Value.Null)
+            _ => return self.number()
+        }
+    }
+
+    fn word(inout self, word: str, sink v: Value) -> Result<Value, Error> {
+        for i in 0..word.len() {
+            if !self.accept(word[i]) {
+                return Result.Err(self.error("expected a value"))
+            }
+        }
+        return Result.Ok(v)
+    }
+
+    fn enter(inout self) -> Result<bool, Error> {
+        self.at += 1
+        self.depth += 1
+        if self.depth > MAX_DEPTH {
+            return Result.Err(self.error("arrays and objects are nested too deep"))
+        }
+        self.skip_space()
+        return Result.Ok(true)
+    }
+
+    fn array(inout self) -> Result<Value, Error> {
+        self.enter()?
+        var items = vec.Vec<Value>.new()
+        while !self.accept(']') {
+            if !items.is_empty() && !self.accept(',') {
+                return Result.Err(self.error("expected , or ]"))
+            }
+            items.push(self.value()?)
+            self.skip_space()
+        }
+        self.depth -= 1
+        return Result.Ok(Value.Array(items))
+    }
+
+    fn object(inout self) -> Result<Value, Error> {
+        self.enter()?
+        var members = map.Map<str, Value>.new()
+        while !self.accept('}') {
+            if !members.is_empty() {
+                if !self.accept(',') {
+                    return Result.Err(self.error("expected , or }"))
+                }
+                self.skip_space()
+            }
+            if self.peek() != '"' {
+                return Result.Err(self.error("expected a member's name in double quotes"))
+            }
+            let name = self.string()?
+            self.skip_space()
+            if !self.accept(':') {
+                return Result.Err(self.error("expected :"))
+            }
+            members.insert(name, self.value()?)
+            self.skip_space()
+        }
+        self.depth -= 1
+        return Result.Ok(Value.Object(members))
+    }
+
+    // Steps over digits, of which there has to be one.
+    fn digits(inout self) -> Result<bool, Error> {
+        let start = self.at
+        while self.peek() >= '0' && self.peek() <= '9' {
+            self.at += 1
+        }
+        if self.at == start {
+            return Result.Err(self.error("expected a digit"))
+        }
+        return Result.Ok(true)
+    }
+
+    fn number(inout self) -> Result<Value, Error> {
+        let start = self.at
+        let c = self.peek()
+        if c != '-' && (c < '0' || c > '9') {
+            return Result.Err(self.error("expected a value"))
+        }
+        let _ = self.accept('-')
+        if !self.accept('0') { // which no digit may follow
+            self.digits()?
+        }
+        var whole = true
+        if self.accept('.') {
+            whole = false
+            self.digits()?
+        }
+        if self.accept('e') || self.accept('E') {
+            whole = false
+            let _ = self.accept('+') || self.accept('-')
+            self.digits()?
+        }
+        let written = self.text[start..self.at]
+        if whole && written != "-0" {
+            match text.parse_i64(written) {
+                Option.Some(n) => return Result.Ok(Value.Int(n))
+                Option.None => {}
+            }
+        }
+        match text.parse_f64(written) {
+            Option.Some(x) => return Result.Ok(Value.Float(x))
+            Option.None => return Result.Err(self.error("this number is too large"))
+        }
+    }
+
+    fn string(inout self) -> Result<str, Error> {
+        self.at += 1
+        var b = core.Builder.new() // only used once there is an escape
+        var start = self.at
+        while true {
+            let c = self.peek()
+            if c == '"' {
+                let last = self.text[start..self.at]
+                self.at += 1
+                if b.is_empty() {
+                    return Result.Ok(last)
+                }
+                b.push(last)
+                return Result.Ok(b.into_str())
+            }
+            if c < ' ' {
+                if self.at == self.text.len() {
+                    return Result.Err(self.error("this text has no closing quote"))
+                }
+                return Result.Err(self.error("a control character has to be written as an escape, such as \\n"))
+            }
+            if c == '\\' {
+                b.push(self.text[start..self.at])
+                self.escape(inout b)?
+                start = self.at
+            } else {
+                self.at += 1
+            }
+        }
+    }
+
+    fn escape(inout self, inout b: core.Builder) -> Result<bool, Error> {
+        self.at += 1
+        let c = self.peek()
+        self.at += 1
+        match c {
+            '"' => b.push("\"")
+            '\\' => b.push("\\")
+            '/' => b.push("/")
+            'b' => unsafe { b.push_byte(8) }
+            'f' => unsafe { b.push_byte(12) }
+            'n' => b.push("\n")
+            'r' => b.push("\r")
+            't' => b.push("\t")
+            'u' => {
+                var code = self.hex4()?
+                if code >= 0xD800 && code < 0xDC00 { // the first half of a character past U+FFFF
+                    var low: u32 = 0
+                    if self.accept('\\') && self.accept('u') {
+                        low = self.hex4()?
+                    }
+                    if low < 0xDC00 || low > 0xDFFF {
+                        return Result.Err(self.error("half of a surrogate pair"))
+                    }
+                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
+                } else if code >= 0xDC00 && code < 0xE000 {
+                    return Result.Err(self.error("half of a surrogate pair"))
+                }
+                push_char(inout b, code)
+            }
+            _ => {
+                self.at -= 1
+                return Result.Err(self.error("unknown escape"))
+            }
+        }
+        return Result.Ok(true)
+    }
+
+    fn hex4(inout self) -> Result<u32, Error> {
+        var n: u32 = 0
+        for i in 0..4 {
+            let c = self.peek()
+            var digit = 0 as u8
+            if c >= '0' && c <= '9' {
+                digit = c - '0'
+            } else if c >= 'a' && c <= 'f' {
+                digit = c - 'a' + 10
+            } else if c >= 'A' && c <= 'F' {
+                digit = c - 'A' + 10
+            } else {
+                return Result.Err(self.error("expected four hexadecimal digits"))
+            }
+            n = n * 16 + digit as u32
+            self.at += 1
+        }
+        return Result.Ok(n)
+    }
+}
+
+// Appends the character with this code as UTF-8.
+fn push_char(inout b: core.Builder, code: u32) {
+    unsafe {
+        if code < 0x80 {
+            b.push_byte(code as u8)
+            return
+        }
+        if code < 0x800 {
+            b.push_byte((0xC0 | (code >> 6)) as u8)
+        } else {
+            if code < 0x10000 {
+                b.push_byte((0xE0 | (code >> 12)) as u8)
+            } else {
+                b.push_byte((0xF0 | (code >> 18)) as u8)
+                b.push_byte((0x80 | ((code >> 12) & 63)) as u8)
+            }
+            b.push_byte((0x80 | ((code >> 6) & 63)) as u8)
+        }
+        b.push_byte((0x80 | (code & 63)) as u8)
+    }
+}

@@ -5,6 +5,8 @@
 //     b.push(42)
 //     let line = b.to_str()
 //
+// `core.to_str(42)` does this for one value, and std/text's `format` for several.
+//
 // Text itself is `str`, which can be stored and shared. A Builder is only for making it. `io.println` prints a struct or
 // enum as `Point { x: 1, y: 2 }`. To print it another way, implement Display:
 //
@@ -30,6 +32,13 @@ extern "C" fn aster_builder_into_str(inout text: str) -> str
 // A value that can be written as text for people to read.
 pub trait Display {
     fn write(self, inout b: Builder)
+}
+
+// The text of `v`.
+pub fn to_str<T: Display>(v: T) -> str {
+    var b = Builder.new()
+    v.write(inout b)
+    return b.into_str()
 }
 
 pub struct Builder {

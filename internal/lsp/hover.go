@@ -212,16 +212,17 @@ func hoverStmt(res *driver.AnalysisResult, off int) *Hover {
 			}
 		case ast.StmtMatch:
 			scrut := exprType(cf, s.Expr)
-			armIdxs := cf.ArmVariantIdx[sid]
+			patterns := cf.ArmPatterns[sid]
 			for ai, arm := range s.Arms {
-				if arm.Pattern.Binding == "" || !spanContains(arm.Pattern.Span, off) {
+				binding := arm.Binding()
+				if binding == "" || !spanContains(arm.Patterns[0].Span, off) {
 					continue
 				}
-				if nameSp := findIdentSpanIn(res.FileSet, arm.Pattern.Span, arm.Pattern.Binding); spanContains(nameSp, off) {
-					if scrut != nil && ai < len(armIdxs) {
-						vIdx := armIdxs[ai]
+				if nameSp := findIdentSpanIn(res.FileSet, arm.Patterns[0].Span, binding); spanContains(nameSp, off) {
+					if scrut != nil && ai < len(patterns) {
+						vIdx := patterns[ai][0].Variant
 						if vIdx >= 0 && vIdx < len(scrut.Variants) && scrut.Variants[vIdx].Payload != nil {
-							return makeHover(res.FileSet, nameSp, fmt.Sprintf("%s: %s", arm.Pattern.Binding, scrut.Variants[vIdx].Payload))
+							return makeHover(res.FileSet, nameSp, fmt.Sprintf("%s: %s", binding, scrut.Variants[vIdx].Payload))
 						}
 					}
 				}

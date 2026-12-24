@@ -842,6 +842,9 @@ func TestCallableUsesAccepted(t *testing.T) {
  both(inout p.a, [p] || { p.b += 1 })`)},
 		{"an inout fn replaces what it owns", m(`let r = mk(1)
  keep_mut([sink r] || { r = mk(2) })`)},
+		{"a @copy option changed while a copy of it is mapped", m(`var a = Option.Some(1)
+ let b = a.map([a] |v| { a = Option.None
+ return v })`)},
 		{"unused capture", m(`let n = 1
  run([n] || {})`)},
 		{"two closures that read one variable", m(`var a = 0
@@ -1094,7 +1097,7 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
  a.lock([a] |n| { a = sync.Mutex<i32>.new(2) })`), `aliasing violation: this closure captures "a" as inout while it is already passed as read-only in the same call`},
 		{"a map changed while it is updated", m(`var a = map.Map<i32, i32>.new()
  a.update(1, || 0, [a] |v| { a.insert(2, 2) })`), `aliasing violation: this closure captures "a" as inout while it is already passed as inout in the same call`},
-		{"an option changed while it is mapped", m(`var a = Option.Some(1)
+		{"an option changed while it is mapped", m(`var a = Option.Some(mk(1))
  let b = a.map([a] |v| { a = Option.None
  return v })`), `aliasing violation: this closure captures "a" as inout while it is already passed as sink in the same call`},
 		{"a captured value moved into a mutex", m(`let a = sync.Mutex<vec.Vec<R>>.new(vec.Vec<R>.new())

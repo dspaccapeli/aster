@@ -49,7 +49,6 @@ type Checker struct {
 	deciding      []*decision // the verdicts being worked out, outermost first
 	consts        map[string]*constDecl
 	argOK         map[ast.ExprID]bool // call arguments and callees: the places a lent callable may appear
-	sliceInit     map[ast.ExprID]bool // slice literals that initialize a variable, which then owns their elements
 	layoutDone    map[*Type]bool      // types known not to contain themselves
 	fieldsReady   bool                // the fields of all declared types are resolved
 }
@@ -84,7 +83,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		TraitMethodCalls: make(map[ast.ExprID]TraitMethodRef),
 		GenericCalls:     make(map[ast.ExprID][]*Type),
 		DeclSigs:         make(map[ast.DeclID]*FnSig),
-		ArmVariantIdx:    make(map[ast.StmtID][]int),
+		ArmPatterns:      make(map[ast.StmtID][][]MatchedPattern),
 		FrozenScrutinee:  make(map[ast.StmtID]bool),
 		FnTypes:          make(map[string]*Type),
 		Lambdas:          make(map[ast.ExprID]*LambdaInfo),
@@ -103,7 +102,6 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		checked:    cf,
 		consts:     make(map[string]*constDecl),
 		argOK:      make(map[ast.ExprID]bool),
-		sliceInit:  make(map[ast.ExprID]bool),
 		layoutDone: make(map[*Type]bool),
 
 		templates:     make(map[string]*Template),

@@ -328,6 +328,12 @@ type VariantRef struct {
 }
 
 // CheckedFile carries resolved types and metadata for an ast.File.
+// MatchedPattern is what a pattern of a match matches: a variant, a value, or anything (`_`).
+type MatchedPattern struct {
+	Variant int             // index of the enum's variant, or -1
+	Value   *pkg.ConstValue // a number, a bool or a text; nil for a variant and `_`
+}
+
 type CheckedFile struct {
 	PkgPath          string
 	File             *ast.File
@@ -355,9 +361,9 @@ type CheckedFile struct {
 	CFnPointers      map[ast.ExprID]*FnSig // a named function used as an extern "C" fn pointer
 	Lent             map[ast.ExprID]bool   // an owned callable passed for a parameter that is lent one
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
-	GenericCalls     map[ast.ExprID][]*Type // concrete type args per generic function call
-	DeclSigs         map[ast.DeclID]*FnSig  // DeclID -> FnSig (for both top-level fns and impl methods)
-	ArmVariantIdx    map[ast.StmtID][]int   // per StmtMatch, resolved variant index per arm (-1 for non-variant)
+	GenericCalls     map[ast.ExprID][]*Type            // concrete type args per generic function call
+	DeclSigs         map[ast.DeclID]*FnSig             // DeclID -> FnSig (for both top-level fns and impl methods)
+	ArmPatterns      map[ast.StmtID][][]MatchedPattern // per StmtMatch, what each pattern of each arm matches
 	// FrozenScrutinee marks the StmtMatch whose scrutinee is a place no arm can change: a variable bound by let, a
 	// parameter that is not inout, or a field of one. Generic code then reads its tag and payload where they are.
 	FrozenScrutinee map[ast.StmtID]bool

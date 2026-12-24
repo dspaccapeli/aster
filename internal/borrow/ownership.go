@@ -21,12 +21,12 @@ type varSlot struct {
 	typ     *types.Type
 	owned   bool // true for locals & sink params; false for plain (read-only) and inout params
 	isInout bool // true for inout params (must drop old value on reassignment)
-	elems   bool // true for a slice variable initialized with a literal, which owns the elements
 	state   varState
 	movedAt diag.Span
 	dropAs  string // a pending move of the variable with this name (see temps.go); name is empty
 	element bool   // a for loop's variable, borrowed from the container
 	payload bool   // a payload bound by a match that borrows the matched value
+	inSelf  bool   // a payload that is part of self, and is where self is rather than a copy
 	kept    bool   // what an fn or inout fn took, and keeps for its next call
 }
 
@@ -56,8 +56,8 @@ type checker struct {
 // body is the state of the function or closure body being checked.
 type body struct {
 	loopScopes []int // len(scopes) when entering each active loop
-	// loopExits holds, for each active loop, the variable states at every `break` and `continue`
-	// that targets it. They are compared with the state on loop entry once the body is checked.
+	// loopExits holds, for each active loop, the variable states where its condition is false and at every `break` and
+	// `continue` that targets it. They are compared with the state on loop entry once the body is checked.
 	loopExits [][]map[*varSlot]varState
 	// fnBase is the index of the first scope of the function or closure body being checked. Returns
 	// and `?` drop only the variables at or above it, so a closure never drops what it captured.
@@ -155,13 +155,19 @@ func (c *checker) disagreeing(first map[*varSlot]varState, others ...map[*varSlo
 	return slots
 }
 
+// ownsDrops reports whether a variable of type t that owns its value has something to drop. A slice is a view, and the only
+// variables that own one are those initialized with a literal, which own its elements, and the hidden ones of temps.go.
+func ownsDrops(t *types.Type) bool {
+	return t.NeedsDrop() || t.Kind == types.KindSlice && t.Elem.NeedsDrop()
+}
+
 func (c *checker) collectDropsFrom(minScope int) []DropOp {
 	var ops []DropOp
 	for sIdx := len(c.scopes) - 1; sIdx >= minScope; sIdx-- {
 		sc := c.scopes[sIdx]
 		for i := len(sc.slots) - 1; i >= 0; i-- {
 			sl := sc.slots[i]
-			if sl.owned && sl.state == stateAlive && (sl.typ.NeedsDrop() || sl.elems) {
+			if sl.owned && sl.state == stateAlive && ownsDrops(sl.typ) {
 				ops = append(ops, DropOp{Name: sl.dropName(), Type: sl.typ})
 			}
 		}
@@ -217,10 +223,6 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		}
 		t := c.checked.StmtTypes[sid]
 		c.define(s.Name, t, true, false)
-		if t.Kind == types.KindSlice && t.Elem.NeedsDrop() {
-			slots := c.scopes[len(c.scopes)-1].slots
-			slots[len(slots)-1].elems = true
-		}
 		return false
 
 	case ast.StmtAssign:
@@ -261,8 +263,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		if len(c.loopScopes) > 0 {
 			minScope := c.loopScopes[len(c.loopScopes)-1]
 			c.plan.EarlyExits[sid] = c.collectDropsFrom(minScope)
-			top := len(c.loopExits) - 1
-			c.loopExits[top] = append(c.loopExits[top], c.snapshot())
+			c.noteLoopExit()
 		}
 		return true
 
@@ -297,9 +298,9 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		}
 
 	case ast.StmtWhile:
-		// The condition runs once per iteration, so it may not move outer variables either.
 		before := c.enterLoop()
 		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
+		c.noteLoopExit() // the condition is false: what it moved is gone, also if the body always returns
 		c.checkLoopBody(s, before)
 		return false
 
@@ -348,7 +349,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 			c.plan.OwningMatch[sid] = true
 			c.plan.ArmDrops[sid] = make([][]DropOp, len(s.Arms))
 		}
-		armIndices := c.checked.ArmVariantIdx[sid]
+		patterns := c.checked.ArmPatterns[sid]
 		before := c.snapshot()
 		var firstLiveSnap map[*varSlot]varState
 		allTerm := len(s.Arms) > 0
@@ -357,21 +358,20 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 			c.restore(before)
 			c.pushScope()
 			holds := len(c.holds)
-			bound := false
-			if arm.Pattern.Kind == ast.PatVariant && arm.Pattern.Binding != "" && arm.Pattern.Binding != "_" {
-				if i < len(armIndices) && armIndices[i] >= 0 && scrutT.Kind == types.KindEnum {
-					v := scrutT.Variants[armIndices[i]]
-					bound = true
-					// The binding owns the payload in an owning match, and otherwise borrows it from the scrutinee.
-					c.define(arm.Pattern.Binding, v.Payload, owning, false)
-					top := c.scopes[len(c.scopes)-1]
-					top.slots[len(top.slots)-1].payload = !owning
-					if scrutSlot != nil && !v.Payload.IsCopy {
-						c.holds = append(c.holds, hold{slot: scrutSlot, path: scrutPath, owner: ast.NoExpr, binding: arm.Pattern.Binding})
-					}
+			binding := arm.Binding()
+			if binding != "" {
+				v := scrutT.Variants[patterns[i][0].Variant]
+				// The binding owns the payload in an owning match, and otherwise borrows it from the scrutinee.
+				c.define(binding, v.Payload, owning, false)
+				top := c.scopes[len(c.scopes)-1]
+				sl := top.slots[len(top.slots)-1]
+				sl.payload = !owning
+				sl.inSelf = !owning && !v.Payload.IsCopy && c.checked.FrozenScrutinee[sid] && c.isInSelf(s.Expr)
+				if scrutSlot != nil && !v.Payload.IsCopy {
+					c.holds = append(c.holds, hold{slot: scrutSlot, path: scrutPath, owner: ast.NoExpr, binding: binding})
 				}
 			}
-			if owning && !bound && !unitArm(scrutT, armIndices, i) {
+			if owning && binding == "" && !UnitArm(scrutT, patterns[i]) {
 				c.define(MatchValueName(sid), scrutT, true, false)
 			}
 			armTerm := c.checkStmt(arm.Body)
@@ -407,14 +407,16 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 	return false
 }
 
-// unitArm reports whether arm i of a match on an enum of type t matches a variant without a payload, which has
+// UnitArm reports whether an arm of a match on a value of type t matches only variants without a payload, which have
 // nothing to drop.
-func unitArm(t *types.Type, armIndices []int, i int) bool {
-	if t.Kind != types.KindEnum || i >= len(armIndices) || armIndices[i] < 0 {
-		return false
-	}
-	p := t.Variants[armIndices[i]].Payload
-	return p == nil || p == types.Unit
+func UnitArm(t *types.Type, patterns []types.MatchedPattern) bool {
+	return !slices.ContainsFunc(patterns, func(m types.MatchedPattern) bool {
+		if m.Variant < 0 {
+			return true
+		}
+		p := t.Variants[m.Variant].Payload
+		return p != nil && p != types.Unit
+	})
 }
 
 func (c *checker) checkAssign(sid ast.StmtID, s ast.Stmt) {
@@ -454,9 +456,16 @@ func (c *checker) enterLoop() map[*varSlot]varState {
 	return c.snapshot()
 }
 
+// noteLoopExit records the variable states on a path that goes to the head or the end of the innermost loop.
+func (c *checker) noteLoopExit() {
+	top := len(c.loopExits) - 1
+	c.loopExits[top] = append(c.loopExits[top], c.snapshot())
+}
+
 // checkLoopBody checks a loop body and enforces the spec's merge rule (SPEC.md section 4.5) at the
 // loop head and exit: every variable declared outside the loop must have the same ownership state
-// on loop entry, at the end of the body, and at every `break`/`continue`.
+// on loop entry, at the end of the body, where the condition is false, and at every `break`/`continue`.
+// A path that returns goes to neither, so it may move such a variable: `while true { ... return v }`.
 //
 // The body is only analysed once, so a variable that is moved before the loop and re-initialized
 // inside it would be treated as Moved throughout. The assignment would then record no drop of the
@@ -469,6 +478,10 @@ func (c *checker) checkLoopBody(s ast.Stmt, before map[*varSlot]varState) {
 		paths = append(paths, c.snapshot())
 	}
 	for _, sl := range c.disagreeing(before, paths...) {
+		if before[sl] == stateAlive {
+			c.diags.Add(sl.movedAt, "cannot move variable %q defined outside loop, unless this path returns: the loop, or the code after it, may still use it", sl.name)
+			continue
+		}
 		c.diags.Add(s.Span, "conditional move: variable %q does not have the same ownership state on every path through this loop; re-initialize it before the loop or declare it inside the loop", sl.name)
 	}
 	c.restore(before)
@@ -544,10 +557,6 @@ func (c *checker) moveIdent(e ast.Expr) {
 	}
 	if sl.state == stateMoved {
 		c.diags.Add(e.Span, "use of moved value %q", e.Text)
-		return
-	}
-	if len(c.loopScopes) > 0 && sIdx < c.loopScopes[len(c.loopScopes)-1] {
-		c.diags.Add(e.Span, "cannot move variable %q defined outside loop", e.Text)
 		return
 	}
 	c.noteWrite(sl, accessPath{root: e.Text}, c.moveOwner, "move", e.Span)
@@ -763,7 +772,9 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		if mSig.View {
 			recvMode = ast.ModeLet
 		}
-		paths = append(paths, extractPath(c.checked, callee.LHS, recvMode))
+		if mSig.Borrow || mSig.View || !c.passesCopy(callee.LHS, recvMode) {
+			paths = append(paths, extractPath(c.checked, callee.LHS, recvMode))
+		}
 	} else if ct, ok := c.checked.CallableCalls[eid]; ok {
 		consumes := ct.Invoke == ast.ModeSink
 		if consumes && !c.checkSinkCallee(e.LHS) {
@@ -800,8 +811,8 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 				mode = t.Invoke // to lend an inout fn is to change it, since the callee may call it; an fn is only read
 			}
 		}
-		if mode == ast.ModeSink && (t != nil && t.IsCopy || c.isTextPlace(a)) {
-			mode = ast.ModeLet // a copy is passed, so the argument is only read
+		if c.passesCopy(a, mode) {
+			continue // like any other value that is computed for the call, it shares nothing with the other arguments
 		}
 		paths = append(paths, extractPath(c.checked, a, mode))
 	}
@@ -843,6 +854,15 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 			c.checkSinkMark(e, i, sig.Name)
 		}
 	}
+}
+
+// passesCopy reports whether a parameter with the given mode gets a copy of eid's value, made before the call starts:
+// a @copy value that is not changed, or a text that is shared with a sink parameter. What the call does to the place it
+// came from cannot change that copy. A slice and a lent callable are only views, although their bits are copied.
+func (c *checker) passesCopy(eid ast.ExprID, mode ast.ParamMode) bool {
+	t := c.checked.ExprTypes[eid]
+	copies := t != nil && t.IsCopy && t.Kind != types.KindSlice && t.Kind != types.KindFnLent
+	return mode != ast.ModeInout && copies || mode == ast.ModeSink && c.isTextPlace(eid)
 }
 
 // checkSinkMark checks that call e of fnName writes `sink` before argument i, which its parameter takes, if that ends a

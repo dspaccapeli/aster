@@ -26,25 +26,10 @@ func (c *Checker) checkSliceInit(s ast.Stmt, t *Type) {
 	}
 }
 
-// checkSliceLit checks a literal's elements for ownership: they live in the enclosing block, and a
-// variable initialized with the literal drops them.
-func (c *Checker) checkSliceLit(eid ast.ExprID, e ast.Expr, elem *Type) *Type {
-	if len(e.Args) > 0 && elem.NeedsDrop() && !c.sliceInit[eid] && !c.allConst(e.Args) {
-		c.diags.Add(e.Span, "bind this slice to a variable first: its %s elements must be dropped", elem)
-		return Invalid
-	}
+// sliceLitType is the type of the slice literal e with elements of type elem.
+func (c *Checker) sliceLitType(e ast.Expr, elem *Type) *Type {
 	if elem = c.noSlice(elem, e.Span, "be a slice element"); elem == Invalid {
 		return Invalid
 	}
 	return c.checked.InternSlice(elem)
-}
-
-// allConst reports whether every expression is a constant, such as a text literal, which needs no drop.
-func (c *Checker) allConst(ids []ast.ExprID) bool {
-	for _, id := range ids {
-		if c.checked.ConstExprs[id] == nil && c.file.Exprs[id].Kind != ast.ExprStrLit {
-			return false
-		}
-	}
-	return true
 }

@@ -68,6 +68,10 @@ Every arithmetic and bitwise operator has an assignment form: `+=` `-=` `*=` `/=
 
 **Number literals:** `42`, `1_000_000`, `0xFF`, `0o17`, `0b1010`, `1.5`, `2e-3`. A decimal number cannot start with `0`.
 
+**Character literals:** `'a'`, `'\n'` and `'\''` are the number of one byte, for code that goes over a `str` byte by byte:
+`s[i] == ','`, `s[i] - '0'`. They are number literals in every respect (§3.1), as in Go, so there is no character type. A
+character that takes several bytes in a text, such as `'é'`, is an error; compare a part of the text with `"é"`.
+
 ### 2.3 Attributes
 Compiler-recognized attributes use `@name` or `@name(...)`:
 - `@copy` — marks a `struct` or `enum` as trivially copyable.
@@ -134,10 +138,10 @@ WhileStmt   = "while" Expr Block ;
 ForStmt     = "for" Ident "in" Expr Block ;       (* a range a..b, a Slice<T>, or a value with as_slice() *)
 
 MatchStmt   = "match" [ "sink" ] Expr "{" { MatchArm } "}" ;
-MatchArm    = Pattern "=>" Stmt [ "," ] ;
+MatchArm    = Pattern { "|" Pattern } "=>" Stmt [ "," ] ;
 Pattern     = "_"
-            | Literal
-            | [ Ident "." ] Ident [ "(" Ident ")" ] ;   (* the match decides whether a binding owns or borrows, §5.1 *)
+            | [ "-" ] IntLit | CharLit | BoolLit | StringLit
+            | [ [ Ident "." ] Ident "." ] Ident [ "(" Ident ")" ] ;   (* a variant or a constant; the match decides whether a binding owns or borrows, §5.1 *)
 ```
 
 ---
@@ -156,7 +160,9 @@ Pattern     = "_"
   operation except `null()` and `is_null()` needs an unsafe context (§4.7). `Ptr<unit>` is an opaque pointer, C's `void*`.
   See §3.6.
 
-No implicit numeric coercions. Explicit casts use `expr as Type`.
+No implicit numeric coercions. Explicit casts use `expr as Type`. An enum whose variants have no payloads can be cast to an
+integer type too, which gives the variant's place in the declaration, from 0. Nothing casts an integer to an enum, since not
+every number is a variant; a `match` says what each one means.
 
 A number literal, or an operation on literals only, has no type of its own. It takes the type of the other operand or of
 the place it goes to, and is otherwise `i32`, or `f64` if it has a fraction or exponent. So `x / 2` works for a float `x`, and
@@ -190,7 +196,7 @@ a value out of range becomes the nearest limit, and NaN becomes 0.
 
 #### 3.1.1 Constants
 `const NAME = expr`, optionally with a type and `pub`, declares a constant outside functions. Its value is a number, `bool` or `str`
-computed at compile time from literals, operators, casts and other constants, in any order of declaration. Other packages
+computed at compile time from literals, operators, casts (also `Color.Red as i32`) and other constants, in any order of declaration. Other packages
 use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 8` is an `i32`, so write
 `const N: usize = 8` to use it as a `usize`. A constant whose value overflows its type is a compile error.
 
@@ -198,7 +204,7 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
 - **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` and sub-slicing `slice[a..b]` (both panic on out-of-bounds or inverted ranges). It is a borrowed view, so like a closure value it can only be used (`s[i]`, `s[a..b]`, `s.len()`) or passed to a call:
   - It cannot be returned, copied into another variable, reassigned, or stored in a struct, enum, `Option`, `Result`, `Ptr` or another slice, and it cannot be bound to a type parameter (so it cannot be sent to a thread).
   - A slice variable is therefore always a parameter or a literal, no slice outlives its elements, and only read-only parameters can share elements.
-  - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. A literal whose elements need dropping must initialize a variable.
+  - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. Anywhere else, as in `join(["a", name])`, the literal is a temporary, which drops them at the end of its statement (§4.5).
   - Assigning to an element, or to a struct field, drops the old value.
   - `s.as_ptr()` is the pointer to its first element, a `Ptr<T>`; like every pointer operation it is unsafe (§3.6).
 - **`str`**: Immutable byte-counted text (typically UTF-8, though raw byte APIs like `io.read_line` and `net.Conn.read` may return arbitrary bytes). String literals have
@@ -253,7 +259,7 @@ them from its payload: `Tree.Node(5)` is a `Tree<i32>`. Another package names th
 Strictly **forward-only** (single pass, no unification or backtracking):
 - All function signatures, struct fields, and enum payloads require explicit types.
 - `let x = expr` and `var x = expr` synthesize the type from `expr`.
-- Generic type arguments are inferred from argument types when unambiguous, or written explicitly (`foo<i32>(x)`).
+- The type arguments of a generic function are inferred from its arguments. Those of a generic type can be written: `Vec<i32>.new()` (§3.3).
 
 ### 3.6 Typed pointers (`Ptr<T>`)
 A pointer is made by a function of its type, or from a place by `ptr_mut`:
@@ -358,7 +364,7 @@ Every parameter (including `self`) has one of three modes:
 
    The marker does not permit anything. Every rule of §4.4 and §4.5 still applies: only whole values move, a borrowed
    (plain or `inout`) parameter cannot be passed on to a `sink` parameter, one call cannot move a variable it also uses in
-   another argument, and a variable cannot be moved in only one branch or out of a loop.
+   another argument, and a variable cannot be moved in only one branch, or in a loop that can go on after it (§4.5).
 
    A parameter's mode is part of a function's interface, since it decides when the caller's value is dropped: at the end of
    the caller's scope for a plain parameter, and by the callee, before the call returns, for a `sink` one. For a `Drop` with
@@ -582,6 +588,9 @@ Because references cannot be stored in variables/structs or returned from functi
   - `f(s.x, inout s.x)` — **Compile error** (aliasing `let` + `inout`).
   - `f(inout s, inout s.x)` — **Compile error** (prefix overlap).
   - `f(s, s)` — **OK** (both `let`).
+- An argument of a `@copy` type for a plain parameter is copied before the call, in the order of the arguments, so it is not an access that
+  lasts: `f(s.n, inout s.n)` and `f(v[0], grow(inout v))` are fine for a number, and `f` gets the value from before. This is so in generic
+  code as well, where the parameter's type is a `T`.
 - A closure argument contributes one access per variable, or field of a variable, it captures (§3.5): `f(inout s, [s] |x| s.n + x)` is an error, `f(inout s.a, [s] |x| s.b + x)` is fine.
 - The callable that is called counts too, as an `inout` argument if it is an `inout fn` and as a read-only one if not:
   `h.f(inout h)` is an error, and `h.f(inout h.n)` is fine.
@@ -589,6 +598,7 @@ Because references cannot be stored in variables/structs or returned from functi
 ### 4.5 Whole-Value Moves & Deterministic `Drop`
 - **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. (Reassigning or mutating the field in place is allowed; `core.swap(inout a, inout b)` replaces a field while keeping the old value.)
 - **No conditional moves:** At any control-flow merge (`if`/`else`, loop back-edge), every local variable must have the **same** ownership state (`Alive` or `Moved`) along all incoming paths. Moving a variable in only one branch is a compile error.
+  - A path that leaves does not merge, so what it moved does not count. In a loop, a path that ends in `return` may move a variable from outside it: `for x in xs { if x == key { return Found { key: key, at: buf } } }`. One that ends in `break` meets the others after the loop, and has to agree with them there.
   - *Result:* Zero runtime drop flags. Every variable's liveness is known statically at every program point.
 - **`impl Drop` adds to destruction:** A value is destroyed with everything it holds, and no type has to ask for that: a struct with a `str` or a `Vec` in it frees both. An `impl Drop` is for what the fields do not say, such as a file to close or memory behind a `Ptr`. It runs first, and the fields are destroyed after it. Such a type has no `Eq`, `Hash`, `Clone` or `Display` until it writes them (§6.1).
 - **Drop order:** On block exit, `return`, `break`, or `continue`, the compiler emits `Drop.drop(inout x)` in **reverse declaration order** for every `Alive`, non-`Copy` local variable leaving scope.
@@ -607,7 +617,8 @@ pub borrow leader(inout self) -> Player { ... }     // team.leader() (writable w
 ```
 - **`borrow [i: I]`** makes `value[i]` a place: it can be read, assigned, changed in part (`v[i].n += 1`) and passed as `inout`. Its body
   returns a `Ptr<T>` to the element, or the element itself as a field or element reached from `self`
-  (`return self.entries[p].value`). A panic in it is reported at the line that says `value[i]`.
+  (`return self.entries[p].value`). In an enum it reaches a payload through a match: `match self { List(xs) => return xs[i], ... }`, unless
+  the payload is `@copy`, whose binding is a copy. A panic in it is reported at the line that says `value[i]`.
 - **`borrow name`** is called like a method, with any further arguments, and gives a part of what `self` holds. Its return type says
   which kind:
   - A **place**, if the type is anything but a slice. `team.leader()` is then what `value[i]` is: `team.leader().points += 10`,
@@ -673,13 +684,23 @@ value whose type has an accessor `borrow as_slice(self) -> Slice<T>` (such as `V
 - Inside the loop, `v` cannot be changed, assigned or moved. To change elements, loop over the indexes.
 
 ### 5.1 Shallow `match`
-`match` inspects a single enum or primitive value (no nested patterns or guards in v0.1):
+`match` inspects a single enum, integer, `bool` or `str` (no nested patterns or guards in v0.1):
 ```sway
 match sink res {
     Result.Ok(val) => use_val(val),
     Result.Err(e)  => return Result.Err(e),
 }
+
+match word {
+    "let" | "var" => declaration(),
+    "fn"          => function(),
+    _             => expression(),
+}
 ```
+- **Patterns:** a variant (`Result.Ok(val)`, `Result.Ok(_)`, `Red`, or `lib.Color.Red` for another package's enum), an integer or character
+  literal, `true`, `false`, a text, or `_`. A constant (`MAX`, `lib.MAX`) stands for its value, so that numbers and texts can have names; a name that is
+  no constant is an error, never a new variable. Text is compared by content. A value that two arms match is an error.
+- **Several patterns:** `'a' | 'b' => ...` runs the arm for any of them. Such an arm cannot bind a payload, but may leave it out: `A(_) | B(_)`.
 - **Owning match:** `match sink x` gives the variable `x` to the match, as passing `x` to a `sink` parameter gives it to a call, and a match on
   a temporary (`match make() { ... }`) owns it too. Each arm then owns what it matched: its binding owns the payload and
   may move it (`return Result.Err(e)`), and whatever the arm does not move is dropped when it ends, the whole value in an
@@ -691,7 +712,7 @@ match sink res {
 - A borrowed non-`@copy` binding refers to the contents of the matched variable for the whole arm. Within that arm the variable, or
   the field that was matched, cannot be assigned, moved or passed as `inout`. Other fields can, and so can `_` arms and
   arms that bind a `@copy` payload. `return o` is allowed, because it ends the arm.
-- Exhaustiveness is checked against the enum's variant set (or requires `_`).
+- Exhaustiveness is checked against the enum's variant set. Integers and `str` need a `_` arm.
 
 ### 5.2 `?` Propagation
 `expr?` is syntactic sugar:
@@ -1230,16 +1251,19 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 
 | Package | Contents |
 | :--- | :--- |
-| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
-| `std/text` | Searching, trimming, splitting, joining and replacing over `str`; number parsing |
+| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `to_str`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
+| `std/text` | Searching, trimming, splitting, joining, replacing and `format` over `str`; number parsing |
 | `std/io` | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line`; the `Reader` and `Writer` traits |
 | `std/mem` | `unsafe fn` allocation wrappers over `Ptr<unit>` and `Buffer`, an owned, bounds-checked byte buffer |
-| `std/vec` | `Vec<T>`, a growable array that owns its elements |
+| `std/vec` | `Vec<T>`, a growable array that owns its elements, with a stable `sort` and `sort_by` |
 | `std/map` | `Map<K, V>`, an insertion-ordered hash map (`Eq + Hash` keys) |
 | `std/thread` | OS threads: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> JoinHandle<T>`; `Bound`, for types that stay on their thread (§6.3) |
 | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
-| `std/os`, `std/fs` | Arguments, environment, working directory, exit; files and directories |
+| `std/os` | Arguments, environment, working directory, exit; running other programs with `Command`, also in the background |
+| `std/fs` | Files, directories, links, temporary files, and paths |
+| `std/json` | `Value`, `parse` and `pretty`: reading and writing JSON |
+| `std/sha256` | SHA-256 of a text, at once or in parts |
 | `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) and property tests (`check`) for `aster test` |
 | `@aster/task` | Tasks: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
 | `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |

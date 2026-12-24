@@ -1,7 +1,9 @@
 package lexer
 
 import (
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"aster-lang/internal/diag"
 )
@@ -100,6 +102,12 @@ func (l *Lexer) scanAll() []Token {
 		if isDigit(ch) {
 			kind, text := l.scanNumber()
 			emit(kind, text, start, l.pos)
+			continue
+		}
+
+		// Character literals: a number, written as the character with that code
+		if ch == '\'' {
+			emit(IntLit, strconv.Itoa(int(l.scanChar())), start, l.pos)
 			continue
 		}
 
@@ -280,6 +288,62 @@ func (l *Lexer) skipBlockComment() {
 	}
 }
 
+// scanChar scans a character literal and returns its value. A text holds bytes, and `s[i] == 'é'` could never be true,
+// since that character takes two of them. So a literal can only hold a character that is one byte.
+func (l *Lexer) scanChar() byte {
+	start := l.pos
+	l.pos++ // skip opening '\''
+	from := l.pos
+	for l.pos < len(l.src) && l.src[l.pos] != '\n' && (l.src[l.pos] != '\'' || l.pos == from && l.peek(1) == '\'') {
+		if l.src[l.pos] == '\\' && l.peek(1) != '\n' {
+			l.pos++
+		}
+		l.pos++
+	}
+	l.pos = min(l.pos, len(l.src))
+	text := l.src[from:l.pos]
+	fail := func(format string, args ...any) byte {
+		l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, format, args...)
+		return 0
+	}
+	if !l.match('\'') {
+		return fail("unterminated character literal")
+	}
+	switch {
+	case len(text) == 0:
+		return fail("a character literal needs a character")
+	case text[0] == '\'':
+		return fail(`write '\'' for a quote`)
+	case text[0] == '\\' && len(text) == 2:
+		if ch, ok := unescape(text[1], '\''); ok {
+			return ch
+		}
+		return fail("unknown escape sequence \\%c", text[1])
+	case len(text) == 1 && text[0] < utf8.RuneSelf:
+		return text[0]
+	case utf8.RuneCount(text) == 1 && utf8.Valid(text):
+		return fail("%s takes %d bytes in a text, and a character literal is one byte; compare it as text", text, len(text))
+	}
+	return fail("a character literal holds one character; text is written in double quotes")
+}
+
+// unescape gives the character that `\esc` stands for in a literal enclosed in quote.
+func unescape(esc, quote byte) (ch byte, ok bool) {
+	switch esc {
+	case 'n':
+		return '\n', true
+	case 'r':
+		return '\r', true
+	case 't':
+		return '\t', true
+	case '0':
+		return 0, true
+	case '\\', quote:
+		return esc, true
+	}
+	return 0, false
+}
+
 func (l *Lexer) scanString() (string, bool) {
 	start := l.pos
 	l.pos++ // skip opening '"'
@@ -301,23 +365,12 @@ func (l *Lexer) scanString() (string, bool) {
 			}
 			esc := l.src[l.pos]
 			l.pos++
-			switch esc {
-			case 'n':
-				sb.WriteByte('\n')
-			case 'r':
-				sb.WriteByte('\r')
-			case 't':
-				sb.WriteByte('\t')
-			case '"':
-				sb.WriteByte('"')
-			case '\\':
-				sb.WriteByte('\\')
-			case '0':
-				sb.WriteByte(0)
-			default:
+			out, ok := unescape(esc, '"')
+			if !ok {
 				l.diags.Add(diag.Span{File: l.fileID, Start: l.pos - 2, End: l.pos}, "unknown escape sequence \\%c", esc)
 				return "", false
 			}
+			sb.WriteByte(out)
 			continue
 		}
 		sb.WriteByte(ch)

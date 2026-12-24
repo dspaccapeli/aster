@@ -6,7 +6,8 @@ import (
 )
 
 func (c *checker) defineParam(p types.ParamInfo) {
-	c.define(p.Name, p.Type, p.Mode == ast.ModeSink, p.Mode == ast.ModeInout)
+	// A slice is a view, which the caller owns the elements of even if the parameter is a sink one.
+	c.define(p.Name, p.Type, p.Mode == ast.ModeSink && p.Type.Kind != types.KindSlice, p.Mode == ast.ModeInout)
 }
 
 // isTextPlace reports whether eid reads a str from a variable, field or element. Where such a value is kept,
@@ -45,11 +46,15 @@ func (c *checker) isSelfPlace(eid ast.ExprID) bool {
 	return c.isInSelf(eid)
 }
 
-// isInSelf reports whether eid is reached from self through fields, elements and accessors.
+// isInSelf reports whether eid is self, or reached from it through fields, elements, accessors and the payloads that a match
+// binds.
 func (c *checker) isInSelf(eid ast.ExprID) bool {
 	e := c.file.Exprs[eid]
 	base := e.LHS
 	switch e.Kind {
+	case ast.ExprIdent:
+		sl, _ := c.lookup(e.Text)
+		return e.Text == "self" || sl != nil && sl.inSelf
 	case ast.ExprField:
 		if _, isVariant := c.checked.VariantExprs[eid]; isVariant {
 			return false
@@ -62,9 +67,6 @@ func (c *checker) isInSelf(eid ast.ExprID) bool {
 		base = c.file.Exprs[e.LHS].LHS
 	default:
 		return false
-	}
-	if b := c.file.Exprs[base]; b.Kind == ast.ExprIdent && b.Text == "self" {
-		return true
 	}
 	return c.isInSelf(base)
 }

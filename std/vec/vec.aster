@@ -9,6 +9,8 @@
 
 import "std/core"
 
+const SORT_BLOCK: usize = 16 // elements that are sorted by insertion, which is fastest for so few
+
 pub struct Vec<T> {
     items: core.Own<T>, // the first count elements exist
     count: usize,
@@ -145,6 +147,74 @@ impl<T> Vec<T> {
         unsafe { return self.items.view(self.count) }
     }
 
+    // Puts the elements in the order that `cmp` says: it gives a number below 0 if its first argument comes first, above
+    // 0 if the second does, and 0 if either may, as `Ord.cmp` does. Elements for which it gives 0 keep their order.
+    //
+    //     people.sort_by(|a, b| a.age.cmp(b.age))  // youngest first; b.age.cmp(a.age) puts the oldest first
+    //
+    // n elements take about n * log2(n) calls, whatever their order was, and room for up to n more elements meanwhile.
+    pub fn sort_by(inout self, cmp: inout fn(T, T) -> i32) {
+        let n = self.count
+        var start: usize = 0
+        while start < n {
+            let end = start + core.min(SORT_BLOCK, n - start)
+            self.sort_block(start, end, inout cmp)
+            start = end
+        }
+        var width = SORT_BLOCK // of the parts that are sorted already
+        var left = core.Own<T>.empty()
+        while width < n {
+            unsafe { left.resize(width) }
+            var lo: usize = 0
+            while n - lo > width {
+                let hi = lo + core.min(2 * width, n - lo)
+                self.merge(lo, lo + width, hi, inout left, inout cmp)
+                lo = hi
+            }
+            width *= 2
+        }
+    }
+
+    // Sorts the elements from lo to hi, which are few, by inserting each into those before it.
+    fn sort_block(inout self, lo: usize, hi: usize, cmp: inout fn(T, T) -> i32) {
+        for i in lo + 1..hi {
+            var to = i
+            while to > lo && cmp(self[i], self[to - 1]) < 0 {
+                to -= 1
+            }
+            if to < i {
+                unsafe {
+                    let x = self.items.take(i)
+                    self.items.shift(to, to + 1, i - to)
+                    self.items.write(to, sink x)
+                }
+            }
+        }
+    }
+
+    // Merges the sorted elements from lo to mid with those from mid to hi. `left` has room for the first.
+    fn merge(inout self, lo: usize, mid: usize, hi: usize, inout left: core.Own<T>, cmp: inout fn(T, T) -> i32) {
+        if cmp(self[mid - 1], self[mid]) <= 0 {
+            return
+        }
+        let n = mid - lo
+        var i: usize = 0 // the next of `left`
+        var j = mid // the next of the others
+        unsafe {
+            left.as_ptr().copy_from(self.items.as_ptr().add(lo), n)
+            while i < n && j < hi {
+                if cmp(self.items[j], left[i]) < 0 {
+                    self.items.shift(j, i + j - n, 1)
+                    j += 1
+                } else {
+                    self.items.write(i + j - n, left.take(i))
+                    i += 1
+                }
+            }
+            self.items.as_ptr().add(i + j - n).copy_from(left.as_ptr().add(i), n - i)
+        }
+    }
+
     // The first element's address. Null or dangling if there is no capacity, and invalid once the vector grows.
     pub unsafe fn as_ptr(self) -> Ptr<T> {
         return self.items.as_ptr()
@@ -153,6 +223,13 @@ impl<T> Vec<T> {
     // Declares that the first `n` elements exist. They must be initialized and fit in the capacity.
     pub unsafe fn set_len(inout self, n: usize) {
         self.count = n
+    }
+}
+
+impl<T: Ord> Vec<T> {
+    // Puts the elements in order, the least first. Equal ones keep their order. See `sort_by`.
+    pub fn sort(inout self) {
+        self.sort_by(|a, b| a.cmp(b))
     }
 }
 

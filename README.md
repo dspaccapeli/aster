@@ -161,7 +161,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 
 - **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 18 settled design decisions (**D1–D18**).
 - **[SPEC.md](SPEC.md)** — Full language specification (syntax, types, ownership, traits, generics, concurrency, ABI).
-- **[std/README.md](std/README.md)** — Minimal portable `std/` (12 packages) and official `@aster/*` packages.
+- **[std/README.md](std/README.md)** — Minimal portable `std/` (14 packages) and official `@aster/*` packages.
 - **[bench/README.md](bench/README.md)** — Compiler and runtime benchmarks vs. C, Go, and Rust.
 
 ## Repository layout

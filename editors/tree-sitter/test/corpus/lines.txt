@@ -1,0 +1,178 @@
+================================================================================
+A new line ends a statement
+================================================================================
+
+fn f() {
+    foo()
+    -1
+    (a).b()
+    [c].len()
+    return
+    a
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (expression_statement
+        (call_expression
+          (identifier)
+          (argument_list)))
+      (expression_statement
+        (unary_expression
+          (integer_literal)))
+      (expression_statement
+        (call_expression
+          (field_expression
+            (parenthesized_expression
+              (identifier))
+            (identifier))
+          (argument_list)))
+      (expression_statement
+        (call_expression
+          (field_expression
+            (slice_literal
+              (identifier))
+            (identifier))
+          (argument_list)))
+      (return_statement)
+      (expression_statement
+        (identifier)))))
+
+================================================================================
+But not after an operator or in parentheses
+================================================================================
+
+fn f() {
+    a = b +
+        c
+    foo(a,
+        b
+    )
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (expression_statement
+        (call_expression
+          (identifier)
+          (argument_list
+            (argument
+              (identifier))
+            (argument
+              (identifier))))))))
+
+================================================================================
+A new line ends a match arm
+================================================================================
+
+fn f() {
+    match n {
+        1 => return a
+        -1 => return
+        _ => b,
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (match_statement
+        (identifier)
+        (match_arm
+          (integer_literal)
+          (return_statement
+            (identifier)))
+        (match_arm
+          (negative_integer_pattern
+            (integer_literal))
+          (return_statement))
+        (match_arm
+          (wildcard_pattern)
+          (expression_statement
+            (identifier)))))))
+
+================================================================================
+Members on lines of their own, without commas
+================================================================================
+
+struct P {
+    a: i32
+    b: Vec<Vec<i32>>
+}
+
+enum E {
+    A
+    B(P), C
+}
+
+fn f() {
+    a = P {
+        a: 1
+        b: c
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (struct_declaration
+    (identifier)
+    (field_declaration_list
+      (field_declaration
+        (identifier)
+        (named_type
+          (identifier)))
+      (field_declaration
+        (identifier)
+        (named_type
+          (identifier)
+          (type_arguments
+            (named_type
+              (identifier)
+              (type_arguments
+                (named_type
+                  (identifier)))))))))
+  (enum_declaration
+    (identifier)
+    (enum_variant_list
+      (enum_variant
+        (identifier))
+      (enum_variant
+        (identifier)
+        (named_type
+          (identifier)))
+      (enum_variant
+        (identifier))))
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (struct_literal
+          (identifier)
+          (field_initializer
+            (identifier)
+            (integer_literal))
+          (field_initializer
+            (identifier)
+            (identifier)))))))

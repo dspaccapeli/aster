@@ -2,10 +2,14 @@ package types
 
 import (
 	"math/big"
+	"slices"
+	"strconv"
+	"strings"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
+	"aster-lang/internal/pkg"
 )
 
 func (c *Checker) pushScope() {
@@ -86,9 +90,6 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		var expected *Type
 		if s.Type != ast.NoType {
 			expected = c.resolveType(s.Type)
-		}
-		if c.file.Exprs[s.Expr].Kind == ast.ExprSliceLit {
-			c.sliceInit[s.Expr] = true
 		}
 		rhsType := c.checkExpr(s.Expr, expected)
 		c.checkSliceInit(s, rhsType)
@@ -358,99 +359,170 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	if scrutT == Invalid {
 		return
 	}
-	if scrutT.Kind != KindEnum && scrutT != Bool && !scrutT.IsInt() {
-		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, integers and bools, not %s; use if and ==", scrutT)
+	if scrutT.Kind != KindEnum && scrutT != Bool && scrutT != Str && !scrutT.IsInt() {
+		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, integers, bools and str, not %s; use if and ==", scrutT)
 		return
 	}
 	if s.Sink && c.file.Exprs[s.Expr].Kind != ast.ExprIdent {
 		c.diags.Add(c.file.Exprs[s.Expr].Span, "match sink takes a variable; a value that is not one is owned by the match already")
 	}
-	armIndices := make([]int, len(s.Arms))
-	for i := range armIndices {
-		armIndices[i] = -1
-	}
 
-	hasWildcard := false
-	covered := make(map[int]bool)
-	seenInts := make(map[string]bool)
-	seenTrue, seenFalse := false, false
-
+	matched := make([][]MatchedPattern, len(s.Arms))
+	seen := make(map[string]bool) // the patterns so far, as patternKey writes them
 	for i, arm := range s.Arms {
-		pat := arm.Pattern
 		c.pushScope()
-		switch pat.Kind {
-		case ast.PatWildcard:
-			hasWildcard = true
-
-		case ast.PatInt:
-			if !scrutT.IsInt() {
-				c.diags.Add(pat.Span, "integer pattern cannot match type %s", scrutT)
-			} else if v, ok := new(big.Int).SetString(pat.Name, 10); !ok || !scrutT.FitsInt(v) {
-				c.diags.Add(pat.Span, "%s does not fit in %s", pat.Name, scrutT)
-			} else if seenInts[v.String()] {
-				c.diags.Add(pat.Span, "duplicate pattern %s", v)
-			} else {
-				seenInts[v.String()] = true
+		for _, pat := range arm.Patterns {
+			m, ok := c.checkPattern(pat, scrutT)
+			matched[i] = append(matched[i], m)
+			if !ok {
+				continue
 			}
-
-		case ast.PatBool:
-			if scrutT != Bool {
-				c.diags.Add(pat.Span, "bool pattern cannot match type %s", scrutT)
-			} else if pat.BoolVal {
-				seenTrue = true
+			if key := patternKey(m, scrutT); seen[key] {
+				c.diags.Add(pat.Span, "duplicate pattern %s", key)
 			} else {
-				seenFalse = true
+				seen[key] = true
 			}
-
-		case ast.PatVariant:
-			if scrutT.Kind != KindEnum {
-				c.diags.Add(pat.Span, "variant pattern %q cannot match non-enum type %s", pat.Name, scrutT)
-			} else {
-				if pat.EnumName != "" && pat.EnumName != scrutT.BaseName && pat.EnumName != scrutT.Name {
-					c.diags.Add(pat.Span, "pattern enum %q does not match scrutinee type %s", pat.EnumName, scrutT)
+			if len(arm.Patterns) > 1 {
+				if pat.Kind == ast.PatWildcard {
+					c.diags.Add(pat.Span, "_ matches everything, so it cannot be one of several patterns")
+				} else if pat.Binding != "" && pat.Binding != "_" {
+					c.diags.Add(pat.Span, "an arm with several patterns cannot bind a payload: write %s(_), or an arm for each", pat.Name)
 				}
-				v, vIdx := scrutT.VariantByName(pat.Name)
-				if v == nil {
-					c.diags.Add(pat.Span, "enum %s has no variant %q", scrutT, pat.Name)
-				} else {
-					armIndices[i] = vIdx
-					covered[vIdx] = true
-					if pat.Binding != "" {
-						if v.Payload == nil {
-							c.diags.Add(pat.Span, "unit variant %s.%s has no payload to bind", scrutT, v.Name)
-						} else if pat.Binding != "_" {
-							c.defineVar(pat.Binding, localVar{typ: v.Payload, mutable: false, span: pat.Span})
-						}
-					}
-				}
+			}
+		}
+		if name := arm.Binding(); name != "" && matched[i][0].Variant >= 0 {
+			if payload := scrutT.Variants[matched[i][0].Variant].Payload; payload != nil {
+				c.defineVar(name, localVar{typ: payload, mutable: false, span: arm.Patterns[0].Span})
 			}
 		}
 		c.checkStmt(arm.Body)
 		c.popScope()
 	}
 
-	c.checked.ArmVariantIdx[sid] = armIndices
+	c.checked.ArmPatterns[sid] = matched
 	if c.immutablePlace(s.Expr) {
 		c.checked.FrozenScrutinee[sid] = true
 	}
 
 	// Exhaustiveness check.
-	if !hasWildcard {
-		switch {
-		case scrutT.Kind == KindEnum:
-			for i, v := range scrutT.Variants {
-				if !covered[i] {
-					c.diags.Add(s.Span, "non-exhaustive match on %s: missing variant %q", scrutT, v.Name)
-				}
+	switch {
+	case seen["_"]:
+	case scrutT.Kind == KindEnum:
+		for i, v := range scrutT.Variants {
+			if !seen[patternKey(MatchedPattern{Variant: i}, scrutT)] {
+				c.diags.Add(s.Span, "non-exhaustive match on %s: missing variant %q", scrutT, v.Name)
 			}
-		case scrutT == Bool:
-			if !seenTrue || !seenFalse {
-				c.diags.Add(s.Span, "non-exhaustive match on bool")
+		}
+	case scrutT == Bool:
+		if !seen["true"] || !seen["false"] {
+			c.diags.Add(s.Span, "non-exhaustive match on bool")
+		}
+	default:
+		c.diags.Add(s.Span, "non-exhaustive match on %s: wildcard '_' arm required", scrutT)
+	}
+}
+
+// patternKey writes what a pattern matches in a value of type t, the same for any two patterns that match the same.
+func patternKey(m MatchedPattern, t *Type) string {
+	switch {
+	case m.Variant >= 0:
+		return t.Variants[m.Variant].Name
+	case m.Value == nil:
+		return "_"
+	case t == Bool:
+		return strconv.FormatBool(m.Value.Bool)
+	case t == Str:
+		return strconv.Quote(m.Value.Str)
+	}
+	return m.Value.Int.String()
+}
+
+// checkPattern checks a pattern for a value of type t, and gives what it matches. ok is false if that has an error, which
+// has then been reported.
+func (c *Checker) checkPattern(pat ast.Pattern, t *Type) (m MatchedPattern, ok bool) {
+	m = MatchedPattern{Variant: -1}
+	fail := func(format string, args ...any) (MatchedPattern, bool) {
+		c.diags.Add(pat.Span, format, args...)
+		return m, false
+	}
+	switch pat.Kind {
+	case ast.PatInt:
+		if !t.IsInt() {
+			return fail("integer pattern cannot match type %s", t)
+		}
+		v, ok := new(big.Int).SetString(pat.Name, 10)
+		if !ok || !t.FitsInt(v) {
+			return fail("%s does not fit in %s", pat.Name, t)
+		}
+		m.Value = &pkg.ConstValue{Int: v}
+
+	case ast.PatBool:
+		if t != Bool {
+			return fail("bool pattern cannot match type %s", t)
+		}
+		m.Value = &pkg.ConstValue{Bool: pat.BoolVal}
+
+	case ast.PatStr:
+		if t != Str {
+			return fail("text pattern cannot match type %s", t)
+		}
+		m.Value = &pkg.ConstValue{Str: pat.Name}
+
+	case ast.PatVariant:
+		if t.Kind != KindEnum {
+			k, ok := c.patternConst(pat, t)
+			if !ok {
+				return m, false
 			}
-		case scrutT.IsInt():
-			c.diags.Add(s.Span, "non-exhaustive match on %s: wildcard '_' arm required", scrutT)
+			m.Value = k.Value
+			break
+		}
+		if q := pat.Qualifier; len(q) > 0 {
+			ok := q[len(q)-1] == t.BaseName || q[len(q)-1] == t.Name
+			if len(q) == 2 && ok {
+				ip, isPkg := c.lookupImport(q[0])
+				ok = isPkg && ip.path == t.PkgPath
+			}
+			if !ok {
+				c.diags.Add(pat.Span, "pattern enum %q does not match scrutinee type %s", strings.Join(q, "."), t)
+			}
+		}
+		v, vIdx := t.VariantByName(pat.Name)
+		if v == nil {
+			return fail("enum %s has no variant %q", t, pat.Name)
+		}
+		m.Variant = vIdx
+		if pat.Binding != "" && v.Payload == nil {
+			c.diags.Add(pat.Span, "unit variant %s.%s has no payload to bind", t, v.Name)
 		}
 	}
+	return m, true
+}
+
+// patternConst gives the constant that a pattern names, `NAME` or `pkg.NAME`, for a value of type t, which is no enum.
+func (c *Checker) patternConst(pat ast.Pattern, t *Type) (k *Constant, ok bool) {
+	name := strings.Join(append(slices.Clone(pat.Qualifier), pat.Name), ".")
+	switch len(pat.Qualifier) {
+	case 0:
+		if _, _, isLocal := c.resolveLocal(name); !isLocal {
+			k, ok = c.lookupConst(name, pat.Span)
+		}
+	case 1:
+		if ip, isPkg := c.lookupImport(pat.Qualifier[0]); isPkg {
+			k = ip.consts[pat.Name]
+			ok = k != nil
+		}
+	}
+	switch {
+	case !ok || pat.Binding != "":
+		c.diags.Add(pat.Span, "%q is not a constant, and nothing else can be a pattern for %s by name", name, t)
+	case k == nil: // its own error has been reported
+	case k.Type != t:
+		c.diags.Add(pat.Span, "constant %s is of type %s and cannot match %s", name, k.Type, t)
+	default:
+		return k, true
+	}
+	return nil, false
 }
 
 // checkForEach checks `for x in v`, where v is a Slice<T> or has an accessor `borrow as_slice(self) -> Slice<T>`.

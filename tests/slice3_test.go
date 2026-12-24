@@ -211,10 +211,11 @@ fn main() -> i32 {
 		{
 			name: "aliasing let field and inout field",
 			src: `
-struct Pair { x: i32, y: i32 }
-fn f(a: i32, inout b: i32) {}
+struct N { n: i32 }
+struct Pair { x: N, y: N }
+fn f(a: N, inout b: N) {}
 fn main() -> i32 {
-    var p = Pair { x: 1, y: 2 }
+    var p = Pair { x: N { n: 1 }, y: N { n: 2 } }
     f(p.x, inout p.x)
     return 0
 }

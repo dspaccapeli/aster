@@ -248,6 +248,11 @@ func (p *Parser) parseMatch() ast.StmtID {
 	p.skipSemis()
 	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
 		pat, ok := p.parsePattern()
+		pats := []ast.Pattern{pat}
+		for ok && p.accept(lexer.Pipe) {
+			pat, ok = p.parsePattern()
+			pats = append(pats, pat)
+		}
 		if !ok {
 			p.advance()
 			p.skipSemis()
@@ -262,9 +267,9 @@ func (p *Parser) parseMatch() ast.StmtID {
 			end = p.file.Stmts[body].Span.End
 		}
 		arms = append(arms, ast.MatchArm{
-			Pattern: pat,
-			Body:    body,
-			Span:    diag.Span{File: pat.Span.File, Start: pat.Span.Start, End: end},
+			Patterns: pats,
+			Body:     body,
+			Span:     diag.Span{File: pat.Span.File, Start: pats[0].Span.Start, End: end},
 		})
 		p.accept(lexer.Comma)
 		p.skipSemis()
@@ -289,6 +294,9 @@ func (p *Parser) parsePattern() (ast.Pattern, bool) {
 	case lexer.IntLit:
 		p.advance()
 		return ast.Pattern{Kind: ast.PatInt, Span: tok.Span, Name: tok.Text}, true
+	case lexer.StrLit:
+		p.advance()
+		return ast.Pattern{Kind: ast.PatStr, Span: tok.Span, Name: tok.Text}, true
 	case lexer.KwTrue:
 		p.advance()
 		return ast.Pattern{Kind: ast.PatBool, Span: tok.Span, BoolVal: true}, true
@@ -300,17 +308,15 @@ func (p *Parser) parsePattern() (ast.Pattern, bool) {
 		if tok.Text == "_" {
 			return ast.Pattern{Kind: ast.PatWildcard, Span: tok.Span}, true
 		}
-		enumName := ""
-		varName := tok.Text
+		names := []string{tok.Text} // up to three: pkg.Enum.Variant
 		end := tok.Span.End
-		if p.accept(lexer.Dot) {
-			vTok, ok := p.expect(lexer.Ident)
+		for len(names) < 3 && p.accept(lexer.Dot) {
+			part, ok := p.expect(lexer.Ident)
 			if !ok {
 				return ast.Pattern{}, false
 			}
-			enumName = tok.Text
-			varName = vTok.Text
-			end = vTok.Span.End
+			names = append(names, part.Text)
+			end = part.Span.End
 		}
 		binding := ""
 		if p.accept(lexer.LParen) {
@@ -323,11 +329,11 @@ func (p *Parser) parsePattern() (ast.Pattern, bool) {
 			end = rp.Span.End
 		}
 		return ast.Pattern{
-			Kind:     ast.PatVariant,
-			Span:     diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: end},
-			EnumName: enumName,
-			Name:     varName,
-			Binding:  binding,
+			Kind:      ast.PatVariant,
+			Span:      diag.Span{File: tok.Span.File, Start: tok.Span.Start, End: end},
+			Qualifier: names[:len(names)-1],
+			Name:      names[len(names)-1],
+			Binding:   binding,
 		}, true
 	default:
 		p.diags.Add(tok.Span, "expected pattern, got %s", tok.Kind)

@@ -181,22 +181,31 @@ const (
 	PatWildcard PatternKind = iota
 	PatInt
 	PatBool
-	PatVariant
+	PatStr
+	PatVariant // a variant, or a constant if the matched value is not an enum
 )
 
 type Pattern struct {
-	Kind     PatternKind
-	Span     diag.Span
-	EnumName string // optional qualifier e.g. "ParseErr"
-	Name     string // variant name (PatVariant) or digits with optional '-' (PatInt)
-	BoolVal  bool   // PatBool
-	Binding  string // optional payload binding variable name
+	Kind      PatternKind
+	Span      diag.Span
+	Qualifier []string // what stands before Name: an enum, a package and an enum, or the package of a constant
+	Name      string   // name (PatVariant), digits with optional '-' (PatInt), or text (PatStr)
+	BoolVal   bool     // PatBool
+	Binding   string   // optional payload binding variable name
 }
 
 type MatchArm struct {
-	Pattern Pattern
-	Body    StmtID // single statement or StmtBlock
-	Span    diag.Span
+	Patterns []Pattern // at least one; `A | B` runs the arm for either, and then binds nothing
+	Body     StmtID    // single statement or StmtBlock
+	Span     diag.Span
+}
+
+// Binding is the name an arm gives to the payload it matched, or "".
+func (a MatchArm) Binding() string {
+	if len(a.Patterns) == 1 && a.Patterns[0].Kind == PatVariant && a.Patterns[0].Binding != "_" {
+		return a.Patterns[0].Binding
+	}
+	return ""
 }
 
 type Stmt struct {

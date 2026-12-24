@@ -38,6 +38,9 @@ func extractPath(checked *types.CheckedFile, eid ast.ExprID, mode ast.ParamMode)
 		}
 		return p
 	case ast.ExprIndex:
+		if checked.File.Exprs[e.RHS].Kind == ast.ExprRange && checked.ExprTypes[e.LHS] == types.Str {
+			return accessPath{mode: mode, span: e.Span} // a part of a text is a new value
+		}
 		// Dynamic index aliases the entire base container/slice.
 		p := extractPath(checked, e.LHS, mode)
 		p.truncated = true

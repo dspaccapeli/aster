@@ -132,6 +132,49 @@ func TestIntegerLiterals(t *testing.T) {
 	}
 }
 
+// A character literal is a number, so the parser and checker need not know about it.
+func TestCharacterLiterals(t *testing.T) {
+	toks, diags := scan(`'a' '+' ' ' '"' '\'' '\\' '\n' '\r' '\t' '\0' '/'`)
+	want := []string{"97", "43", "32", "34", "39", "92", "10", "13", "9", "0", "47"}
+	if diags.HasErrors() {
+		t.Fatalf("unexpected errors: %+v", diags.Diags)
+	}
+	for i, w := range want {
+		if toks[i].Kind != lexer.IntLit || toks[i].Text != w {
+			t.Errorf("literal %d: got %v %q, want %q", i, toks[i].Kind, toks[i].Text, w)
+		}
+	}
+	if len(toks) != len(want)+2 { // and the final semicolon and EOF
+		t.Errorf("got %d tokens: %+v", len(toks), toks)
+	}
+}
+
+func TestCharacterLiteralErrors(t *testing.T) {
+	for src, want := range map[string]string{
+		"''":      "needs a character",
+		"'''":     "for a quote",
+		"'ab'":    "holds one character",
+		"'fn'":    "holds one character",
+		"'é'":     "takes 2 bytes",
+		"'😀'":     "takes 4 bytes",
+		`'\q'`:    "unknown escape sequence",
+		`'\"'`:    "unknown escape sequence",
+		"'a\n":    "unterminated character literal",
+		"'a":      "unterminated character literal",
+		`'\`:      "unterminated character literal",
+		"'":       "unterminated character literal",
+		"'\xffa'": "holds one character",
+	} {
+		toks, diags := scan(src)
+		if len(diags.Diags) != 1 || !strings.Contains(diags.Diags[0].Msg, want) {
+			t.Errorf("%q: want one error containing %q, got %+v", src, want, diags.Diags)
+		}
+		if toks[0].Kind != lexer.IntLit {
+			t.Errorf("%q: got %v, want a number, so that the parser has nothing to add", src, toks[0].Kind)
+		}
+	}
+}
+
 func TestStringEscapes(t *testing.T) {
 	toks, diags := scan(`"a\n\t\r\"\\\0b"`)
 	if diags.HasErrors() {

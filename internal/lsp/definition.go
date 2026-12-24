@@ -326,8 +326,8 @@ func findLocalBinding(fs *diag.FileSet, file *ast.File, name string, off int) (d
 			walkExpr(s.Expr)
 			for _, arm := range s.Arms {
 				if spanContains(arm.Span, off) {
-					if arm.Pattern.Binding == name {
-						best = findIdentSpanIn(fs, arm.Pattern.Span, arm.Pattern.Binding)
+					if arm.Binding() == name {
+						best = findIdentSpanIn(fs, arm.Patterns[0].Span, name)
 						found = true
 					}
 					walkStmt(arm.Body)

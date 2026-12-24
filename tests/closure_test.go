@@ -209,11 +209,12 @@ fn main() -> i32 {
     apply(inout v, [v] |x| x + v)
     return v
 }`, `this closure captures "v" as read-only while it is already passed as inout`},
-		{"closure writes what the call also reads", closureHeader + `fn two(a: i32, f: inout fn()) {}
+		{"closure writes what the call also reads", closureHeader + `struct N { n: i32 }
+fn two(a: N, f: inout fn()) {}
 fn main() -> i32 {
-    var v: i32 = 1
-    two(v, [v] || { v += 1 })
-    return v
+    var v = N { n: 1 }
+    two(v, [v] || { v.n += 1 })
+    return v.n
 }`, `this closure captures "v" as inout while it is already passed as read-only`},
 		{"closure argument conflicts with a later argument", closureHeader + `fn two(f: fn(), inout a: i32) {}
 fn main() -> i32 {

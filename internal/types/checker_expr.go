@@ -213,7 +213,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 				t = Invalid
 				break
 			}
-			t = c.checkSliceLit(eid, e, elemT)
+			t = c.sliceLitType(e, elemT)
 			break
 		}
 		for _, a := range e.Args {
@@ -227,7 +227,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		if elemT == nil {
 			t = Invalid
 		} else {
-			t = c.checkSliceLit(eid, e, elemT)
+			t = c.sliceLitType(e, elemT)
 		}
 
 	case ast.ExprField:
@@ -320,7 +320,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			}
 			break
 		}
-		if recvT.Kind == KindStruct && recvT.Methods["borrow[]"] != nil {
+		if recvT.Methods["borrow[]"] != nil {
 			sig := recvT.Methods["borrow[]"]
 			c.checkMethodVisible(recvT, sig, e.Span)
 			c.requireUnsafe(sig, e.Span)
@@ -377,6 +377,14 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		dstT := c.resolveType(e.CastType)
 		srcT := c.checkExpr(e.LHS, c.castHint(e.LHS, dstT))
 		if srcT == Invalid || dstT == Invalid {
+			t = Invalid
+			break
+		}
+		if v := srcT.payloadVariant(); srcT.Kind == KindEnum && dstT.IsInt() && v == "" {
+			t = dstT // the variant's position, counted from 0
+			break
+		} else if srcT.Kind == KindEnum && dstT.IsInt() {
+			c.diags.Add(e.Span, "cannot cast from %s to %s: only an enum without payloads is a number, and its variant %s has one", srcT, dstT, v)
 			t = Invalid
 			break
 		}
@@ -447,6 +455,16 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 
 	c.checked.ExprTypes[eid] = t
 	return t
+}
+
+// payloadVariant is the name of an enum's first variant that has a payload, or "".
+func (t *Type) payloadVariant() string {
+	for _, v := range t.Variants {
+		if v.Payload != nil {
+			return v.Name
+		}
+	}
+	return ""
 }
 
 func (c *Checker) useConst(eid ast.ExprID, k *Constant) *Type {

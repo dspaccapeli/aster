@@ -4,6 +4,7 @@
 
 ; Literals
 (string_literal) @string
+(character_literal) @character
 (escape_sequence) @string.escape
 (integer_literal) @number
 (float_literal) @number.float
@@ -15,10 +16,9 @@
   name: (identifier) @attribute)
 
 ; Keywords
-[
-  "import"
-  "as"
-] @keyword.import
+"import" @keyword.import
+
+"as" @keyword.operator
 
 [
   "extern"
@@ -52,6 +52,7 @@
 "return" @keyword.return
 
 (param_mode) @keyword.modifier
+"sink" @keyword.modifier
 (visibility_modifier) @keyword.modifier
 
 ; Built-in & User Types
@@ -81,6 +82,8 @@
 ; Enum variants
 (enum_variant
   name: (identifier) @constant)
+(variant_pattern
+  package: (identifier) @module)
 (variant_pattern
   enum: (identifier) @type)
 (variant_pattern

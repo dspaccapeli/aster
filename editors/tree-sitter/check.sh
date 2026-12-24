@@ -1,9 +1,10 @@
 #!/bin/sh
 # Check the Tree-sitter grammar against the Aster sources in this repository.
 #
-#   1. tree-sitter generate (writes src/, which git ignores)
-#   2. parse every tracked .aster file; fail on any ERROR or MISSING node
-#   3. run queries/highlights.scm over the same files; fail if the query
+#   1. tree-sitter generate (writes src/, where git ignores all but scanner.c)
+#   2. compare the trees of the cases in test/corpus/ with those written there
+#   3. parse every tracked .aster file; fail on any ERROR or MISSING node
+#   4. run queries/highlights.scm over the same files; fail if the query
 #      names a node, field or token that the grammar does not have
 #
 # Needs tree-sitter-cli on PATH (the version pinned in package.json) and a
@@ -42,6 +43,9 @@ fi
 
 echo "== tree-sitter generate"
 tree-sitter generate
+
+echo "== tree-sitter test"
+tree-sitter test --rebuild --config-path "$tmp/config.json"
 
 echo "== tree-sitter parse ($count files)"
 tree-sitter parse --quiet --rebuild --config-path "$tmp/config.json" \

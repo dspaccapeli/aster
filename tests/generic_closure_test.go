@@ -190,11 +190,12 @@ fn main() -> i32 {
     add_to(inout p.a, [p] |x| x + read(p))
     return 0
 }`, `aliasing violation`},
-		{"closure writes a field the call reads", `struct P { a: i32, b: i32 }
-fn two(a: i32, f: inout fn()) {}
+		{"closure writes a field the call reads", `struct N { n: i32 }
+struct P { a: N, b: i32 }
+fn two(a: N, f: inout fn()) {}
 fn main() -> i32 {
-    var p = P { a: 1, b: 2 }
-    two(p.a, [p] || { p.a = 5 })
+    var p = P { a: N { n: 1 }, b: 2 }
+    two(p.a, [p] || { p.a.n = 5 })
     return 0
 }`, `aliasing violation`},
 	}

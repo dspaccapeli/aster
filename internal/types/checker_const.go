@@ -60,12 +60,9 @@ func (c *Checker) evalConst(d ast.Decl) *Constant {
 	var bad *ast.Expr
 	c.file.AnyExpr(d.Value, func(_ ast.ExprID, e ast.Expr) bool {
 		switch e.Kind {
-		case ast.ExprIntLit, ast.ExprFloatLit, ast.ExprBoolLit, ast.ExprStrLit, ast.ExprIdent, ast.ExprUnary, ast.ExprBinary, ast.ExprCast:
+		case ast.ExprIntLit, ast.ExprFloatLit, ast.ExprBoolLit, ast.ExprStrLit, ast.ExprIdent, ast.ExprUnary, ast.ExprBinary, ast.ExprCast,
+			ast.ExprField: // pkg.NAME, or Enum.Variant for `Enum.Variant as i32`; there is nothing else to take a field of
 			return false
-		case ast.ExprField: // pkg.NAME
-			if lhs := c.file.Exprs[e.LHS]; lhs.Kind == ast.ExprIdent && c.imported[lhs.Text] != nil {
-				return false
-			}
 		}
 		bad = &e
 		return true
@@ -150,6 +147,9 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 		return &pkg.ConstValue{Bool: e.BoolVal}
 	case ast.ExprStrLit:
 		return &pkg.ConstValue{Str: e.Text}
+
+	case ast.ExprField:
+		return &pkg.ConstValue{Int: big.NewInt(int64(c.checked.VariantExprs[eid].VariantIdx))}
 
 	case ast.ExprUnary:
 		x := c.eval(e.LHS)

@@ -1,0 +1,215 @@
+================================================================================
+Bitwise operators bind like the arithmetic ones
+================================================================================
+
+fn f() {
+    a = x & 1 == 0
+    a = b + c >> d
+    a = b | c * d ^ e
+    a = b << 2 % c
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (integer_literal))
+          (integer_literal)))
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (identifier)
+          (binary_expression
+            (identifier)
+            (identifier))))
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (binary_expression
+              (identifier)
+              (identifier)))
+          (identifier)))
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (identifier)
+            (integer_literal))
+          (identifier))))))
+
+================================================================================
+Comparisons, && and ||, and ranges
+================================================================================
+
+fn f() {
+    a = b == c && d < e || f
+    a = b + 1..c * 2
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (binary_expression
+              (identifier)
+              (identifier))
+            (binary_expression
+              (identifier)
+              (identifier)))
+          (identifier)))
+      (assignment_statement
+        (identifier)
+        (range_expression
+          (binary_expression
+            (identifier)
+            (integer_literal))
+          (binary_expression
+            (identifier)
+            (integer_literal)))))))
+
+================================================================================
+Unary operators, casts and ?
+================================================================================
+
+fn f() {
+    a = -b as u64 * ^c
+    a = !d?.e[0]
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (cast_expression
+            (unary_expression
+              (identifier))
+            (named_type
+              (identifier)))
+          (unary_expression
+            (identifier))))
+      (assignment_statement
+        (identifier)
+        (unary_expression
+          (index_expression
+            (field_expression
+              (try_expression
+                (identifier))
+              (identifier))
+            (integer_literal)))))))
+
+================================================================================
+Shifts and the end of nested type arguments
+================================================================================
+
+fn f() {
+    a = b < c >> d
+    a = Vec<Vec<i32>>.new()
+    a = b as Vec<Vec<i32>>
+    a >>= 2
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (identifier)
+          (binary_expression
+            (identifier)
+            (identifier))))
+      (assignment_statement
+        (identifier)
+        (call_expression
+          (field_expression
+            (identifier)
+            (type_arguments
+              (named_type
+                (identifier)
+                (type_arguments
+                  (named_type
+                    (identifier)))))
+            (identifier))
+          (argument_list)))
+      (assignment_statement
+        (identifier)
+        (cast_expression
+          (identifier)
+          (named_type
+            (identifier)
+            (type_arguments
+              (named_type
+                (identifier)
+                (type_arguments
+                  (named_type
+                    (identifier))))))))
+      (assignment_statement
+        (identifier)
+        (integer_literal)))))
+
+================================================================================
+A type after `as` takes the type arguments that follow
+================================================================================
+
+fn f() {
+    a = b as Vec<c>
+    d > e
+    a = (b as usize) < c
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (cast_expression
+          (identifier)
+          (named_type
+            (identifier)
+            (type_arguments
+              (named_type
+                (identifier))))))
+      (expression_statement
+        (binary_expression
+          (identifier)
+          (identifier)))
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (parenthesized_expression
+            (cast_expression
+              (identifier)
+              (named_type
+                (identifier))))
+          (identifier))))))

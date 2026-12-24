@@ -1,6 +1,6 @@
-// std/fs: files, directories, and metadata.
+// std/fs: files, directories, metadata, and paths (path.aster).
 //
-//     let text = fs.read_file("notes.txt")?
+//     let text = fs.read_file(fs.join([dir, "notes.txt"]))?
 //     let _ = fs.write_file("copy.txt", text)?
 //
 // Errors are values: every operation returns Result<..., fs.Error> whose Error prints as
@@ -8,6 +8,8 @@
 
 import "std/core"
 import "std/io"
+import "std/os"
+import "std/text"
 import "std/vec"
 
 extern "C" fn aster_fs_open(path: str, mode: i32) -> i32
@@ -17,9 +19,14 @@ extern "C" fn aster_fs_write(fd: i32, s: str) -> i64
 extern "C" fn aster_fs_seek(fd: i32, offset: i64, whence: i32) -> i64
 extern "C" fn aster_fs_sync(fd: i32) -> i32
 extern "C" fn aster_fs_close(fd: i32)
-extern "C" fn aster_fs_stat(fd: i32, path: str, inout size_bytes: u64, inout mode_bits: u32, inout kind: i32, inout mtime: i64) -> i32
+extern "C" fn aster_fs_stat(fd: i32, path: str, follow: bool, inout size_bytes: u64, inout mode_bits: u32, inout kind: i32, inout mtime: i64) -> i32
 extern "C" fn aster_fs_remove(path: str) -> i32
 extern "C" fn aster_fs_remove_dir(path: str) -> i32
+extern "C" fn aster_fs_remove_all(path: str) -> i32
+extern "C" fn aster_fs_symlink(target: str, path: str) -> i32
+extern "C" fn aster_fs_read_link(path: str) -> Ptr<u8>
+extern "C" fn aster_fs_real_path(path: str) -> Ptr<u8>
+extern "C" fn aster_fs_make_temp(prefix: str, dir: bool) -> Ptr<u8>
 extern "C" fn aster_fs_rename(from: str, to: str) -> i32
 extern "C" fn aster_fs_mkdir(path: str) -> i32
 extern "C" fn aster_fs_dir_open(path: str) -> Ptr<u8>
@@ -49,6 +56,11 @@ pub enum Op {
     Rename,
     Mkdir,
     ReadDir,
+    Symlink,
+    ReadLink,
+    RealPath,
+    MakeTemp,
+    Abs,
 }
 
 @copy
@@ -64,6 +76,11 @@ impl Error {
 
     pub fn code(self) -> i32 {
         return self.code
+    }
+
+    // Whether the file or directory does not exist.
+    pub fn is_not_found(self) -> bool {
+        return self.code == 2 // ENOENT, everywhere
     }
 }
 
@@ -81,6 +98,11 @@ impl core.Display for Error {
             Op.Rename => b.push("rename: ")
             Op.Mkdir => b.push("mkdir: ")
             Op.ReadDir => b.push("read_dir: ")
+            Op.Symlink => b.push("symlink: ")
+            Op.ReadLink => b.push("read_link: ")
+            Op.RealPath => b.push("real_path: ")
+            Op.MakeTemp => b.push("make_temp: ")
+            Op.Abs => b.push("abs: ")
         }
         unsafe { b.push(aster_errno_text(self.code)) }
     }
@@ -98,6 +120,14 @@ fn check(op: Op, n: i64) -> Result<u64, Error> {
 fn done(op: Op, rc: i32) -> Result<bool, Error> {
     check(op, rc as i64)?
     return Result.Ok(true)
+}
+
+// The same for a call that gives a path, or null after an error.
+unsafe fn taken(op: Op, p: Ptr<u8>) -> Result<str, Error> {
+    if p.is_null() {
+        return Result.Err(Error { op: op, code: aster_errno_last() })
+    }
+    return Result.Ok(aster_cstr_take(p))
 }
 
 // Metadata for a filesystem entry.
@@ -231,16 +261,16 @@ impl File {
 
     // Returns metadata for this open file.
     pub fn metadata(self) -> Result<Metadata, Error> {
-        return stat_at(self.fd, "")
+        return stat_at(self.fd, "", true)
     }
 }
 
-fn stat_at(fd: i32, path: str) -> Result<Metadata, Error> {
+fn stat_at(fd: i32, path: str, follow: bool) -> Result<Metadata, Error> {
     var size_bytes: u64 = 0
     var mode_bits: u32 = 0
     var kind: i32 = 0
     var mtime: i64 = 0
-    unsafe { done(Op.Stat, aster_fs_stat(fd, path, inout size_bytes, inout mode_bits, inout kind, inout mtime))? }
+    unsafe { done(Op.Stat, aster_fs_stat(fd, path, follow, inout size_bytes, inout mode_bits, inout kind, inout mtime))? }
     return Result.Ok(Metadata { size_bytes: size_bytes, mode_bits: mode_bits, kind: kind, mtime: mtime })
 }
 
@@ -264,9 +294,14 @@ pub fn append_file(path: str, data: str) -> Result<usize, Error> {
     return f.write(data)
 }
 
-// Returns metadata for `path`.
+// Returns metadata for `path`, or for what it leads to if it is a symlink.
 pub fn metadata(path: str) -> Result<Metadata, Error> {
-    return stat_at(-1, path)
+    return stat_at(-1, path, true)
+}
+
+// Returns metadata for `path` itself, even if it is a symlink.
+pub fn symlink_metadata(path: str) -> Result<Metadata, Error> {
+    return stat_at(-1, path, false)
 }
 
 // Reports whether `path` exists (following symlinks).
@@ -282,6 +317,21 @@ pub fn remove(path: str) -> Result<bool, Error> {
 // Removes an empty directory.
 pub fn remove_dir(path: str) -> Result<bool, Error> {
     unsafe { return done(Op.Remove, aster_fs_remove_dir(path)) }
+}
+
+// Removes `path` and, if it is a directory, everything in it. Symlinks are removed, not followed. Succeeds if there is nothing.
+pub fn remove_all(path: str) -> Result<bool, Error> {
+    unsafe { return done(Op.Remove, aster_fs_remove_all(path)) }
+}
+
+// Makes a symlink at `path` that leads to `target`.
+pub fn symlink(target: str, path: str) -> Result<bool, Error> {
+    unsafe { return done(Op.Symlink, aster_fs_symlink(target, path)) }
+}
+
+// The path that the symlink at `path` leads to, as it is written there.
+pub fn read_link(path: str) -> Result<str, Error> {
+    unsafe { return taken(Op.ReadLink, aster_fs_read_link(path)) }
 }
 
 // Renames or moves a file or directory.
@@ -316,7 +366,7 @@ pub fn mkdir_all(path: str) -> Result<bool, Error> {
         return Result.Ok(true)
     }
     for i in 1..path.len() {
-        if path[i] == 47 {
+        if path[i] == '/' {
             ensure_dir(path[0..i])?
         }
     }
@@ -346,6 +396,54 @@ pub fn read_dir(path: str) -> Result<vec.Vec<str>, Error> {
         }
         return Result.Ok(names)
     }
+}
+
+// Calls `visit` for `path` and, if it is a directory, for everything in it, in the order of their names, a directory before what
+// is in it. It gets each path, `path` joined with the names below it, and the metadata. If it returns false for a directory,
+// that one is not entered. Symlinks are visited, but not followed.
+//
+//     fs.walk("src", [sources] |path, m| {
+//         if m.is_file() && fs.ext(path) == ".aster" { sources.push(path) }
+//         return fs.base(path) != "target"
+//     })?
+pub fn walk(path: str, visit: inout fn(str, Metadata) -> bool) -> Result<bool, Error> {
+    let m = symlink_metadata(path)?
+    if !visit(path, m) || !m.is_dir() {
+        return Result.Ok(true)
+    }
+    var names = read_dir(path)?
+    names.sort()
+    for name in names {
+        walk(join([path, name]), inout visit)?
+    }
+    return Result.Ok(true)
+}
+
+// The directory for temporary files: the one that $TMPDIR names, or /tmp.
+pub fn temp_dir() -> str {
+    match os.env("TMPDIR") {
+        Option.Some(dir) => {
+            if dir != "" {
+                return dir
+            }
+        }
+        Option.None => {}
+    }
+    return "/tmp"
+}
+
+// Makes a new directory in `parent` that only this user can enter, and returns its path. Its name is `prefix` and some more
+// characters, such that nothing else has it.
+//
+//     let dir = fs.make_temp_dir(fs.temp_dir(), "build-")?
+pub fn make_temp_dir(parent: str, prefix: str) -> Result<str, Error> {
+    unsafe { return taken(Op.MakeTemp, aster_fs_make_temp(text.format("{}/{}", [parent, prefix]), true)) }
+}
+
+// The same for an empty file. To replace a file at once, so that nobody ever reads half of it, write to a temporary file in its
+// directory and `rename` that.
+pub fn make_temp_file(parent: str, prefix: str) -> Result<str, Error> {
+    unsafe { return taken(Op.MakeTemp, aster_fs_make_temp(text.format("{}/{}", [parent, prefix]), false)) }
 }
 
 fn io_result(n: i64) -> Result<usize, io.Error> {
