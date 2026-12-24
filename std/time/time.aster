@@ -200,6 +200,15 @@ impl core.Ord for Instant {
     }
 }
 
+// secs * per + part, where part is less than per. Before 1970 it counts back from the end of the second: secs * per can be
+// too low for an i64 although the sum is not.
+fn since_unix(secs: i64, part: i64, per: i64) -> i64 {
+    if secs < 0 {
+        return (secs + 1) * per + (part - per)
+    }
+    return secs * per + part
+}
+
 // A wall-clock timestamp relative to the Unix epoch (1970-01-01T00:00:00Z).
 // Not monotonic: system clock adjustments can move it forwards or backwards.
 @copy
@@ -240,12 +249,12 @@ impl SystemTime {
 
     // Panics if it does not fit, which takes a date some 300 million years away.
     pub fn unix_millis(self) -> i64 {
-        return self.secs * 1000 + ((self.nanos / 1000000) as i64)
+        return since_unix(self.secs, (self.nanos / 1000000) as i64, 1000)
     }
 
     // Panics if it does not fit: before the year 1677 and after 2262.
     pub fn unix_nanos(self) -> i64 {
-        return self.secs * 1000000000 + (self.nanos as i64)
+        return since_unix(self.secs, self.nanos as i64, 1000000000)
     }
 
     // Duration from `earlier` to `self`, or None if `earlier` is later than `self` or overflows Duration.
