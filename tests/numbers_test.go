@@ -2,8 +2,10 @@ package tests
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -265,5 +267,75 @@ func TestNumberAndConstantErrors(t *testing.T) {
 	err := driver.CheckProject(root, "app", packageOptions(t))
 	if err == nil || !strings.Contains(err.Error(), `exports no constant or plain function "HIDDEN"`) {
 		t.Errorf("private constant: got %v", err)
+	}
+}
+
+// Floats print as the shortest decimal that reads back as the same number, which is what Go's strconv finds.
+func TestFloatTextAgreesWithGo(t *testing.T) {
+	src := `import "std/io"
+
+fn main() -> i32 {
+    var x: u64 = 88172645463325252
+    for i in 0..3000 {
+        x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+        var v = (x >> 11) as f64 / 9007199254740992.0
+        for j in 0..i % 30 { v = v / 1e11 }
+        io.println(v)
+        io.println(1.0 / v)
+        io.println(v as f32)
+        io.println((x % 1000000) as f64 / -100.0)
+        io.println((x % 1000000) as f32 / 100.0)
+        io.println((x >> (i % 64)) as f64)
+        io.println((x >> (i % 64)) as f32)
+    }
+    io.println(-0.0)
+    return 0
+}
+`
+	text := func(v float64, bits int) string {
+		if math.IsInf(v, 0) {
+			return "inf"
+		}
+		exp := 0
+		if v != 0 {
+			_, e, _ := strings.Cut(strconv.FormatFloat(v, 'e', -1, bits), "e")
+			exp, _ = strconv.Atoi(e)
+		}
+		if exp < -5 || exp >= 21 {
+			return strconv.FormatFloat(v, 'e', -1, bits)
+		}
+		if v == math.Trunc(v) {
+			return strconv.FormatFloat(v, 'f', 0, bits) // all the digits, where Go's shortest has zeros
+		}
+		return strconv.FormatFloat(v, 'f', -1, bits)
+	}
+	var want strings.Builder
+	x := uint64(88172645463325252)
+	for i := range 3000 {
+		x = x*6364136223846793005 + 1442695040888963407
+		v := float64(x>>11) / 9007199254740992
+		for range i % 30 {
+			v = v / 1e11
+		}
+		n := x % 1000000
+		for _, f := range []float64{v, 1 / v} {
+			want.WriteString(text(f, 64) + "\n")
+		}
+		want.WriteString(text(float64(float32(v)), 32) + "\n")
+		want.WriteString(text(float64(n)/-100, 64) + "\n")
+		want.WriteString(text(float64(float32(n)/100), 32) + "\n")
+		want.WriteString(text(float64(x>>(i%64)), 64) + "\n")
+		want.WriteString(text(float64(float32(x>>(i%64))), 32) + "\n")
+	}
+	want.WriteString("-0\n")
+	code, out := runSanitized(t, sanitizedProgram(t, src, "undefined"))
+	got, lines := strings.Split(out, "\n"), strings.Split(want.String(), "\n")
+	if code != 0 || len(got) != len(lines) {
+		t.Fatalf("exit %d with %d lines, want %d", code, len(got), len(lines))
+	}
+	for i := range lines {
+		if got[i] != lines[i] {
+			t.Fatalf("line %d: got %s, want %s", i, got[i], lines[i])
+		}
 	}
 }

@@ -11,6 +11,7 @@
 #define _DEFAULT_SOURCE 1
 #endif
 
+#include <float.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdatomic.h>
@@ -127,7 +128,7 @@ static inline AsterStr aster_str_lit(const char* ptr, size_t len) {
 }
 
 /* What a panic in this header calls it. __FILE__ would say where the runtime was when the object was compiled. */
-#define ASTER_RUNTIME_H "runtime/runtime.h"
+#define ASTER_RUNTIME_FILE "runtime/runtime.h"
 
 _Noreturn static inline void aster_panic(const char* msg, const char* file, int line) {
     fflush(stdout);
@@ -360,22 +361,42 @@ static inline void aster_format_float(char* buf, double v, bool single) {
         strcpy(buf, v != v ? "nan" : v < 0 ? "-inf" : "inf");
         return;
     }
-    int digits = 1;
-    for (; digits <= 17; digits++) {
+    if (v > -1e15 && v < 1e15 && v == (double)(int64_t)v && (v != 0 || 1 / v > 0)) { /* and not -0 */
+        snprintf(buf, ASTER_FLOAT_BUF, "%lld", (long long)v);
+        return;
+    }
+    /* Reading any decimal of so many digits as a number and writing that with as many gives the decimal again. So if a shorter
+       one reads back as v, then this one is the same with zeros after it, and there is no need to try them all. Only the
+       numbers closest to 0 have less precision. */
+    int sure = single ? FLT_DIG : DBL_DIG, most = single ? FLT_DECIMAL_DIG : DBL_DECIMAL_DIG;
+    double tiny = single ? FLT_MIN : DBL_MIN;
+    int digits = v > -tiny && v < tiny ? 1 : sure;
+    for (;; digits++) {
         snprintf(buf, ASTER_FLOAT_BUF, "%.*e", digits - 1, v);
-        if (single ? strtof(buf, NULL) == (float)v : strtod(buf, NULL) == v) break;
+        if (digits == most || (single ? strtof(buf, NULL) == (float)v : strtod(buf, NULL) == v)) break;
     }
-    int exp = atoi(strchr(buf, 'e') + 1);
-    if (exp >= -5 && exp < 21) { /* otherwise keep the exponent */
-        int decimals = digits - 1 - exp;
-        snprintf(buf, ASTER_FLOAT_BUF, "%.*f", decimals > 0 ? decimals : 0, v);
+    char* e = strchr(buf, 'e');
+    int exp = atoi(e + 1);
+    char* end = e; /* of the digits, without the zeros */
+    while (digits > 1 && end[-1] == '0') {
+        end--;
+        digits--;
     }
+    if (digits == 1 && end[-1] == '.') {
+        end--;
+    }
+    if (exp < -5 || exp >= 21) { /* keep the exponent */
+        memmove(end, e, strlen(e) + 1);
+        return;
+    }
+    int decimals = digits - 1 - exp;
+    snprintf(buf, ASTER_FLOAT_BUF, "%.*f", decimals > 0 ? decimals : 0, v);
 }
 
 static inline void* aster_alloc(size_t size) {
     void* p = malloc(size == 0 ? 1 : size);
     if (!p) {
-        aster_panic("out of memory", ASTER_RUNTIME_H, __LINE__);
+        aster_panic("out of memory", ASTER_RUNTIME_FILE, __LINE__);
     }
     return p;
 }
@@ -383,7 +404,7 @@ static inline void* aster_alloc(size_t size) {
 static inline void* aster_realloc(void* ptr, size_t size) {
     void* p = realloc(ptr, size == 0 ? 1 : size);
     if (!p) {
-        aster_panic("out of memory", ASTER_RUNTIME_H, __LINE__);
+        aster_panic("out of memory", ASTER_RUNTIME_FILE, __LINE__);
     }
     return p;
 }
@@ -471,7 +492,7 @@ static inline AsterStr aster_str_from_bytes(const uint8_t* src, size_t len) {
         return aster_str_short((const char*)src, len);
     }
     if (len > PTRDIFF_MAX - sizeof(AsterTextBlock) - 1) {
-        aster_panic("allocation too large", ASTER_RUNTIME_H, __LINE__);
+        aster_panic("allocation too large", ASTER_RUNTIME_FILE, __LINE__);
     }
     AsterTextBlock* b = (AsterTextBlock*)aster_alloc(sizeof(AsterTextBlock) + len + 1);
     memcpy(b->bytes, src, len);
