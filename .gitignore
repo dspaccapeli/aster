@@ -12,4 +12,5 @@ docs/slices/
 /aster
 /hello
 /examples/parallel_workers/app/app
-editors/tree-sitter/src/
+editors/tree-sitter/src/*
+!editors/tree-sitter/src/scanner.c

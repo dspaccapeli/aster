@@ -1,4 +1,5 @@
 editors/tree-sitter/src/** linguist-generated=true
+editors/tree-sitter/src/scanner.c -linguist-generated
 
 # GitHub has no Aster grammar: highlight as Sway, the closest match, and keep it out of the language stats.
 *.aster linguist-language=Sway -linguist-detectable

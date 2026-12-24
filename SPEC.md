@@ -259,7 +259,7 @@ them from its payload: `Tree.Node(5)` is a `Tree<i32>`. Another package names th
 Strictly **forward-only** (single pass, no unification or backtracking):
 - All function signatures, struct fields, and enum payloads require explicit types.
 - `let x = expr` and `var x = expr` synthesize the type from `expr`.
-- Generic type arguments are inferred from argument types when unambiguous, or written explicitly (`foo<i32>(x)`).
+- The type arguments of a generic function are inferred from its arguments. Those of a generic type can be written: `Vec<i32>.new()` (§3.3).
 
 ### 3.6 Typed pointers (`Ptr<T>`)
 A pointer is made by a function of its type, or from a place by `ptr_mut`:

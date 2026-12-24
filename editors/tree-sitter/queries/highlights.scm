@@ -16,10 +16,9 @@
   name: (identifier) @attribute)
 
 ; Keywords
-[
-  "import"
-  "as"
-] @keyword.import
+"import" @keyword.import
+
+"as" @keyword.operator
 
 [
   "extern"
@@ -53,6 +52,7 @@
 "return" @keyword.return
 
 (param_mode) @keyword.modifier
+"sink" @keyword.modifier
 (visibility_modifier) @keyword.modifier
 
 ; Built-in & User Types

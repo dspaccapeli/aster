@@ -1,0 +1,137 @@
+================================================================================
+Comments nest
+================================================================================
+
+/* a /* b */ // c */
+fn f() {}
+/***/ // d
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (block_comment)
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block))
+  (block_comment)
+  (line_comment))
+
+================================================================================
+Comment signs in a text
+================================================================================
+
+fn f() {
+    a = "/* b */ // c"
+    a = "\"/*\n"
+    a = ""
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (string_literal))
+      (assignment_statement
+        (identifier)
+        (string_literal
+          (escape_sequence)
+          (escape_sequence)))
+      (assignment_statement
+        (identifier)
+        (string_literal)))))
+
+================================================================================
+Character literals
+================================================================================
+
+fn f() {
+    a = 'b' - '\n'
+    a = ' ' + '\'' + '/'
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (character_literal)
+          (character_literal
+            (escape_sequence))))
+      (assignment_statement
+        (identifier)
+        (binary_expression
+          (binary_expression
+            (character_literal)
+            (character_literal
+              (escape_sequence)))
+          (character_literal))))))
+
+================================================================================
+Patterns
+================================================================================
+
+fn f() {
+    match a {
+        'a' | 'b' => c
+        "d" | "e" => c
+        MAX | lib.MAX => c
+        lib.E.V(d) => d
+        E.V(_) | W => c
+    }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (match_statement
+        (identifier)
+        (match_arm
+          (character_literal)
+          (character_literal)
+          (expression_statement
+            (identifier)))
+        (match_arm
+          (string_literal)
+          (string_literal)
+          (expression_statement
+            (identifier)))
+        (match_arm
+          (variant_pattern
+            (identifier))
+          (variant_pattern
+            (identifier)
+            (identifier))
+          (expression_statement
+            (identifier)))
+        (match_arm
+          (variant_pattern
+            (identifier)
+            (identifier)
+            (identifier)
+            (identifier))
+          (expression_statement
+            (identifier)))
+        (match_arm
+          (variant_pattern
+            (identifier)
+            (identifier)
+            (identifier))
+          (variant_pattern
+            (identifier))
+          (expression_statement
+            (identifier)))))))

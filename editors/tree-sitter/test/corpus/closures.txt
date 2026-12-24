@@ -1,0 +1,90 @@
+================================================================================
+A capture list is not a slice literal
+================================================================================
+
+fn f() {
+    a = [b] |x| x > b
+    a = [b, sink c] || b | c
+    a = [b, c]
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (closure_expression
+          (capture_list
+            (capture_item
+              (identifier)))
+          (closure_parameters
+            (closure_parameter
+              (identifier)))
+          (binary_expression
+            (identifier)
+            (identifier))))
+      (assignment_statement
+        (identifier)
+        (closure_expression
+          (capture_list
+            (capture_item
+              (identifier))
+            (capture_item
+              (identifier)))
+          (closure_parameters)
+          (binary_expression
+            (identifier)
+            (identifier))))
+      (assignment_statement
+        (identifier)
+        (slice_literal
+          (identifier)
+          (identifier))))))
+
+================================================================================
+Closures reach as far as they can
+================================================================================
+
+fn f() {
+    a = |x, y: i32| x + y..b
+    foo(|| { b }, c)
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (assignment_statement
+        (identifier)
+        (closure_expression
+          (closure_parameters
+            (closure_parameter
+              (identifier))
+            (closure_parameter
+              (identifier)
+              (named_type
+                (identifier))))
+          (range_expression
+            (binary_expression
+              (identifier)
+              (identifier))
+            (identifier))))
+      (expression_statement
+        (call_expression
+          (identifier)
+          (argument_list
+            (argument
+              (closure_expression
+                (closure_parameters)
+                (block
+                  (expression_statement
+                    (identifier)))))
+            (argument
+              (identifier))))))))
