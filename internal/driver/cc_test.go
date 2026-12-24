@@ -103,9 +103,6 @@ func TestProfileFlags(t *testing.T) {
 	default:
 		t.Errorf("clang release builds without LTO")
 	}
-	if f := (CCConfig{Compiler: "tcc", Release: true}).flags(false); len(f) != 0 {
-		t.Errorf("tcc takes no flags: %v", f)
-	}
 }
 
 // Release builds use ThinLTO only with an lld that can read clang's bitcode: clang's own, from the same LLVM release or

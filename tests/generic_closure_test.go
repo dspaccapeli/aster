@@ -1,9 +1,6 @@
 package tests
 
 import (
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -487,35 +484,5 @@ func TestLentClosureInsideGenericSinkFn(t *testing.T) {
 		if code != 0 || out != want {
 			t.Fatalf("sanitizer %q: exit %d, output %q, want %q", san, code, out, want)
 		}
-	}
-}
-
-// The dev backend is tcc. It is not installed everywhere, so this runs only when it is on PATH.
-func TestClosureProgramsBuildWithTCC(t *testing.T) {
-	tcc, err := exec.LookPath("tcc")
-	if err != nil {
-		t.Skip("tcc not installed")
-	}
-	rt, _ := filepath.Abs("../runtime")
-	std, _ := filepath.Abs("../std")
-	for name, src := range map[string]string{
-		"closures":         closuresProgram,
-		"generic closures": genericClosuresProgram,
-		"named and fields": namedFnAndFieldCaptureProgram,
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := filepath.Join(t.TempDir(), "app")
-			_ = os.MkdirAll(dir, 0755)
-			_ = os.WriteFile(filepath.Join(dir, "main.aster"), []byte(src), 0644)
-			bin := filepath.Join(t.TempDir(), "bin")
-			if _, err := driver.BuildProject(filepath.Dir(dir), "app", driver.Options{
-				RuntimeDir: rt, StdDir: std, CacheDir: filepath.Join(t.TempDir(), "cache"), Output: bin, CC: tcc,
-			}); err != nil {
-				t.Fatalf("tcc build failed:\n%v", err)
-			}
-			if code := runBin(t, bin); code != 42 {
-				t.Fatalf("exit code = %d, want 42", code)
-			}
-		})
 	}
 }

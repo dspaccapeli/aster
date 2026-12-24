@@ -19,10 +19,10 @@ const version = "aster v0.0.6"
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  aster init   [name]")
-	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release | --debug-std] [--timings] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
-	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release | --debug-std] [--timings] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined] [-- args...]")
+	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir]")
-	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release | --debug-std] [--cc=clang|gcc|tcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
 	fmt.Fprintln(w, "  aster vendor [project-dir]")
 	fmt.Fprintln(w, "  aster lsp")

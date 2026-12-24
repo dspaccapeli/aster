@@ -130,20 +130,9 @@ static inline size_t aster_slice_range_check(size_t lo, size_t hi, size_t len, c
    their one compiled copy in core.c: optimized code inlines them, and a dev build calls that copy, which is optimized.
    Inlining them at -O0 too made objects 2.3 times as big, and programs slower than the calls do. */
 _Noreturn void aster_overflow(const char* op, const char* file, int line);
-#ifdef __TINYC__ /* has no overflow builtins */
-#define ASTER_SIGNED(T) ((T)-1 < 0)
-#define ASTER_OVERFLOWS_add(T, a, b, r) \
-    (*(r) = (T)((uint64_t)(a) + (uint64_t)(b)), ASTER_SIGNED(T) ? (((a) ^ *(r)) & ((b) ^ *(r))) < 0 : *(r) < (a))
-#define ASTER_OVERFLOWS_sub(T, a, b, r) \
-    (*(r) = (T)((uint64_t)(a) - (uint64_t)(b)), ASTER_SIGNED(T) ? (((a) ^ (b)) & ((a) ^ *(r))) < 0 : (a) < (b))
-#define ASTER_OVERFLOWS_mul(T, a, b, r) \
-    (*(r) = (T)((uint64_t)(a) * (uint64_t)(b)), \
-     ASTER_SIGNED(T) && (a) == (T)-1 ? (b) != 0 && *(r) == (b) : (a) != 0 && (T)(*(r) / (a)) != (b))
-#else
 #define ASTER_OVERFLOWS_add(T, a, b, r) __builtin_expect(__builtin_add_overflow((T)(a), (T)(b), r), 0)
 #define ASTER_OVERFLOWS_sub(T, a, b, r) __builtin_expect(__builtin_sub_overflow((T)(a), (T)(b), r), 0)
 #define ASTER_OVERFLOWS_mul(T, a, b, r) __builtin_expect(__builtin_mul_overflow((T)(a), (T)(b), r), 0)
-#endif
 #define ASTER_CHECKED_OP(T, name, op, word) \
     inline T aster_##op##_##name(T a, T b, const char* file, int line) { \
         T r; \

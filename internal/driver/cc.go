@@ -71,11 +71,7 @@ func developerCC(dir string) (CCConfig, bool) {
 	return CCConfig{}, false
 }
 
-func isTCC(compiler string) bool {
-	return filepath.Base(compiler) == "tcc"
-}
-
-// ccFamily is "clang", "gcc" or "tcc": the option dialect the C compiler speaks.
+// ccFamily is "clang" or "gcc": the option dialect the C compiler speaks.
 type ccFamily string
 
 var familyCache sync.Map // compiler -> ccFamily
@@ -83,9 +79,6 @@ var familyCache sync.Map // compiler -> ccFamily
 // family tells clang from gcc by name, and asks the compiler (once per process) when the name does not say, as for
 // cc or a wrapper script.
 func (cfg CCConfig) family() ccFamily {
-	if isTCC(cfg.Compiler) {
-		return "tcc"
-	}
 	base := strings.ToLower(filepath.Base(cfg.Compiler))
 	switch {
 	case strings.Contains(base, "clang"):
@@ -146,9 +139,6 @@ var macroPrefixMapCache sync.Map // compiler -> bool
 // hasMacroPrefixMap reports whether the compiler knows -fmacro-prefix-map, which came with gcc 8 and clang 10. It asks
 // once per process.
 func (cfg CCConfig) hasMacroPrefixMap() bool {
-	if isTCC(cfg.Compiler) {
-		return false
-	}
 	if ok, found := macroPrefixMapCache.Load(cfg.Compiler); found {
 		return ok.(bool)
 	}
@@ -175,10 +165,7 @@ func (cfg CCConfig) lto() string {
 	if !cfg.Release {
 		return ltoNone
 	}
-	switch cfg.family() {
-	case "tcc":
-		return ltoNone
-	case "gcc":
+	if cfg.family() == "gcc" {
 		return ltoGCC
 	}
 	// Apple's ld64 runs ThinLTO itself; elsewhere ThinLTO with a cache needs an lld that matches clang.
@@ -205,12 +192,9 @@ func (cfg CCConfig) optFlags(prebuilt bool) []string {
 	}
 }
 
-// flags returns the options for compiling C11 source files. tcc takes none of them. prebuilt marks code that is built
-// once per machine (see optFlags).
+// flags returns the options for compiling C11 source files. prebuilt marks code that is built once per machine (see
+// optFlags).
 func (cfg CCConfig) flags(prebuilt bool) []string {
-	if isTCC(cfg.Compiler) {
-		return nil
-	}
 	args := []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
 	args = append(args, cfg.optFlags(prebuilt)...)
 	switch cfg.lto() {
@@ -226,9 +210,6 @@ func (cfg CCConfig) flags(prebuilt bool) []string {
 
 // sharedFlags returns the options that compiling and linking share.
 func (cfg CCConfig) sharedFlags() []string {
-	if isTCC(cfg.Compiler) {
-		return nil
-	}
 	var args []string
 	if cfg.Sysroot != "" {
 		args = append(args, "-isysroot", cfg.Sysroot)
@@ -245,9 +226,6 @@ func (cfg CCConfig) sharedFlags() []string {
 // linkFlags returns the options for linking. With LTO the optimizer and code generator run at link time, so the
 // optimization level is passed again.
 func (cfg CCConfig) linkFlags() []string {
-	if isTCC(cfg.Compiler) {
-		return nil
-	}
 	var args []string
 	switch cfg.lto() {
 	case ltoThin:
@@ -275,9 +253,6 @@ func (cfg CCConfig) linkFlags() []string {
 // Describe says in a few words how the configuration compiles, for the line a build prints.
 func (cfg CCConfig) Describe() string {
 	name := filepath.Base(cfg.Compiler)
-	if isTCC(cfg.Compiler) {
-		return name
-	}
 	var s string
 	if cfg.Release {
 		s = "release: -O2"
@@ -339,12 +314,8 @@ func CompileC(cfg CCConfig, cFiles []string, includeDir, outBin string) error {
 func CompileToObject(cfg CCConfig, cFile string, includeDirs, cflags []string, outObj string, prebuilt bool) error {
 	args := cfg.flags(prebuilt)
 	// Aster headers use quoted includes. A generated sqlite3.h must never satisfy <sqlite3.h>.
-	include := "-iquote"
-	if isTCC(cfg.Compiler) {
-		include = "-I"
-	}
 	for _, inc := range includeDirs {
-		args = append(args, include, inc)
+		args = append(args, "-iquote", inc)
 	}
 	args = append(args, cflags...)
 	return cfg.run("C object compilation", append(args, "-c", cFile, "-o", outObj))
