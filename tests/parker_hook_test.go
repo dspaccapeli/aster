@@ -85,7 +85,8 @@ int64_t mock_parker_unparks(void) {
 }
 
 bool mock_cstr_empty_ok(void) {
-    const char* z = aster_cstr(aster_str_lit(NULL, 0));
+    AsterStr none = aster_str_lit(NULL, 0);
+    const char* z = aster_cstr(none);
     return z && z[0] == '\0';
 }
 `,

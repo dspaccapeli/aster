@@ -1525,17 +1525,23 @@ func (e *Emitter) renderGenericSliceArg(arg ast.ExprID, p types.ParamInfo) strin
 func (e *Emitter) renderCallArg(arg ast.ExprID, param types.ParamInfo, isExtern bool) string {
 	aStr := e.renderExpr(arg)
 	if isExtern && param.Type == types.Str {
-		return fmt.Sprintf("(%s).ptr", aStr)
+		return fmt.Sprintf("aster_str_ptr(%s)", e.addressOf(arg, param.Type, aStr))
 	}
 	if e.paramIsPtr(param, isExtern) {
-		if e.isPlace(arg) {
-			return fmt.Sprintf("&(%s)", aStr)
-		}
-		tmp := e.freshTmp("arg")
-		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(param.Type, false), tmp, aStr))
-		return "&" + tmp
+		return e.addressOf(arg, param.Type, aStr)
 	}
 	return aStr
+}
+
+// addressOf points to the value of eid, of type t, which is rendered as c. One that is not in a place is put in a
+// variable of its own, before the statement.
+func (e *Emitter) addressOf(eid ast.ExprID, t *types.Type, c string) string {
+	if e.isPlace(eid) {
+		return fmt.Sprintf("&(%s)", c)
+	}
+	tmp := e.freshTmp("arg")
+	e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(t, false), tmp, c))
+	return "&" + tmp
 }
 
 // renderEffect renders eid where its value is not used, so that a void call can stay the C call it is.
@@ -1728,6 +1734,16 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return fmt.Sprintf("((%s){ .ptr = %s, .len = %s })", sliceCT, ptrExpr, lenTmp)
 		}
 		recvStr := e.renderExpr(ex.LHS)
+		if recvT == types.Str {
+			// The text can be in the str itself, so this reads it where it is.
+			ptr := e.addressOf(ex.LHS, recvT, recvStr)
+			if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent {
+				tmp := e.freshTmp("recv")
+				e.preStmts = append(e.preStmts, fmt.Sprintf("const AsterStr* %s = %s;", tmp, ptr))
+				ptr = tmp
+			}
+			return fmt.Sprintf("aster_str_at(%s, (size_t)(%s), %s)", ptr, e.renderExpr(ex.RHS), e.panicLoc(eid))
+		}
 		if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent {
 			// recvStr is used twice below, so evaluate anything but a variable once, here.
 			tmp := e.freshTmp("recv")
@@ -1735,9 +1751,6 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			recvStr = tmp
 		}
 		checked := fmt.Sprintf("aster_bounds_check((size_t)(%s), (%s).len, %s)", e.renderExpr(ex.RHS), recvStr, e.panicLoc(eid))
-		if recvT == types.Str {
-			return fmt.Sprintf("((uint8_t)(%s).ptr[%s])", recvStr, checked)
-		}
 		if recvT.Kind == types.KindSlice && opaque(recvT.Elem) {
 			// Element of a generic slice: a pointer to the element, like every other T value.
 			return fmt.Sprintf("((void*)((char*)(%s).ptr + %s * %s->size))",
@@ -1943,12 +1956,15 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 	}
 	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 		argStr := e.renderExpr(ex.Args[0])
-		return fmt.Sprintf("aster_panic((%s).ptr, %s)", argStr, e.panicLoc(eid))
+		return fmt.Sprintf("aster_panic_str(%s, %s)", argStr, e.panicLoc(eid))
 	}
 	if method, ok := strings.CutPrefix(e.checked.BuiltinMethods[eid], "int."); ok {
 		return e.renderIntMethod(eid, callee.LHS, ex.Args[0], method)
 	}
 	if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
+		if e.checked.ExprTypes[callee.LHS] == types.Str {
+			return fmt.Sprintf("ASTER_STR_LEN(%s)", e.renderExpr(callee.LHS))
+		}
 		return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
 	} else if ok && method == "slice.as_ptr" {
 		return fmt.Sprintf("(%s).ptr", e.renderExpr(callee.LHS))

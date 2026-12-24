@@ -201,11 +201,13 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
   - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. A literal whose elements need dropping must initialize a variable.
   - Assigning to an element, or to a struct field, drops the old value.
   - `s.as_ptr()` is the pointer to its first element, a `Ptr<T>`; like every pointer operation it is unsafe (§3.6).
-- **`str`**: Immutable byte-counted text (typically UTF-8, though raw byte APIs like `io.read_line` and `net.Conn.read` may return arbitrary bytes) as a pointer, a length in bytes, and the block that holds it. String literals have
+- **`str`**: Immutable byte-counted text (typically UTF-8, though raw byte APIs like `io.read_line` and `net.Conn.read` may return arbitrary bytes). String literals have
   type `str`. A `str` can be stored, returned, put in containers and sent to threads, like a number:
   - Copying is implicit: `let b = a` and storing `a` in a struct make a copy and leave `a` usable. A copy does not copy the
     text: text made at run time keeps a count of the values that point at it, and is freed when the last one is dropped.
     Counts are atomic, so threads can share text. Literals and constants have no count and are never freed.
+  - Short text made at run time, of up to 15 bytes, is kept in the `str` itself, which takes 24 bytes either way. It needs
+    no allocation, and copying it changes no count.
   - A plain parameter `s: str` changes no count: the caller keeps the text for the call.
   - A `str` is not `@copy`, because copying one changes a count, so a `@copy` struct cannot contain one.
   - `s[a..b]` returns an owned sub-slice `str` over byte range `[a, b)`, panicking if out of bounds or inverted (`0 <= a <= b <= s.len()`).
@@ -979,7 +981,8 @@ so the compiler checks the definition too. Keep private headers in a subdirector
   A macro alias can hide an unprototyped function, and system-header macros can suppress conversion diagnostics.
   Use a fully prototyped C adapter when a macro requires stronger checks or when the types of arguments passed
   through `...` depend on a format string or another value.
-- `str` is passed as a `const char*`. Nonempty, non-generic `@copy` structs with primitive fields (numbers, `bool` and
+- `str` is passed as a `const char*`, which is good for the call. C that keeps text for longer has to copy it, since the
+  text can be in the `str` itself (§3.2) and moves with it. Nonempty, non-generic `@copy` structs with primitive fields (numbers, `bool` and
   `Ptr<unit>`) can be passed and returned by value. The C wrapper copies fields by name between the Aster struct and a C
   type of the same name. The C compiler handles field order, padding and alignment, and diagnoses missing fields and
   incompatible conversions. Extra C fields are zero-initialized when passing a value and ignored when returning one.
@@ -1010,8 +1013,8 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 
   | Function | |
   | :--- | :--- |
-  | `aster_str_len(&s)`, `aster_str_ptr(&s)` | The length in bytes, and the bytes, for as long as the variable `s` keeps its value |
-  | `aster_cstr(s)` | The text as a C string, or `NULL` if it holds a zero byte |
+  | `aster_str_len(&s)`, `aster_str_ptr(&s)` | The length in bytes, and the bytes, for as long as the variable `s` keeps its value and its place: a function that takes `s` as a parameter cannot return them |
+  | `aster_cstr(s)` | The text of the variable `s` as a C string, for as long as `aster_str_ptr(&s)` lasts, or `NULL` if it holds a zero byte |
   | `aster_str_from_bytes(p, n)` | New text: a copy of `n` bytes |
   | `aster_str_lit(p, n)` | Text that is never freed, such as a C string literal |
   | `aster_str_retain(s)`, `aster_str_drop(&s)` | A copy to keep, and the end of one |
