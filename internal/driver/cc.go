@@ -19,6 +19,8 @@ type CCConfig struct {
 	Sysroot   string
 	Release   bool
 	Sanitizer string // optional: "thread", "address", or "undefined"
+	// DebugStd says that std, dependencies and the runtime are compiled like the project's own packages (see Options).
+	DebugStd bool
 	// LTOCacheDir is where ThinLTO keeps the code it generated for each module, so a release link only
 	// re-optimizes the modules that changed. Empty means no cache.
 	LTOCacheDir string
@@ -287,6 +289,8 @@ func (cfg CCConfig) Describe() string {
 		case ltoGCC:
 			s += ", LTO"
 		}
+	} else if cfg.DebugStd {
+		s = "dev: -O0 -g, also std and dependencies"
 	} else {
 		s = "dev: -O0 -g; std and dependencies -O2"
 	}

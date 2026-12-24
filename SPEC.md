@@ -1134,6 +1134,9 @@ contents. So gdb and lldb show the sources that were compiled, whatever has happ
 | `std/`, `runtime/` | `<cache>/toolchain/<hash>/`, for a checkout as for the copy embedded in the compiler |
 | A locked dependency | `<cache>/src/<sha256>/`, with the SHA-256 in `aster.lock` |
 
+- **To work on `std/`** or to step through it, build with `--debug-std`. It compiles `std/`, dependencies and the runtime like
+  the project's own packages: with `-O0 -g`, from where the files are, and into the project's own `.aster-cache`. Breakpoints
+  in the checkout's files then work, and variables can be seen. Nothing is shared with other builds.
 - **On another machine**, or once the cache is cleared, say where the sources are now. A standalone compiler of the same
   version unpacks the same `<hash>`, and `aster env` prints where. A checkout of that version will do as well:
   ```sh

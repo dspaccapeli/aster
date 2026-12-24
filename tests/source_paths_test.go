@@ -531,6 +531,47 @@ func TestLockedCodeFindsHeadersFromWorkingDirectory(t *testing.T) {
 	}
 }
 
+// With DebugStd, std is compiled where it is, and nothing is shared with other builds.
+func TestDebugStd(t *testing.T) {
+	cache := t.TempDir()
+	project := panicProject(t, cache)
+	root := checkout(t, nil)
+	fetched, _ := filepath.Glob(filepath.Join(cache, "*"))
+	opts := driver.Options{GlobalCacheDir: cache, DebugStd: true}
+	rep := fromCheckout(t, project, root, opts)
+	files := debugFiles(t, rep.OutputBin)
+	for _, name := range []string{"std/vec/vec.aster", "std/core/core.c", "runtime/runtime.h", "runtime/core.c"} {
+		if !slices.Contains(files, filepath.Join(root, filepath.FromSlash(name))) {
+			t.Errorf("no line belongs to the checkout's %s, only to %v", name, files)
+		}
+	}
+	if out, _ := exec.Command(rep.OutputBin, "std C").CombinedOutput(); !strings.HasPrefix(string(out), "panic at std/core/core.c:") {
+		t.Errorf("got %q, want a panic in std/core/core.c", out)
+	}
+	wantUpToDate(t, "a second build", fromCheckout(t, project, root, opts))
+	if after, _ := filepath.Glob(filepath.Join(cache, "*")); !slices.Equal(after, fetched) {
+		t.Errorf("the shared cache had %v, and now has %v", fetched, after)
+	}
+
+	// A change is compiled, and other builds do not see what this one left in the project's cache.
+	writeFile(t, filepath.Join(root, "std", "vec", "vec.aster"), readFile(t, "../std/vec/vec.aster")+"\npub fn seven() -> i32 { return 7 }\n")
+	rep = fromCheckout(t, project, root, opts)
+	if !slices.Contains(rep.Recompiled, "std/vec") || slices.Contains(rep.Recompiled, "std/core") {
+		t.Errorf("after a change of std/vec: compiled %v", rep.Recompiled)
+	}
+	opts.DebugStd = false
+	files = debugFiles(t, fromCheckout(t, project, root, opts).OutputBin)
+	if slices.Contains(files, filepath.Join(root, "std", "vec", "vec.aster")) {
+		t.Error("a build without DebugStd leads to the checkout")
+	}
+
+	opts.DebugStd, opts.Release = true, true
+	opts.StdDir, opts.RuntimeDir = filepath.Join(root, "std"), filepath.Join(root, "runtime")
+	if _, err := driver.BuildProject(project, "app", opts); err == nil || !strings.Contains(err.Error(), "--debug-std") {
+		t.Errorf("want an error for a release build, got %v", err)
+	}
+}
+
 // A program that is given to others does not say where it was built.
 func TestReleaseProgramNamesNoDirectories(t *testing.T) {
 	cache := t.TempDir()

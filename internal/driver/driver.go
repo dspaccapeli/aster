@@ -32,8 +32,11 @@ type Options struct {
 	Release        bool
 	CC             string
 	Sanitizer      string
-	Args           []string // program arguments forwarded by RunFile / `aster run -- ...`
-	TestMode       bool     // include *_test.aster in entry package and emit test-runner main()
+	// DebugStd is for work on std: it is compiled like the project's own packages, and so are dependencies and the runtime.
+	// That is without optimization, into the project's cache, and from where the files are, so that a debugger leads there.
+	DebugStd bool
+	Args     []string // program arguments forwarded by RunFile / `aster run -- ...`
+	TestMode bool     // include *_test.aster in entry package and emit test-runner main()
 	// CacheOutput puts the program in the build cache (bin/ in the toolchain's cache directory) in place of Output, so
 	// that running an unchanged program again does not link it again. `aster run` sets it.
 	CacheOutput bool
@@ -360,6 +363,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	if err != nil {
 		return nil, err
 	}
+	if opts.DebugStd && opts.Release {
+		return nil, errors.New("--debug-std is for dev builds, so it cannot be combined with --release")
+	}
 	baseCacheDir := opts.CacheDir
 	if baseCacheDir == "" {
 		baseCacheDir = filepath.Join(dir, ".aster-cache")
@@ -368,6 +374,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	ccCfg := ResolveCC(opts.CC)
 	ccCfg.Release = opts.Release
 	ccCfg.Sanitizer = opts.Sanitizer
+	ccCfg.DebugStd = opts.DebugStd
 
 	sources, err := runtimeSources(runtimeDir)
 	if err != nil {
@@ -387,7 +394,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	globDir := cacheDir
 	globIncDir := incDir
 	sourcesDir := baseCacheDir
-	if gBase := resolveGlobalCacheDir(opts); gBase != "" && gBase != opts.CacheDir {
+	if gBase := resolveGlobalCacheDir(opts); gBase != "" && gBase != opts.CacheDir && !opts.DebugStd {
 		sourcesDir = gBase
 		globDir = filepath.Join(gBase, "build", toolchain[:16])
 		globIncDir = filepath.Join(globDir, "include")
@@ -399,7 +406,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	// ThinLTO's cache of generated code sits with the machine-wide objects: most of a program's code is std's.
 	ccCfg.LTOCacheDir = filepath.Join(globDir, "lto")
 
-	toolchainSrc, err := newToolchainSources(pkgs, runtimeDir, sourcesDir)
+	toolchainSrc, err := newToolchainSources(pkgs, runtimeDir, sourcesDir, opts.DebugStd)
 	if err != nil {
 		return nil, err
 	}
@@ -415,7 +422,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 
 	for _, p := range pkgs {
 		isMain := p.ImportPath == entryPkg
-		prebuilt := p.Immutable && !isMain
+		prebuilt := p.Immutable && !isMain && !opts.DebugStd
 		stem := codegen.SanitizePkgName(p.ImportPath)
 		pkgCacheDir := cacheDir
 		pkgIncDir := incDir
@@ -662,7 +669,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 				pkgIdx:   -1,
 				keyPath:  keyPath,
 				keyData:  []byte(toolchain),
-				prebuilt: true,
+				prebuilt: !opts.DebugStd,
 			})
 		}
 		objFiles = append(objFiles, linkInput{path: obj, identity: "runtime " + toolchain})

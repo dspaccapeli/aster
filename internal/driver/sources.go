@@ -22,6 +22,8 @@ import (
 //
 //	<cache>/toolchain/<hash>/std, .../runtime   where the embedded toolchain is unpacked, too
 //	<cache>/src/<sha256>                        a locked dependency, as `aster fetch` put it there
+//
+// With Options.DebugStd nothing is shared, and std and the runtime are compiled where they are.
 
 // toolchainDirs is a std/ and a runtime/ as one tree like aster.Toolchain, by the directory that each is in.
 type toolchainDirs map[string]string
@@ -63,8 +65,9 @@ type toolchainSources struct {
 	compiled func() (toolchainDirs, error)
 }
 
-// newToolchainSources takes std from pkgs, the packages of the build, and keeps copies in cacheDir, the machine-wide cache.
-func newToolchainSources(pkgs []*pkg.Package, runtimeDir, cacheDir string) (*toolchainSources, error) {
+// newToolchainSources takes std from pkgs, the packages of the build, and keeps copies in cacheDir, the machine-wide
+// cache, unless inPlace is set.
+func newToolchainSources(pkgs []*pkg.Package, runtimeDir, cacheDir string, inPlace bool) (*toolchainSources, error) {
 	found := toolchainDirs{"runtime": runtimeDir}
 	for _, p := range pkgs {
 		if p.SourceBase == "std" {
@@ -80,6 +83,9 @@ func newToolchainSources(pkgs []*pkg.Package, runtimeDir, cacheDir string) (*too
 		found[top] = abs
 	}
 	return &toolchainSources{found: found, compiled: sync.OnceValues(func() (toolchainDirs, error) {
+		if inPlace {
+			return found, nil
+		}
 		parent, err := filepath.Abs(filepath.Join(cacheDir, "toolchain"))
 		if err != nil {
 			return nil, err
