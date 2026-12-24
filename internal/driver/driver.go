@@ -414,7 +414,6 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	libs := make(cLibs)
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
-	allDepHashes := make(map[string]map[string]string) // package -> interface+header hashes of all it depends on
 	var objFiles []linkInput
 	var jobs []compileJob
 	var metas []pendingMeta
@@ -480,18 +479,12 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			src.hash = pkg.HashBytes([]byte(fmt.Sprintf("%s %q %q", src.hash, p.Link, libCflags)))
 		}
 
-		// Types reach a package through its imports' signatures too, so it depends on the interfaces of
-		// everything it imports directly or indirectly.
+		// Types reach a package through its imports' signatures too, so it depends on the interfaces of the packages that
+		// it imports and of those they mention. It sees no others: neither the checker nor the C compiler reads them.
 		depHashes := make(map[string]string, len(p.Imports))
-		var deps []*pkg.Interface
 		for _, dep := range p.Imports {
-			deps = append(deps, ifaces[dep])
-			depHashes[dep] = ifaceHashes[dep]
-			for indirect, h := range allDepHashes[dep] {
-				depHashes[indirect] = h
-			}
+			addSeen(depHashes, ifaces[dep], ifaceHashes)
 		}
-		allDepHashes[p.ImportPath] = depHashes
 
 		// Check incremental cache.
 		allObjsExist := fileExists(objPath)
@@ -515,7 +508,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			ifaceBytes, err := os.ReadFile(ifacePath)
 			if err == nil {
 				if decoded, err := pkg.DecodeInterface(ifaceBytes); err == nil {
-					decoded.Deps = deps
+					setDeps(decoded, ifaces)
 					ifaces[p.ImportPath] = decoded
 					ifaceHashes[p.ImportPath] = meta.IfaceHash
 					objFiles = appendPkgObjects(objFiles, meta.identity(), objPath, cObjPaths)
@@ -555,16 +548,14 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		}
 		src.fs.Rename(files, p.Files)
 
-		var perType *pkg.Interface // only link-time optimization can make use of versions per type
-		if ccCfg.lto() != ltoNone {
-			perType = cp.iface
-		}
+		perType := ccCfg.lto() != ltoNone // only link-time optimization can make use of versions per type
 		var headerC, sourceC string
 		if isMain && opts.TestMode {
-			headerC, sourceC = codegen.EmitTestPackage(p, perType, src.fs, cp.checked, cp.drops)
+			headerC, sourceC = codegen.EmitTestPackage(p, cp.iface, perType, src.fs, cp.checked, cp.drops)
 		} else {
-			headerC, sourceC = codegen.EmitPackage(p, perType, src.fs, cp.checked, cp.drops, isMain)
+			headerC, sourceC = codegen.EmitPackage(p, cp.iface, perType, src.fs, cp.checked, cp.drops, isMain)
 		}
+		setDeps(cp.iface, ifaces)
 		ifaceBytes, err := pkg.EncodeInterface(cp.iface)
 		if err != nil {
 			return nil, err

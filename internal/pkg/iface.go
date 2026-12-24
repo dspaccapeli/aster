@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
@@ -25,9 +26,38 @@ type Interface struct {
 	// Generics are the generic functions compiled here, private ones too, in a release build: it makes a version of each
 	// per type in the packages that call them, which need to know what they call in turn (codegen/pertype.go).
 	Generics []GenericIface `json:"generics,omitempty"`
-	// Deps are the interfaces of the packages this one imports, set by the driver. Types from them are
+	// Mentions are the other packages that this interface or the package's C header names something of, in order. A
+	// package that imports this one sees these as well, and what they mention, and is rebuilt when one of them changes.
+	Mentions []string `json:"mentions,omitempty"`
+	// Imports are those of the Mentions that this package imports and that the source in Templates names, by the last part
+	// of their path or by a trait of theirs. The others can have the same last part, and it does not name them.
+	Imports []string `json:"imports,omitempty"`
+	// Deps are the interfaces of the packages in Mentions, set by the driver. Types from them are
 	// written qualified ("pkg/path.Name") in this interface.
 	Deps []*Interface `json:"-"`
+}
+
+// Mention notes that the interface names something of package path.
+func (iface *Interface) Mention(path string) {
+	if path != "" && path != iface.PkgPath {
+		iface.Mentions = insertSorted(iface.Mentions, path)
+	}
+}
+
+// MentionImport notes that the source in Templates names something of package path, which this package imports.
+func (iface *Interface) MentionImport(path string) {
+	if path != "" && path != iface.PkgPath {
+		iface.Mention(path)
+		iface.Imports = insertSorted(iface.Imports, path)
+	}
+}
+
+// insertSorted adds s to the sorted list, unless it is there.
+func insertSorted(list []string, s string) []string {
+	if i, found := slices.BinarySearch(list, s); !found {
+		return slices.Insert(list, i, s)
+	}
+	return list
 }
 
 // GenericIface is a generic function that packages can make a version of per type. Sym is its C symbol.

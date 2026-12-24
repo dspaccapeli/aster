@@ -48,12 +48,12 @@ impl core.Display for Point {
 
 | Item | Description |
 | :--- | :--- |
-| `Builder.new()`, `Builder.with_capacity(n)` | An empty builder. `new` does not allocate |
+| `Builder.new()`, `Builder.with_capacity(n)` | An empty builder. `new` does not allocate, and neither does text of up to 15 bytes |
 | `push<T: Display>(v)`, `clear` | Building the text |
 | `len`, `is_empty` | The length is in bytes, as for `str` |
 | `to_str()` | A copy of the text so far, as a `str`. The builder can go on |
-| `into_str(sink self)` | Moves the builder's buffer directly into a `str` with no copy or second allocation |
-| `push_byte(b)`, `as_ptr()` | `unsafe`: the caller keeps the text valid UTF-8; the pointer lasts until the builder changes |
+| `into_str(sink self)` | The text as a `str`, which takes over the builder's buffer: no copy or second allocation |
+| `push_byte(b)` | `unsafe`: the caller keeps the text valid UTF-8 |
 
 ### `Own<T>`
 

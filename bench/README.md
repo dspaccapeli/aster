@@ -51,7 +51,7 @@ plus an app) in a temp directory and time `driver.BuildProject`:
 | `ColdBuildDev` / `ColdBuildRelease` | From-scratch build, dev versus `--release` |
 | `NoopRebuild` | Nothing changed: all packages cached, nothing linked |
 | `IncrementalBodyEdit` | One-line body edit in the bottom package: only that package recompiles (asserted) |
-| `IncrementalInterfaceEdit` | A new `pub fn` in the bottom package: dependents must recompile as well (asserted) |
+| `IncrementalInterfaceEdit` | A new `pub fn` in the bottom package: the package that imports it recompiles as well, and those above do not (asserted) |
 | `CheckOnly` | Front end only (`aster check`), on a 200-function package |
 
 The recompile sets are asserted, so a regression in the caching logic fails the benchmark instead of
@@ -199,8 +199,37 @@ checks (D19), and then a version per type (D3, [SPEC.md](../SPEC.md) §8.2). Bes
 - Dev builds have no versions, but they do check for overflow: from cold with std cached, `buildbench`'s project went from 320
   to 340 ms, an edit in the bottom package from 130 to 139 ms, and its objects from 1.2 to 1.4 MB.
 - With gcc 12 on Linux, a program that sorts five types and fills two maps went from 1,311 to 618 ms.
-- `sharedtext` is what `str` costs at worst, when several threads copy one text at the same time. Threads with texts of their
-  own do not contend.
+- `sharedtext` is what `str` costs at worst, when several threads copy one text of more than 15 bytes at the same time.
+  Threads with texts of their own do not contend.
+
+### Short text in the `str`, and what a change rebuilds (Apple M1 Pro, Apple clang 17, 2026-12-24)
+
+Text of up to 15 bytes is kept in the `str` itself (D1), against v0.0.8, where all text made at run time was in a counted
+block. Release builds, best of 5 or 7 runs, alternating between the two:
+
+| Program | v0.0.8 | Short text in the `str` |
+| :--- | ---: | ---: |
+| `wordcount` | 183 ms, 14.1 MB | 90 ms, 11.0 MB |
+| 10M lookups of 100k words in a `Map<str, i64>` | 497 ms | 307 ms |
+| 10M texts of up to 6 bytes put together with `core.Builder` | 311 ms | 132 ms |
+| `sharedtext`, with a text of 10 bytes | 620 ms | 3 ms |
+| `sharedtext`, with its text of 27 bytes | 625 ms | 622 ms |
+| A loop over the bytes of 1.3 MB of text, 220 times | 137 ms | 138 ms |
+
+- With up to 22 bytes in the `str`, the last row took 162 ms, and lookups were no faster: the C compiler no longer saw that
+  the loop's own condition makes the bounds check unnecessary.
+- The other kernels did not change. In a dev build, that loop went from 940 to 1,114 ms, and `wordcount` from 357 to 316 ms.
+
+A package is rebuilt when something changes that it can see (SPEC §7), where it was rebuilt when any package below it
+changed its interface or header. A project of 20 packages and 51k lines, each package importing the one before; the
+bottom one is edited:
+
+| Edit | Dev, v0.0.8 | Dev | Release, v0.0.8 | Release |
+| :--- | ---: | ---: | ---: | ---: |
+| A function body | 227 ms | 227 ms | 1.1 s | 1.1 s |
+| A new `pub fn` | 954 ms | 244 ms | 2.2 s | 1.2 s |
+| A field of a private type | 956 ms | 225 ms | 1.4 s | 0.4 s |
+| Everything, std cached | 944 ms | 933 ms | 4.6 s | 4.5 s |
 
 ### Against Go and Rust, 57k lines
 
@@ -245,5 +274,5 @@ Measured on an Apple M-series laptop (8 cores, Apple clang, Go 1.25, rustc 1.100
 Notes:
 - Scalar code (`fib`, `lcg`) matches C (`clang -O2`). Rust is ~25% faster on `lcg`, at opt-level 2 as at 3: its newer LLVM unrolls the loop and computes two steps of the recurrence independently, where clang keeps one serial multiply-add chain. A newer clang speeds up Aster and C alike.
 - `pipeline` was measured later than the other rows (M1 Pro, current build profiles, a machine in normal use), so compare it across its own row only. It uses OS threads and lock-free bounded channels (Rust's model) with 128-byte cache-line padding. Aster runs ahead of Rust and about 12% behind Go, and takes about 1.75× Go's CPU time.
-- `wordcount` uses `core.Builder.into_str` (zero-copy) and `Map.update` (single-lookup upsert with packed hash-tag slots), running ~240 ms on Apple M-series with lower RSS than Go.
+- `wordcount` uses `core.Builder.into_str` (zero-copy) and `Map.update` (single-lookup upsert with packed hash-tag slots). Its row is from before short text was kept in the `str`, which halved its time.
 - Build times against Go and Rust on a large code base are under "Against Go and Rust" above; the scaling numbers once quoted here (Aster 2.3× faster than Rust on cold release builds) did not hold up when remeasured.

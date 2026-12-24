@@ -278,15 +278,13 @@ bool aster_park(AsterParker* p, pthread_mutex_t* held, int64_t deadline) {
 
 static _Thread_local int32_t tls_aster_errno;
 
-const char* aster_cstr(AsterStr s) {
-    if (s.len == 0) {
-        return "";
-    }
-    if (memchr(s.ptr, '\0', s.len) != NULL) {
+const char* aster_cstr_of(const AsterStr* s) {
+    const char* p = aster_str_ptr(s);
+    if (memchr(p, '\0', aster_str_len(s)) != NULL) {
         errno = EINVAL;
         return NULL;
     }
-    return s.ptr;
+    return p;
 }
 
 uint8_t* aster_cstr_dup(const char* s) {

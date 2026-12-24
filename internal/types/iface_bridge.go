@@ -38,6 +38,7 @@ func newImportedPkg(path string) *importedPkg {
 
 func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSet) {
 	c.imported = make(map[string]*importedPkg)
+	c.checked.imported = c.imported
 	if len(imports) == 0 {
 		return
 	}
@@ -49,8 +50,9 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 	}
 	sort.Strings(aliases)
 
-	// An imported signature may mention types of packages this one does not import itself, so the
-	// interfaces of all dependencies are loaded; only direct imports can be named in source.
+	// An imported signature may mention types of packages this one does not import itself, so the interfaces that the
+	// imported ones mention are loaded too; only direct imports can be named in source. The driver rebuilds this package
+	// when one of the interfaces loaded here changes.
 	byPath := make(map[string]*importedPkg)
 	c.byPath = byPath
 	var ifaces []*pkg.Interface
@@ -76,8 +78,8 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 	// Pass 1: register exported types and traits.
 	for _, iface := range ifaces {
 		ip := byPath[iface.PkgPath]
-		for _, dep := range iface.Deps {
-			ip.imports[dep.PkgPath[strings.LastIndex(dep.PkgPath, "/")+1:]] = byPath[dep.PkgPath]
+		for _, path := range iface.Imports {
+			ip.imports[path[strings.LastIndex(path, "/")+1:]] = byPath[path]
 		}
 		for _, t := range iface.Templates {
 			ip.templates[t.Name] = c.loadTemplate(t, ip, fs)
@@ -499,11 +501,54 @@ func EncodeTypeParam(pkgPath string, tp *Type) pkg.TypeParamIface {
 	return tpi
 }
 
+// MentionType notes in iface the packages that the name of t, or the bounds of a type parameter, names something of.
+func MentionType(iface *pkg.Interface, t *Type) {
+	if t == nil {
+		return
+	}
+	iface.Mention(t.PkgPath)
+	iface.Mention(t.OriginPkg)
+	for _, a := range t.InstArgs {
+		MentionType(iface, a)
+	}
+	for _, b := range t.Bounds {
+		iface.Mention(b.PkgPath)
+	}
+	MentionType(iface, t.Elem)
+	for _, p := range t.FnParams {
+		MentionType(iface, p.Type)
+	}
+	MentionType(iface, t.FnReturn)
+}
+
+// mentionSource notes in iface the packages that x, the source of an exported generic type, may name something of: those
+// imported under a name in it, and those with a trait of that name, since a trait can be written without its package.
+func (cf *CheckedFile) mentionSource(iface *pkg.Interface, x diag.Excerpt) {
+	for _, tok := range lexer.Scan(diag.NewFileSet().AddFile(x.File, []byte(x.Text)), &diag.Bag{}) {
+		if tok.Kind != lexer.Ident {
+			continue
+		}
+		if ip := cf.imported[tok.Text]; ip != nil {
+			iface.MentionImport(ip.path)
+		}
+		if tr := cf.Traits[tok.Text]; tr != nil {
+			iface.MentionImport(tr.PkgPath)
+		}
+	}
+}
+
 // BuildInterface extracts the `.iface` summary of all `pub` items from a checked package.
 func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Interface {
 	iface := &pkg.Interface{PkgPath: pkgPath}
 
-	traitRef := func(tr *TraitInfo) string { return encodeTrait(pkgPath, tr) }
+	traitRef := func(tr *TraitInfo) string {
+		iface.Mention(tr.PkgPath)
+		return encodeTrait(pkgPath, tr)
+	}
+	typeRef := func(t *Type) string {
+		MentionType(iface, t)
+		return t.String()
+	}
 
 	for _, tm := range cf.Templates {
 		if !tm.Pub {
@@ -511,7 +556,9 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		}
 		ti := pkg.TemplateIface{Name: tm.Name, IsCopy: tm.Copy, Lacks: tm.Lacks}
 		for _, id := range append([]ast.DeclID{tm.decl}, tm.impls...) {
-			ti.Source = append(ti.Source, signatureExcerpt(fs, tm.src, id))
+			x := signatureExcerpt(fs, tm.src, id)
+			cf.mentionSource(iface, x)
+			ti.Source = append(ti.Source, x)
 		}
 		for _, gi := range tm.Inferred {
 			inf := pkg.InferredIface{Trait: traitRef(gi.Trait)}
@@ -526,6 +573,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 	encodeFn := func(sig *FnSig) pkg.FnIface {
 		var tps []pkg.TypeParamIface
 		for _, tp := range sig.TypeParams {
+			MentionType(iface, tp)
 			tps = append(tps, EncodeTypeParam(pkgPath, tp))
 		}
 		var params []pkg.ParamIface
@@ -534,14 +582,14 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 				Mode:   p.Mode,
 				IsSelf: p.IsSelf,
 				Name:   p.Name,
-				Type:   p.Type.String(),
+				Type:   typeRef(p.Type),
 			})
 		}
 		return pkg.FnIface{
 			Name:       sig.Name,
 			TypeParams: tps,
 			Params:     params,
-			Return:     sig.Return.String(),
+			Return:     typeRef(sig.Return),
 			Unsafe:     sig.Unsafe,
 			Extern:     sig.IsExtern,
 			Borrow:     sig.Borrow,
@@ -575,7 +623,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 				NotSendable: whyNotSendable(t),
 			}
 			for _, f := range t.Fields {
-				si.Fields = append(si.Fields, pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: f.Type.String()})
+				si.Fields = append(si.Fields, pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: typeRef(f.Type)})
 			}
 			si.Methods = pubMethods(t)
 			iface.Structs = append(iface.Structs, si)
@@ -591,7 +639,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			for _, v := range t.Variants {
 				pName := ""
 				if v.Payload != nil {
-					pName = v.Payload.String()
+					pName = typeRef(v.Payload)
 				}
 				ei.Variants = append(ei.Variants, pkg.VariantIface{Name: v.Name, Payload: pName})
 			}
@@ -633,7 +681,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		}
 		ii := pkg.ImplIface{
 			Trait:       traitRef(imp.Trait),
-			Target:      imp.Target.String(),
+			Target:      typeRef(imp.Target),
 			Synthesized: imp.Synthesized,
 		}
 		for _, tm := range imp.Trait.Methods {

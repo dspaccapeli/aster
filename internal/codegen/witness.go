@@ -43,6 +43,9 @@ func (e *Emitter) hiddenParams(tp *types.Type) []hidden {
 // witnessType names the C struct of tr's witness tables. A built-in trait's belongs to no package, so that every
 // package agrees on it.
 func (e *Emitter) witnessType(tr *types.TraitInfo) string {
+	if e.named != nil {
+		e.traits = append(e.traits, tr)
+	}
 	if tr.PkgPath == "" {
 		return "aster_W_" + sanitizeIdent(tr.Name)
 	}
@@ -207,7 +210,7 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 	b := e.synthValAccess("other", t)
 	switch t.Kind {
 	case types.KindStr:
-		e.line("return (%s).len == (%s).len && ((%s).len == 0 || memcmp((%s).ptr, (%s).ptr, (%s).len) == 0);", a, b, a, a, b, a)
+		e.line("return aster_str_eq(%s, %s);", a, b)
 	case types.KindStruct:
 		if len(t.Fields) == 0 {
 			e.line("return true;")
@@ -507,7 +510,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 	}
 	switch t.Kind {
 	case types.KindStr:
-		e.line("return aster_hash_bytes((%s).ptr, (%s).len);", a, a)
+		e.line("return aster_str_hash(%s);", a)
 	case types.KindStruct:
 		e.line("uint64_t h = aster_hash_u64(%d);", len(t.Fields))
 		for _, f := range t.Fields {

@@ -19,12 +19,12 @@ AsterStr aster_os_arg(size_t i) {
 }
 
 /* A variable's name as a C string, or NULL if it cannot be one. */
-static const char* env_name(AsterStr name) {
-    size_t len = aster_str_len(&name);
-    if (len == 0 || memchr(aster_str_ptr(&name), '=', len) != NULL) {
+static const char* env_name(const AsterStr* name) {
+    size_t len = aster_str_len(name);
+    if (len == 0 || memchr(aster_str_ptr(name), '=', len) != NULL) {
         return NULL;
     }
-    return aster_cstr(name);
+    return aster_cstr(*name);
 }
 
 static int32_t result(int rc) {
@@ -32,7 +32,7 @@ static int32_t result(int rc) {
 }
 
 uint8_t* aster_os_env_fetch(AsterStr name) {
-    const char* n = env_name(name);
+    const char* n = env_name(&name);
     if (!n) {
         return NULL;
     }
@@ -44,7 +44,7 @@ uint8_t* aster_os_env_fetch(AsterStr name) {
 }
 
 int32_t aster_os_env_set(AsterStr name, AsterStr value) {
-    const char* n = env_name(name);
+    const char* n = env_name(&name);
     const char* v = aster_cstr(value);
     if (!n || !v) {
         return -EINVAL;
@@ -56,7 +56,7 @@ int32_t aster_os_env_set(AsterStr name, AsterStr value) {
 }
 
 int32_t aster_os_env_unset(AsterStr name) {
-    const char* n = env_name(name);
+    const char* n = env_name(&name);
     if (!n) {
         return -EINVAL;
     }

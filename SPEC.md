@@ -201,11 +201,13 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
   - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. A literal whose elements need dropping must initialize a variable.
   - Assigning to an element, or to a struct field, drops the old value.
   - `s.as_ptr()` is the pointer to its first element, a `Ptr<T>`; like every pointer operation it is unsafe (§3.6).
-- **`str`**: Immutable byte-counted text (typically UTF-8, though raw byte APIs like `io.read_line` and `net.Conn.read` may return arbitrary bytes) as a pointer, a length in bytes, and the block that holds it. String literals have
+- **`str`**: Immutable byte-counted text (typically UTF-8, though raw byte APIs like `io.read_line` and `net.Conn.read` may return arbitrary bytes). String literals have
   type `str`. A `str` can be stored, returned, put in containers and sent to threads, like a number:
   - Copying is implicit: `let b = a` and storing `a` in a struct make a copy and leave `a` usable. A copy does not copy the
     text: text made at run time keeps a count of the values that point at it, and is freed when the last one is dropped.
     Counts are atomic, so threads can share text. Literals and constants have no count and are never freed.
+  - Short text made at run time, of up to 15 bytes, is kept in the `str` itself, which takes 24 bytes either way. It needs
+    no allocation, and copying it changes no count.
   - A plain parameter `s: str` changes no count: the caller keeps the text for the call.
   - A `str` is not `@copy`, because copying one changes a count, so a `@copy` struct cannot contain one.
   - `s[a..b]` returns an owned sub-slice `str` over byte range `[a, b)`, panicking if out of bounds or inverted (`0 <= a <= b <= s.len()`).
@@ -727,6 +729,11 @@ trait Drop {
 - A trait of another package is named with its package: `impl core.Display for Point`, `fn f<T: core.Ord>`.
 - A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl. On a
   generic type they come after the type's, and their names must differ from its: `impl<T> Mutex<T> { fn lock<R>(...) }`.
+- Calling a trait's method on a value (`p.show()`) needs its impl in sight: in the package of the call, the package of the
+  type, `std/core`, or a package that the calling one imports. So an impl that the trait's package has for a type of
+  another package, or for a built-in type, can be called this way only where the trait's package is imported, as Rust
+  asks for the trait to be in scope. What the imported packages import makes no difference. Generic functions are not
+  affected: a bound names its trait.
 - A type may implement two traits that have a method of the same name. Calling it on a value of that type (`p.show()`) is an
   error that names both traits, unless the type has a method of its own with that name, which comes first. To choose a trait,
   call the method where only that trait is known: in a function with the bound `T: Named`. Operators and generic
@@ -886,7 +893,16 @@ go on on another thread (§10.3).
 **Type identity.** A type is identified by its declaring package and name: `a.Pt` and `b.Pt` are unrelated, and so are
 `Slice<a.Pt>` and `Slice<b.Pt>`. The same holds for traits. A `.iface` file writes its own package's types bare and every
 other type qualified (`pkg/path.Name`). A package may expose types of its dependencies in its signatures; importers do not
-need to import those packages unless they name the types, but are rebuilt when any direct or indirect interface changes.
+need to import those packages unless they name the types.
+
+**What a change rebuilds.** A package sees the interfaces and headers of the packages it imports, of those that these
+mention, and so on, and it is rebuilt when one of them changes. A `.iface` file lists the packages that it and its header
+mention: in a signature, a field (also a private one, since importers need the size), a bound, an impl or the source of a
+generic type, and in a release build in what its generic functions call (§8.2). So a new `pub fn` in a package rebuilds
+what imports it, and the packages above those only if a type of that package can reach them. Neither the checker nor the
+C compiler is given any other interface or header, so nothing can be used that a rebuild would miss. A header defines only
+the types that its declarations need, and a type that only function bodies use is defined in the `.c` file: changing it
+rebuilds nothing else.
 
 ### 7.1 External packages (`aster.pkg`)
 
@@ -970,7 +986,8 @@ so the compiler checks the definition too. Keep private headers in a subdirector
   A macro alias can hide an unprototyped function, and system-header macros can suppress conversion diagnostics.
   Use a fully prototyped C adapter when a macro requires stronger checks or when the types of arguments passed
   through `...` depend on a format string or another value.
-- `str` is passed as a `const char*`. Nonempty, non-generic `@copy` structs with primitive fields (numbers, `bool` and
+- `str` is passed as a `const char*`, which is good for the call. C that keeps text for longer has to copy it, since the
+  text can be in the `str` itself (§3.2) and moves with it. Nonempty, non-generic `@copy` structs with primitive fields (numbers, `bool` and
   `Ptr<unit>`) can be passed and returned by value. The C wrapper copies fields by name between the Aster struct and a C
   type of the same name. The C compiler handles field order, padding and alignment, and diagnoses missing fields and
   incompatible conversions. Extra C fields are zero-initialized when passing a value and ignored when returning one.
@@ -1001,8 +1018,8 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 
   | Function | |
   | :--- | :--- |
-  | `aster_str_len(&s)`, `aster_str_ptr(&s)` | The length in bytes, and the bytes, for as long as the variable `s` keeps its value |
-  | `aster_cstr(s)` | The text as a C string, or `NULL` if it holds a zero byte |
+  | `aster_str_len(&s)`, `aster_str_ptr(&s)` | The length in bytes, and the bytes, for as long as the variable `s` keeps its value and its place: a function that takes `s` as a parameter cannot return them |
+  | `aster_cstr(s)` | The text of the variable `s` as a C string, for as long as `aster_str_ptr(&s)` lasts, or `NULL` if it holds a zero byte |
   | `aster_str_from_bytes(p, n)` | New text: a copy of `n` bytes |
   | `aster_str_lit(p, n)` | Text that is never freed, such as a C string literal |
   | `aster_str_retain(s)`, `aster_str_drop(&s)` | A copy to keep, and the end of one |

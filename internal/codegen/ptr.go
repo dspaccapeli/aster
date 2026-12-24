@@ -117,7 +117,7 @@ func (e *Emitter) ptrOp(op string, pt *types.Type, p string, eid ast.ExprID, arg
 	case "as_slice":
 		return fmt.Sprintf("((%s){ .ptr = (%s), .len = (size_t)(%s) })", MangleSliceType(ct), p, args[0])
 	case "as_str":
-		return fmt.Sprintf("((AsterStr){ .ptr = (const char*)(%s), .len = (size_t)(%s) })", p, args[0])
+		return fmt.Sprintf("aster_str_lit((const char*)(%s), (size_t)(%s))", p, args[0])
 	case "as_raw":
 		return fmt.Sprintf("((void*)(%s))", p)
 	case "type_info":

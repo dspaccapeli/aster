@@ -18,13 +18,14 @@
 //         }
 //     }
 
-extern "C" fn aster_str_copy(dst: Ptr<u8>, s: str)
-extern "C" fn aster_builder_push_int(inout ptr: Ptr<u8>, inout count: usize, inout cap: usize, n: u64, neg: bool)
-extern "C" fn aster_float_to_text(dst: Ptr<u8>, v: f64, single: bool) -> usize
-extern "C" fn aster_str_from_bytes(src: Ptr<u8>, len: usize) -> str
-extern "C" fn aster_builder_realloc(ptr: Ptr<u8>, cap: usize) -> Ptr<u8>
-extern "C" fn aster_builder_free(ptr: Ptr<u8>)
-extern "C" fn aster_builder_into_str(ptr: Ptr<u8>, len: usize) -> str
+extern "C" fn aster_builder_reserve(inout text: str, inout cap: usize, extra: usize)
+extern "C" fn aster_builder_push(inout text: str, inout cap: usize, s: str)
+extern "C" fn aster_builder_push_byte(inout text: str, inout cap: usize, b: u8)
+extern "C" fn aster_builder_push_int(inout text: str, inout cap: usize, n: u64, neg: bool)
+extern "C" fn aster_builder_push_float(inout text: str, inout cap: usize, v: f64, single: bool)
+extern "C" fn aster_builder_clear(inout text: str)
+extern "C" fn aster_builder_to_str(text: str) -> str
+extern "C" fn aster_builder_into_str(inout text: str) -> str
 
 // A value that can be written as text for people to read.
 pub trait Display {
@@ -32,43 +33,36 @@ pub trait Display {
 }
 
 pub struct Builder {
-    ptr: Ptr<u8>,
-    count: usize, // bytes of text, followed by a zero byte once anything is allocated
-    cap: usize,
+    text: str, // no other str shares it, so that the C functions above can change it where it is
+    cap: usize, // bytes that its block has room for, once it is too long for the str itself
 }
 
-@because("only inout self methods change the text; its memory has a header that core.Own does not know")
-unsafe impl Sendable for Builder {}
-
+// The text drops itself. This says that a Builder is more than its fields, so that it has no Clone that would copy them:
+// two builders would then change one block.
 impl Drop for Builder {
-    fn drop(inout self) {
-        unsafe { aster_builder_free(self.ptr) }
-    }
+    fn drop(inout self) {}
 }
 
 impl Builder {
-    // An empty builder. It allocates nothing until text is added.
+    // An empty builder. Short text needs no allocation, nor does the str made of it.
     pub fn new() -> Builder {
-        return Builder { ptr: Ptr<u8>.null(), count: 0, cap: 0 }
+        return Builder { text: "", cap: 0 }
     }
 
     // An empty builder with room for `n` bytes.
     pub fn with_capacity(n: usize) -> Builder {
         var b = Builder.new()
-        if n > 0 {
-            b.reserve(n)
-            unsafe { b.terminate(0) }
-        }
+        unsafe { aster_builder_reserve(inout b.text, inout b.cap, n) }
         return b
     }
 
     // The length in bytes, as for `str`.
     pub fn len(self) -> usize {
-        return self.count
+        return self.text.len()
     }
 
     pub fn is_empty(self) -> bool {
-        return self.count == 0
+        return self.text.len() == 0
     }
 
     // Appends the text of `v`.
@@ -78,92 +72,40 @@ impl Builder {
 
     // Appends one byte. The caller keeps the text valid UTF-8.
     pub unsafe fn push_byte(inout self, b: u8) {
-        self.reserve(1)
-        self.ptr.add(self.count).write(b)
-        self.terminate(self.count + 1)
+        aster_builder_push_byte(inout self.text, inout self.cap, b)
     }
 
+    // Removes the text, and keeps the memory for what comes next.
     pub fn clear(inout self) {
-        if self.cap > 0 {
-            unsafe { self.terminate(0) }
-        }
+        unsafe { aster_builder_clear(inout self.text) }
     }
 
     // The text so far, as a str of its own. The builder can go on.
     pub fn to_str(self) -> str {
-        unsafe { return aster_str_from_bytes(self.ptr, self.count) }
+        unsafe { return aster_builder_to_str(self.text) }
     }
 
-    // Moves the builder's buffer into a str with no copy or second allocation.
+    // The text as a str, which takes over the builder's memory instead of copying a long text.
     pub fn into_str(sink self) -> str {
         var b = self
-        unsafe {
-            let p = b.ptr
-            let n = b.count
-            b.ptr = Ptr<u8>.null()
-            b.count = 0
-            b.cap = 0
-            return aster_builder_into_str(p, n)
-        }
-    }
-
-    // The bytes so far, followed by a zero byte; null while nothing was allocated. They stay valid until the
-    // builder changes or is dropped.
-    pub unsafe fn as_ptr(self) -> Ptr<u8> {
-        return self.ptr
-    }
-
-    // Makes room for `extra` more bytes and the zero byte after them.
-    fn reserve(inout self, extra: usize) {
-        let need = self.count + extra + 1
-        if need <= extra {
-            panic("Builder is too large")
-        }
-        if need <= self.cap {
-            return
-        }
-        var cap = self.cap * 2
-        if cap < need {
-            cap = need
-        }
-        if cap < 16 {
-            cap = 16
-        }
-        unsafe { self.ptr = aster_builder_realloc(self.ptr, cap) }
-        self.cap = cap
-    }
-
-    unsafe fn terminate(inout self, n: usize) {
-        self.ptr.add(n).write(0)
-        self.count = n
+        unsafe { return aster_builder_into_str(inout b.text) }
     }
 
     fn push_str(inout self, s: str) {
-        if s.len() == 0 {
-            return
-        }
-        self.reserve(s.len())
-        unsafe {
-            aster_str_copy(self.ptr.add(self.count), s)
-            self.terminate(self.count + s.len())
-        }
+        unsafe { aster_builder_push(inout self.text, inout self.cap, s) }
     }
 
     fn push_i64(inout self, n: i64) {
-        unsafe { aster_builder_push_int(inout self.ptr, inout self.count, inout self.cap, n as u64, n < 0) }
+        unsafe { aster_builder_push_int(inout self.text, inout self.cap, n as u64, n < 0) }
     }
 
     fn push_u64(inout self, n: u64) {
-        unsafe { aster_builder_push_int(inout self.ptr, inout self.count, inout self.cap, n, false) }
+        unsafe { aster_builder_push_int(inout self.text, inout self.cap, n, false) }
     }
 
     // Appends the shortest decimal that reads back as the same number, as an f32 if `single`.
     fn push_float(inout self, x: f64, single: bool) {
-        self.reserve(48)
-        unsafe {
-            let n = aster_float_to_text(self.ptr.add(self.count), x, single)
-            self.terminate(self.count + n)
-        }
+        unsafe { aster_builder_push_float(inout self.text, inout self.cap, x, single) }
     }
 }
 

@@ -23,29 +23,47 @@
 #include <time.h>
 #include <unistd.h>
 
-/* Text made while the program runs lives in a block that counts the str values pointing at it, and is
+/* Longer text made while the program runs lives in a block that counts the str values pointing at it, and is
    freed when the count reaches zero. Text never changes, so a block can be shared, also between threads.
-   Literals and constants have no block. The text is followed by a zero byte, for C functions. */
+   The text is followed by a zero byte, for C functions. */
 typedef struct {
     _Atomic size_t count;
     char bytes[];
 } AsterTextBlock;
 
-typedef struct {
-    const char* ptr;
-    size_t len;
-    AsterTextBlock* block;
+/* A str. Text of up to ASTER_STR_SHORT bytes that is made while the program runs is kept in the str itself, so it needs
+   no block, and a copy no count: it is in _text, followed by zeros. Other text is pointed at, and the top bit of _len says
+   so. It has no block if it is a literal or a constant. The length is in the rest of _len either way, so that a loop over
+   the text needs no more checks for there being two forms. A str that is all zeros is "". */
+typedef union {
+    struct {
+        const char* _ptr;
+        AsterTextBlock* _block;
+        uint64_t _len;
+    };
+    char _text[16];
+    uint64_t _word[3];
 } AsterStr;
 
+#define ASTER_STR_SHORT 15
+#define ASTER_STR_LONG ((uint64_t)1 << 63)
+/* The length of a str that need not be in a variable, for generated code: a dev build does not inline functions. */
+#define ASTER_STR_LEN(s) ((size_t)((s)._len & ~ASTER_STR_LONG))
+
+static inline bool aster_str_is_long(const AsterStr* s) {
+    return (s->_len & ASTER_STR_LONG) != 0;
+}
+
 /* The text of a str, for the C code of packages: its length in bytes, and the bytes, which may include zeros. The pointer
-   is never NULL, and is good for as long as the variable that s points at keeps its value. Packages use these, and
-   aster_cstr for a C string, instead of the fields above: what an AsterStr holds can change without a new ABI version. */
+   is never NULL. It may lead into the variable that s points at, so it is good for as long as that keeps its value and
+   its place. Packages use these, and aster_cstr for a C string, instead of the fields above: what an AsterStr holds can
+   change without a new ABI version. */
 static inline size_t aster_str_len(const AsterStr* s) {
-    return s->len;
+    return ASTER_STR_LEN(*s);
 }
 
 static inline const char* aster_str_ptr(const AsterStr* s) {
-    return s->ptr ? s->ptr : "";
+    return aster_str_is_long(s) ? s->_ptr : s->_text;
 }
 
 /* A non-escaping closure: `fn` is the lifted body and `env` points at the creator's stack frame. Every closure is called
@@ -98,11 +116,13 @@ typedef struct {
 } aster_Slice_void;
 #endif
 
+/* A str that points at len bytes which nothing counts, such as those of a literal. */
 static inline AsterStr aster_str_lit(const char* ptr, size_t len) {
-    AsterStr s;
-    s.ptr = ptr;
-    s.len = len;
-    s.block = NULL;
+    AsterStr s = { ._word = { 0 } };
+    if (len > 0) {
+        s._ptr = ptr;
+        s._len = len | ASTER_STR_LONG;
+    }
     return s;
 }
 
@@ -123,6 +143,18 @@ static inline size_t aster_bounds_check(size_t idx, size_t len, const char* file
         abort();
     }
     return idx;
+}
+
+/* s[i], checked. It calls nothing, since a dev build would not inline that. */
+static inline uint8_t aster_str_at(const AsterStr* s, size_t i, const char* file, int line) {
+    if (i >= ASTER_STR_LEN(*s)) {
+        aster_bounds_check(i, ASTER_STR_LEN(*s), file, line);
+    }
+    return (uint8_t)(s->_len & ASTER_STR_LONG ? s->_ptr : s->_text)[i];
+}
+
+_Noreturn static inline void aster_panic_str(AsterStr msg, const char* file, int line) {
+    aster_panic(aster_str_ptr(&msg), file, line);
 }
 
 /* Checks slice sub-range lo..hi against len, returning hi - lo. */
@@ -309,8 +341,16 @@ static inline uint64_t aster_hash_bytes(const char* p, size_t n) {
     return v0 ^ v1 ^ v2 ^ v3;
 }
 
+static inline uint64_t aster_str_hash(AsterStr s) {
+    return aster_hash_bytes(aster_str_ptr(&s), aster_str_len(&s));
+}
+
 static inline bool aster_str_eq(AsterStr a, AsterStr b) {
-    return a.len == b.len && (a.len == 0 || memcmp(a.ptr, b.ptr, a.len) == 0);
+    if (!aster_str_is_long(&a) && !aster_str_is_long(&b)) {
+        return ((a._word[0] ^ b._word[0]) | (a._word[1] ^ b._word[1]) | (a._word[2] ^ b._word[2])) == 0;
+    }
+    size_t n = aster_str_len(&a);
+    return n == aster_str_len(&b) && memcmp(aster_str_ptr(&a), aster_str_ptr(&b), n) == 0;
 }
 
 /* Writes the shortest decimal that reads back as the same number. */
@@ -369,37 +409,68 @@ static inline void aster_ptr_copy_from(void* dst, const void* src, size_t n, siz
     }
 }
 
-/* A copy of a str: the same text, counted once more. */
+/* The block that s counts in, or NULL. */
+static inline AsterTextBlock* aster_str_block(const AsterStr* s) {
+    return aster_str_is_long(s) ? s->_block : NULL;
+}
+
+/* A copy of a str: the same text, counted once more if it is in a block. */
 static inline AsterStr aster_str_retain(AsterStr s) {
-    if (s.block) {
-        atomic_fetch_add_explicit(&s.block->count, 1, memory_order_relaxed);
+    AsterTextBlock* b = aster_str_block(&s);
+    if (b) {
+        atomic_fetch_add_explicit(&b->count, 1, memory_order_relaxed);
     }
     return s;
 }
 
 static inline void aster_str_drop(AsterStr* s) {
-    if (s->block && atomic_fetch_sub_explicit(&s->block->count, 1, memory_order_acq_rel) == 1) {
-        free(s->block);
+    AsterTextBlock* b = aster_str_block(s);
+    if (b && atomic_fetch_sub_explicit(&b->count, 1, memory_order_acq_rel) == 1) {
+        free(b);
     }
 }
 
-/* The str for the first len bytes of block b, which becomes its own. They are followed by a zero byte. */
-static inline AsterStr aster_str_from_block(AsterTextBlock* b, size_t len) {
-    atomic_init(&b->count, 1);
-    b->bytes[len] = 0;
-    AsterStr s;
-    s.ptr = b->bytes;
-    s.len = len;
-    s.block = b;
+/* A str that holds the len bytes at src itself: at most ASTER_STR_SHORT. */
+static inline AsterStr aster_str_short(const char* src, size_t len) {
+    AsterStr s = { ._word = { 0 } };
+    /* The first and the last bytes, which overlap: a few moves, where memcpy would be a call. */
+    if (len >= 8) {
+        memcpy(s._text, src, 8);
+        memcpy(s._text + len - 8, src + len - 8, 8);
+    } else if (len >= 4) {
+        memcpy(s._text, src, 4);
+        memcpy(s._text + len - 4, src + len - 4, 4);
+    } else if (len > 0) {
+        s._text[0] = src[0];
+        s._text[len / 2] = src[len / 2];
+        s._text[len - 1] = src[len - 1];
+    }
+    s._len = len;
     return s;
 }
 
-/* New text: a copy of the len bytes at src, in a block of its own. */
-static inline AsterStr aster_str_from_bytes(const uint8_t* src, size_t len) {
-    if (len == 0) {
-        return aster_str_lit("", 0);
+/* The str for the first len bytes of block b, which becomes its own, or is freed if they fit in the str. */
+static inline AsterStr aster_str_from_block(AsterTextBlock* b, size_t len) {
+    if (len <= ASTER_STR_SHORT) {
+        AsterStr s = aster_str_short(b->bytes, len);
+        free(b);
+        return s;
     }
-    if (len > SIZE_MAX - sizeof(AsterTextBlock) - 1) {
+    atomic_init(&b->count, 1);
+    b->bytes[len] = 0;
+    AsterStr s;
+    s._ptr = b->bytes;
+    s._block = b;
+    s._len = len | ASTER_STR_LONG;
+    return s;
+}
+
+/* New text: a copy of the len bytes at src. */
+static inline AsterStr aster_str_from_bytes(const uint8_t* src, size_t len) {
+    if (len <= ASTER_STR_SHORT) {
+        return aster_str_short((const char*)src, len);
+    }
+    if (len > PTRDIFF_MAX - sizeof(AsterTextBlock) - 1) {
         aster_panic("allocation too large", ASTER_RUNTIME_H, __LINE__);
     }
     AsterTextBlock* b = (AsterTextBlock*)aster_alloc(sizeof(AsterTextBlock) + len + 1);
@@ -409,18 +480,16 @@ static inline AsterStr aster_str_from_bytes(const uint8_t* src, size_t len) {
 
 /* A substring s[lo..hi], panicking if out of range. Returns a NUL-terminated str. */
 static inline AsterStr aster_str_slice(AsterStr s, size_t lo, size_t hi, const char* file, int line) {
-    if (lo > hi || hi > s.len) {
+    size_t len = aster_str_len(&s);
+    if (lo > hi || hi > len) {
         char msg[128];
-        snprintf(msg, sizeof msg, "string slice bounds %zu..%zu out of range for length %zu", lo, hi, s.len);
+        snprintf(msg, sizeof msg, "string slice bounds %zu..%zu out of range for length %zu", lo, hi, len);
         aster_panic(msg, file, line);
     }
-    if (lo == hi) {
-        return aster_str_lit("", 0);
-    }
-    if (lo == 0 && hi == s.len) {
+    if (lo == 0 && hi == len) {
         return aster_str_retain(s);
     }
-    return aster_str_from_bytes((const uint8_t*)s.ptr + lo, hi - lo);
+    return aster_str_from_bytes((const uint8_t*)aster_str_ptr(&s) + lo, hi - lo);
 }
 
 /* A type's descriptor, which generic code receives for each type parameter. drop receives the descriptor itself,
@@ -560,7 +629,10 @@ static inline void aster_spin_lock(pthread_mutex_t* mu) {
 }
 
 /* s as a C string, with no copy: every str is followed by a zero byte. NULL, with errno EINVAL, if it also holds one. */
-const char* aster_cstr(AsterStr s);
+/* The text of the variable s as a C string, good for as long as aster_str_ptr(&s) is, or NULL and EINVAL in errno if it
+   holds a zero byte. */
+#define aster_cstr(s) aster_cstr_of(&(s))
+const char* aster_cstr_of(const AsterStr* s);
 uint8_t* aster_cstr_dup(const char* s);
 AsterStr aster_cstr_take(uint8_t* p);
 int32_t aster_errno_last(void);

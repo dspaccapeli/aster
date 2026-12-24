@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"slices"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -43,6 +44,10 @@ type Emitter struct {
 	witDefs    strings.Builder     // witness tables of concrete types, emitted on first use
 	unused     map[string]deferred // functions that nothing uses yet, by C name: each emits one (deferPrivate)
 	used       []func()            // those to emit, since something uses them
+
+	// For a package's header: the types and traits that it names, or else nil.
+	named  map[*types.Type]bool
+	traits []*types.TraitInfo
 
 	// For a release build, which has a version of each generic function per type (pertype.go).
 	perType      bool
@@ -108,20 +113,20 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 	return e.sb.String()
 }
 
-// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package. If iface, the package's
-// interface, is given, the package makes a version of the generic functions it calls per type, and lists its own in iface
-// so that others can.
-func EmitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
-	return emitPackage(p, iface, fs, checked, drops, isMainPkg, false)
+// EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package, and notes in iface, the
+// package's interface, which packages the header mentions. If perType, the package makes a version of the generic
+// functions it calls per type, and lists its own in iface so that others can.
+func EmitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
+	return emitPackage(p, iface, perType, fs, checked, drops, isMainPkg, false)
 }
 
 // EmitTestPackage generates a package header and implementation with a test-runner main() that
 // dispatches every @test function via --list, --run <name>, or sequentially when invoked with no args.
-func EmitTestPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
-	return emitPackage(p, iface, fs, checked, drops, false, true)
+func EmitTestPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
+	return emitPackage(p, iface, perType, fs, checked, drops, false, true)
 }
 
-func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
+func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
@@ -129,17 +134,9 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked
 	// 1. Header (pkg.h)
 	h := newEmitter(pkgName, fs, checked, drops)
 	h.sourceName = p.SourceName
-	h.perType = iface != nil
+	h.perType = perType
+	h.named = make(map[*types.Type]bool)
 	h.registerGenerics()
-	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
-	h.line("#ifndef %s", guard)
-	h.line("#define %s", guard)
-	h.line("#include \"runtime.h\"")
-	for _, dep := range p.Imports {
-		h.line("#include %q", SanitizePkgName(dep)+".h")
-	}
-	h.sb.WriteByte('\n')
-	h.emitTypes()
 	h.emitWitnessDecls(true)
 
 	// Exported prototypes & witness externs.
@@ -183,14 +180,19 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked
 		}
 	})
 	h.genericDecls()
+	inHeader, inSource := h.splitTypes()
 
 	// 2. Implementation (pkg.c)
 	c := newEmitter(pkgName, fs, checked, drops)
 	c.sourceName = p.SourceName
-	c.perType, c.typesDone = iface != nil, len(checked.TypeOrder)
+	c.perType, c.typesDone = perType, len(checked.TypeOrder)
 	c.registerGenerics()
 	c.line("#include %q", SanitizePkgName(pkgName)+".h")
+	for _, dep := range p.Imports {
+		c.line("#include %q", SanitizePkgName(dep)+".h")
+	}
 	c.sb.WriteByte('\n')
+	c.emitTypesOf(inSource, maps.Clone(h.named))
 	for _, did := range c.file.Top {
 		d := c.file.Decls[did]
 		switch d.Kind {
@@ -308,12 +310,78 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked
 		}
 	}
 	c.emitCCalls(p.Link, p.HFiles)
-	if iface != nil {
+	if perType {
 		c.listGenerics(iface)
 	}
+
+	// The header includes those of the packages it names something of and no others, so that iface.Mentions says which
+	// headers a package that includes this one reads.
+	for t := range h.named {
+		types.MentionType(iface, t)
+	}
+	for _, tr := range h.traits {
+		iface.Mention(tr.PkgPath)
+	}
+	decls := h.sb.String()
+	h.sb.Reset()
+	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
+	h.line("#ifndef %s", guard)
+	h.line("#define %s", guard)
+	h.line("#include \"runtime.h\"")
+	for _, path := range iface.Mentions {
+		h.line("#include %q", SanitizePkgName(path)+".h")
+	}
+	h.sb.WriteByte('\n')
+	h.emitTypesOf(inHeader, make(map[*types.Type]bool))
+	h.sb.WriteString(decls)
 	h.sb.WriteString(c.bodyProtos.String())
 	h.line("#endif // %s", guard)
 	return h.sb.String(), c.sb.String()
+}
+
+// splitTypes divides the package's types into those that its header has to define, for the pub types and for the
+// declarations written so far, and the rest, which only the package itself uses. A change of the latter leaves the header
+// as it is. It leaves the header's types in e.named, with everything they hold.
+func (e *Emitter) splitTypes() (inHeader, inSource []*types.Type) {
+	start := slices.Collect(maps.Keys(e.named))
+	clear(e.named)
+	var add func(t *types.Type)
+	add = func(t *types.Type) {
+		if t == nil || e.named[t] {
+			return
+		}
+		e.named[t] = true
+		if t.PkgPath != "" && t.PkgPath != e.pkgName {
+			return // its own package's header defines it
+		}
+		for _, f := range t.Fields {
+			add(f.Type)
+		}
+		for _, v := range t.Variants {
+			add(v.Payload)
+		}
+		add(t.Elem)
+		for _, p := range t.FnParams {
+			add(p.Type)
+		}
+		add(t.FnReturn)
+	}
+	for _, t := range start {
+		add(t)
+	}
+	for _, t := range e.checked.TypeOrder {
+		if t.Pub && t.PkgPath == e.pkgName {
+			add(t)
+		}
+	}
+	for _, t := range e.checked.TypeOrder {
+		if e.named[t] {
+			inHeader = append(inHeader, t)
+		} else {
+			inSource = append(inSource, t)
+		}
+	}
+	return inHeader, inSource
 }
 
 func (e *Emitter) pkgOf(p string) string {
@@ -449,6 +517,9 @@ func (e *Emitter) cParamType(p types.ParamInfo, isExtern bool) string {
 func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	if t == nil {
 		return "void"
+	}
+	if e.named != nil {
+		e.named[t] = true
 	}
 	switch t.Kind {
 	case types.KindUnit:
@@ -1454,17 +1525,23 @@ func (e *Emitter) renderGenericSliceArg(arg ast.ExprID, p types.ParamInfo) strin
 func (e *Emitter) renderCallArg(arg ast.ExprID, param types.ParamInfo, isExtern bool) string {
 	aStr := e.renderExpr(arg)
 	if isExtern && param.Type == types.Str {
-		return fmt.Sprintf("(%s).ptr", aStr)
+		return fmt.Sprintf("aster_str_ptr(%s)", e.addressOf(arg, param.Type, aStr))
 	}
 	if e.paramIsPtr(param, isExtern) {
-		if e.isPlace(arg) {
-			return fmt.Sprintf("&(%s)", aStr)
-		}
-		tmp := e.freshTmp("arg")
-		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(param.Type, false), tmp, aStr))
-		return "&" + tmp
+		return e.addressOf(arg, param.Type, aStr)
 	}
 	return aStr
+}
+
+// addressOf points to the value of eid, of type t, which is rendered as c. One that is not in a place is put in a
+// variable of its own, before the statement.
+func (e *Emitter) addressOf(eid ast.ExprID, t *types.Type, c string) string {
+	if e.isPlace(eid) {
+		return fmt.Sprintf("&(%s)", c)
+	}
+	tmp := e.freshTmp("arg")
+	e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(t, false), tmp, c))
+	return "&" + tmp
 }
 
 // renderEffect renders eid where its value is not used, so that a void call can stay the C call it is.
@@ -1657,6 +1734,16 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return fmt.Sprintf("((%s){ .ptr = %s, .len = %s })", sliceCT, ptrExpr, lenTmp)
 		}
 		recvStr := e.renderExpr(ex.LHS)
+		if recvT == types.Str {
+			// The text can be in the str itself, so this reads it where it is.
+			ptr := e.addressOf(ex.LHS, recvT, recvStr)
+			if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent {
+				tmp := e.freshTmp("recv")
+				e.preStmts = append(e.preStmts, fmt.Sprintf("const AsterStr* %s = %s;", tmp, ptr))
+				ptr = tmp
+			}
+			return fmt.Sprintf("aster_str_at(%s, (size_t)(%s), %s)", ptr, e.renderExpr(ex.RHS), e.panicLoc(eid))
+		}
 		if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent {
 			// recvStr is used twice below, so evaluate anything but a variable once, here.
 			tmp := e.freshTmp("recv")
@@ -1664,9 +1751,6 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			recvStr = tmp
 		}
 		checked := fmt.Sprintf("aster_bounds_check((size_t)(%s), (%s).len, %s)", e.renderExpr(ex.RHS), recvStr, e.panicLoc(eid))
-		if recvT == types.Str {
-			return fmt.Sprintf("((uint8_t)(%s).ptr[%s])", recvStr, checked)
-		}
 		if recvT.Kind == types.KindSlice && opaque(recvT.Elem) {
 			// Element of a generic slice: a pointer to the element, like every other T value.
 			return fmt.Sprintf("((void*)((char*)(%s).ptr + %s * %s->size))",
@@ -1872,12 +1956,15 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 	}
 	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 		argStr := e.renderExpr(ex.Args[0])
-		return fmt.Sprintf("aster_panic((%s).ptr, %s)", argStr, e.panicLoc(eid))
+		return fmt.Sprintf("aster_panic_str(%s, %s)", argStr, e.panicLoc(eid))
 	}
 	if method, ok := strings.CutPrefix(e.checked.BuiltinMethods[eid], "int."); ok {
 		return e.renderIntMethod(eid, callee.LHS, ex.Args[0], method)
 	}
 	if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
+		if e.checked.ExprTypes[callee.LHS] == types.Str {
+			return fmt.Sprintf("ASTER_STR_LEN(%s)", e.renderExpr(callee.LHS))
+		}
 		return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
 	} else if ok && method == "slice.as_ptr" {
 		return fmt.Sprintf("(%s).ptr", e.renderExpr(callee.LHS))

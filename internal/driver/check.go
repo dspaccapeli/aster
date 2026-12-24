@@ -234,17 +234,14 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	usesUnsafe, unsafeReason := detectUnsafe(p, astFile, src.fs)
 
 	imports := make(map[string]*pkg.Interface, len(p.Imports))
-	var deps []*pkg.Interface
 	for _, dep := range p.Imports {
 		if dep == pkg.Prelude {
 			imports[types.PreludeAlias] = ifaces[dep]
 			if p.ImplicitPrelude {
-				deps = append(deps, ifaces[dep])
 				continue
 			}
 		}
 		imports[dep[strings.LastIndex(dep, "/")+1:]] = ifaces[dep]
-		deps = append(deps, ifaces[dep])
 	}
 	checked := types.CheckWithImports(p.ImportPath, astFile, imports, src.fs, diags)
 	if diags.HasErrors() {
@@ -255,7 +252,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 		return nil, errors.New(diags.Format(src.fs))
 	}
 	iface := types.BuildInterface(p.ImportPath, checked, src.fs)
-	iface.Deps = deps
+	setDeps(iface, ifaces)
 	return &checkedPackage{
 		checked:      checked,
 		drops:        drops,
@@ -263,6 +260,25 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 		usesUnsafe:   usesUnsafe,
 		unsafeReason: unsafeReason,
 	}, nil
+}
+
+// setDeps gives iface the interfaces of the packages that it mentions, which ifaces must already hold.
+func setDeps(iface *pkg.Interface, ifaces map[string]*pkg.Interface) {
+	iface.Deps = nil
+	for _, path := range iface.Mentions {
+		iface.Deps = append(iface.Deps, ifaces[path])
+	}
+}
+
+// addSeen adds to seen the hashes of iface and of what a package that imports it sees through it.
+func addSeen(seen map[string]string, iface *pkg.Interface, hashes map[string]string) {
+	if _, done := seen[iface.PkgPath]; done {
+		return
+	}
+	seen[iface.PkgPath] = hashes[iface.PkgPath]
+	for _, dep := range iface.Deps {
+		addSeen(seen, dep, hashes)
+	}
 }
 
 // PreludeInterface checks the prelude, std/core in stdDir, and returns its interface, for checking source that is not

@@ -6,6 +6,7 @@ import (
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
+	"aster-lang/internal/pkg"
 )
 
 func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
@@ -267,11 +268,16 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				return mSig.Return
 			}
 		}
+		var unseen *TraitImpl
 		// Concrete trait method call (e.g. score.cmp(other), score.eq(other), score.clone()).
 		if recvT != nil && recvT != Invalid {
 			var impl *TraitImpl
 			for _, other := range c.checked.implsOf[recvT] {
 				if other.Methods[callee.Text] == nil {
+					continue
+				}
+				if !c.implInSight(other) {
+					unseen = other
 					continue
 				}
 				if impl != nil {
@@ -297,6 +303,10 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 					return c.checkValueCall(eid, e, callee.Text)
 				}
 			}
+		}
+		if unseen != nil {
+			c.diags.Add(callee.Span, "type %s has no method %q here: its impl of %s is in a package that is not imported. Add: import %q", recvT, callee.Text, c.traitLabel(unseen.Trait), unseen.PkgPath)
+			return Invalid
 		}
 		c.noMethod(recvT, "method", callee)
 		return Invalid
@@ -359,6 +369,21 @@ func (c *Checker) noMethod(t *Type, what string, callee ast.Expr) {
 		}
 	}
 	c.diags.Add(callee.Span, "type %s has no %s %q", t, what, callee.Text)
+}
+
+// implInSight reports whether the methods of impl can be called on a value of its type: if this package, the type's own or
+// the prelude has the impl, or a package that this one imports. The impl that a trait's package has for a type of another
+// can be loaded without that, since an interface mentions it, but what other packages mention must not decide what compiles.
+func (c *Checker) implInSight(impl *TraitImpl) bool {
+	if !impl.Imported || impl.PkgPath == impl.Target.PkgPath || impl.PkgPath == pkg.Prelude {
+		return true
+	}
+	for _, ip := range c.imported {
+		if ip.path == impl.PkgPath {
+			return true
+		}
+	}
+	return false
 }
 
 // checkMethodVisible reports the use of a private method of another package's generic struct. The private

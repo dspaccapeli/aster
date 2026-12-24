@@ -111,22 +111,18 @@ fn main() -> i32 {
     dst.insert(1, 20)
     dst.swap(0, 0)
 
-    // 3. Builder.with_capacity(n) must NUL-terminate its buffer so as_ptr() is safe to read as C text.
+    // 3. A buffer that Builder.with_capacity(n) allocated and nothing wrote to must read as no text.
     let b = core.Builder.with_capacity(32)
-    var nul_ok = false
-    unsafe {
-        let p = b.as_ptr()
-        if !p.is_null() && p.read() == 0 {
-            nul_ok = true
-        }
-    }
+    let copy = b.to_str()
+    let empty_ok = b.len() == 0 && copy == ""
+    let end_ok = b.into_str() == ""
 
     // 4. Atomic.add wrapping past i64 max must not trigger signed-overflow UB.
     let a = sync.Atomic.new(9223372036854775807)
     let wrapped = a.add(1)
     let wrap_ok = wrapped < 0
 
-    if split_ok && nul_ok && wrap_ok && dst.len() == 2 && dst[0] == 10 && dst[1] == 20 {
+    if split_ok && empty_ok && end_ok && wrap_ok && dst.len() == 2 && dst[0] == 10 && dst[1] == 20 {
         return 0
     }
     return 1
