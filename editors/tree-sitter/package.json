@@ -1,6 +1,6 @@
 {
   "name": "tree-sitter-aster",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "Aster grammar for tree-sitter",
   "keywords": [
     "incremental",
