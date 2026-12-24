@@ -37,6 +37,12 @@ pub struct Builder {
     cap: usize, // bytes that its block has room for, once it is too long for the str itself
 }
 
+// The text drops itself. This says that a Builder is more than its fields, so that it has no Clone that would copy them:
+// two builders would then change one block.
+impl Drop for Builder {
+    fn drop(inout self) {}
+}
+
 impl Builder {
     // An empty builder. Short text needs no allocation, nor does the str made of it.
     pub fn new() -> Builder {

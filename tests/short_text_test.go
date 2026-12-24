@@ -2,6 +2,7 @@ package tests
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"aster-lang/internal/driver"
@@ -183,5 +184,53 @@ fn main() -> i32 {
 				t.Errorf("release %v, sanitizer %q: exit %d, output:\n%s", release, san, code, out)
 			}
 		}
+	}
+}
+
+// A Builder changes its block where it is, so two of them must never have the same one: it has no Clone, and neither has
+// what holds one. It can still move, also to another thread.
+func TestBuilderIsNotCopied(t *testing.T) {
+	const why = "it has a Drop of its own"
+	for _, tc := range []struct{ name, use string }{
+		{"clone", "let c = b.clone()"},
+		{"clone of what holds one", "let l = Log { out: b }\n    let c = l.clone()"},
+		{"equality", "let c = b == core.Builder.new()"},
+		{"text", "io.println(b)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeProject(t, map[string]string{"app/main.aster": `import "std/core"
+import "std/io"
+struct Log { out: core.Builder }
+fn main() -> i32 {
+    var b = core.Builder.new()
+    b.push("text that is longer than fifteen bytes")
+    ` + tc.use + `
+    return 0
+}
+`})
+			opts := packageOptions(t)
+			opts.CacheDir, opts.Output = filepath.Join(root, "cache"), filepath.Join(root, "bin")
+			if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), why) {
+				t.Errorf("error %v, want one with %q", err, why)
+			}
+		})
+	}
+	code, out := buildAndRun(t, `import "std/core"
+import "std/io"
+import "std/thread"
+fn main() -> i32 {
+    var b = core.Builder.new()
+    b.push("text that is longer than fifteen bytes")
+    let t = thread.spawn([sink b] || {
+        var mine = b
+        mine.push("!")
+        return mine.into_str()
+    })
+    io.println(t.join())
+    return 0
+}
+`)
+	if code != 0 || out != "text that is longer than fifteen bytes!\n" {
+		t.Errorf("exit %d, output %q", code, out)
 	}
 }
