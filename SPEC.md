@@ -729,6 +729,11 @@ trait Drop {
 - A trait of another package is named with its package: `impl core.Display for Point`, `fn f<T: core.Ord>`.
 - A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl. On a
   generic type they come after the type's, and their names must differ from its: `impl<T> Mutex<T> { fn lock<R>(...) }`.
+- Calling a trait's method on a value (`p.show()`) needs its impl in sight: in the package of the call, the package of the
+  type, `std/core`, or a package that the calling one imports. So an impl that the trait's package has for a type of
+  another package, or for a built-in type, can be called this way only where the trait's package is imported, as Rust
+  asks for the trait to be in scope. What the imported packages import makes no difference. Generic functions are not
+  affected: a bound names its trait.
 - A type may implement two traits that have a method of the same name. Calling it on a value of that type (`p.show()`) is an
   error that names both traits, unless the type has a method of its own with that name, which comes first. To choose a trait,
   call the method where only that trait is known: in a function with the bound `T: Named`. Operators and generic

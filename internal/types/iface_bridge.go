@@ -78,8 +78,8 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 	// Pass 1: register exported types and traits.
 	for _, iface := range ifaces {
 		ip := byPath[iface.PkgPath]
-		for _, dep := range iface.Deps {
-			ip.imports[dep.PkgPath[strings.LastIndex(dep.PkgPath, "/")+1:]] = byPath[dep.PkgPath]
+		for _, path := range iface.Imports {
+			ip.imports[path[strings.LastIndex(path, "/")+1:]] = byPath[path]
 		}
 		for _, t := range iface.Templates {
 			ip.templates[t.Name] = c.loadTemplate(t, ip, fs)
@@ -529,10 +529,10 @@ func (cf *CheckedFile) mentionSource(iface *pkg.Interface, x diag.Excerpt) {
 			continue
 		}
 		if ip := cf.imported[tok.Text]; ip != nil {
-			iface.Mention(ip.path)
+			iface.MentionImport(ip.path)
 		}
 		if tr := cf.Traits[tok.Text]; tr != nil {
-			iface.Mention(tr.PkgPath)
+			iface.MentionImport(tr.PkgPath)
 		}
 	}
 }

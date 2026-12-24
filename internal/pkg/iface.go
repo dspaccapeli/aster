@@ -29,6 +29,9 @@ type Interface struct {
 	// Mentions are the other packages that this interface or the package's C header names something of, in order. A
 	// package that imports this one sees these as well, and what they mention, and is rebuilt when one of them changes.
 	Mentions []string `json:"mentions,omitempty"`
+	// Imports are those of the Mentions that this package imports and that the source in Templates names, by the last part
+	// of their path or by a trait of theirs. The others can have the same last part, and it does not name them.
+	Imports []string `json:"imports,omitempty"`
 	// Deps are the interfaces of the packages in Mentions, set by the driver. Types from them are
 	// written qualified ("pkg/path.Name") in this interface.
 	Deps []*Interface `json:"-"`
@@ -36,12 +39,25 @@ type Interface struct {
 
 // Mention notes that the interface names something of package path.
 func (iface *Interface) Mention(path string) {
-	if path == "" || path == iface.PkgPath {
-		return
+	if path != "" && path != iface.PkgPath {
+		iface.Mentions = insertSorted(iface.Mentions, path)
 	}
-	if i, found := slices.BinarySearch(iface.Mentions, path); !found {
-		iface.Mentions = slices.Insert(iface.Mentions, i, path)
+}
+
+// MentionImport notes that the source in Templates names something of package path, which this package imports.
+func (iface *Interface) MentionImport(path string) {
+	if path != "" && path != iface.PkgPath {
+		iface.Mention(path)
+		iface.Imports = insertSorted(iface.Imports, path)
 	}
+}
+
+// insertSorted adds s to the sorted list, unless it is there.
+func insertSorted(list []string, s string) []string {
+	if i, found := slices.BinarySearch(list, s); !found {
+		return slices.Insert(list, i, s)
+	}
+	return list
 }
 
 // GenericIface is a generic function that packages can make a version of per type. Sym is its C symbol.
