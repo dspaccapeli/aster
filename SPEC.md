@@ -546,8 +546,9 @@ code that knows the types can call each other's closures.
   the closure, with a pointer to each borrowed variable and the value of each one taken.
 - An owned callable is `AsterOwnedClosure { fn, env, drop_env }`. `env` is one heap block with the values, and
   `drop_env` drops them and frees it. Calling it allocates nothing. A `sink fn` moves its captures out of `env`, and
-  whoever called it then has `drop_env` free the block alone. A closure that holds nothing, such as a function's name,
-  has no `env`.
+  whoever called it then has `drop_env` free the block alone, in C with `aster_owned_fn_called`. So the call is never
+  the last thing that its caller does, and a chain of `sink fn`s that call each other uses stack for each one, also in a
+  release build. A closure that holds nothing, such as a function's name, has no `env`.
 - In generic code, `env` also holds the function's descriptors and witness tables (§8.2). For an owned one, those that
   generic code built on its stack are copied first, once per type for the whole program, since the closure may outlive
   the call.
