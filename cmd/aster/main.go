@@ -14,7 +14,7 @@ import (
 	"aster-lang/internal/pkg"
 )
 
-const version = "aster v0.0.6"
+const version = "aster v0.0.7"
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
