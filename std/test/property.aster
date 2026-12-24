@@ -1,0 +1,384 @@
+// Property tests: `check` runs a rule on many generated values, and a failure is reduced to small ones.
+//
+// Every value is made from choices, which are numbers, and 0 is always the simplest choice. The choices of a run are all it
+// takes to make its values again, so smaller values come from a shorter list of smaller choices, whatever their types are.
+//
+// A panic ends the process, so `aster test` (internal/driver/property.go) does the rest from outside. The choices are in a
+// record that it can read afterwards. It starts the test again to shrink the choices of the run that failed: that process
+// tries smaller lists until one fails, which ends it, and the next process goes on from there. At last it starts the test once
+// more to show the values.
+
+import "std/core"
+import "std/io"
+import "std/vec"
+
+extern "C" fn aster_test_enter(words: usize) -> Ptr<u64>
+extern "C" fn aster_test_leave()
+extern "C" fn aster_test_done()
+
+// The record: eight numbers, the choices to start from, and the choices of the current run.
+const MODE: usize = 0     // what to do: RUN, SHRINK or SHOW
+const CHECK: usize = 1    // which check of the test it is about
+const SEEN: usize = 2     // how many checks this process has come to
+const ACTIVE: usize = 3   // 1 while the property runs
+const RUN_NUMBER: usize = 4
+const ATTEMPT: usize = 5  // SHRINK: which of the smaller lists to try first, then which one is being tried
+const START_LEN: usize = 6
+const LEN: usize = 7
+const HEADER: usize = 8
+const MAX_CHOICES: usize = 65536
+
+const RUN: u64 = 0
+const SHRINK: u64 = 1
+const SHOW: u64 = 2
+
+const MAX_SHOWN: usize = 50
+const I64_MIN: i64 = -9223372036854775807 - 1
+const I64_MAX: i64 = 9223372036854775807
+const U64_MAX: u64 = 18446744073709551615
+
+// Runs prop on generated values, `runs` times, and fails the test if it returns false or panics. The values are the same each
+// time the test runs. Later runs make longer texts and lists than earlier ones.
+//
+//     test.check(1000, |g| {
+//         let s = g.text("ab ")
+//         return text.trim(text.trim(s)) == text.trim(s)
+//     })
+pub fn check(runs: usize, prop: fn(inout Gen) -> bool) {
+    if runs == 0 {
+        panic("test.check needs at least one run")
+    }
+    unsafe {
+        let record = aster_test_enter(HEADER + 2 * MAX_CHOICES)
+        if record.is_null() {
+            panic("test.check cannot run inside another test.check")
+        }
+        let nth = record.add(SEEN).read()
+        record.add(SEEN).write(nth + 1)
+        let mode = record.add(MODE).read()
+        if mode == RUN {
+            record.add(CHECK).write(nth)
+            for run in 0..runs {
+                record.add(RUN_NUMBER).write(run as u64 + 1)
+                var size: u64 = 0 // the first run makes the simplest values
+                if run > 0 { size = 1 + run as u64 * 20 / runs as u64 }
+                try(record, Gen.new(record, mode, vec.Vec.new(), size, (run as u64).wrapping_mul(GOLDEN).wrapping_add(nth)), prop)
+            }
+        } else if record.add(CHECK).read() == nth {
+            var start = vec.Vec<u64>.new()
+            for i in 0..record.add(START_LEN).read() as usize {
+                start.push(record.add(HEADER + i).read())
+            }
+            if mode == SHRINK {
+                shrink(record, start, prop)
+            } else {
+                try(record, Gen.new(record, mode, start, 0, 0), prop)
+            }
+            aster_test_done()
+        }
+        aster_test_leave()
+    }
+}
+
+unsafe fn try(record: Ptr<u64>, sink made: Gen, prop: fn(inout Gen) -> bool) {
+    var g = made
+    record.add(LEN).write(0)
+    record.add(ACTIVE).write(1)
+    if !prop(inout g) {
+        panic("the property is false")
+    }
+    record.add(ACTIVE).write(0)
+}
+
+// --- Shrinking ---
+
+// The lists that are smaller than `start`, meaning shorter, or as long and lower at the first difference. `aster test` says
+// with ATTEMPT how many to skip.
+struct Shrinker {
+    record: Ptr<u64>,
+    skip: u64,
+    next: u64,
+}
+
+impl Shrinker {
+    // Runs prop on start[0..from] + middle + start[to..]. If it fails, this process ends here.
+    unsafe fn attempt(inout self, start: Slice<u64>, from: usize, middle: Slice<u64>, to: usize, prop: fn(inout Gen) -> bool) {
+        if self.next >= self.skip {
+            self.record.add(ATTEMPT).write(self.next)
+            var list = vec.Vec<u64>.with_capacity(start.len())
+            list.extend(start[0..from])
+            list.extend(middle)
+            list.extend(start[to..start.len()])
+            try(self.record, Gen.new(self.record, SHRINK, list, 0, 0), prop)
+        }
+        self.next += 1
+    }
+}
+
+unsafe fn shrink(record: Ptr<u64>, sink start: vec.Vec<u64>, prop: fn(inout Gen) -> bool) {
+    var s = Shrinker { record: record, skip: record.add(ATTEMPT).read(), next: 0 }
+    let n = start.len()
+    // Leave out large parts, then every short one. A length may come before what it counts, so also with one less there.
+    var size = n
+    while size > 8 {
+        var i: usize = 0
+        while i < n {
+            s.attempt(start.as_slice(), i, [], core.min(i + size, n), prop)
+            i += size
+        }
+        size /= 2
+    }
+    while size > 0 {
+        for i in 0..n - size + 1 {
+            s.attempt(start.as_slice(), i, [], i + size, prop)
+            if i > 0 && start[i - 1] > 0 {
+                s.attempt(start.as_slice(), i - 1, [start[i - 1] - 1], i + size, prop)
+            }
+        }
+        size -= 1
+    }
+    for i in 0..n {
+        let v = start[i]
+        if v == 0 { continue }
+        s.attempt(start.as_slice(), i, [0], i + 1, prop)
+        // From far below v up to just below it. An odd choice can be a positive number and an even one a negative, so each
+        // is tried with its neighbour.
+        var last: u64 = 0
+        for shift in 1..64 {
+            let lower = v >> (64 - shift)
+            if lower > last {
+                s.attempt(start.as_slice(), i, [lower - 1], i + 1, prop)
+                s.attempt(start.as_slice(), i, [lower], i + 1, prop)
+                last = lower
+            }
+        }
+        for shift in 2..64 {
+            let less = v >> shift
+            if less == 0 { break }
+            s.attempt(start.as_slice(), i, [v - less - 1], i + 1, prop)
+            s.attempt(start.as_slice(), i, [v - less], i + 1, prop)
+        }
+        if v > 1 { s.attempt(start.as_slice(), i, [v - 2], i + 1, prop) }
+        s.attempt(start.as_slice(), i, [v - 1], i + 1, prop)
+    }
+    // Lower equal choices together, for a property that fails when two values are the same.
+    for i in 0..n {
+        let v = start[i]
+        var end = i
+        for j in i + 1..n { if start[j] == v { end = j + 1 } }
+        if v == 0 || end == i { continue }
+        for shift in 1..65 {
+            if shift > 1 && v >> (65 - shift) == 0 { continue }
+            var middle = vec.Vec<u64>.new()
+            for j in i..end {
+                if start[j] == v { middle.push(v >> (65 - shift)) } else { middle.push(start[j]) }
+            }
+            s.attempt(start.as_slice(), i, middle.as_slice(), end, prop)
+        }
+    }
+}
+
+// --- Values ---
+
+const GOLDEN: u64 = 0x9E3779B97F4A7C15
+
+// Makes the values of one run of a property.
+pub struct Gen {
+    record: Ptr<u64>,
+    mode: u64,
+    choices: vec.Vec<u64>, // to make again; 0 follows them
+    made: usize,
+    shown: usize,
+    size: u64, // how long texts and lists are on average, and 0 for the simplest values only
+    random: u64,
+}
+
+impl Gen {
+    fn new(record: Ptr<u64>, mode: u64, sink choices: vec.Vec<u64>, size: u64, seed: u64) -> Gen {
+        return Gen { record: record, mode: mode, choices: choices, made: 0, shown: 0, size: size, random: seed }
+    }
+
+    // Any i64. The largest, the smallest and small ones are more likely than others.
+    pub fn any_i64(inout self) -> i64 {
+        let v = self.number(I64_MIN, I64_MAX)
+        self.show("any_i64", v)
+        return v
+    }
+
+    // Any u64, likewise.
+    pub fn any_u64(inout self) -> u64 {
+        let random = self.bits() >> self.below(64)
+        let edge = self.below(8) == 0
+        let v = self.choose(U64_MAX, if_else(edge, U64_MAX - random % 2, random))
+        self.show("any_u64", v)
+        return v
+    }
+
+    pub fn any_bool(inout self) -> bool {
+        let random = self.below(2)
+        let v = self.choose(1, random) == 1
+        self.show("any_bool", v)
+        return v
+    }
+
+    // A number from lo to hi, which can be both. The ends are more likely than others.
+    pub fn between(inout self, lo: i64, hi: i64) -> i64 {
+        if lo > hi {
+            panic("Gen.between: lo is greater than hi")
+        }
+        let v = self.number(lo, hi)
+        self.show("between", v)
+        return v
+    }
+
+    // An index of something with this length.
+    pub fn index(inout self, len: usize) -> usize {
+        let v = self.place(len)
+        self.show("index", v)
+        return v
+    }
+
+    // Whether to add another element: `while g.more() { xs.push(g.any_i64()) }`.
+    pub fn more(inout self) -> bool {
+        let random = self.below(self.size + 1)
+        return self.choose(1, core.min(random, 1)) == 1
+    }
+
+    // Text made of the characters in letters. The first one is the simplest.
+    pub fn text(inout self, letters: str) -> str {
+        var b = core.Builder.new()
+        while self.more() {
+            var from = self.place(letters.len())
+            while from > 0 && is_inside(letters[from]) { from -= 1 }
+            var to = from + 1
+            while to < letters.len() && is_inside(letters[to]) { to += 1 }
+            b.push(letters[from..to])
+        }
+        let s = b.into_str()
+        if self.mode == SHOW { self.show("text", quoted(s)) }
+        return s
+    }
+
+    fn place(inout self, len: usize) -> usize {
+        if len == 0 {
+            panic("Gen: there is nothing to choose from")
+        }
+        let random = self.below(len as u64)
+        return self.choose(len as u64 - 1, random) as usize
+    }
+
+    // The choices for lo..=hi go out from the number closest to 0, by turns up and down: 0, 1, -1, 2, -2.
+    fn number(inout self, lo: i64, hi: i64) -> i64 {
+        let origin = core.max(lo, core.min(hi, 0)) as u64
+        let up = (hi as u64).wrapping_sub(origin)
+        let down = origin.wrapping_sub(lo as u64)
+        let turns = core.min(up, down)
+        let most = up + down
+        var random = self.bits()
+        let kind = self.below(8)
+        if kind == 0 {
+            random = most // the end that is farther from 0
+        } else if kind == 1 {
+            random = 2 * turns - core.min(turns, random % 2) // the other end, or the last turn before it
+        } else {
+            if kind < 5 { random = random >> self.below(64) }
+            if most < U64_MAX { random = random % (most + 1) }
+        }
+        let c = self.choose(most, random)
+        if c > 2 * turns {
+            let far = c - turns
+            return if_else(up > down, origin.wrapping_add(far), origin.wrapping_sub(far)) as i64
+        }
+        return if_else(c % 2 == 1, origin.wrapping_add(c / 2 + 1), origin.wrapping_sub(c / 2)) as i64
+    }
+
+    // The next choice, from 0 to most: `random` in a new run.
+    fn choose(inout self, most: u64, random: u64) -> u64 {
+        var c: u64 = 0
+        if self.made >= MAX_CHOICES {
+            return 0
+        }
+        if self.mode == RUN {
+            if self.size > 0 { c = random }
+        } else if self.made < self.choices.len() {
+            c = core.min(self.choices[self.made], most) // the most can be less than before, as for an index of a shorter list
+        }
+        unsafe {
+            self.record.add(HEADER + MAX_CHOICES + self.made).write(c)
+            self.record.add(LEN).write(self.made as u64 + 1)
+        }
+        self.made += 1
+        return c
+    }
+
+    // splitmix64
+    fn bits(inout self) -> u64 {
+        self.random = self.random.wrapping_add(GOLDEN)
+        var z = self.random
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D049BB133111EB)
+        return z ^ (z >> 31)
+    }
+
+    fn below(inout self, n: u64) -> u64 {
+        return self.bits() % n
+    }
+
+    fn show<T: core.Display>(inout self, name: str, v: T) {
+        if self.mode != SHOW { return }
+        self.shown += 1
+        if self.shown > MAX_SHOWN + 1 { return }
+        io.print("  ")
+        if self.shown > MAX_SHOWN {
+            io.println("...")
+        } else {
+            io.print(name)
+            io.print(" ")
+            io.println(v)
+        }
+        io.flush() // the property may end the process in any way
+    }
+}
+
+fn if_else(cond: bool, a: u64, b: u64) -> u64 {
+    if cond { return a }
+    return b
+}
+
+// Whether a byte continues a character of UTF-8.
+fn is_inside(byte: u8) -> bool {
+    return byte & 0xC0 == 0x80
+}
+
+// s as it is written in Aster, and other control characters as \x and their number.
+fn quoted(s: str) -> str {
+    let hex = "0123456789abcdef"
+    var b = core.Builder.new()
+    b.push("\"")
+    for i in 0..s.len() {
+        let c = s[i]
+        if c == 10 {
+            b.push("\\n")
+        } else if c == 13 {
+            b.push("\\r")
+        } else if c == 9 {
+            b.push("\\t")
+        } else if c == 0 {
+            b.push("\\0")
+        } else if c == 34 {
+            b.push("\\\"")
+        } else if c == 92 {
+            b.push("\\\\")
+        } else if c < 32 || c == 127 {
+            let high = (c / 16) as usize
+            let low = (c % 16) as usize
+            b.push("\\x")
+            b.push(hex[high..high + 1])
+            b.push(hex[low..low + 1])
+        } else {
+            b.push(s[i..i + 1])
+        }
+    }
+    b.push("\"")
+    return b.into_str()
+}
