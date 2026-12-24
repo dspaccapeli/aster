@@ -46,6 +46,22 @@ impl<T> Stack<T> {
 }
 struct Raw<T> { p: Ptr<T> }
 impl<T> Raw<T> { unsafe borrow target(inout self) -> T { return self.p } }
+enum Shape { Named(Player), Pile(vec.Vec<Player>), Held(Slot), Bare(i32) }
+struct Slot { best: Option<Player>, shape: Shape2 }
+enum Shape2 { Two(Player), None2 }
+impl Shape {
+ borrow player(inout self) -> Player { match self {
+   Shape.Named(p) => return p
+   Shape.Pile(ps) => return ps[ps.len() - 1]
+   Shape.Held(s) => match s.shape {
+     Shape2.Two(q) => return q
+     Shape2.None2 => panic("empty") }
+   Shape.Bare(_) => panic("bare") } }
+ borrow name(inout self) -> str { return self.player().name }
+ borrow [i: usize](self) -> Player { match self {
+   Shape.Pile(ps) => return ps[i]
+   _ => panic("no pile") } }
+}
 struct Op { f: inout fn() -> i32 }
 impl Op { borrow run(inout self) -> inout fn() -> i32 { return self.f } }
 fn replace<T>(inout c: Cell<T>, sink x: T) { c.value() = x }
@@ -71,6 +87,31 @@ fn length(p: Player, n: i32) -> i32 { return p.points + n }
 `
 
 var accessorPrograms = []struct{ name, want, src string }{
+	{"the payload of an enum", "Bo2Zed2Zed9.2.4", `var s = Shape.Named(player("Bo", 2))
+ see(s.player())
+ s.name() = "Zed"
+ see(s.player())
+ add(inout s.player(), 7)
+ see(s.player())
+ io.print(".")
+ s.player().badge = R { id: 4 }
+ io.print(".")`},
+	{"an element of an enum's payload", "Ann1Bo21Bob22.21", `var v = vec.Vec<Player>.new()
+ v.push(player("Ann", 1))
+ v.push(player("Bo", 2))
+ var s = Shape.Pile(v)
+ see(s[0])
+ see(s.player())
+ s[1].name = "Bob"
+ s[1].points = 22
+ io.print(s[0].points)
+ see(s[1])
+ io.print(".")`},
+	{"the payload of an enum in a payload", "Cy5Di5.53", `var s = Shape.Held(Slot { best: Option.Some(player("Bo", 3)), shape: Shape2.Two(player("Cy", 5)) })
+ see(s.player())
+ s.player().name = "Di"
+ see(s.player())
+ io.print(".")`},
 	{"read", "Bo22Ann1.21", `let t = team()
  see(t.leader())
  io.print(t.score())
@@ -238,6 +279,9 @@ func TestNamedPlaceAccessorsUnderSanitizers(t *testing.T) {
 
 func TestNamedPlaceAccessorErrors(t *testing.T) {
 	cases := []struct{ name, want, src, decls string }{
+		{"a number that a match binds, which is a copy", "must return a field or element of self", "", "enum N { A(i32) }\nimpl N { borrow x(self) -> i32 { match self { N.A(n) => return n } } }"},
+		{"the payload of another value", "must return a field or element of self", "", "impl R { borrow x(self, s: Shape) -> Player { match s { Shape.Named(p) => return p, _ => panic(\"\") } } }"},
+		{"the payload of a new value", "must return a field or element of self", "", "fn mks() -> Shape { return Shape.Bare(1) }\nimpl R { borrow x(self) -> Player { match mks() { Shape.Named(p) => return p, _ => panic(\"\") } } }"},
 		{"kept in a variable", "cannot move out of leader()", "let p = t.leader()", ""},
 		{"given away", "cannot move out of leader()", "eat(t.leader())", "fn eat(sink p: Player) {}"},
 		{"kept in a value", "cannot move out of leader()", "let o = Option.Some(t.leader())", ""},

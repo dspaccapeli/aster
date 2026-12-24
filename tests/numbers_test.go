@@ -233,7 +233,7 @@ func TestNumberAndConstantErrors(t *testing.T) {
 		{stmt("let x = 1 << 1.5"), "requires integer operands"},
 		{stmt("let x = 1 << -1"), "shift by a negative number"},
 		{stmt("let a = 5\n let x = a % 0x0"), "division by zero"},
-		{stmt("match \"a\" { _ => {} }"), "match works on enums"},
+		{stmt("match 1.5 { _ => {} }"), "match works on enums"},
 		{stmt("match 3 { 1 => {}, 0x1 => {}, _ => {} }"), "duplicate pattern 1"},
 		{stmt("const X = 1"), "constants are declared outside functions"},
 		{"struct P { x: fn() }\nfn f(a: P, b: P) -> bool { return a == b }" + main, "does not implement Eq"},

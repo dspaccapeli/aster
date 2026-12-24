@@ -295,7 +295,7 @@ func TestMatchPatterns(t *testing.T) {
 			enum    string
 			name    string
 			binding string
-		}{arm.Pattern.Kind, arm.Pattern.EnumName, arm.Pattern.Name, arm.Pattern.Binding})
+		}{arm.Patterns[0].Kind, strings.Join(arm.Patterns[0].Qualifier, "."), arm.Patterns[0].Name, arm.Binding()})
 	}
 	if len(got) != 4 ||
 		got[0].kind != ast.PatVariant || got[0].enum != "E" || got[0].name != "A" ||
@@ -304,11 +304,22 @@ func TestMatchPatterns(t *testing.T) {
 		got[3].kind != ast.PatWildcard {
 		t.Fatalf("enum match patterns parsed wrong: %+v", got)
 	}
-	if arms := f.Stmts[body.Stmts[1]].Arms; arms[0].Pattern.Kind != ast.PatInt || arms[0].Pattern.Name != "0" {
-		t.Errorf("integer pattern parsed wrong: %+v", arms[0].Pattern)
+	if arms := f.Stmts[body.Stmts[1]].Arms; arms[0].Patterns[0].Kind != ast.PatInt || arms[0].Patterns[0].Name != "0" {
+		t.Errorf("integer pattern parsed wrong: %+v", arms[0].Patterns)
 	}
-	if arms := f.Stmts[body.Stmts[2]].Arms; arms[0].Pattern.Kind != ast.PatBool || !arms[0].Pattern.BoolVal || arms[1].Pattern.BoolVal {
+	if arms := f.Stmts[body.Stmts[2]].Arms; arms[0].Patterns[0].Kind != ast.PatBool || !arms[0].Patterns[0].BoolVal || arms[1].Patterns[0].BoolVal {
 		t.Errorf("bool patterns parsed wrong: %+v", arms)
+	}
+	text := f.Stmts[body.Stmts[3]].Arms
+	if len(text) != 3 || len(text[0].Patterns) != 1 || text[0].Patterns[0].Kind != ast.PatStr || text[0].Patterns[0].Name != "fn" {
+		t.Fatalf("text patterns parsed wrong: %+v", text)
+	}
+	var several []string
+	for _, p := range text[1].Patterns {
+		several = append(several, strings.Join(p.Qualifier, ".")+"/"+p.Name)
+	}
+	if got := strings.Join(several, " "); got != "/let /var /NAME lib/NAME lib.E/A" {
+		t.Errorf("an arm with several patterns parsed wrong: %s", got)
 	}
 }
 

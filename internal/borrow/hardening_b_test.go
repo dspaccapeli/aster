@@ -109,15 +109,16 @@ let _ = h.f(inout h)`,
 
 func TestHardeningBFieldChainAcrossIndexAndView(t *testing.T) {
 	prelude := `
-struct Pair { pub a: i32, pub b: i32 }
+struct Num { n: i32 }
+struct Pair { pub a: Num, pub b: i32 }
 struct Bag { pub items: Ptr<Pair>, pub other: i32 }
 impl Bag {
     borrow [i: usize](self) -> Pair { unsafe { return self.items.add(i) } }
     borrow as_slice(inout self) -> Slice<Pair> { unsafe { return self.items.as_slice(1) } }
 }
 struct Wrap { pub bag: Bag, pub other: i32 }
-fn touch(x: i32, inout y: Ptr<Pair>) {}
-fn touch_other(x: i32, inout y: i32) {}
+fn touch(x: Num, inout y: Ptr<Pair>) {}
+fn touch_other(x: Num, inout y: i32) {}
 fn run(inout y: Ptr<Pair>, f: fn()) { f() }
 `
 	t.Run("bag[0].a vs inout bag.items rejected", func(t *testing.T) {
@@ -150,7 +151,7 @@ fn main() -> i32 {
 		src := prelude + `
 fn main() -> i32 {
     var bag = Bag { items: Ptr<Pair>.null(), other: 0 }
-    run(inout bag.items, [bag] || { let _ = bag[0].a })
+    run(inout bag.items, [bag] || { let _ = bag[0].a.n })
     return 0
 }`
 		_, errMsg := checkBorrow(t, src)

@@ -1,4 +1,4 @@
-fn f(e: E, n: i32, b: bool) {
+fn f(e: E, n: i32, b: bool, s: str) {
     match e {
         E.A => { }
         E.B(v) => { }
@@ -12,5 +12,11 @@ fn f(e: E, n: i32, b: bool) {
     match b {
         true => { }
         false => { }
+    }
+    match s {
+        "fn" => { }
+        "let" | "var" |
+        NAME | lib.NAME | lib.E.A => { }
+        _ => { }
     }
 }

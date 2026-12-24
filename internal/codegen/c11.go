@@ -3,7 +3,6 @@ package codegen
 import (
 	"fmt"
 	"maps"
-	"math/big"
 	"slices"
 	"strings"
 
@@ -1393,7 +1392,14 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 	// only where it is used, so a match that only reads the tag computes none.
 	generic := opaque(scrutT)
 	inPlace := generic && (e.checked.FrozenScrutinee[sid] || !e.isPlace(s.Expr))
-	if generic {
+	// Any other enum that no arm can change is read where it is as well: tmp points at it.
+	member := "."
+	if scrutT.Kind == types.KindEnum && !generic && e.checked.FrozenScrutinee[sid] && e.isPlace(s.Expr) && !e.drops.OwningMatch[sid] {
+		member = "->"
+	}
+	if member == "->" {
+		e.line("%s* %s = &(%s);", e.cType(scrutT, false), tmp, scrutVal)
+	} else if generic {
 		if inPlace {
 			e.line("uint8_t* %s = (uint8_t*)(%s);", tmp, scrutVal)
 		} else {
@@ -1404,52 +1410,66 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 		e.line("%s %s = %s;", e.cType(scrutT, false), tmp, scrutVal)
 	}
 
+	patterns := e.checked.ArmPatterns[sid]
 	if generic {
 		e.line("switch (*(uint32_t*)%s) {", tmp)
 	} else if scrutT.Kind == types.KindEnum {
-		e.line("switch (%s.tag) {", tmp)
+		e.line("switch (%s%stag) {", tmp, member)
+	} else if scrutT == types.Str {
+		e.line("switch (%s) {", e.findText(tmp, patterns))
 	} else {
 		e.line("switch (%s) {", tmp)
 	}
 	e.indent++
 
-	armIndices := e.checked.ArmVariantIdx[sid]
 	hasDefault := false
+	texts := 0 // the text patterns so far, which findText numbers
 	for i, arm := range s.Arms {
 		show := func() {}
-		pat := arm.Pattern
-		switch pat.Kind {
-		case ast.PatWildcard:
-			hasDefault = true
-			e.line("default: {")
-		case ast.PatInt:
-			v, _ := new(big.Int).SetString(pat.Name, 10)
-			e.line("case %s: {", e.renderInt(scrutT, v))
-		case ast.PatBool:
-			if pat.BoolVal {
-				e.line("case true: {")
-			} else {
-				e.line("case false: {")
+		var labels []string
+		for _, m := range patterns[i] {
+			switch {
+			case m.Variant >= 0:
+				labels = append(labels, fmt.Sprintf("case %d:", m.Variant))
+			case m.Value == nil:
+				hasDefault = true
+				labels = append(labels, "default:")
+			case scrutT == types.Bool:
+				labels = append(labels, fmt.Sprintf("case %t:", m.Value.Bool))
+			case scrutT == types.Str:
+				labels = append(labels, fmt.Sprintf("case %d:", texts))
+				texts++
+			default:
+				labels = append(labels, fmt.Sprintf("case %s:", e.renderInt(scrutT, m.Value.Int)))
 			}
-		case ast.PatVariant:
-			vIdx := armIndices[i]
-			e.line("case %d: {", vIdx)
-			if pat.Binding != "" && pat.Binding != "_" {
-				v := scrutT.Variants[vIdx]
-				e.indent++
-				if inPlace && opaque(v.Payload) {
-					e.line("uint8_t* %s = %s + %s;", MangleLocal(pat.Binding), tmp, payloadOffset(e.typeInfoExpr(scrutT)))
-				} else if generic {
-					e.line("%s", e.copyOutOf(v.Payload, MangleLocal(pat.Binding), fmt.Sprintf("%s + %s", tmp, payloadOffset(e.typeInfoExpr(scrutT)))))
-				} else {
-					e.line("%s %s = %s.%s;", e.cType(v.Payload, false), MangleLocal(pat.Binding), tmp, MangleField(v.Name))
+		}
+		e.line("%s {", strings.Join(labels, " "))
+		binding := arm.Binding()
+		if binding != "" {
+			v := scrutT.Variants[patterns[i][0].Variant]
+			e.indent++
+			if inPlace && opaque(v.Payload) {
+				e.line("uint8_t* %s = %s + %s;", MangleLocal(binding), tmp, payloadOffset(e.typeInfoExpr(scrutT)))
+			} else if generic {
+				e.line("%s", e.copyOutOf(v.Payload, MangleLocal(binding), fmt.Sprintf("%s + %s", tmp, payloadOffset(e.typeInfoExpr(scrutT)))))
+			} else if member == "->" && !v.Payload.IsCopy {
+				e.line("%s* %s = &%s->%s;", e.cType(v.Payload, false), MangleLocal(binding), tmp, MangleField(v.Name))
+			} else {
+				e.line("%s %s = %s%s%s;", e.cType(v.Payload, false), MangleLocal(binding), tmp, member, MangleField(v.Name))
+			}
+			e.indent--
+			show = e.local(binding)
+			if member == "->" && !v.Payload.IsCopy {
+				hidden := show
+				e.ptrParams[binding] = true // the payload, like a parameter that is passed as a pointer
+				show = func() {
+					delete(e.ptrParams, binding)
+					hidden()
 				}
-				e.indent--
-				show = e.local(pat.Binding)
 			}
 		}
 		e.indent++
-		if owning := e.drops.OwningMatch[sid]; owning && !bindsPayload(pat) && !(pat.Kind == ast.PatVariant && unitVariant(scrutT.Variants[armIndices[i]])) {
+		if e.drops.OwningMatch[sid] && binding == "" && !borrow.UnitArm(scrutT, patterns[i]) {
 			// The arm owns the whole value, to drop it.
 			if generic {
 				e.line("void* %s = %s;", MangleLocal(borrow.MatchValueName(sid)), tmp)
@@ -1476,22 +1496,39 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 	e.line("}")
 }
 
-// unitVariant reports whether v has no payload that could need dropping.
-func unitVariant(v types.VariantInfo) bool { return v.Payload == nil || v.Payload == types.Unit }
-
-// bindsPayload reports whether a pattern names its payload.
-func bindsPayload(pat ast.Pattern) bool {
-	return pat.Kind == ast.PatVariant && pat.Binding != "" && pat.Binding != "_"
+// findText finds which of a match's text patterns, counted from 0, the text variable name holds, and gives the variable
+// with its number, or -1. Text of another length is told apart without reading it.
+func (e *Emitter) findText(name string, patterns [][]types.MatchedPattern) string {
+	byLen := map[int][]string{}
+	n := 0
+	for _, arm := range patterns {
+		for _, m := range arm {
+			if m.Value != nil {
+				size := len(m.Value.Str)
+				byLen[size] = append(byLen[size], fmt.Sprintf("if (memcmp(aster_str_ptr(&%s), %s, %d) == 0) { %%[1]s = %d; }", name, strings.ReplaceAll(quoteCString(m.Value.Str), "%", "%%"), size, n))
+				n++
+			}
+		}
+	}
+	found := e.freshTmp("found")
+	e.line("int %s = -1;", found)
+	e.line("switch (aster_str_len(&%s)) {", name)
+	for _, size := range slices.Sorted(maps.Keys(byLen)) {
+		e.line("case %d: %s break;", size, fmt.Sprintf(strings.Join(byLen[size], " else "), found))
+	}
+	e.line("}")
+	return found
 }
 
-// renderGenericValueArg renders an argument for a parameter of type T: a pointer to the value.
+// renderGenericValueArg renders an argument for a parameter of type T: a pointer to the value. That of a @copy value
+// points at a copy, as other functions get one, since the call or a later argument may change where it came from.
 func (e *Emitter) renderGenericValueArg(arg ast.ExprID, p types.ParamInfo) string {
 	aStr := e.renderExpr(arg)
 	at := e.checked.ExprTypes[arg]
 	if opaque(at) {
 		return aStr // a T value is already a pointer to its storage
 	}
-	if p.Mode == ast.ModeInout || (p.Mode == ast.ModeLet && e.isPlace(arg)) {
+	if p.Mode == ast.ModeInout || (p.Mode == ast.ModeLet && !at.IsCopy && e.isPlace(arg)) {
 		return fmt.Sprintf("&(%s)", aStr)
 	}
 	garg := e.freshTmp("garg")
@@ -1789,6 +1826,12 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 
 	case ast.ExprCast:
 		dstT := e.checked.ExprTypes[eid]
+		if srcT := e.checked.ExprTypes[ex.LHS]; srcT.Kind == types.KindEnum {
+			if opaque(srcT) {
+				return fmt.Sprintf("((%s)*(const uint32_t*)(%s))", e.cType(dstT, false), e.renderExpr(ex.LHS))
+			}
+			return fmt.Sprintf("((%s)(%s).tag)", e.cType(dstT, false), e.renderExpr(ex.LHS))
+		}
 		if dstT.IsInt() && e.checked.ExprTypes[ex.LHS].IsFloat() {
 			return fmt.Sprintf("aster_f2i_%s(%s)", dstT.Name, e.renderExpr(ex.LHS))
 		}

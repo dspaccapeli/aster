@@ -29,11 +29,16 @@ func MatchValueName(sid ast.StmtID) string { return strconv.Itoa(int(sid)) + "m"
 
 // isOwnedRvalue reports whether an expression creates a value that nothing else owns.
 func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
-	t := c.checked.ExprTypes[eid]
+	t, e := c.checked.ExprTypes[eid], c.file.Exprs[eid]
+	if t != nil && e.Kind == ast.ExprSliceLit { // it owns its elements, unlike any other slice; constants need no drop
+		return t.Elem.NeedsDrop() && slices.ContainsFunc(e.Args, func(a ast.ExprID) bool {
+			return c.checked.ConstExprs[a] == nil && c.file.Exprs[a].Kind != ast.ExprStrLit
+		})
+	}
 	if t == nil || !t.NeedsDrop() {
 		return false
 	}
-	switch e := c.file.Exprs[eid]; e.Kind {
+	switch e.Kind {
 	case ast.ExprCall:
 		return c.checked.PlaceCall(eid) == nil
 	case ast.ExprStructLit, ast.ExprLambda:
@@ -106,7 +111,8 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 			}
 			continue
 		}
-		if !op.move {
+		t := c.checked.ExprTypes[op.expr]
+		if !op.move || t != nil && t.Kind == types.KindSlice {
 			c.checkRead(op.expr)
 			if op.ref && !op.aliased && i < len(ops)-1 {
 				if sl, path := c.holdPath(op.expr); sl != nil {
@@ -117,7 +123,6 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 			continue
 		}
 		c.checkValueUse(op.expr)
-		t := c.checked.ExprTypes[op.expr]
 		if !canReturn[i] || t == nil || !t.NeedsDrop() {
 			continue
 		}

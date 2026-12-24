@@ -57,7 +57,6 @@ func TestSliceRejections(t *testing.T) {
 		{"element used twice", body("let r = mk(1)\n let s: Slice<R> = [r, r]"), `use of moved value "r"`},
 		{"element used after", body("let r = mk(1)\n let s: Slice<R> = [r]\n let n = r.id"), `use of moved value "r"`},
 		{"element out of a parameter", "fn f(r: R) { let s: Slice<R> = [r] }\n" + body(""), "cannot move out of borrowed"},
-		{"unbound elements that need dropping", body("each([mk(1)], |r| {})"), "bind this slice to a variable first"},
 		{"read and changed in one call", body(owners + "both(s, inout s)"), "aliasing violation"},
 		{"changed while visited", body(owners + "each(s, [s] |r| { s[0] = mk(2) })"), "aliasing violation"},
 	}
@@ -124,6 +123,41 @@ fn main() -> i32 {
     mark()
     return 0
 }`, "1326.745"},
+		// A literal that no variable holds owns its elements until its statement ends.
+		{"after a call", `struct Two { a: i32, b: i32 }
+fn sum(s: Slice<R>) -> i32 {
+    var n = 0
+    for r in s { n += r.id }
+    return n
+}
+fn count<T>(s: Slice<T>) -> i32 { return s.len() as i32 }
+fn wrapped<T>(sink v: T) -> i32 { return count([v]) }
+fn given(sink s: Slice<R>) -> i32 { return s.len() as i32 }
+fn none() -> Option<R> { return Option.None }
+fn early() -> Option<i32> { return Option.Some(sum([mk(1), none()?, mk(9)])) }
+fn main() -> i32 {
+    let a = sum([mk(1), mk(2)])           // drops 1 and 2
+    mark()
+    let b = wrapped(mk(3))                // drops 3
+    mark()
+    let r = mk(4)
+    each([r, mk(5)], |x| { mark() })      // . for each, then drops 4 and 5
+    let c = [mk(6), mk(7)][1].id          // drops 6 and 7
+    mark()
+    let d = sum([mk(1), mk(2), mk(3)][1..3])
+    mark()
+    let e = given([mk(4)]) + count([mk(5), mk(6)])
+    mark()
+    if early().is_some() { return 1 }     // drops 1
+    mark()
+    var i = 0
+    while count([mk(8)]) == 1 && i < 2 { i += 1 } // drops 8 each time that it is evaluated
+    mark()
+    if a == 0 && sum([mk(9)]) == 9 { return 1 }  // never made
+    for x in [mk(1), mk(2)] { mark() }
+    if a + b + c + d + e != 19 { return 2 }
+    return 0
+}`, "12.3...4567.123.564.1.888...12"},
 		{"when discarded", `fn main() -> i32 {
     let _ = mk(1)
     let _: Slice<R> = [mk(2)]

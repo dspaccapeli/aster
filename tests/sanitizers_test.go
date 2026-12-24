@@ -58,6 +58,31 @@ func runSanitized(t *testing.T, bin string) (int, string) {
 	return -1, ""
 }
 
+// runInEveryMode builds the entry package "app" of a project as a dev build, for release and under each sanitizer, and wants
+// it to exit with 0 and print want each time.
+func runInEveryMode(t *testing.T, files map[string]string, want string) {
+	t.Helper()
+	root := writeProject(t, files)
+	run := func(name string, change func(*driver.Options)) {
+		t.Run(name, func(t *testing.T) {
+			opts := packageOptions(t)
+			opts.Output = filepath.Join(t.TempDir(), "app")
+			change(&opts)
+			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+				t.Fatal(err)
+			}
+			if exit, out := runSanitized(t, opts.Output); exit != 0 || out != want {
+				t.Fatalf("exit %d, got:\n%s\nwant:\n%s", exit, out, want)
+			}
+		})
+	}
+	run("dev", func(*driver.Options) {})
+	run("release", func(o *driver.Options) { o.Release = true })
+	for _, san := range sanitizerModes() {
+		run(san, func(o *driver.Options) { o.Sanitizer = san })
+	}
+}
+
 // sanitizedProgram builds src as the entry package "app" (so it may import std packages).
 func sanitizedProgram(t *testing.T, src, san string) string {
 	t.Helper()

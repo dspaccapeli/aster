@@ -396,6 +396,7 @@ module.exports = grammar({
 
     match_arm: $ => seq(
       field('pattern', $._pattern),
+      repeat(seq('|', field('pattern', $._pattern))),
       '=>',
       field('body', $._statement),
       optional(','),
@@ -405,6 +406,8 @@ module.exports = grammar({
       $.wildcard_pattern,
       $.boolean_literal,
       $.integer_literal,
+      $.character_literal,
+      $.string_literal,
       $.negative_integer_pattern,
       $.variant_pattern,
     ),
@@ -413,8 +416,13 @@ module.exports = grammar({
 
     negative_integer_pattern: $ => seq('-', $.integer_literal),
 
+    // A variant, or a constant: only its type tells which.
     variant_pattern: $ => seq(
-      optional(seq(field('enum', $.identifier), '.')),
+      optional(seq(
+        optional(seq(field('package', $.identifier), '.')),
+        field('enum', $.identifier),
+        '.',
+      )),
       field('variant', $.identifier),
       optional(seq('(', field('binding', $.identifier), ')')),
     ),
@@ -430,6 +438,7 @@ module.exports = grammar({
     _expression: $ => choice(
       $.integer_literal,
       $.float_literal,
+      $.character_literal,
       $.string_literal,
       $.boolean_literal,
       $.self,
@@ -599,6 +608,12 @@ module.exports = grammar({
         token.immediate(prec(1, /[^"\\]+/)),
       )),
       '"',
+    ),
+
+    character_literal: $ => seq(
+      '\'',
+      choice($.escape_sequence, token.immediate(/[^'\\\n]/)),
+      token.immediate('\''),
     ),
 
     escape_sequence: _ => token.immediate(seq(

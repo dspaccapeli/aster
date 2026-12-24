@@ -4,6 +4,7 @@
 
 ; Literals
 (string_literal) @string
+(character_literal) @character
 (escape_sequence) @string.escape
 (integer_literal) @number
 (float_literal) @number.float
@@ -81,6 +82,8 @@
 ; Enum variants
 (enum_variant
   name: (identifier) @constant)
+(variant_pattern
+  package: (identifier) @module)
 (variant_pattern
   enum: (identifier) @type)
 (variant_pattern
