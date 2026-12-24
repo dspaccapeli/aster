@@ -119,6 +119,20 @@ fn main() -> i32 {
     if neg.unix_secs() != -2 || neg.subsec_nanos() != 500000000 { return 40 }
     if neg.unix_millis() != -1500 { return 41 }
 
+    // The ends of what fits: the seconds alone are out of range before 1970
+    let i64_min: i64 = -9223372036854775807 - 1
+    let i64_max: i64 = 9223372036854775807
+    if time.SystemTime.from_unix_millis(i64_min).unix_millis() != i64_min { return 90 }
+    if time.SystemTime.from_unix_millis(i64_max).unix_millis() != i64_max { return 91 }
+    match time.SystemTime.from_unix_secs(-9223372037).checked_add(time.Duration.from_nanos(145224192)) {
+        Option.Some(first) => { if first.unix_nanos() != i64_min { return 92 } }
+        Option.None => { return 93 }
+    }
+    match time.SystemTime.from_unix_secs(9223372036).checked_add(time.Duration.from_nanos(854775807)) {
+        Option.Some(last) => { if last.unix_nanos() != i64_max { return 94 } }
+        Option.None => { return 95 }
+    }
+
     // SystemTime arithmetic & duration_since with nanosecond borrow
     let s1 = time.SystemTime.from_unix_millis(1000800)
     let s2 = time.SystemTime.from_unix_millis(1001200)
