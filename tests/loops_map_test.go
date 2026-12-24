@@ -235,7 +235,7 @@ func TestLoopAndMapErrors(t *testing.T) {
 		{"assigning the container", `cannot assign to "v" inside a loop over it`, `var v = nums(2)
  for x in v { v = nums(1) }`, ""},
 		{"moving the container", `cannot move variable "v" defined outside loop`, `var v = nums(2)
- for x in v { eat(v) }`, "fn eat(sink v: vec.Vec<i32>) {}"},
+ for x in v { eat(sink v) }`, "fn eat(sink v: vec.Vec<i32>) {}"},
 		{"changing a field being looped over", `cannot change "b" inside a loop over it`, `var b = B { v: nums(2) }
  for x in b.v { b.v.push(1) }`, "struct B { v: vec.Vec<i32> }"},
 		{"moving an element", `cannot move "r" out of the container`, `let v = rs(2)

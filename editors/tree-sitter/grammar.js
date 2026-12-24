@@ -506,13 +506,10 @@ module.exports = grammar({
       ')',
     ),
 
-    // A call names only `inout`; every other argument, including one moved into a sink parameter, is written bare.
     argument: $ => seq(
-      optional(field('mode', $.argument_mode)),
+      optional(field('mode', $.param_mode)),
       $._expression,
     ),
-
-    argument_mode: _ => 'inout',
 
     field_expression: $ => prec(PREC.POSTFIX, seq(
       field('value', $._expression),

@@ -80,8 +80,8 @@ fn main() -> i32 {
     next()
     io.println(next())
     let file = res("file")
-    let close_file: sink fn() = [sink file] || { eat(file) }
-    execute(close_file)
+    let close_file: sink fn() = [sink file] || { eat(sink file) }
+    execute(sink close_file)
     execute_twice(|| io.println("twice"))
     var n = 0
     twice(inout n, |x| { x += 1 })
@@ -183,13 +183,13 @@ fn early(o: Option<i32>) -> Option<i32> {
 }
 fn early_sink(o: Option<i32>) -> Option<i32> {
     let a = res(3)
-    let r = take_once([sink a] || eat(a), o?)
+    let r = take_once([sink a] || eat(sink a), o?)
     say("after")
     return Option.Some(r)
 }
 fn early_callable(o: Option<i32>) -> Option<i32> {
     let a = res(4)
-    let f: sink fn(i32) -> i32 = [sink a] |x| eat(a) + x
+    let f: sink fn(i32) -> i32 = [sink a] |x| eat(sink a) + x
     let r = f(o?)
     say("after")
     return Option.Some(r)
@@ -223,7 +223,7 @@ fn main() -> i32 {
     ignore([sink r] || r.n)
     say("-- never consumed")
     let q = res(6)
-    drop_it([sink q] || eat(q))
+    drop_it([sink q] || eat(sink q))
     let q2 = res(7)
     drop_it([sink q2] || 1)
     say("-- replaced in env")
@@ -360,7 +360,7 @@ impl<T> Hooks<T> {
     pub fn new(sink job: @sendable sink fn() -> i32) -> Hooks<T> {
         return Hooks<T> { seen: vec.Vec.new(), last: Option.None, job: job }
     }
-    pub fn add(inout self, sink f: inout fn(T) -> i32) { self.seen.push(f) }
+    pub fn add(inout self, sink f: inout fn(T) -> i32) { self.seen.push(sink f) }
     pub fn fire(inout self, x: T) -> i32 {
         var sum = 0
         for i in 0..self.seen.len() { sum += self.seen[i](x) }
@@ -368,7 +368,7 @@ impl<T> Hooks<T> {
     }
     pub fn finish(inout self, sink x: T) -> i32 {
         let f = self.last.take().unwrap()
-        return f(x)
+        return f(sink x)
     }
 }
 pub trait Visitor {
@@ -638,7 +638,7 @@ fn fail() -> Result<i32, str> { return Result.Err("no") }
 fn two(sink f: sink fn() -> i32, n: i32) -> i32 { return f() + n }
 fn early() -> Result<i32, str> {
     let f = length("returned early")
-    return Result.Ok(two(f, fail()?))
+    return Result.Ok(two(sink f, fail()?))
 }
 fn show(what: str, n: i32) { io.print(what)
     io.print(" ")
@@ -647,14 +647,14 @@ fn show(what: str, n: i32) { io.print(what)
 fn main() -> i32 {
     let a = length("argument")
     a()
-    show("argument", lib.run(a))
+    show("argument", lib.run(sink a))
     var b = count("counted")
     b()
     b()
-    show("counted", lib.run(b))
+    show("counted", lib.run(sink b))
     show("temporary", lib.run(length("temporary")))
     let c = length("unused")
-    lib.ignore(c)
+    lib.ignore(sink c)
 
     let d: sink fn() -> i32 = length("variable")
     show("variable", d())
@@ -662,17 +662,17 @@ fn main() -> i32 {
     e = count("replacement")
     show("replacement", e())
     let f = length("result")
-    let g = as_result(f)
+    let g = as_result(sink f)
     show("result", g())
     let h = length("field")
     lib.Job { run: h }
     io.println("field dropped")
 
     let i = length("generic")
-    show("generic", lib.run_t(i))
+    show("generic", lib.run_t(sink i))
     let j = res("captured")
-    let with: fn(sink Res) -> i32 = [sink j] |r| eat(r) + j.name.len() as i32
-    let k = lib.once(with)
+    let with: fn(sink Res) -> i32 = [sink j] |r| eat(sink r) + j.name.len() as i32
+    let k = lib.once(sink with)
     show("captured", k(res("given")))
     let l = lib.keep(res("kept by generic code"))
     l(1)
@@ -684,12 +684,12 @@ fn main() -> i32 {
     show("option", p())
     let q = length("in a Vec")
     var v = vec.Vec<sink fn() -> i32>.new()
-    v.push(q)
+    v.push(sink q)
     v.push(count("last in a Vec"))
     show("last", v.pop().unwrap()())
 
     let r = length("nested")
-    let s: sink fn() -> i32 = [sink r] || lib.run(r)
+    let s: sink fn() -> i32 = [sink r] || lib.run(sink r)
     show("nested", s())
     let t = length("chain")
     var u: inout fn() -> i32 = t
@@ -701,11 +701,11 @@ fn main() -> i32 {
     let x = "on a thread"
     let y: @sendable fn() -> i32 = [sink x] || x.len() as i32
     y()
-    show("thread", thread.spawn(y).join())
+    show("thread", thread.spawn(sink y).join())
     let z = res("on a thread")
     var aa: @sendable inout fn() -> i32 = [sink z] || z.name.len() as i32
     aa()
-    show("thread", thread.spawn(aa).join())
+    show("thread", thread.spawn(sink aa).join())
     let named: fn(sink Res) -> i32 = eat
     let bb: sink fn(sink Res) -> i32 = named
     show("named", bb(res("eaten")))
@@ -740,7 +740,7 @@ fn in_c(sink f: @sendable sink fn() -> i32) -> i32 {
     unsafe {
         let p = Ptr<@sendable sink fn() -> i32>.alloc(1)
         let out = Ptr<i32>.alloc(1)
-        p.write(f)
+        p.write(sink f)
         run_once(p.as_raw(), out.as_raw())
         let n = out.take()
         p.free()
@@ -750,12 +750,12 @@ fn in_c(sink f: @sendable sink fn() -> i32) -> i32 {
 }
 fn main() -> i32 {
     let a = Res { name: "given away" }
-    io.println(in_c([sink a] || eat(a)))
+    io.println(in_c([sink a] || eat(sink a)))
     let b = Res { name: "read" }
     io.println(in_c([sink b] || b.name.len() as i32))
     io.println(in_c(|| 3))
     let c = Res { name: "never called" }
-    let f: sink fn() -> i32 = [sink c] || eat(c)
+    let f: sink fn() -> i32 = [sink c] || eat(sink c)
     return 0
 }
 `,
@@ -788,7 +788,7 @@ fn main() -> i32 {
     unsafe {
         let f = adder(10)
         io.println(f(5))
-        io.println(once(f))
+        io.println(once(sink f))
         let unused: sink fn(i32) -> i32 = adder(20)
     }
     return 0
@@ -864,7 +864,7 @@ func TestCallableUsesAccepted(t *testing.T) {
  run([n] || { run_sink([sink n] || { let z = n }) })`)},
 		{"nested owned borrowing owned env", m(`let r = mk(1)
  run_sink([sink r] || { run([r] || { peek(r) })
- eat(r) })`)},
+ eat(sink r) })`)},
 		{"self capture", `struct C { n: i32 }
 impl C { fn go(inout self) { run_mut([self] || { self.n += 1 }) } }`},
 		{"an inout fn field called by a method", `struct C { f: inout fn() }
@@ -920,12 +920,12 @@ fn go(c: C) { par([c] || { let p = c.own.p }, || {}) }`},
 fn give(sink f: @sendable fn()) -> inout fn() { return f }
 fn keep_any<T>(sink f: inout fn(T)) {}
 ` + m(`let f: fn() = || {}
- keep_mut(f)
+ keep_mut(sink f)
  let g: @sendable fn() = || {}
  var h = H { f: g }
  h.f = give(|| {})
  let i: @sendable fn(i32) = |x| {}
- keep_any(i)`)},
+ keep_any(sink i)`)},
 		{"capture const/function no list", `const K = 3
 ` + m(`run(|| { let z = K + mk(1).id })`)},
 		{"`match` binding captured", `fn e(o: Option<R>) { match o { Option.Some(r) => run([r] || { peek(r) })
@@ -948,7 +948,7 @@ fn keep_any<T>(sink f: inout fn(T)) {}
  h.f(inout h.n)`)},
 		{"self captured by sink whole", `struct C { r: R }
 fn eat_c(sink c: C) {}
-impl C { fn go(sink self) -> sink fn() { return [sink self] || eat_c(self) } }`},
+impl C { fn go(sink self) -> sink fn() { return [sink self] || eat_c(sink self) } }`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := checkCallables(t, tc.src); err != nil {
@@ -1021,7 +1021,7 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
 		{"inout fn to fn", m(`var f: inout fn() = || {}
  run(f)`), `an inout fn changes what it captured when it is called, so it cannot be passed as fn() -> unit, whose calls only read`},
 		{"an fn kept as an inout fn and used again", m(`let f: fn() = || {}
- keep_mut(f)
+ keep_mut(sink f)
  f()`), `use of moved value "f"`},
 		{"an inout fn kept as an fn", m(`var f: inout fn() = || {}
  keep(f)`), `argument 1 to "keep" has type inout fn() -> unit, expected fn() -> unit`},
@@ -1031,10 +1031,10 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
 		{"an optional fn as an optional inout fn", `fn a(sink f: Option<fn()>) { let g: Option<inout fn()> = f }`, `with value of type Option<fn() -> unit>`},
 		{"a pointer to an fn as one to an inout fn", `fn a(p: Ptr<fn()>) { let q: Ptr<inout fn()> = p }`, `with value of type Ptr<fn() -> unit>`},
 		{"an fn used after it became a sink fn", m(`let f: fn() = || {}
- run_sink(f)
+ run_sink(sink f)
  f()`), `use of moved value "f"`},
 		{"an fn that becomes a sink fn in a loop", m(`let f: fn() = || {}
- for i in 0..2 { run_sink(f) }`), `cannot move variable "f" defined outside loop`},
+ for i in 0..2 { run_sink(sink f) }`), `cannot move variable "f" defined outside loop`},
 		{"an fn in a struct as a sink fn", `struct S { f: fn() }
 ` + m(`let s = S { f: || {} }
  run_sink(s.f)`), `partial move out of struct field "f" is not allowed`},
@@ -1062,12 +1062,12 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
 		{"a closure and an argument that change one field", m(`var p = P { a: 1, b: 2 }
  both(inout p.a, [p] || { p.a += 1 })`), `aliasing violation: this closure captures "p" as inout while it is already passed as inout in the same call`},
 		{"sink then used", m(`let r = mk(1)
- run_sink([sink r] || { eat(r) })
+ run_sink([sink r] || { eat(sink r) })
  peek(r)`), `use of moved value "r"`},
 		{"move out of reusable", m(`let r = mk(1)
- keep([sink r] || { eat(r) })`), `cannot move "r" out of this closure: it can be called again and needs it then; only a sink fn may use up what it captured`},
+ keep([sink r] || { eat(sink r) })`), `cannot move "r" out of this closure: it can be called again and needs it then; only a sink fn may use up what it captured`},
 		{"move out of inout fn", m(`let r = mk(1)
- keep_mut([sink r] || { eat(r) })`), `cannot move "r" out of this closure: it can be called again and needs it then`},
+ keep_mut([sink r] || { eat(sink r) })`), `cannot move "r" out of this closure: it can be called again and needs it then`},
 		{"move borrowed out", `fn e(r: R) { keep([sink r] || { peek(r) }) }`, `cannot move out of borrowed parameter "r"`},
 		{"a capture listed twice", m(`let n = 1
  run([n, n] || { let z = n })`), `"n" is listed twice`},
@@ -1099,7 +1099,7 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
  return v })`), `aliasing violation: this closure captures "a" as inout while it is already passed as sink in the same call`},
 		{"a captured value moved into a mutex", m(`let a = sync.Mutex<vec.Vec<R>>.new(vec.Vec<R>.new())
  let r = mk(1)
- a.lock([sink r] |v| { v.push(r) })`), `cannot move "r" out of this closure`},
+ a.lock([sink r] |v| { v.push(sink r) })`), `cannot move "r" out of this closure`},
 		{"a lock in an fn changes what the fn captured", m(`let a = sync.Mutex<i32>.new(1)
  var n = 0
  run([a, n] || { a.lock([n] |v| { n = v }) })`), "this closure is called as a `fn`, which only reads what it captured, but here it changes \"n\""},
@@ -1115,7 +1115,7 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
 		{"nested inner writes via fn", m(`var n = 0
  run([n] || { run_mut([n] || { n += 1 }) })`), "this closure is called as a `fn`, which only reads what it captured, but here it changes \"n\""},
 		{"nested sink of borrowed move-only", m(`let r = mk(1)
- run([r] || { run_sink([sink r] || { eat(r) }) })`), `cannot move "r" out of a closure that only borrows it`},
+ run([r] || { run_sink([sink r] || { eat(sink r) }) })`), `cannot move "r" out of a closure that only borrows it`},
 		{"self capture missing", `struct C { n: i32 }
 impl C { fn go(inout self) { run_mut(|| { self.n += 1 }) } }`, "this closure uses \"self\" without capturing it: write `[self] |...|` (`self` borrows it for this call, `sink self` takes it)"},
 		{"self capture read-only write", `struct C { n: i32 }
@@ -1124,13 +1124,13 @@ impl C { fn go(self) { run_mut([self] || { self.n += 1 }) } }`, `cannot assign t
 impl C { fn go(self) { self.f() } }`, "calling an inout fn changes what it captured, but this method only reads self: declare it with `inout self`"},
 		{"later arg moves captured", `fn two(f: fn(), n: i32) {}
 ` + m(`let r = mk(1)
- two([r] || { peek(r) }, eat(r))`), `cannot move "r" here: it is already in use in the same call`},
+ two([r] || { peek(r) }, eat(sink r))`), `cannot move "r" here: it is already in use in the same call`},
 		{"earlier arg uses what later captures by sink", `fn two(r: R, sink f: sink fn()) {}
 ` + m(`let r = mk(1)
- two(r, [sink r] || { eat(r) })`), `aliasing violation: this closure captures "r" as sink while it is already passed as read-only in the same call`},
+ two(r, [sink r] || { eat(sink r) })`), `aliasing violation: this closure captures "r" as sink while it is already passed as read-only in the same call`},
 		{"two sinks of same", `fn two(sink f: sink fn(), sink g: sink fn()) {}
 ` + m(`let r = mk(1)
- two([sink r] || { eat(r) }, [sink r] || { eat(r) })`), `aliasing violation: two closure arguments capture "r" as sink and sink in the same call`},
+ two([sink r] || { eat(sink r) }, [sink r] || { eat(sink r) })`), `aliasing violation: two closure arguments capture "r" as sink and sink in the same call`},
 		{"inout fn arg using itself", `fn ap(f: inout fn(i32) -> i32) { f(f(1)) }`, `cannot change "f" here: it is already in use in the same call`},
 		{"capture slice by owned", `fn e(s: Slice<i32>) { keep([sink s] || { let z = s[0] }) }`, `a closure cannot own the slice "s": a slice only borrows its elements`},
 		{"conditional init closure", m(`let r = mk(1)
@@ -1142,7 +1142,7 @@ impl C { fn go(self) { self.f() } }`, "calling an inout fn changes what it captu
  run([sink r] || { peek(r) })
  peek(r)`), `use of moved value "r"`},
 		{"no conditional move in closure", m(`let r = mk(1)
- run_sink([sink r] || { if true { eat(r) } })`), `conditional move: variable "r" is moved in only one branch of if/else`},
+ run_sink([sink r] || { if true { eat(sink r) } })`), `conditional move: variable "r" is moved in only one branch of if/else`},
 		{"capturing closure to C", `extern "C" fn reg(f: extern "C" fn(i32) -> i32)
 ` + m(`let k = 1
  unsafe { reg([k] |x| x + k) }`), `extern "C" fn(i32) -> i32 is a bare C function pointer, which a closure cannot become: pass the name of a function`},
@@ -1216,7 +1216,7 @@ fn call(f: fn()) { f() }
  two(inout a, inout a)`), `aliasing violation: cannot pass "a" as inout while it is already passed as inout in the same call`},
 		{"lend callable and move it", `fn two(f: fn(), sink g: fn()) {}
 ` + m(`let a: fn() = || {}
- two(a, a)`), `aliasing violation: cannot pass "a" as sink while it is already passed as read-only in the same call`},
+ two(a, sink a)`), `aliasing violation: cannot pass "a" as sink while it is already passed as read-only in the same call`},
 		{"lend and replace", `fn two(f: fn(), inout g: fn()) {}
 ` + m(`var a: fn() = || {}
  two(a, inout a)`), `aliasing violation: cannot pass "a" as inout while it is already passed as read-only in the same call`},
@@ -1278,7 +1278,7 @@ fn five() -> i32 { return 5 }
  let f: fn() -> i32 = [sink k] || k
  var g: inout fn() -> i32 = [sink k] || { k += 1
  return k }
- let n = f() + g() + once(f) + once(g)`, 2},
+ let n = f() + g() + once(sink f) + once(sink g)`, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, diags, err := driver.CheckSource("t.aster", []byte(pre+callableMain(tc.body)))
@@ -1295,7 +1295,7 @@ fn five() -> i32 { return 5 }
 // Generic code that takes, makes, keeps and calls closures has one body, however many types it is used with.
 func TestGenericCallablesCompileOnce(t *testing.T) {
 	const pre = `struct Cell<T> { f: inout fn(sink T) }
-impl<T> Cell<T> { fn call(inout self, sink x: T) { self.f(x) } }
+impl<T> Cell<T> { fn call(inout self, sink x: T) { self.f(sink x) } }
 fn hold<T>(sink x: T) -> Cell<T> { return Cell<T> { f: [sink x] |y| { x = y } } }
 fn make<T>(f: fn() -> T) -> T { return f() }
 fn apply<T>(x: T, f: fn(T) -> bool) -> bool { return f(x) }
@@ -1339,7 +1339,7 @@ fn apply<T>(x: T, f: fn(T) -> bool) -> bool { return f(x) }
 func TestCapturedPlaces(t *testing.T) {
 	err := checkCallables(t, `fn show(f: fn() -> i32, n: i32) -> i32 { return f() + n }
 `+callableMain(`let r = mk(1)
- show([r] || r.id, eat(r))`))
+ show([r] || r.id, eat(sink r))`))
 	if err == nil || !strings.Contains(err.Error(), `cannot move "r" here: it is already in use in the same call`) {
 		t.Fatal(err)
 	}
@@ -1480,7 +1480,7 @@ fn main() -> i32 {
 
     let j = job(3)
     let f: @sendable fn() -> i32 = [sink j] || j.id
-    var h = keep(f)
+    var h = keep(sink f)
     io.println(h.run() + h.run())
     let k = job(4)
     let g: fn() -> i32 = [sink k] || k.id

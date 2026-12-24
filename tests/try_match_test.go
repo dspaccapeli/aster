@@ -26,7 +26,7 @@ fn res(ok: bool) -> Result<mem.Buffer, mem.Buffer> {
     var o = mk()
     let n = o?.len() + o?.len()
     o = Option.Some(o?)
-    return Option.Some(n as i32 + eat(o?))
+    return Option.Some(n as i32 + eat(sink o?))
 }
 fn main() -> i32 { match f() { Option.Some(n) => { return n }, Option.None => { return 99 } } }`, 12},
 

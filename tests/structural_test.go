@@ -405,7 +405,7 @@ fn f(p: P) -> i32 { return p.write() }`, `method "write" of P is in both Saved a
 
 		{"Clone does not make a type copied", `fn take(sink p: P) {}
 struct P { x: i32 }
-fn f(sink p: P) -> i32 { take(p) return p.x }`, `use of moved value`},
+fn f(sink p: P) -> i32 { take(sink p) return p.x }`, `use of moved value`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -517,7 +517,7 @@ fn f(a: W) -> W { return a.clone() }`, `its field "h" of type lib.Holds does not
 		{"a type parameter without the bound", `fn f<T>(a: lib.Box<T>) -> lib.Box<T> { return a.clone() }`, `because T does not implement Clone`},
 		{"a method of two traits", `fn f(a: lib.Rec) -> i32 { return a.write() }`, `method "write" of lib.Rec is in both lib.Saved and std/core.Display`},
 		{"Clone does not make a type copied", `fn take(sink r: lib.Rec) {}
-fn f(sink r: lib.Rec) -> i32 { take(r) return r.n }`, `use of moved value`},
+fn f(sink r: lib.Rec) -> i32 { take(sink r) return r.n }`, `use of moved value`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -198,7 +198,7 @@ impl<K: Eq + Hash, V> Map<K, V> {
             },
             Option.None => {},
         }
-        self.insert_new(h, k, v)
+        self.insert_new(h, sink k, sink v)
     }
 
     // Single-lookup insert or update: if k is present, runs f on its value; otherwise inserts init()
@@ -213,7 +213,7 @@ impl<K: Eq + Hash, V> Map<K, V> {
             Option.None => {},
         }
         let v = init()
-        self.insert_new(h, k, v)
+        self.insert_new(h, sink k, sink v)
     }
 
     // Removes k and its value, if it is there, and says whether it was.

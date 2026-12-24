@@ -50,7 +50,7 @@ struct Op { f: inout fn() -> i32 }
 impl Op { borrow run(inout self) -> inout fn() -> i32 { return self.f } }
 fn replace<T>(inout c: Cell<T>, sink x: T) { c.value() = x }
 fn put<T>(inout x: T, sink y: T) { x = y }
-fn put_top<T>(inout s: Stack<T>, sink x: T) { put(inout s.top(), x) }
+fn put_top<T>(inout s: Stack<T>, sink x: T) { put(inout s.top(), sink x) }
 fn cell<T: Clone>(x: T) -> Cell<T> { return Cell<T> { v: x.clone(), n: 0 } }
 fn same<T: Eq>(a: Cell<T>, b: Cell<T>) -> bool { return a.value() == b.value() }
 fn player(name: str, id: i32) -> Player { return Player { name: text(name), points: id, badge: R { id: id }, tags: vec.Vec<str>.new() } }

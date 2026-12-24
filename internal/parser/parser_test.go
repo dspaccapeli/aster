@@ -163,16 +163,17 @@ func TestCastBindsTighterThanBinaryOperators(t *testing.T) {
 }
 
 func TestCallArgumentModes(t *testing.T) {
-	f, id := exprOf(t, "g(inout a, b, c, inout d.e)")
-	if got, want := shape(f, id), "g(inout a, b, c, inout d.e)"; got != want {
+	f, id := exprOf(t, "g(inout a, sink b, c, inout d.e, sink (f), sink o?)")
+	if got, want := shape(f, id), "g(inout a, sink b, c, inout d.e, sink f, sink o?)"; got != want {
 		t.Fatalf("parsed as %s, want %s", got, want)
 	}
 }
 
-// A sink parameter moves its argument by itself, so `sink` at a call site is an error that says what to write.
-func TestCallSiteSinkIsRejected(t *testing.T) {
-	mustFail(t, "fn f() {\n    g(a, sink b)\n}\n", "'sink' is not written at a call site")
-	mustFail(t, "fn f() {\n    x.m(sink y)\n}\n", "write `f(x)` instead of `f(sink x)`")
+// A mode belongs to a whole argument, so it stands nowhere else in an expression.
+func TestModeOutsideCallArgument(t *testing.T) {
+	mustFail(t, "fn f() {\n    g((sink b))\n}\n", "expected expression, got sink")
+	mustFail(t, "fn f() {\n    let a = sink b\n}\n", "expected expression, got sink")
+	mustFail(t, "fn f() {\n    g(sink sink b)\n}\n", "expected expression, got sink")
 }
 
 func TestCallWithTrailingComma(t *testing.T) {

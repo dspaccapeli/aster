@@ -729,6 +729,7 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 			// Ptr<T>.write(v) moves v into the pointed-to slot; ptr_mut(inout x) writes x; others read.
 			if method == "ptr.write" {
 				c.checkValueUse(a)
+				c.checkSinkMark(e, 0, "write")
 			} else if method == "ptr_mut" {
 				p := extractPath(c.checked, a, ast.ModeInout)
 				if p.root != "" {
@@ -836,6 +837,50 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 	}
 	if envs := c.checkOperands(ops); len(envs) > 0 {
 		c.plan.CallDrops[eid] = envs
+	}
+	for i := range e.Args {
+		if i+paramOffset < len(sig.Params) && sig.Params[i+paramOffset].Mode == ast.ModeSink {
+			c.checkSinkMark(e, i, sig.Name)
+		}
+	}
+}
+
+// checkSinkMark checks that call e of fnName writes `sink` before argument i, which its parameter takes, if that ends a
+// variable here, and only then: a copy, a shared text and a new value leave every variable as it was. The argument has
+// been checked, so that one that cannot be moved at all is reported for that, not for the missing word.
+func (c *checker) checkSinkMark(e ast.Expr, i int, fnName string) {
+	a := e.Args[i]
+	arg, t := c.file.Exprs[a], c.checked.ExprTypes[a]
+	if t == nil || t == types.Invalid {
+		return
+	}
+	if fnName == "" {
+		fnName = "the value"
+	}
+	marked := i < len(e.ArgModes) && e.ArgModes[i] == ast.ModeSink
+	sl, path := c.holdPath(a) // `o?` is part of o, and takes all of it
+	switch {
+	case t.IsCopy:
+		if marked {
+			c.diags.Add(arg.Span, "argument %d to %q is copied, not moved: write it without 'sink'", i+1, fnName)
+		}
+	case c.isTextPlace(a):
+		if marked {
+			c.diags.Add(arg.Span, "argument %d to %q shares its text and is not moved: write it without 'sink'", i+1, fnName)
+		}
+	case sl == nil:
+		if marked {
+			c.diags.Add(arg.Span, "argument %d to %q is a new value, not a variable: write it without 'sink'", i+1, fnName)
+		}
+	case !marked && sl.state == stateMoved && arg.Span.Start <= sl.movedAt.Start && sl.movedAt.End <= arg.Span.End:
+		write := "sink " + path.root
+		for ; arg.Kind == ast.ExprTry; arg = c.file.Exprs[arg.LHS] {
+			write += "?"
+		}
+		if len(e.Args) == 1 {
+			write = fnName + "(" + write + ")"
+		}
+		c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q takes %q, which cannot be used after this call: write `%s`", i+1, fnName, path.root, write)
 	}
 }
 

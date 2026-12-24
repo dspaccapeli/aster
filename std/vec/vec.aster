@@ -70,7 +70,7 @@ impl<T> Vec<T> {
         if self.count == self.cap {
             self.reserve(1)
         }
-        unsafe { self.items.write(self.count, x) }
+        unsafe { self.items.write(self.count, sink x) }
         self.count = self.count.wrapping_add(1) // less than cap, so it fits; unchecked, push is small enough to inline
     }
 
@@ -91,7 +91,7 @@ impl<T> Vec<T> {
         self.reserve(1)
         unsafe {
             self.items.shift(i, i + 1, self.count - i)
-            self.items.write(i, x)
+            self.items.write(i, sink x)
         }
         self.count += 1
     }
@@ -116,8 +116,8 @@ impl<T> Vec<T> {
         unsafe {
             let a = self.items.take(i)
             let b = self.items.take(j)
-            self.items.write(i, b)
-            self.items.write(j, a)
+            self.items.write(i, sink b)
+            self.items.write(j, sink a)
         }
     }
 

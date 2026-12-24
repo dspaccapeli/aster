@@ -70,9 +70,9 @@ pub fn check(runs: usize, prop: fn(inout Gen) -> bool) {
                 start.push(record.add(HEADER + i).read())
             }
             if mode == SHRINK {
-                shrink(record, start, prop)
+                shrink(record, sink start, prop)
             } else {
-                try(record, Gen.new(record, mode, start, 0, 0), prop)
+                try(record, Gen.new(record, mode, sink start, 0, 0), prop)
             }
             aster_test_done()
         }
@@ -109,7 +109,7 @@ impl Shrinker {
             list.extend(start[0..from])
             list.extend(middle)
             list.extend(start[to..start.len()])
-            try(self.record, Gen.new(self.record, SHRINK, list, 0, 0), prop)
+            try(self.record, Gen.new(self.record, SHRINK, sink list, 0, 0), prop)
         }
         self.next += 1
     }

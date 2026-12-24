@@ -78,7 +78,7 @@ fn fill<T>(sink x: T) -> Slot<T> {
 fn main() -> i32 {
     let a = make(1)
     match sink a {
-        Option.Some(r) => keep(r),
+        Option.Some(r) => keep(sink r),
         Option.None => {},
     }
     match make(2) {
@@ -91,14 +91,14 @@ fn main() -> i32 {
     }
     var v: vec.Vec<Res> = vec.Vec.new()
     match make(4) {
-        Option.Some(r) => v.push(r),
+        Option.Some(r) => v.push(sink r),
         Option.None => {},
     }
     let n = early(6)
     let d = unwrap_or(make(0), Res { name: "default" })
     let e = unwrap_or(make(5), Res { name: "unused" })
     let s: Slot<str> = Slot.Empty
-    let h = hold(fill(num(8))) + hold(s)
+    let h = hold(fill(num(8))) + hold(sink s)
     io.println("end")
     return v.len() as i32 + n + h
 }
@@ -140,7 +140,7 @@ func TestOwningMatchErrors(t *testing.T) {
 	const res = "struct R { s: str }\nfn make() -> Option<R> { return Option.None }\nfn take(sink r: R) {}\n"
 	cases := []struct{ name, src, want string }{
 		{"use after match sink", `fn main() -> i32 { let o = make()
- match sink o { Option.Some(r) => take(r), Option.None => {} }
+ match sink o { Option.Some(r) => take(sink r), Option.None => {} }
  match o { _ => {} }
  return 0 }`, `use of moved value "o"`},
 		{"match sink of a field", `struct W { o: Option<R> }
@@ -150,7 +150,7 @@ fn main() -> i32 { let w = W { o: make() }
 		{"match sink of a borrowed parameter", `fn f(o: Option<R>) { match sink o { _ => {} } }
 fn main() -> i32 { return 0 }`, `cannot move out of borrowed parameter "o"`},
 		{"a borrowing match cannot move", `fn main() -> i32 { let o = make()
- match o { Option.Some(r) => take(r), Option.None => {} }
+ match o { Option.Some(r) => take(sink r), Option.None => {} }
  return 0 }`, "write `match sink` to give that value to the match"},
 		{"match sink of a variable from outside the loop", `fn main() -> i32 { let o = make()
  while true { match sink o { _ => {} } }
@@ -181,7 +181,7 @@ pub fn fill<T>(sink x: T) -> Slot<T> { return Slot.Full(x) }
 fn hold<T>(sink s: lib.Slot<T>) -> i32 { return 1 }
 fn main() -> i32 {
     let a: lib.Slot<i32> = lib.Slot.Full(1)
-    return hold(lib.fill("x")) + hold(a) + 1
+    return hold(lib.fill("x")) + hold(sink a) + 1
 }
 `,
 	})

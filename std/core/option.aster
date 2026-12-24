@@ -47,7 +47,7 @@ impl<T> Option<T> {
 
     pub fn map<U>(sink self, f: inout fn(sink T) -> U) -> Option<U> {
         match sink self {
-            Option.Some(v) => { return Option.Some(f(v)) }
+            Option.Some(v) => { return Option.Some(f(sink v)) }
             Option.None => { return Option.None }
         }
     }
@@ -100,7 +100,7 @@ impl<T, E> Result<T, E> {
     pub fn unwrap_or_else(sink self, f: inout fn(sink E) -> T) -> T {
         match sink self {
             Result.Ok(v) => { return v }
-            Result.Err(e) => { return f(e) }
+            Result.Err(e) => { return f(sink e) }
         }
     }
 
@@ -120,7 +120,7 @@ impl<T, E> Result<T, E> {
 
     pub fn map<U>(sink self, f: inout fn(sink T) -> U) -> Result<U, E> {
         match sink self {
-            Result.Ok(v) => { return Result.Ok(f(v)) }
+            Result.Ok(v) => { return Result.Ok(f(sink v)) }
             Result.Err(e) => { return Result.Err(e) }
         }
     }

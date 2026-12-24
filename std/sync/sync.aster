@@ -39,7 +39,7 @@ impl<T> Slot<T> {
 
 unsafe fn boxed<T>(sink v: T) -> Ptr<T> {
     let p = Ptr<T>.alloc(1)
-    p.write(v)
+    p.write(sink v)
     return p
 }
 
@@ -78,7 +78,7 @@ impl<T> Clone for Mutex<T> {
 
 impl<T: Sendable> Mutex<T> {
     pub fn new(sink v: T) -> Mutex<T> {
-        unsafe { return Mutex<T> { raw: aster_mutex_new(), value: boxed(v) } }
+        unsafe { return Mutex<T> { raw: aster_mutex_new(), value: boxed(sink v) } }
     }
 }
 
@@ -128,7 +128,7 @@ impl<T> Clone for Shared<T> {
 
 impl<T: Sendable> Shared<T> {
     pub fn new(sink v: T) -> Shared<T> {
-        unsafe { return Shared<T> { raw: aster_shared_new(), value: boxed(v) } }
+        unsafe { return Shared<T> { raw: aster_shared_new(), value: boxed(sink v) } }
     }
 }
 

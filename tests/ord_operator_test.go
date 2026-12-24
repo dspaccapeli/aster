@@ -414,12 +414,12 @@ fn g() -> bool { return f(1.0, 2.0) }`, `type f64 does not implement trait "Ord"
 		{"a comparison compared with a number", `fn f(a: i32) -> bool { return 0 < a < 10 }`,
 			"operator < requires matching operand types, got bool and i32"},
 		{"moving the left operand on the right", ver + `fn take(sink v: V) -> V { return v }
-fn f(sink v: V) -> bool { return v < take(v) }`, `cannot move "v" here: it is already in use`},
+fn f(sink v: V) -> bool { return v < take(sink v) }`, `cannot move "v" here: it is already in use`},
 		{"changing the left operand on the right", ver + `fn next(inout v: V) -> V { v.n += 1
  return V { n: v.n, s: "" } }
 fn f(inout v: V) -> bool { return v < next(inout v) }`, `cannot change "v" here: it is already in use`},
 		{"an operand that was moved", ver + `fn drop_it(sink v: V) {}
-fn f(sink v: V, w: V) -> bool { drop_it(v)
+fn f(sink v: V, w: V) -> bool { drop_it(sink v)
  return v < w }`, `use of moved`},
 	}
 	for _, tc := range cases {

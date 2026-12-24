@@ -111,7 +111,7 @@ pub fn swap<T>(inout a: T, inout b: T) {
         let pb = ptr_mut(inout b)
         let tmp = pa.take()
         pa.write(pb.take())
-        pb.write(tmp)
+        pb.write(sink tmp)
     }
 }
 
@@ -129,7 +129,7 @@ pub fn max<T: Ord>(sink a: T, sink b: T) -> T {
     return b
 }
 
-// Drops x now instead of at the end of its scope, as in `core.drop(tx)` to end a channel's stream.
+// Drops x now instead of at the end of its scope, as in `core.drop(sink tx)` to end a channel's stream.
 pub fn drop<T>(sink x: T) {}
 
 // Backs built-in `Slice<T>.get(i)`: returns a copy of element i, or None if i is out of bounds.

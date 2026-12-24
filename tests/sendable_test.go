@@ -314,7 +314,7 @@ fn make(n: i64) -> @sendable fn() -> i64 { return [sink n] || n }
 fn forget(n: i64) -> fn() -> i64 { return make(n) }
 struct Holder { f: fn() -> i64 }
 fn first<T>(sink f: fn() -> T) -> T { return f() }
-fn share<T: Sendable>(sink v: T) -> sync.Shared<T> { return sync.Shared<T>.new(v) }
+fn share<T: Sendable>(sink v: T) -> sync.Shared<T> { return sync.Shared<T>.new(sink v) }
 fn again<T>(s: sync.Shared<T>) -> sync.Shared<T> { return s.clone() }
 
 // Counts with no Ptr and no vouch, through an exclusive pointer.
@@ -474,7 +474,7 @@ fn noop() {}
 fn on_event(sink f: fn()) {
     unsafe {
         let p = Ptr<fn()>.alloc(1)
-        p.write(f)
+        p.write(sink f)
         keep_handler(p.as_raw())
         p.drop_in_place()
         p.free()

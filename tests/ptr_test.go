@@ -86,7 +86,7 @@ fn new_tag_vec(n: usize) -> TagVec {
 
 impl TagVec {
     fn push(inout self, sink t: Tag) {
-        unsafe { self.ptr.add(self.len).write(t) }
+        unsafe { self.ptr.add(self.len).write(sink t) }
         self.len += 1
     }
 
@@ -114,7 +114,7 @@ impl Drop for TagVec {
 unsafe fn swap<T>(a: Ptr<T>, b: Ptr<T>) {
     let tmp = a.take()
     a.write(b.take())
-    b.write(tmp)
+    b.write(sink tmp)
 }
 
 unsafe fn zero_pair<T>(a: Ptr<T>, n: usize) -> bool {
@@ -254,8 +254,8 @@ impl Drop for R {
 fn main() -> i32 {
     let p = Ptr<R>.null()
     let r = R { id: 1 }
-    unsafe { p.write(r) }
-    unsafe { p.write(r) }
+    unsafe { p.write(sink r) }
+    unsafe { p.write(sink r) }
     return 0
 }`, `use of moved value`},
 		{"unknown pointer method", `fn main() -> i32 {
@@ -390,7 +390,7 @@ impl<T> Cell<T> {
     pub fn new(sink v: T) -> Cell<T> {
         unsafe {
             let p = Ptr<T>.alloc(1)
-            p.write(v)
+            p.write(sink v)
             return Cell<T> { p: p, spare: Ptr.null() }
         }
     }
@@ -400,7 +400,7 @@ impl<T> Cell<T> {
             if self.spare.is_null() { self.spare = Ptr.alloc(1) }
             self.spare.write(Option.Some(self.p.take()))
             match self.spare.take() {
-                Option.Some(v) => self.p.write(v)
+                Option.Some(v) => self.p.write(sink v)
                 Option.None => panic("lost")
             }
         }
@@ -408,7 +408,7 @@ impl<T> Cell<T> {
     pub fn swap(inout self, sink v: T) -> T {
         unsafe {
             let old = self.p.take()
-            self.p.write(v)
+            self.p.write(sink v)
             return old
         }
     }

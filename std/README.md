@@ -208,7 +208,7 @@ move to threads with a `sink` capture, and what they share is freed with the las
 | `s.send<T>(tx: Sender<T>, f: inout fn() -> T)` | A case: sends the value returned by `f` once `tx` has room (`f` only runs if this case is chosen; pair with `Option.take()` for non-`@copy` values) |
 | `s.timeout(ms: u64, f: inout fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
 
-`core.drop(sink x: T)` drops a handle early, as in `core.drop(tx)` to end a stream.
+`core.drop(sink x: T)` drops a handle early, as in `core.drop(sink tx)` to end a stream.
 
 ## `std/time`
 

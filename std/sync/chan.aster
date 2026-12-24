@@ -6,7 +6,7 @@
 //         rx.each(|job| run(job))                  // until every sender is gone
 //         return 0
 //     })
-//     tx.send(job)
+//     tx.send(sink job)
 
 extern "C" fn aster_chan_new(cap: usize) -> Ptr<unit>
 extern "C" fn aster_chan_add(raw: Ptr<unit>, sender: bool)
@@ -131,7 +131,7 @@ impl<T> Receiver<T> {
     pub fn each(self, f: inout fn(sink T)) {
         while true {
             match self.recv() {
-                Option.Some(v) => f(v)
+                Option.Some(v) => f(sink v)
                 Option.None => return
             }
         }
@@ -151,7 +151,7 @@ impl<T> Sender<T> {
             if i == -2 {
                 return Option.Some(v)
             }
-            self.buf.add(i as usize).write(v)
+            self.buf.add(i as usize).write(sink v)
             aster_chan_sent(self.raw, i as usize)
             return Option.None
         }

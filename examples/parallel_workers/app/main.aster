@@ -36,7 +36,7 @@ fn main() -> i32 {
         sum: sum.clone(),
         done: done.clone(),
     }
-    let h1 = thread.spawn([sink t1] || worker(t1))
+    let h1 = thread.spawn([sink t1] || worker(sink t1))
 
     let t2 = Task {
         a: geometry.Vec2 { x: 2, y: 2 },
@@ -45,7 +45,7 @@ fn main() -> i32 {
         sum: sum.clone(),
         done: done.clone(),
     }
-    let h2 = thread.spawn([sink t2] || worker(t2))
+    let h2 = thread.spawn([sink t2] || worker(sink t2))
 
     var r = 0
     results.each([r] |v| { r += v }) // ends when both workers, and their senders, are gone
