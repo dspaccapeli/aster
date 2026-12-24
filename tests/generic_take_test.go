@@ -38,14 +38,14 @@ fn use_after_free<T>(sink x: T, p: Ptr<T>, f: fn(T) -> str) {
     io.println(f(x))
 }
 fn use_after_write<T>(sink x: T, p: Ptr<T>, sink y: T, f: fn(T) -> str) {
-    unsafe { p.write(y) }
+    unsafe { p.write(sink y) }
     io.println(f(x))
 }
 fn take_arg_free<T>(p: Ptr<T>, f: fn(T) -> str) {
     unsafe { use_after_free(p.take(), p, f) }
 }
 fn take_arg_write<T>(p: Ptr<T>, sink y: T, f: fn(T) -> str) {
-    unsafe { use_after_write(p.take(), p, y, f) }
+    unsafe { use_after_write(p.take(), p, sink y, f) }
 }
 fn take_arg_count<T>(p: Ptr<T>, f: fn(T) -> i32) -> i32 {
     unsafe { return count_after_free(p.take(), p, f) }
@@ -80,20 +80,20 @@ fn free_and_make<T>(p: Ptr<Holder<T>>, sink v: T) -> T {
     return v
 }
 fn write_through<T>(p: Ptr<Holder<T>>, sink v: T) {
-    unsafe { p.take().ptr.write(free_and_make(p, v)) }
+    unsafe { p.take().ptr.write(free_and_make(p, sink v)) }
 }
 
 // An earlier argument rewrites the slot, so the value taken after it is the new one.
 fn rewrite<T>(p: Ptr<T>, sink y: T) -> i32 {
     unsafe {
         let old = p.take()
-        p.write(y)
+        p.write(sink y)
     }
     return 0
 }
 fn second<T>(n: i32, sink x: T) -> T { return x }
 fn take_after_rewrite<T>(p: Ptr<T>, sink y: T) -> T {
-    unsafe { return second(rewrite(p, y), p.take()) }
+    unsafe { return second(rewrite(p, sink y), p.take()) }
 }
 
 // Consumers that copy the taken value out right away: a closure's result, a ?, a variable assigned to.
@@ -122,7 +122,7 @@ fn take_let_free<T>(p: Ptr<T>, f: fn(T) -> str) {
 fn take_let_write<T>(p: Ptr<T>, sink y: T, f: fn(T) -> str) {
     unsafe {
         let x = p.take()
-        p.write(y)
+        p.write(sink y)
         io.println(f(x))
     }
 }
@@ -281,7 +281,7 @@ fn main() -> i32 {
         let h1_back: Ptr<Holder<i32>> = id_holder(h1)
         let hv1 = h1_back.take()
         if hv1.ptr.read() != 20 { return 2 }
-        h1_back.write(hv1)
+        h1_back.write(sink hv1)
 
         swap_holder(inout h1, inout h2)
 

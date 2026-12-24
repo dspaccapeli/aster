@@ -17,6 +17,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 			c.diags.Add(e.Span, "panic expects 1 argument (str), got %d", len(e.Args))
 			return Unit
 		}
+		c.checkArgMode(e.Args[0], 0, argMode(e, 0), ast.ModeLet, "panic")
 		at := c.checkExpr(e.Args[0], Str)
 		if at != Invalid && at != Str {
 			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "panic expects str, got %s", at)
@@ -105,6 +106,9 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				c.diags.Add(e.Span, "variant %s.%s expects 1 payload argument, got %d", enumT, v.Name, len(e.Args))
 				return Invalid
 			}
+			if mode := argMode(e, 0); mode != ast.ModeLet {
+				c.diags.Add(c.file.Exprs[e.Args[0]].Span, "%s.%s takes its payload as a struct literal takes a field: write it without '%s'", enumT, v.Name, mode)
+			}
 			pt := v.Payload
 			if checked == ast.NoExpr {
 				pt = c.checkExpr(e.Args[0], v.Payload)
@@ -133,6 +137,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 					c.diags.Add(e.Span, "%s() expects 1 argument, got %d", callee.Text, len(e.Args))
 					return Invalid
 				}
+				c.checkArgMode(e.Args[0], 0, argMode(e, 0), ast.ModeLet, callee.Text)
 				if at := c.checkExpr(e.Args[0], recvT); at != Invalid && at != recvT {
 					c.diags.Add(c.file.Exprs[e.Args[0]].Span, "argument 1 to %q has type %s, expected %s", callee.Text, at, recvT)
 				}
@@ -604,10 +609,7 @@ func (c *Checker) checkArg(e ast.Expr, i int, p ParamInfo, want *Type, fnName st
 	if got == nil {
 		got = Invalid
 	}
-	mode := ast.ModeLet // as the call writes it
-	if i < len(e.ArgModes) {
-		mode = e.ArgModes[i]
-	}
+	mode := argMode(e, i)
 	if p.Type.Kind != KindFnLent {
 		c.checkArgMode(a, i, mode, p.Mode, fnName)
 	} else if got.isCallable() {
@@ -616,8 +618,17 @@ func (c *Checker) checkArg(e ast.Expr, i int, p ParamInfo, want *Type, fnName st
 	return got
 }
 
-// checkArgMode checks that argument i, at a, is written with the keyword that its parameter's mode asks for: `inout` for
-// an inout parameter, which must be a place that can change, and none for the others. See lend for a lent callable.
+// argMode returns the mode that call e writes before argument i, or ModeLet if it writes none.
+func argMode(e ast.Expr, i int) ast.ParamMode {
+	if i < len(e.ArgModes) {
+		return e.ArgModes[i]
+	}
+	return ast.ModeLet
+}
+
+// checkArgMode checks that argument i, at a, is written with a keyword that its parameter's mode allows: `inout` for an
+// inout parameter, which must be a place that can change, and none for a plain one. Whether a sink parameter's argument
+// needs `sink` depends on what it moves, so package borrow checks that. See lend for a lent callable.
 func (c *Checker) checkArgMode(a ast.ExprID, i int, callMode, mode ast.ParamMode, fnName string) {
 	arg := c.file.Exprs[a]
 	switch mode {
@@ -627,7 +638,6 @@ func (c *Checker) checkArgMode(a ast.ExprID, i int, callMode, mode ast.ParamMode
 		}
 		c.checkAssignable(a)
 	case ast.ModeSink:
-		// The parameter moves a non-@copy argument and copies a @copy one; the call site names no mode.
 		if callMode == ast.ModeInout {
 			c.diags.Add(arg.Span, "argument %d to %q is a sink parameter, cannot pass inout: write it without 'inout'", i+1, fnName)
 		}

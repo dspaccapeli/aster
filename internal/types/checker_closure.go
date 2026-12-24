@@ -331,6 +331,8 @@ func (c *Checker) lend(a ast.ExprID, i int, callMode ast.ParamMode, got, pt *Typ
 		}
 	} else if callMode == ast.ModeInout {
 		c.diags.Add(arg.Span, "argument %d to %q is %s: write it without 'inout'", i+1, fnName, unchanged)
+	} else if callMode == ast.ModeSink {
+		c.diags.Add(arg.Span, "argument %d to %q is only lent for the call: write it without 'sink'", i+1, fnName)
 	}
 	return c.checked.InternFn(KindFnLent, pt.Invoke, pt.Sendable, got.FnParams, got.FnReturn)
 }

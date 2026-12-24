@@ -172,7 +172,7 @@ func TestMovedVariablesAreNotDropped(t *testing.T) {
 fn t() {
     let a = mk(1)
     let b = mk(2)
-    take(a)
+    take(sink a)
 }
 `)
 	_, d := a.fn(t, "t")
@@ -204,7 +204,7 @@ fn t(r: R, inout w: R, sink o: R) {
 func TestSinkParamMovedAwayIsNotDroppedAtExit(t *testing.T) {
 	a := mustPass(t, prelude+`
 fn t(sink r: R) {
-    take(r)
+    take(sink r)
 }
 `)
 	id, _ := a.fn(t, "t")
@@ -282,7 +282,7 @@ func TestReassignmentDropsOldValueOnlyWhenAlive(t *testing.T) {
 fn t() {
     var r = mk(1)
     r = mk(2)
-    take(r)
+    take(sink r)
     r = mk(3)
 }
 `)
@@ -328,7 +328,7 @@ func TestUseAfterMove(t *testing.T) {
 	mustFail(t, prelude+`
 fn t() -> i32 {
     let r = mk(1)
-    take(r)
+    take(sink r)
     return r.id
 }
 `, "use of moved value")
@@ -339,7 +339,7 @@ func TestMoveInTerminatingBranchIsAllowed(t *testing.T) {
 fn t(c: bool) {
     let r = mk(1)
     if c {
-        take(r)
+        take(sink r)
         return
     }
     let n = peek(r)
@@ -356,9 +356,9 @@ func TestMoveInBothBranchesIsAllowed(t *testing.T) {
 fn t(c: bool) {
     let r = mk(1)
     if c {
-        take(r)
+        take(sink r)
     } else {
-        take(r)
+        take(sink r)
     }
 }
 `)
@@ -374,7 +374,7 @@ fn t(c: bool) {
     let r = mk(1)
     if c {
     } else {
-        take(r)
+        take(sink r)
     }
 }
 `, "conditional move")
@@ -385,7 +385,7 @@ func TestMatchArmsMustAgreeOnMoves(t *testing.T) {
 fn t(e: E) {
     let r = mk(1)
     match e {
-        E.A => { take(r) }
+        E.A => { take(sink r) }
         E.B => { }
     }
 }
@@ -397,8 +397,8 @@ func TestMatchArmsThatAllMoveAreAllowed(t *testing.T) {
 fn t(e: E) {
     let r = mk(1)
     match e {
-        E.A => { take(r) }
-        E.B => { take(r) }
+        E.A => { take(sink r) }
+        E.B => { take(sink r) }
     }
 }
 `)
@@ -410,7 +410,7 @@ fn t() {
     var i = 0
     while i < 3 {
         let r = mk(i)
-        take(r)
+        take(sink r)
         i += 1
     }
 }
@@ -422,7 +422,7 @@ func TestMoveOfOuterVariableInForLoop(t *testing.T) {
 fn t() {
     let r = mk(1)
     for i in 0..3 {
-        take(r)
+        take(sink r)
     }
 }
 `, "defined outside loop")
@@ -431,7 +431,7 @@ fn t() {
 func TestCannotMoveBorrowedParameter(t *testing.T) {
 	mustFail(t, prelude+`
 fn t(r: R) {
-    take(r)
+    take(sink r)
 }
 `, "borrowed parameter")
 }

@@ -41,7 +41,7 @@ import "std/sync"
 import "lib"
 
 fn use_outer(sink a: sync.Atomic) {
-    let o = lib.make(a)
+    let o = lib.make(sink a)
 }
 
 fn main() -> i32 {

@@ -38,7 +38,7 @@ pub fn spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> JoinHandle<T> {
     unsafe {
         let slot = Ptr<T>.alloc(1)
         let fp = Ptr<@sendable sink fn() -> T>.alloc(1)
-        fp.write(f)
+        fp.write(sink f)
         let raw = aster_thread_spawn_any(fp.as_raw(), slot.as_raw(), slot.type_info())
         fp.free()
         return JoinHandle { raw: raw, slot: slot }

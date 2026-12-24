@@ -274,7 +274,7 @@ For a value `p: Ptr<T>`:
 | `p.add(i)` | the pointer `i` elements further on (no bounds, no overflow check) |
 | `p.read()` | copy the element out; only for `@copy` `T` |
 | `p.take()` | move the element out, leaving the slot logically uninitialised; the caller owns the value |
-| `p.write(v)` | move `v` into the slot without dropping what was there |
+| `p.write(sink v)` | move `v` into the slot without dropping what was there |
 | `p.drop_in_place()` | run `T`'s drop glue on the slot |
 | `p.realloc(n)`, `p.free()` | `realloc`/`free` of the whole block |
 | `p.copy_from(src, n)` | `memmove` of `n` elements |
@@ -328,27 +328,41 @@ Every parameter (including `self`) has one of three modes:
    ```sway
    advance(inout buf, 4)
    ```
-3. **`sink`:** Ownership transfer. The parameter's mode moves the argument, so the call site names no mode:
+3. **`sink`:** Ownership transfer. The callee owns the argument and is responsible for dropping it. Where that ends a
+   variable of the caller's, the call says so with `sink`:
    ```sway
-   fn consume(sink buf: Buffer) { ... }
+   fn close(sink ticket: Ticket) { ... }
 
-   let buf = make_buffer()
-   consume(buf)                 // moves buf
+   let ticket = Ticket { id: 7 }
+   close(sink ticket)           // moves ticket, which cannot be used from here on
+   close(Ticket { id: 8 })      // a new value: no variable ends, so there is nothing to write
    ```
-   A move-only argument is moved and the caller's variable becomes `Moved`; the callee is responsible for dropping it. A
-   `@copy` argument is copied and a `str` shares its text, so the caller keeps using either. Ordinary, method, generic,
-   trait and callable calls all follow this rule, as does `Ptr<T>.write` (§3.6). A temporary moves into the
-   call. Every rule of §4.4 and §4.5 still applies: only whole values move, a borrowed (plain or `inout`) parameter cannot
-   be passed on to a `sink` parameter, one call cannot move a variable it also uses in another argument, and a variable
-   cannot be moved in only one branch or out of a loop. Writing `sink` at a call site (`consume(sink buf)`) is an error
-   that asks for the keyword to be removed.
 
-   Because the call does not say whether it moves, a change to a callee's parameter mode changes its callers. Making a
-   plain parameter `sink` moves an argument that was borrowed: a variable whose last use is that call is now dropped by the
-   callee, before the call returns, instead of at the end of the caller's scope, and a use of it after the call becomes a
-   `use of moved value` error. Removing `sink` makes the caller drop it at the end of its scope again. A `Drop`
-   with visible effects (closing a file, releasing a lock, ending a channel's stream) therefore happens at a different
-   point, so treat a parameter's mode as part of a function's interface.
+   | Argument of a `sink` parameter | |
+   | :--- | :--- |
+   | A variable that is move-only: `close(sink ticket)`, `f(sink self)` | Moves, and the variable becomes `Moved`. Without `sink` it is an error, also where nothing uses the variable afterwards |
+   | `o?` where it moves the variable `o` (§5.2): `close(sink o?)` | The same, for `o` |
+   | A new value: `close(make_ticket())`, a literal, a closure, a function's name | Moves into the call |
+   | `@copy`: `numbers.push(n)` | Copied. The caller keeps its own |
+   | `str`: `words.push(word)` | Shares the text. The caller keeps its own |
+
+   `sink` is an error wherever no variable ends: in the last three rows, and before the argument of a plain or `inout`
+   parameter. An argument whose type is a type parameter is move-only in the body that passes it on
+   (`fn keep<T>(sink x: T) { store(sink x) }`), whatever the type turns out to be.
+
+   Ordinary, method, generic, trait and callable calls all follow this rule, as does `Ptr<T>.write` (§3.6). What always
+   moves has no marker: an assignment, a `return`, a field of a struct literal, an enum's payload (`Option.Some(ticket)`)
+   and the receiver of a `sink self` method (`handle.join()`).
+
+   The marker does not permit anything. Every rule of §4.4 and §4.5 still applies: only whole values move, a borrowed
+   (plain or `inout`) parameter cannot be passed on to a `sink` parameter, one call cannot move a variable it also uses in
+   another argument, and a variable cannot be moved in only one branch or out of a loop.
+
+   A parameter's mode is part of a function's interface, since it decides when the caller's value is dropped: at the end of
+   the caller's scope for a plain parameter, and by the callee, before the call returns, for a `sink` one. For a `Drop` with
+   visible effects (closing a file, releasing a lock, ending a channel's stream) that is a different program. So changing
+   the mode, in either direction, makes every call that names a move-only variable an error until it is written the other
+   way.
 
 ### 3.5 Callables and Closures
 
@@ -438,7 +452,8 @@ run()                                // `run` is moved
 
 A call writes `inout` before a variable or field that holds an `inout fn`, since lending it may change it, as for any
 `inout` parameter: `repeat(10, inout next)`. Nothing else takes it there. A closure written in the call and a function's
-name are not variables, and calling an `fn` changes nothing: `repeat(10, [n] || { n += 1 })`, `repeat(10, tick)`.
+name are not variables, and calling an `fn` changes nothing: `repeat(10, [n] || { n += 1 })`, `repeat(10, tick)`. A
+variable that holds a callable is given away with `sink`, as any other: `thread.spawn(sink job)` (§4.3).
 
 #### Writing a closure
 
@@ -682,7 +697,7 @@ match sink res {
 - On `Option<T>`: unwraps `Some(v)` or executes `return Option.None`.
 
 `o?` treats `o` the way naming `o` would. Where a value is needed (`let b = o?`, an argument to a `sink` parameter) and the payload is not
-`@copy`, it moves the whole of `o`. Elsewhere (`o?.len()`) it borrows `o`, which stays usable. A `Result` whose error is not
+`@copy`, it moves the whole of `o`, and the argument is written `sink o?` (§4.3). Elsewhere (`o?.len()`) it borrows `o`, which stays usable. A `Result` whose error is not
 `@copy` gives the error away on the early return, so even a borrowing `?` needs an operand that the function owns.
 While a non-`@copy` payload is in use, the same statement may not also move `o` or pass it as `inout`:
 `o?.len() + clear(inout o)` is an error.
@@ -726,8 +741,8 @@ enum Shape { Dot, Circle(i32), Path(Point) }
 
 p == q                          // every field, or the same variant and its payload
 let r = p.clone()               // Clone never makes a copy by itself: only `@copy` does that
-points.insert(p, "here")        // Eq and Hash make it a Map key
-io.println(p)                   // Point { x: 1, y: 2 }
+points.insert(sink p, "here")   // Eq and Hash make it a Map key
+io.println(r)                   // Point { x: 1, y: 2 }
 io.println(Shape.Circle(3))     // Shape.Circle(3), and Shape.Dot
 ```
 
@@ -1215,7 +1230,7 @@ let h = thread.spawn([sink t] || {
 })
 let jobs = sync.Receiver<Job>.new(64)      // a bounded channel
 let tx = jobs.sender()
-tx.send(job)                               // waits while 64 are queued
+tx.send(sink job)                          // waits while 64 are queued
 jobs.each(|job| run(job))                  // until every sender is gone
 ```
 
@@ -1327,7 +1342,7 @@ let l = net.listen("127.0.0.1", 8080)?
 while true {
     let c = l.accept()?
     task.spawn([sink c] || {
-        match serve(c) {
+        match serve(sink c) {
             Result.Ok(n) => return n
             Result.Err(e) => return 1
         }

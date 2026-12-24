@@ -71,12 +71,12 @@ fn twice(g: fn(i64) -> i64) -> i64 { return g(1) + g(2) }
 fn again<T>(x: T, f: fn(T) -> i64) -> i64 { return f(x) }
 
 pub fn keep<T: Clone>(sink x: T) -> sink fn() -> Option<vec.Vec<T>> {
-    return [sink x] || one(x)
+    return [sink x] || one(sink x)
 }
 
 fn one<T>(sink x: T) -> Option<vec.Vec<T>> {
     var v = vec.Vec<T>.new()
-    v.push(x)
+    v.push(sink x)
     return Option.Some(v)
 }
 `,
@@ -105,7 +105,7 @@ fn insert<K: core.Ord, V>(inout t: vec.Vec<Tree<K, V>>, sink k: K, sink v: V) {
         t.push(Tree<K, V> { left: vec.Vec<Tree<K, V>>.new(), right: vec.Vec<Tree<K, V>>.new(), key: k, value: v })
         return
     }
-    if k < t[0].key { insert(inout t[0].left, k, v) } else { insert(inout t[0].right, k, v) }
+    if k < t[0].key { insert(inout t[0].left, sink k, sink v) } else { insert(inout t[0].right, sink k, sink v) }
 }
 
 fn each<K, V>(t: vec.Vec<Tree<K, V>>, f: fn(K, V)) {
@@ -122,7 +122,7 @@ struct Two<A, B> { a: vec.Vec<A>, b: vec.Vec<B> }
 fn grow<T>(sink x: T, n: i32) -> i32 {
     if n == 0 { return 1 }
     var v = vec.Vec<T>.new()
-    v.push(x)
+    v.push(sink x)
     let l = grow(Two<T, T> { a: v, b: vec.Vec<T>.new() }, n - 1)
     let r = grow(Two<T, vec.Vec<T>> { a: vec.Vec<T>.new(), b: vec.Vec<vec.Vec<T>>.new() }, n - 1)
     return l + r + 1
@@ -168,7 +168,7 @@ fn main() -> i32 {
     for i in 0..300 as i64 {
         var v = vec.Vec<str>.new()
         v.push(show("v", i))
-        m.insert(i * i, v)
+        m.insert(i * i, sink v)
     }
     match m.get(299 * 299) {
         Option.Some(v) => io.println(v[0]),

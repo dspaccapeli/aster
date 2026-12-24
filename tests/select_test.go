@@ -86,7 +86,7 @@ fn main() -> i32 {
     io.println(dflt)
 
     // Once every stream has ended, select is false.
-    core.drop(keep)
+    core.drop(sink keep)
     io.println(sync.select([idle] |s| { s.recv(idle, |v| {}) }))
 
     // Four threads select on one channel; each value goes to one of them.
@@ -108,11 +108,11 @@ fn main() -> i32 {
             return n
         }))
     }
-    core.drop(jobs)
+    core.drop(sink jobs)
     for j in 1..1001 {
         submit.send(j as i64)
     }
-    core.drop(submit)
+    core.drop(sink submit)
     var handled = 0
     while workers.len() > 0 {
         match workers.pop() {

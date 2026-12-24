@@ -53,7 +53,7 @@ fn main() -> i32 {
     let th_dc = thread.spawn([sink td1] || DropCounter { id: 42, tag: build_greeting("dc"), drops: td1 })
     let dc = th_dc.join()
     if dc.id != 42 || dc.tag != "hello dc" || th_drops.load() != 0 { return 3 }
-    core.drop(dc)
+    core.drop(sink dc)
     if th_drops.load() != 1 { return 4 }
 
     // 4. Detached thread.JoinHandle<DropCounter>: result is dropped automatically on completion

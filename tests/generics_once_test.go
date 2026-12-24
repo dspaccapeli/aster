@@ -93,8 +93,8 @@ fn check<T>(sink x: T, ok: bool) -> Result<T, Oops> {
     return Result.Err(Oops { code: 7, why: text("no") })
 }
 fn twice<T>(sink x: T) -> Result<T, Oops> {
-    let y = check(x, true)?
-    return check(y, false)
+    let y = check(sink x, true)?
+    return check(sink y, false)
 }
 fn dropped<T>(sink x: T) {
     let o = Option<T>.Some(x)
@@ -166,7 +166,7 @@ impl<A: Eq, B: Eq> Eq for Pair<A, B> {
 fn total<T>(v: vec.Vec<T>) -> usize { return v.len() }
 fn copied<T: Clone>(v: vec.Vec<T>) -> vec.Vec<T> { return v.clone() }
 fn has<T: Eq>(vs: vec.Vec<vec.Vec<T>>, x: vec.Vec<T>) -> bool { return vs.contains(x) }
-fn wrap<T>(sink x: T) -> Pair<T, str> { return Pair<T, str>.new(x, text("w")) }
+fn wrap<T>(sink x: T) -> Pair<T, str> { return Pair<T, str>.new(sink x, text("w")) }
 fn same<T: Eq>(a: Pair<T, T>, b: Pair<T, T>) -> bool { return a.eq(b) }
 
 // G<Option<T>> inside G<T>'s method: each call is one more level, with no copy of the method per level.
@@ -317,7 +317,7 @@ func TestClosuresIntoGenericMethods(t *testing.T) {
 struct Bag<T> { items: vec.Vec<T>, k: i32 }
 impl<T> Bag<T> {
     fn new() -> Bag<T> { return Bag<T> { items: vec.Vec.new(), k: 3 } }
-    fn add(inout self, sink x: T) { self.items.push(x) }
+    fn add(inout self, sink x: T) { self.items.push(sink x) }
     fn sum(self, f: fn(T) -> i32) -> i32 {
         var s = 0
         for x in self.items { s += f(x) * self.k }
@@ -612,7 +612,7 @@ enum List<T> { End, Cons(Cell<T>) }
 struct Cell<T> { value: T, next: vec.Vec<List<T>> }
 
 fn leaf<K>(sink k: K) -> Tree<K> { return Tree<K> { kids: vec.Vec<Tree<K>>.new(), key: k } }
-fn add<K>(inout t: Tree<K>, sink k: K) { t.kids.push(leaf(k)) }
+fn add<K>(inout t: Tree<K>, sink k: K) { t.kids.push(leaf(sink k)) }
 fn size<K>(t: Tree<K>) -> i32 {
     var n = 1
     for x in t.kids { n += size(x) }
@@ -620,7 +620,7 @@ fn size<K>(t: Tree<K>) -> i32 {
 }
 fn cons<T>(sink x: T, sink rest: List<T>) -> List<T> {
     var next = vec.Vec<List<T>>.new()
-    next.push(rest)
+    next.push(sink rest)
     return List.Cons(Cell<T> { value: x, next: next })
 }
 fn length<T>(l: List<T>) -> i32 {

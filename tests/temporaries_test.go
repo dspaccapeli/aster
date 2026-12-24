@@ -135,7 +135,7 @@ fn main() -> i32 { let x = f()
 fn main() -> i32 { let x = f()
  return 0 }`},
 		{"early return drops waiting moved variables", "1", `fn f() -> Option<i32> { let r = mk(1)
- let n = eat(r, opt(0)?.id)
+ let n = eat(sink r, opt(0)?.id)
  dot()
  return Option.Some(1) }
 fn main() -> i32 { let x = f()
@@ -246,7 +246,7 @@ fn eat(sink r: R) -> bool { return true }
 func TestTemporaryRejections(t *testing.T) {
 	cases := []struct{ name, src, want string }{
 		{"container changed while its element is passed", "fn f(inout v: V) { let n = pk2(v[0], v.clear()) }", "an element of it is already in use"},
-		{"move that may not happen", "fn f(sink r: R, b: bool) { if b && eat(r) { } }", "moved only if the right side of && runs"},
+		{"move that may not happen", "fn f(sink r: R, b: bool) { if b && eat(sink r) { } }", "moved only if the right side of && runs"},
 		{"error out of a temporary's field", `struct S { r: Result<i32, R> }
 fn mk() -> S { return S { r: Result.Ok(1) } }
 fn f() -> Result<i32, R> { return Result.Ok(mk().r?) }`, "would move the error out of a value"},

@@ -67,7 +67,7 @@ var containerPrograms = []struct{ name, want, src string }{
  io.print(x.id)
  dot()
  let y = v.remove(0)
- v.push(y)
+ v.push(sink y)
  v.swap(0, 2)
  v.swap(1, 2)
  v.swap(0, 1)

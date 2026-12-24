@@ -83,7 +83,7 @@ fn main() -> i32 {
 		{"sink through a fn value moves", `fn main() -> i32 {
     let f = eat
     let r = R { v: 1 }
-    f(r)
+    f(sink r)
     return r.v
 }`, "moved"},
 		{"a function value is moved, not copied", `fn main() -> i32 {

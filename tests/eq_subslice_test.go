@@ -211,7 +211,7 @@ func TestEqOperatorErrors(t *testing.T) {
 			"borrow hold on LHS during RHS move",
 			`struct Box { x: i32 }
 fn take(sink b: Box) -> Box { return b }
-fn f(sink b: Box) -> bool { return b == take(b) }` + main,
+fn f(sink b: Box) -> bool { return b == take(sink b) }` + main,
 			"already in use",
 		},
 	}

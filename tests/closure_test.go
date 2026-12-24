@@ -223,18 +223,18 @@ fn main() -> i32 {
 }`, `cannot pass "v" as inout while a closure argument already captures it as read-only`},
 		{"cannot move a captured value out", closureHeader + `fn main() -> i32 {
     let r = mk(1)
-    run([r] || { take(r) })
+    run([r] || { take(sink r) })
     return 0
 }`, `cannot move "r" out of a closure that only borrows it`},
 		{"cannot capture a moved value", closureHeader + `fn main() -> i32 {
     let r = mk(1)
-    take(r)
+    take(sink r)
     run([r] || { let n = r.id })
     return 0
 }`, "which has been moved"},
 		{"closure parameter dropped exactly once", closureHeader + `fn main() -> i32 {
-    run_r(|r| { take(r)
-        take(r) })
+    run_r(|r| { take(sink r)
+        take(sink r) })
     return 0
 }`, "use of moved value"},
 		{"loop control cannot cross the closure boundary", closureHeader + `fn main() -> i32 {
@@ -444,9 +444,9 @@ fn run(sink f: sink fn() -> i32) -> i32 {
 fn pick(first: bool, sink a: Res, sink b: Res) -> i32 {
     let f: sink fn() -> i32 = [sink a, sink b, sink first] || {
         if first {
-            return keep(a)
+            return keep(sink a)
         }
-        return keep(b) + 1
+        return keep(sink b) + 1
     }
     return f()
 }
@@ -455,9 +455,9 @@ fn main() -> i32 {
     let add5 = adder(5)
     let a = add5(1) + twice(add5, 0)
     let r = Res { name: num(1) }
-    let b = run([sink r] || keep(r))
+    let b = run([sink r] || keep(sink r))
     let unused = Res { name: num(2) }
-    let never: sink fn() -> i32 = [sink unused] || keep(unused)
+    let never: sink fn() -> i32 = [sink unused] || keep(sink unused)
     let tag = num(3)
     let btn = Button { label: "ok", on_click: [sink tag] |x| {
         io.println(tag)
@@ -470,7 +470,7 @@ fn main() -> i32 {
     let d = fs[1](10)
     let e = pick(false, Res { name: num(4) }, Res { name: num(5) })
     let held = Res { name: num(6) }
-    let h = thread.spawn([sink held] || keep(held))
+    let h = thread.spawn([sink held] || keep(sink held))
     let f = h.join()
     io.println("end")
     return a + b + c + d + e + f

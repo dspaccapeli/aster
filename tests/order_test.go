@@ -85,7 +85,7 @@ fn main() -> i32 {
     // The Vec moves with the elements that the earlier argument gave it, which are no longer where they were.
     var v = vec.Vec<i32>.new()
     v.push(1)
-    io.println(take(grow(inout v), v))
+    io.println(take(grow(inout v), sink v))
     var u = vec.Vec<i32>.new()
     u.push(1)
     let o = Owner { n: grow(inout u), v: u }

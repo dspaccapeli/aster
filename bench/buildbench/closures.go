@@ -44,7 +44,7 @@ pub fn twice(sink x: i64) -> i64 {
 }
 
 pub fn map<T, U>(sink x: T, f: fn(sink T) -> U) -> U {
-    return f(x)
+    return f(sink x)
 }
 
 pub fn later<T>(sink x: T) -> sink fn() -> T {
@@ -63,7 +63,7 @@ pub fn f$I(x: i64) -> i64 {
     let size = calls.finish([sink name, sink acc] || name.len() as i64 + acc % 7)
     let doubled = calls.map(size, calls.twice)
     let tag = calls.map(doubled, |id| Tag { id: id })
-    let kept = calls.later(tag)
+    let kept = calls.later(sink tag)
     return (add(next() + next()) + kept().id + acc) % 1000003
 }
 `
