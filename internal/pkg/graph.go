@@ -33,9 +33,10 @@ type Package struct {
 	// SourceRoot is the directory that the names of the package's files start from, and SourceBase what it is called in
 	// them: "std", "@org/pkg" for a dependency, or "" for the project.
 	SourceRoot, SourceBase string
-	// Link lists the installed C libraries named by `link` in the aster.pkg of the project or dependency this package
-	// belongs to.
-	Link []CLibrary
+	// Link lists the C libraries named by `link` in the aster.pkg of the project or dependency this package belongs to,
+	// and ManifestDir is where that aster.pkg is.
+	Link        []CLibrary
+	ManifestDir string
 }
 
 // SourceName is what a panic calls one of the package's files. It does not depend on where the project, the dependency or
@@ -382,6 +383,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			SourceRoot:      root,
 			SourceBase:      base,
 			Link:            manifest.Link,
+			ManifestDir:     manifest.Dir,
 		}
 		pkgs[impPath] = p
 		state[impPath] = 1

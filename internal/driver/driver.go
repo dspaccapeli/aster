@@ -681,7 +681,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		for i, err := range errs {
 			if err != nil {
 				if firstErr == nil {
-					firstErr = withHeaderHint(errorAt(err, compiled, toolchainSrc.found))
+					firstErr = libs.withInstallHint(ccCfg, errorAt(err, compiled, toolchainSrc.found), withHeaderHint)
 				}
 				if jobs[i].pkgIdx >= 0 {
 					pkgFailed[jobs[i].pkgIdx] = true
@@ -740,9 +740,13 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		outBin = filepath.Join(cacheDir, "bin", name)
 	}
 	linkStart := time.Now()
-	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, libs.linkFlags(pkgs), outBin)
+	libFlags, err := libs.linkFlags(pkgs)
 	if err != nil {
-		return nil, withLinkHint(err)
+		return nil, err
+	}
+	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, libFlags, outBin)
+	if err != nil {
+		return nil, libs.withInstallHint(ccCfg, err, withLinkHint)
 	}
 	report.Link, report.Linked = time.Since(linkStart), linked
 	report.OutputBin = outBin

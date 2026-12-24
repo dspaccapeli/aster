@@ -23,15 +23,19 @@ type Manifest struct {
 	Dir         string             // directory containing aster.pkg
 	Deps        map[string]DepSpec // "@org/pkg" -> source spec
 	AllowUnsafe []string           // "@org/pkg" entries allowed to use unsafe / extern "C" / *.c / link
-	Link        []CLibrary         // installed C libraries this project's packages call
+	Link        []CLibrary         // C libraries this project's packages call
 }
 
-// CLibrary is an entry of `link`: an installed C library, by its pkg-config or -l name.
+// CLibrary is an entry of `link`: an installed C library, by its pkg-config or -l name, or one that comes with the
+// package, ready-built for each platform.
 type CLibrary struct {
 	Name         string
 	MinVersion   string   // the oldest version that will do, or ""
 	BelowVersion string   // the version from which on none will do, or ""
 	Headers      []string // installed headers to use instead of guessing for this library
+	// Path is the directory of a library that comes with the package, relative to its aster.pkg, or "" for an installed
+	// one. It holds <os>-<arch>/lib<name>.a for each platform.
+	Path string
 }
 
 // Requirement identifies the library and version bounds independently of the headers used.
@@ -112,16 +116,18 @@ func SplitScopedImport(impPath string) (depName, subPath string, ok bool) {
 	return depName, subPath, true
 }
 
-// A link entry is a quoted requirement or an inline table overriding its headers.
+// A link entry is a quoted requirement, or an inline table that also names the library's headers or, for a library that
+// comes with the package, where it is.
 func parseLinkEntry(raw string) (CLibrary, error) {
 	var headers []string
+	var path string
 	if strings.HasPrefix(raw, "{") {
 		fields, err := parseTable(raw)
 		if err != nil {
 			return CLibrary{}, err
 		}
 		for key := range fields {
-			if key != "name" && key != "headers" {
+			if key != "name" && key != "headers" && key != "path" {
 				return CLibrary{}, fmt.Errorf("unknown link field %q", key)
 			}
 		}
@@ -129,12 +135,19 @@ func parseLinkEntry(raw string) (CLibrary, error) {
 		if raw == "" {
 			return CLibrary{}, fmt.Errorf("link entry requires a name")
 		}
-		headers, err = parseArray(fields["headers"], parseHeader)
-		if err != nil {
-			return CLibrary{}, fmt.Errorf("headers: %w", err)
+		if fields["path"] != "" {
+			if path, err = parsePlainPath(fields["path"]); err != nil {
+				return CLibrary{}, fmt.Errorf("path: %w", err)
+			}
 		}
-		if len(headers) == 0 {
-			return CLibrary{}, fmt.Errorf("headers must contain at least one name")
+		if _, ok := fields["headers"]; ok || path == "" {
+			headers, err = parseArray(fields["headers"], parseHeader)
+			if err != nil {
+				return CLibrary{}, fmt.Errorf("headers: %w", err)
+			}
+			if len(headers) == 0 {
+				return CLibrary{}, fmt.Errorf("headers must contain at least one name")
+			}
 		}
 	}
 	name, err := parseQuotedString(raw)
@@ -142,7 +155,10 @@ func parseLinkEntry(raw string) (CLibrary, error) {
 		return CLibrary{}, err
 	}
 	lib, err := parseCLibrary(name)
-	lib.Headers = headers
+	if err == nil && path != "" && lib.Requirement() != lib.Name {
+		return CLibrary{}, fmt.Errorf("%q comes with the package, so it cannot have version limits", lib.Name)
+	}
+	lib.Headers, lib.Path = headers, path
 	return lib, err
 }
 
@@ -197,12 +213,32 @@ func parseHeader(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for part := range strings.SplitSeq(name, "/") {
-		if !isPlainWord(part) {
-			return "", fmt.Errorf("invalid C header %q (expected a name such as \"curl/curl.h\")", name)
-		}
+	if !isPlainPath(name) {
+		return "", fmt.Errorf("invalid C header %q (expected a name such as \"curl/curl.h\")", name)
 	}
 	return name, nil
+}
+
+// parsePlainPath parses the path of a directory in the package, which must not lead out of it.
+func parsePlainPath(raw string) (string, error) {
+	name, err := parseQuotedString(raw)
+	if err != nil {
+		return "", err
+	}
+	if !isPlainPath(name) {
+		return "", fmt.Errorf("invalid directory %q (expected one in the package, such as \"native\")", name)
+	}
+	return name, nil
+}
+
+// isPlainPath reports whether s is a relative path of plain words.
+func isPlainPath(s string) bool {
+	for part := range strings.SplitSeq(s, "/") {
+		if !isPlainWord(part) {
+			return false
+		}
+	}
+	return true
 }
 
 func isSafeSegment(s string) bool {

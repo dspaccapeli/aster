@@ -337,3 +337,70 @@ func TestUpgradedLibraryIsLinkedAgain(t *testing.T) {
 		}
 	}
 }
+
+// Without pkg-config, the library's own .pc file says where it is and which version.
+func TestLinkWithoutPkgConfig(t *testing.T) {
+	installCLib(t)
+	t.Cleanup(driver.HidePkgConfig())
+	dir := filepath.Dir(strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0])
+	pcDir := t.TempDir()
+	t.Setenv("PKG_CONFIG_PATH", "")
+	t.Setenv("PKG_CONFIG_LIBDIR", pcDir)
+	text := "dir=" + dir + "\nVersion: 1.10\nCflags: \"-I${dir}\"\nLibs: \"-L${dir}\" -lgreet\n"
+	if err := os.WriteFile(filepath.Join(pcDir, "greet-1.pc"), []byte(text), 0644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct{ link, wantErr string }{
+		{"greet-1", ""},
+		{"greet-1 >= 1.9, < 2", ""},
+		{"greet-1 >= 1.11", "greet-1 >= 1.11 is needed, found 1.10"},
+		{"nosuchlib >= 1", "pkg-config is not installed, and there is no nosuchlib.pc in " + pcDir},
+	}
+	for _, tc := range cases {
+		root := writeProject(t, map[string]string{
+			"aster.pkg":      strings.Replace(greetManifest, "greet-1", tc.link, 1),
+			"app/main.aster": greetMain,
+			"app/shim.c":     greetShim,
+			"app/shim.h":     "int greet_base(void);\n",
+		})
+		if tc.wantErr == "" {
+			if out := buildAndRunLinked(t, root); out != "42\n" {
+				t.Fatalf("%s: got %q, want 42", tc.link, out)
+			}
+			continue
+		}
+		opts := packageOptions(t)
+		opts.GlobalCacheDir = t.TempDir()
+		opts.Output = filepath.Join(t.TempDir(), "app")
+		if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			t.Fatalf("%s: want error containing %q, got %v", tc.link, tc.wantErr, err)
+		}
+	}
+}
+
+// A library that is missing altogether is named, with a way to install it. One that the linker finds by name is not.
+func TestLibraryNotInstalled(t *testing.T) {
+	installCLib(t)
+	t.Setenv("PKG_CONFIG_PATH", "")
+	t.Setenv("PKG_CONFIG_LIBDIR", t.TempDir())
+	for _, hide := range []bool{false, true} {
+		if hide {
+			t.Cleanup(driver.HidePkgConfig())
+		}
+		for _, header := range []string{"", "int nosuch(int x);\n"} { // not even the header, and then only the header
+			root := writeProject(t, map[string]string{
+				"aster.pkg":      `link = ["m", "nosuchlib"]`,
+				"app/main.aster": "extern \"C\" fn nosuch(x: i32) -> i32\nfn main() -> i32 { unsafe { return nosuch(1) } }\n",
+				"app/nosuch.h":   header,
+			})
+			opts := packageOptions(t)
+			opts.GlobalCacheDir = t.TempDir()
+			opts.Output = filepath.Join(t.TempDir(), "app")
+			_, err := driver.BuildProject(root, "app", opts)
+			if err == nil || !strings.Contains(err.Error(), "the C library nosuchlib was not found on this machine") ||
+				strings.Contains(err.Error(), "install pkg-config too") != hide {
+				t.Fatalf("pkg-config hidden: %v, header %q: got %v", hide, header, err)
+			}
+		}
+	}
+}

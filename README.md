@@ -90,9 +90,17 @@ go build -o aster ./cmd/aster
 
 The binary carries `std/` and `runtime/`, so it also works copied anywhere on its own: when it finds no checkout around it, it unpacks them into the cache on first use (`$ASTER_CACHE_DIR`, or else `~/.cache/aster/` on Linux and `~/Library/Caches/aster/` on macOS). Inside a checkout, the checkout's `std/` and `runtime/` are used, so edits to them take effect without rebuilding the compiler. To debug `std/` itself, build with `--debug-std`: breakpoints then go in the checkout's files ([SPEC §8.5](SPEC.md#85-source-paths-in-panics-and-debug-information)).
 
-### Calling installed C libraries
+### Calling C, Rust and Zig libraries
 
-List libraries in `aster.pkg` before `[deps]`. This example finds `sqlite3.h` automatically and uses the specified header for OpenSSL.
+A package can call any library with a C interface, whatever it is written in. The library can come from three places:
+
+| The library | In the package | Who installs it |
+| :--- | :--- | :--- |
+| As C source | `.c` and `.h` files beside the `.aster` files; Aster compiles them | Nobody |
+| Ready-built, from Rust, Zig or another language | `link = [{ name = "rx", path = "native" }]`, with `native/<os>-<arch>/librx.a` for each platform and `rx.h` beside the `.aster` files | Nobody |
+| Installed on the machine | `link = ["sqlite3"]` | Each user |
+
+For installed libraries, list them in `aster.pkg` before `[deps]`. This example finds `sqlite3.h` automatically and uses the specified header for OpenSSL.
 
 ```toml
 link = [
@@ -101,7 +109,7 @@ link = [
 ]
 ```
 
-Each override applies only to its library. See [Calling C](SPEC.md#72-calling-c) for version bounds, header selection and checks.
+Aster finds installed libraries through `pkg-config` or, without it, by reading the `.pc` files that the libraries install. Each override applies only to its library. See [Calling C](SPEC.md#72-calling-c) for version bounds, header selection and checks.
 
 ### Dev and release builds
 
