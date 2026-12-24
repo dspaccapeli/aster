@@ -1,0 +1,249 @@
+// Rules that std has to keep for all values. TestStdProperties runs them.
+
+import "std/core"
+import "std/map"
+import "std/test"
+import "std/text"
+import "std/time"
+import "std/vec"
+
+const NS: i64 = 1000000000
+
+fn list(inout g: test.Gen) -> vec.Vec<i64> {
+    var xs = vec.Vec<i64>.new()
+    while g.more() { xs.push(g.between(0, 9)) }
+    return xs
+}
+
+// The text of any value that can be printed.
+fn printed<T: core.Display>(v: T) -> str {
+    var b = core.Builder.new()
+    b.push(v)
+    return b.into_str()
+}
+
+// --- text ---
+
+@test
+fn split_and_join() {
+    test.check(5000, |g| {
+        let s = g.text("a,é")
+        let parts = text.split(s, ",")
+        for p in parts { if text.contains(p, ",") { return false } }
+        return text.join(parts.as_slice(), ",") == s
+    })
+}
+
+@test
+fn replace_is_split_and_join() {
+    test.check(5000, |g| {
+        let s = g.text("ab")
+        let old = g.text("ab")
+        let new = g.text("abc")
+        if old.len() == 0 { return true }
+        let parts = text.split(s, old)
+        return text.replace(s, old, new) == text.join(parts.as_slice(), new)
+    })
+}
+
+@test
+fn find_and_rfind() {
+    test.check(5000, |g| {
+        let s = g.text("ab")
+        let needle = g.text("ab")
+        var first: Option<usize> = Option.None
+        var last: Option<usize> = Option.None
+        var i: usize = 0
+        while i + needle.len() <= s.len() {
+            if s[i..i + needle.len()] == needle {
+                if first.is_none() { first = Option.Some(i) }
+                last = Option.Some(i)
+            }
+            i += 1
+        }
+        test.eq(text.find(s, needle), first)
+        test.eq(text.rfind(s, needle), last)
+        test.eq(text.contains(s, needle), first.is_some())
+        test.eq(text.starts_with(s, needle), first == Option.Some(0 as usize))
+        test.eq(text.ends_with(s, needle), last == Option.Some(s.len().wrapping_sub(needle.len())))
+        return true
+    })
+}
+
+@test
+fn trim() {
+    test.check(5000, |g| {
+        let s = g.text(" a\t\n")
+        let t = text.trim(s)
+        test.eq(text.trim_end(text.trim_start(s)), t)
+        test.eq(text.trim(t), t)
+        return text.contains(s, t)
+    })
+}
+
+@test
+fn lines() {
+    test.check(5000, |g| {
+        var xs = vec.Vec<str>.new()
+        while g.more() { xs.push(g.text("ab ")) }
+        let s = text.join(xs.as_slice(), "\n")
+        let got = text.lines(s)
+        // A line break at the end does not start another line
+        if xs.len() > 0 && xs[xs.len() - 1] == "" { let _ = xs.pop() }
+        test.eq(got.len(), xs.len())
+        for i in 0..xs.len() { test.eq(got[i], xs[i]) }
+        return true
+    })
+}
+
+@test
+fn numbers_as_text() {
+    test.check(5000, |g| {
+        let n = g.any_i64()
+        let u = g.any_u64()
+        test.eq(text.parse_i64(printed(n)), Option.Some(n))
+        test.eq(text.parse_u64(printed(u)), Option.Some(u))
+        return true
+    })
+}
+
+@test
+fn parsing_never_panics() {
+    test.check(5000, |g| {
+        let s = g.text("019-+.e nif")
+        let _ = text.parse_i64(s)
+        let _ = text.parse_u64(s)
+        let _ = text.parse_f64(s)
+        return true
+    })
+}
+
+@test
+fn order_of_text() {
+    test.check(5000, |g| {
+        let a = g.text("ab\0é")
+        let b = g.text("ab\0é")
+        let c = g.text("ab\0é")
+        test.eq(a < b, b > a)
+        test.eq(a == b, !(a < b) && !(b < a))
+        return !(a <= b && b <= c) || a <= c
+    })
+}
+
+// --- vec and map, against simpler ways to do the same ---
+
+@test
+fn vec_insert_and_remove() {
+    test.check(3000, |g| {
+        var v = list(inout g)
+        let before = v.clone()
+        let i = g.index(v.len() + 1)
+        let x = g.any_i64()
+        v.insert(i, x)
+        test.eq(v.len(), before.len() + 1)
+        test.eq(v[i], x)
+        test.eq(v.remove(i), x)
+        return v == before
+    })
+}
+
+@test
+fn map_is_a_list_of_pairs() {
+    test.check(3000, |g| {
+        var m = map.Map<i64, i64>.new()
+        var keys = vec.Vec<i64>.new()
+        var values = vec.Vec<i64>.new()
+        while g.more() {
+            let k = g.between(0, 20)
+            let v = g.any_i64()
+            let at = keys.index_of(k)
+            let what = g.index(8)
+            if what < 5 {
+                m.insert(k, v)
+                match at {
+                    Option.Some(i) => { values[i] = v },
+                    Option.None => {
+                        keys.push(k)
+                        values.push(v)
+                    }
+                }
+            } else if what < 7 {
+                test.eq(m.remove(k), at.is_some())
+                match at {
+                    Option.Some(i) => {
+                        let _ = keys.remove(i)
+                        let _ = values.remove(i)
+                    },
+                    Option.None => {}
+                }
+            } else {
+                m.clear()
+                keys.clear()
+                values.clear()
+            }
+            test.eq(m.len(), keys.len())
+            for i in 0..keys.len() { test.eq(m.get(keys[i]), Option.Some(values[i])) }
+            for k in 0..21 { test.eq(m.contains(k as i64), keys.contains(k as i64)) }
+        }
+        return true
+    })
+}
+
+// --- time ---
+
+@test
+fn unix_time() {
+    test.check(5000, |g| {
+        let ms = g.any_i64()
+        let t = time.SystemTime.from_unix_millis(ms)
+        test.eq(t.unix_millis(), ms)
+        // The first and the last second whose nanoseconds all fit
+        let secs = g.between(-9223372036, 9223372035)
+        let ns = g.between(0, NS - 1)
+        let u = time.SystemTime.from_unix_secs(secs).checked_add(time.Duration.from_nanos(ns as u64)).unwrap()
+        test.eq(u.unix_nanos(), secs * NS + ns)
+        return true
+    })
+}
+
+@test
+fn adding_a_duration() {
+    test.check(5000, |g| {
+        let t = time.SystemTime.from_unix_millis(g.any_i64())
+        let d = time.Duration.from_nanos(g.any_u64())
+        match t.checked_add(d) {
+            Option.Some(later) => {
+                test.eq(later.duration_since(t), Option.Some(d))
+                return later.checked_sub(d).unwrap().eq(t) && (d.is_zero() || later > t)
+            },
+            Option.None => { return t.unix_secs() > 0 }
+        }
+    })
+}
+
+@test
+fn durations() {
+    test.check(5000, |g| {
+        let a = time.Duration.from_nanos(g.any_u64())
+        let b = time.Duration.from_nanos(g.any_u64())
+        match a.checked_add(b) {
+            Option.Some(sum) => {
+                test.eq(sum.checked_sub(b), Option.Some(a))
+                test.eq(a.saturating_add(b), sum)
+            },
+            Option.None => { test.eq(a.saturating_add(b).as_nanos(), 18446744073709551615) }
+        }
+        test.eq(a.checked_sub(b).is_some(), a >= b)
+        return a.as_secs() * 1000000000 + a.subsec_nanos() as u64 == a.as_nanos()
+    })
+}
+
+@test
+fn seconds_as_floats() {
+    test.check(5000, |g| {
+        // Up to 2^53 nanoseconds, a float has a digit for each
+        let d = time.Duration.from_nanos(g.between(0, 9007199254740992) as u64)
+        let back = time.Duration.from_secs_f64(d.as_secs_f64()).unwrap()
+        return core.max(back, d).as_nanos() - core.min(back, d).as_nanos() <= 1
+    })
+}

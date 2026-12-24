@@ -1190,7 +1190,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
 | `std/os`, `std/fs` | Arguments, environment, working directory, exit; files and directories |
-| `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) for `aster test` |
+| `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) and property tests (`check`) for `aster test` |
 | `@aster/task` | Tasks: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
 | `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |
 

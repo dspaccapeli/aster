@@ -269,3 +269,47 @@ Assertion helpers for `aster test` (`@test` functions inside `*_test.aster` file
 | `eq<T: Eq + core.Display>(got: T, want: T)` | Prints `got` and `want` and panics if `!got.eq(want)` |
 | `ne<T: Eq + core.Display>(got: T, not_want: T)` | Prints `got` and `not_want` and panics if `got.eq(not_want)` |
 | `fail(msg: str)` | Unconditionally fails the test with `msg` |
+| `check(runs: usize, prop: fn(inout Gen) -> bool)` | Fails if `prop` returns `false` or panics for some of the values it makes (below) |
+
+### Property tests
+
+A property is a rule that holds for all values. `check` runs it many times on values that it makes with a `Gen`:
+
+```sway
+@test
+fn never_panics() {
+    test.check(1000, |g| {
+        let line = g.text("ab=")
+        let s = parse(line)
+        return s.name.len() <= line.len()
+    })
+}
+```
+
+When one fails, `aster test` looks for smaller values that fail the same way, and shows them in the order they were made:
+
+```
+FAIL  cart :: never_panics (20.2ms)
+    test.check failed on run 1. The smallest values found:
+      text ""
+    panic at cart/cart.aster:6: string slice bounds 1..0 out of range for length 0
+```
+
+Rules that find mistakes: a value that is printed and parsed is the same again, a fast function gives what a simple one gives,
+and nothing panics. `tests/testdata/std_properties` has the rules for `std`.
+
+| Method of `Gen` | Makes |
+| :--- | :--- |
+| `any_i64()`, `any_u64()`, `any_bool()` | Any value. The largest, the smallest and small numbers are more likely |
+| `between(lo: i64, hi: i64) -> i64` | A number from `lo` to `hi`, which can be both |
+| `index(len: usize) -> usize` | An index below `len` |
+| `text(letters: str) -> str` | Text made of the characters in `letters` |
+| `more() -> bool` | Whether to add another element: `while g.more() { xs.push(g.any_i64()) }` |
+
+- A function that takes the `Gen` makes values of other types: `fn point(inout g: test.Gen) -> Point`. They shrink too, since
+  shrinking works on the choices that values are made from and not on the values.
+- The first run makes the simplest values: 0, or the number closest to it, and empty texts. Later runs make longer texts and
+  lists than earlier ones.
+- The values are the same each time a test runs, so it does not fail now and then. More runs try more values.
+- Shrinking takes at most 5 seconds, or 30 with a sanitizer. A run can make 65,536 choices; after that, every choice is the simplest one.
+- `prop` has to depend on its values only. If it fails once and not again with the same values, the output says so.

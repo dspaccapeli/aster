@@ -1,8 +1,6 @@
 package driver
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -113,7 +111,7 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 			}
 		}
 
-		results := runTestBinaryParallel(binPath, tgt.label, selected, opts.Timeout, opts.Jobs)
+		results := runTestBinaryParallel(binPath, tgt.label, selected, opts.Timeout, shrinkTime(opts.Build.Sanitizer), opts.Jobs)
 		_ = os.RemoveAll(tmpDir)
 
 		for _, r := range results {
@@ -133,7 +131,8 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 				fmt.Fprintf(opts.Stdout, "%s  %s :: %s (%s)\n", status, r.Pkg, r.Name, formatTestDuration(r.Duration))
 				if r.Output != "" {
 					writeIndented(opts.Stdout, r.Output)
-				} else if r.TimedOut {
+				}
+				if r.TimedOut {
 					fmt.Fprintf(opts.Stdout, "    timed out after %s\n", opts.Timeout)
 				}
 			}
@@ -266,7 +265,7 @@ func listTestBinary(binPath string) ([]string, error) {
 	return names, nil
 }
 
-func runTestBinaryParallel(binPath, pkgLabel string, names []string, timeout time.Duration, jobs int) []TestCaseResult {
+func runTestBinaryParallel(binPath, pkgLabel string, names []string, timeout, shrink time.Duration, jobs int) []TestCaseResult {
 	results := make([]TestCaseResult, len(names))
 	if len(names) == 0 {
 		return results
@@ -286,21 +285,8 @@ func runTestBinaryParallel(binPath, pkgLabel string, names []string, timeout tim
 		go func() {
 			defer wg.Done()
 			for idx := range work {
-				name := names[idx]
-				ctx, cancel := context.WithTimeout(context.Background(), timeout)
-				start := time.Now()
-				out, err := exec.CommandContext(ctx, binPath, "--run", name).CombinedOutput()
-				dur := time.Since(start)
-				timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
-				cancel()
-				results[idx] = TestCaseResult{
-					Pkg:      pkgLabel,
-					Name:     name,
-					Passed:   err == nil && !timedOut,
-					TimedOut: timedOut,
-					Duration: dur,
-					Output:   string(out),
-				}
+				results[idx] = runTest(binPath, names[idx], recordPath(binPath, idx), timeout, shrink)
+				results[idx].Pkg = pkgLabel
 			}
 		}()
 	}
