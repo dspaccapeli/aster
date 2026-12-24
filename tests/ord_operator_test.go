@@ -12,6 +12,7 @@ const ordOperatorProgram = `
 import "std/core"
 import "std/io"
 import "std/time"
+import "std/vec"
 
 const AFTER = "b" < "a"
 const BYTES = "Z" < "a" && "ab" < "abc" && "a" <= "a" && !("a" > "a") && "é" > "z"
@@ -144,7 +145,7 @@ fn main() -> i32 {
     if a < a || !(a <= a) || a > a || !(a >= a) { return 10 }
     if a.tag != "a" || b.tag != "b" { return 11 }
     if !(version(1, "z") < version(2, "a")) { return 12 }
-    let vs = [version(3, "x"), version(4, "x")]
+    let vs = vec.Vec<Version>.new().with(version(3, "x")).with(version(4, "x"))
     if vs[0] >= vs[1] { return 13 }
 
     if !(Extreme.Low < Extreme.High) || !(Extreme.High > Extreme.Low) || Extreme.Low >= Extreme.High { return 14 }

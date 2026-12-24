@@ -541,6 +541,10 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 		}
 	}
 
+	if traitInfo != nil && len(d.Methods) == 0 && traitInfo == c.preludeTrait("Encode") && (target.Kind == KindStruct || target.Kind == KindEnum) {
+		c.askForImpl(d.Span, traitInfo, target, gi)
+		return
+	}
 	if traitInfo != nil {
 		for _, req := range traitInfo.Methods {
 			if _, ok := implMethods[req.Name]; !ok {
@@ -572,7 +576,11 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 
 // resolveParamType resolves the type of a parameter taken by the given mode, of a function, a method or a function type.
 func (c *Checker) resolveParamType(tid ast.TypeID, mode ast.ParamMode) *Type {
-	return c.checked.asParam(mode, c.resolveType(tid))
+	t := c.resolveType(tid)
+	if mode == ast.ModeSink {
+		t = c.noSlice(t, c.file.Types[tid].Span, "be taken with `sink`")
+	}
+	return c.checked.asParam(mode, t)
 }
 
 func (c *Checker) resolveType(tid ast.TypeID) *Type {

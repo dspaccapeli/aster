@@ -151,7 +151,7 @@ ASTER_TEST_SANITIZERS=1 go test ./tests        # or CC=gcc ASTER_TEST_SANITIZERS
 These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fast to compile:
 
 - **No stored or returned references, partial moves, unwinding panics, `async`/`await`, or macros.**
-- **`Slice<T>` is a non-escaping borrowed view:** usable (`s[i]`, `s[a..b]`, `s.len()`) and passable to calls, but not stored, copied, or returned.
+- **What is borrowed is not kept:** a `Slice<T>`, also a literal like `[1, 2, 3]`, can be used (`s[i]`, `s[a..b]`, `s.len()`) or passed to a call, but not put in a variable, stored or returned. `vec.from([1, 2, 3])` makes a `Vec` that can.
 - **Simple iteration and matching:** `for` reads elements (loop over indexes to mutate); `match` reads payloads or moves them out with `match sink`.
 - **Explicit `unsafe` boundary:** `Ptr<T>` and `extern "C"` require `unsafe`, and external packages using `unsafe`, `.c` files, or `link` must be approved via `allow_unsafe` in the root `aster.pkg`.
 
@@ -159,7 +159,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 
 ## Go deeper
 
-- **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 18 settled design decisions (**D1–D18**).
+- **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 21 settled design decisions (**D1–D21**).
 - **[SPEC.md](SPEC.md)** — Full language specification (syntax, types, ownership, traits, generics, concurrency, ABI).
 - **[std/README.md](std/README.md)** — Minimal portable `std/` (14 packages) and official `@aster/*` packages.
 - **[bench/README.md](bench/README.md)** — Compiler and runtime benchmarks vs. C, Go, and Rust.

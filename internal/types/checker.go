@@ -44,6 +44,7 @@ type Checker struct {
 	vouches       []vouch             // the `unsafe impl Sendable`s of this package
 	curSameThread bool                // in the body of a @same_thread function
 	exactType     map[ast.ExprID]bool // an inout argument: what the callee stores in it must fit its own type
+	asked         []*asked            // impls with no methods, which the compiler writes: see structural.go
 	structural    []*TraitInfo        // Eq, Hash, Clone and core.Display: see structural.go
 	verdicts      map[structuralKey]*verdict
 	deciding      []*decision // the verdicts being worked out, outermost first
@@ -92,6 +93,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		CaptureIdents:    make(map[ast.ExprID]*Capture),
 		Consts:           make(map[string]*Constant),
 		ConstExprs:       make(map[ast.ExprID]*pkg.ConstValue),
+		Defaulted:        make(map[ast.ExprID][]FieldDefault),
 		ImportedGenerics: make(map[string]*ImportedGeneric),
 	}
 	c := &Checker{
@@ -184,6 +186,11 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 			c.constant(d.Name, d.Span)
 		}
 	}
+	for _, did := range file.Top {
+		if d := file.Decls[did]; d.Kind == ast.DeclStruct {
+			c.evalDefaults(did, d)
+		}
+	}
 
 	// Pass 1d: validate @copy constraints, and infer the structural traits now that every explicit impl is known.
 	for _, did := range file.Top {
@@ -194,6 +201,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	}
 	c.boundsReady = true
 	c.inferImpls()
+	c.checkAsked()
 	c.flushIfSettled()
 	c.checkVouches()
 	for _, name := range sortedKeys(c.templates) {

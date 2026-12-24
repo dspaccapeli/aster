@@ -84,8 +84,8 @@ const (
 	lockedAster = `extern "C" fn aster_acme_lib_fail()
 extern "C" fn aster_acme_lib_alloc()
 pub fn pick(i: usize) -> i32 {
-    let numbers = [1, 2, 3]
-    return numbers[i]
+    let first = 1
+    return [first, 2, 3][i]
 }
 pub fn native() { unsafe { aster_acme_lib_fail() } }
 pub fn alloc() { unsafe { aster_acme_lib_alloc() } }
@@ -419,8 +419,8 @@ func TestMovedProject(t *testing.T) {
     return a + b
 }
 pub fn pick<T>(x: T, i: usize) -> i32 {
-    let numbers = [1, 2, 3]
-    return numbers[i]
+    let first = 1
+    return [first, 2, 3][i]
 }
 `
 	writeFile(t, filepath.Join(first, "calc", "calc.aster"), calc)

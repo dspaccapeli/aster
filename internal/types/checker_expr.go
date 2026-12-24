@@ -195,10 +195,23 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 				c.diags.Add(fi.Span, "field %q expects %s, got %s", fi.Name, fInfo.Type, vt)
 			}
 		}
-		for _, fInfo := range st.Fields {
-			if !seen[fInfo.Name] {
+		var defaulted []FieldDefault
+		for i := range st.Fields {
+			fInfo := &st.Fields[i]
+			if seen[fInfo.Name] {
+				continue
+			}
+			if !c.fieldVisible(st, fInfo) {
+				// Also if it has a default: whoever may leave a private field out can make a value that its package did not.
+				c.diags.Add(e.Span, "missing field %q in struct literal %s: it is private, so only package %s can write this literal", fInfo.Name, st.Name, c.declaringPkg(st))
+			} else if v := c.fieldDefault(st, fInfo); v != nil {
+				defaulted = append(defaulted, FieldDefault{Name: fInfo.Name, Type: fInfo.Type, Value: v})
+			} else {
 				c.diags.Add(e.Span, "missing field %q in struct literal %s", fInfo.Name, st.Name)
 			}
+		}
+		if defaulted != nil {
+			c.checked.Defaulted[eid] = defaulted
 		}
 		t = st
 

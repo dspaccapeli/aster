@@ -372,8 +372,7 @@ fn main() -> i32 {
     io.println(reader.join())
     var sink_cat = began(os.Command.new("cat"), [os.Stream.Stdin, os.Stream.Stdout])
     var into = sink_cat.stdin.take().unwrap()
-    let sent: Slice<u8> = [104, 105]
-    io.println(io.write_all(inout into, sent).unwrap())
+    io.println(io.write_all(inout into, [104, 105]).unwrap())
     core.drop(sink into)
     show(sink_cat.output())
 

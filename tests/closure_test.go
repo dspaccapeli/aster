@@ -76,8 +76,9 @@ impl Acc {
     }
 }
 
-fn main() -> i32 {
-    let xs: Slice<i32> = [1, 2, 3, 4]
+fn main() -> i32 { return run([1, 2, 3, 4]) }
+
+fn run(xs: Slice<i32>) -> i32 {
     var sum: i32 = 0
     each(xs, [sum] |x| { sum += x })                       // 10
 

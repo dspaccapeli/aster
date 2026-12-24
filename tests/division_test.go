@@ -9,12 +9,12 @@ import (
 )
 
 func TestDivisionByZeroPanics(t *testing.T) {
-	const prelude = "fn zero() -> i32 { return 0 }\n"
+	const prelude = "fn zero() -> i32 { return 0 } struct P { n: i32 }\n"
 	cases := []struct{ name, body, want string }{
 		{"div", "let a = 1 / zero()", "main.aster:4: division by zero"},
 		{"rem", "let a = 1 % zero()", "main.aster:4: remainder by zero"},
 		{"compound", "var a = 1\n    a /= zero()", "main.aster:5: division by zero"},
-		{"element", "var s: Slice<i32> = [1]\n    s[0] /= zero()", "main.aster:5: division by zero"},
+		{"field", "var p = P { n: 1 }\n    p.n /= zero()", "main.aster:5: division by zero"},
 		{"unsigned", "let z = zero() as usize\n    let a = z / z", "main.aster:5: division by zero"},
 	}
 	for _, tc := range cases {
@@ -62,6 +62,7 @@ func TestDivisionByMinusOne(t *testing.T) {
 
 func TestCompoundDivisionEvaluatesItsTargetOnce(t *testing.T) {
 	src := `
+import "std/vec"
 fn next(inout i: usize) -> usize {
     i += 1
     return i - 1
@@ -69,7 +70,7 @@ fn next(inout i: usize) -> usize {
 fn main() -> i32 {
     var i: usize = 0
     let two = 2
-    var s: Slice<i32> = [40, 50]
+    var s = vec.from([40, 50])
     s[next(inout i)] /= two
     if s[0] == 20 && s[1] == 50 && i == 1 { return 0 }
     return 1

@@ -322,6 +322,9 @@ func TestHoverInferredTypesAndSignatures(t *testing.T) {
 		"fn give<T: Eq + Sendable>(x: T, sink f: @sendable sink fn() -> T) {}",
 		"impl Point { borrow width(inout self) -> i32 { return self.x } }",
 		"fn wide(p: Point) -> i32 { return p.width() }",
+		"const LOW = 80",
+		"struct Conf { port: i32 = LOW + 1, on: bool }",
+		"fn conf() -> Conf { return Conf { port: 1, on: true } }",
 	}, "\n") + "\n"
 
 	dir := t.TempDir()
@@ -383,6 +386,15 @@ func TestHoverInferredTypesAndSignatures(t *testing.T) {
 	// Line 25: hover on `width`, an accessor, shows the type of the place
 	if h := hoverAt(25, 38); h == nil || !strings.Contains(h.Contents.Value, "borrow width(inout self) -> i32") {
 		t.Fatalf("hover on `width` call: got %+v, want its accessor's signature", h)
+	}
+	// A field with a default shows it, in its declaration and in a literal. The default itself is an expression.
+	for _, at := range [][2]int{{27, 14}, {28, 34}} {
+		if h := hoverAt(at[0], at[1]); h == nil || !strings.Contains(h.Contents.Value, "(field) port: i32 = 81") {
+			t.Fatalf("hover on `port` at %v: got %+v, want its type and default", at, h)
+		}
+	}
+	if h := hoverAt(27, 26); h == nil || strings.Contains(h.Contents.Value, "(field)") || !strings.Contains(h.Contents.Value, "i32") {
+		t.Fatalf("hover on `LOW` in a default: got %+v, want i32", h)
 	}
 	// Empty line 4 -> null
 	if h := hoverAt(4, 0); h != nil {

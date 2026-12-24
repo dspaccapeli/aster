@@ -8,6 +8,7 @@
 //	go run ./bench/buildbench -pkgs 20 -fns 150         # a bigger one (about 57k lines)
 //	go run ./bench/buildbench -closures                 # functions that use every kind of callable
 //	go run ./bench/buildbench -types 60                 # packages of 60 structs and enums that only store data
+//	go run ./bench/buildbench -types 60 -encode         # the same, each with an impl core.Encode for the compiler to write
 //	go run ./bench/buildbench -types 60 -traits         # the same, each compared, hashed, cloned and printed
 //	go run ./bench/buildbench -project examples/parallel_workers -entry app
 //
@@ -52,6 +53,7 @@ func main() {
 	closures := flag.Bool("closures", false, "synthetic project: use functions that take, make and call closures")
 	nTypes := flag.Int("types", 0, "synthetic project: instead of functions, structs and enums per package")
 	traits := flag.Bool("traits", false, "with -types: compare, hash, clone and print each type")
+	encode := flag.Bool("encode", false, "with -types: ask for core.Encode for each type, without using it")
 	derive := flag.Bool("derive", false, "with -types -traits: write @derive and debug_print(), for a compiler up to b599657")
 	project := flag.String("project", "", "benchmark this project directory instead of a synthetic one")
 	entry := flag.String("entry", "app", "with -project: the entry package (a directory of the project)")
@@ -82,7 +84,7 @@ func main() {
 		lines := 0
 		switch {
 		case *nTypes > 0:
-			lines = writeTypes(root, *nPkgs, *nTypes, *traits, *derive)
+			lines = writeTypes(root, *nPkgs, *nTypes, *traits, *derive, *encode)
 		case *closures:
 			lines = writeClosures(root, *nPkgs, *nFns)
 		default:
@@ -323,7 +325,7 @@ func writeSource(path, text string) {
 // every 4 types, two are structs that hold others, one is an enum and one is a generic struct used with 3 type arguments.
 // Half of them are pub. Without traits the program only builds and reads values; with traits it also compares, hashes,
 // clones and prints one value of each type and instance.
-func writeTypes(root string, nPkgs, nTypes int, traits, derive bool) int {
+func writeTypes(root string, nPkgs, nTypes int, traits, derive, encode bool) int {
 	lines := 0
 	write := func(path, text string) {
 		writeSource(path, text)
@@ -340,6 +342,9 @@ func writeTypes(root string, nPkgs, nTypes int, traits, derive bool) int {
 			fmt.Fprintf(&b, "import \"lib%d\"\n", k-1)
 		}
 		b.WriteString("import \"std/io\"\n")
+		if encode {
+			b.WriteString("import \"std/core\"\n")
+		}
 		var calls []string
 		for i := 0; i < nTypes; i += 4 {
 			pub := ""
@@ -356,6 +361,10 @@ func writeTypes(root string, nPkgs, nTypes int, traits, derive bool) int {
     return Line%[1]d { from: Point%[1]d { x: x, y: %[1]d, tag: 1 }, to: Point%[1]d { x: %[1]d, y: x, tag: 2 }, name: "l" }
 }
 `, i, attr, pub)
+			if encode {
+				fmt.Fprintf(&b, "impl core.Encode for Point%[1]d {}\nimpl core.Encode for Line%[1]d {}\nimpl core.Encode for Shape%[1]d {}\n"+
+					"impl<T: core.Encode> core.Encode for Pair%[1]d<T> {}\n", i)
+			}
 			// One function per type or instance.
 			use := func(name, value, read string) {
 				fmt.Fprintf(&b, "\nfn %s%d(x: i32) -> i32 {\n    let p = %s\n", name, i, value)

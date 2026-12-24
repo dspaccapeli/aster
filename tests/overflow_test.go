@@ -109,7 +109,7 @@ func TestOverflowPanics(t *testing.T) {
 		{"let x = -(small(100) + 28)", "", "addition"},
 		{"var x = id(2147483647)\n x += 1", "", "addition"},
 		{"var p = P { n: 0 }\n p.n -= 1", "", "subtraction"},
-		{"var s: Slice<u8> = [200]\n s[0] *= 2", "", "multiplication"},
+		{"var s = vec.from([200 as u8])\n s[0] *= 2", "", "multiplication"},
 		{"var v = vec.Vec<i32>.new()\n let x = v.len() - 1", "", "subtraction"},
 		{"let x = id(-2147483648) / id(-1)", "", "division"},
 		{"var x = id(-2147483648)\n x /= id(-1)", "", "division"},

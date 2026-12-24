@@ -8,6 +8,7 @@ import (
 	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 	"aster-lang/internal/lexer"
+	"aster-lang/internal/pkg"
 	"aster-lang/internal/types"
 )
 
@@ -139,7 +140,7 @@ func hoverExpr(res *driver.AnalysisResult, eid ast.ExprID, off int) *Hover {
 			for _, fi := range e.Fields {
 				if nameSp := findIdentSpanIn(res.FileSet, fi.Span, fi.Name); spanContains(nameSp, off) {
 					if f, _ := st.FieldByName(fi.Name); f != nil && f.Type != nil {
-						return makeHover(res.FileSet, nameSp, fmt.Sprintf("(field) %s: %s", f.Name, f.Type))
+						return makeHover(res.FileSet, nameSp, formatField(f))
 					}
 				}
 			}
@@ -265,7 +266,7 @@ func hoverDecl(res *driver.AnalysisResult, off int) *Hover {
 				if spanContains(f.Span, off) {
 					if st != nil {
 						if fi, _ := st.FieldByName(f.Name); fi != nil && fi.Type != nil {
-							return makeHover(res.FileSet, f.Span, fmt.Sprintf("(field) %s: %s", fi.Name, fi.Type))
+							return makeHover(res.FileSet, f.Span, formatField(fi))
 						}
 					}
 				}
@@ -449,4 +450,13 @@ func findIdentSpanIn(fs *diag.FileSet, container diag.Span, name string) diag.Sp
 		}
 	}
 	return container
+}
+
+// formatField shows a field as its declaration does, with the default that a struct literal can rely on.
+func formatField(f *types.FieldInfo) string {
+	s := fmt.Sprintf("(field) %s: %s", f.Name, f.Type)
+	if f.Default != nil {
+		s += " = " + pkg.EncodeConst(f.Name, f.Type.Name, f.Default).Value
+	}
+	return s
 }

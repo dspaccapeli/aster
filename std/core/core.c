@@ -34,9 +34,14 @@ static void builder_set_len(AsterStr* text, size_t len) {
     }
 }
 
-/* Moves the text to a block with room for need bytes, or more so that adding to it many times is cheap. */
-static void builder_grow(AsterStr* text, size_t* cap, size_t need) {
+/* Moves the text to a block with room for extra more bytes, and often for more, so that adding to it many times is cheap.
+   Kept out of the functions that add to the text, which would otherwise save the registers it needs each time. */
+__attribute__((noinline, cold)) static void builder_grow(AsterStr* text, size_t* cap, size_t extra) {
     size_t len = aster_str_len(text), room = *cap * 2;
+    if (extra > PTRDIFF_MAX / 2 - sizeof(AsterTextBlock) - len) {
+        aster_panic("Builder is too large", __FILE__, __LINE__);
+    }
+    size_t need = len + extra + 1;
     if (room < need) {
         room = need;
     }
@@ -65,10 +70,7 @@ static inline char* builder_room(AsterStr* text, size_t* cap, size_t extra) {
     } else if (extra < *cap - len) {
         return text->_block->bytes + len;
     }
-    if (extra > PTRDIFF_MAX / 2 - sizeof(AsterTextBlock) - len) {
-        aster_panic("Builder is too large", __FILE__, __LINE__);
-    }
-    builder_grow(text, cap, len + extra + 1);
+    builder_grow(text, cap, extra);
     return text->_block->bytes + len;
 }
 
@@ -76,11 +78,36 @@ void aster_builder_reserve(AsterStr* text, size_t* cap, size_t extra) {
     builder_room(text, cap, extra);
 }
 
+/* Copies n bytes. Most of what is added to a Builder is a few bytes long, for which calling memcpy costs more than the
+   copy: those are their first and their last bytes, which may overlap. */
+static inline void builder_copy(char* to, const char* from, size_t n) {
+    if (n > 16) {
+        memcpy(to, from, n);
+    } else if (n >= 8) {
+        uint64_t a, b;
+        memcpy(&a, from, 8);
+        memcpy(&b, from + n - 8, 8);
+        memcpy(to, &a, 8);
+        memcpy(to + n - 8, &b, 8);
+    } else if (n >= 4) {
+        uint32_t a, b;
+        memcpy(&a, from, 4);
+        memcpy(&b, from + n - 4, 4);
+        memcpy(to, &a, 4);
+        memcpy(to + n - 4, &b, 4);
+    } else if (n > 0) {
+        char a = from[0], b = from[n / 2], c = from[n - 1];
+        to[0] = a;
+        to[n / 2] = b;
+        to[n - 1] = c;
+    }
+}
+
 void aster_builder_push(AsterStr* text, size_t* cap, AsterStr s) {
     size_t n = aster_str_len(&s);
     char* to = builder_room(text, cap, n);
-    memcpy(to, aster_str_ptr(&s), n);
     builder_set_len(text, aster_str_len(text) + n);
+    builder_copy(to, aster_str_ptr(&s), n);
 }
 
 void aster_builder_push_byte(AsterStr* text, size_t* cap, uint8_t b) {
@@ -104,9 +131,7 @@ void aster_builder_push_int(AsterStr* text, size_t* cap, uint64_t n, bool neg) {
     }
     size_t len = sizeof tmp - at;
     char* to = builder_room(text, cap, len);
-    for (size_t j = 0; j < len; j++) {
-        to[j] = tmp[at + j];
-    }
+    builder_copy(to, tmp + at, len);
     builder_set_len(text, aster_str_len(text) + len);
 }
 

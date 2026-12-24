@@ -36,13 +36,12 @@ pub fn first_over(xs: Slice<i32>, limit: i32) -> Option<i32> {
 import "lib"
 
 fn main() -> i32 {
-    let a: Slice<i32> = [1, 2, 3]
     var extra = 0
-    match lib.first_over(a, 1) {
+    match lib.first_over([1, 2, 3], 1) {
         Option.Some(v) => extra = v,
         Option.None => extra = 100,
     }
-    return lib.sum(a) + extra // 6 + 2 = 8
+    return lib.sum([1, 2, 3]) + extra // 6 + 2 = 8
 }
 `
 	_ = os.WriteFile(filepath.Join(root, "lib", "lib.aster"), []byte(lib), 0644)

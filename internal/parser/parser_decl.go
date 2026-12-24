@@ -212,12 +212,20 @@ func (p *Parser) parseStructDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		if fType == ast.NoType {
 			break
 		}
-		fields = append(fields, ast.FieldDecl{
-			Pub:  fPub,
-			Name: fName.Text,
-			Type: fType,
-			Span: fName.Span.To(p.file.Types[fType].Span),
-		})
+		field := ast.FieldDecl{
+			Pub:     fPub,
+			Name:    fName.Text,
+			Type:    fType,
+			Default: ast.NoExpr,
+			Span:    fName.Span.To(p.file.Types[fType].Span),
+		}
+		if p.accept(lexer.Assign) {
+			if field.Default = p.parseExpr(0); field.Default == ast.NoExpr {
+				break
+			}
+			field.Span = fName.Span.To(p.file.Exprs[field.Default].Span)
+		}
+		fields = append(fields, field)
 		p.accept(lexer.Comma)
 		p.skipSemis()
 	}

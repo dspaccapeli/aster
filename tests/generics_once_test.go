@@ -96,15 +96,14 @@ fn twice<T>(sink x: T) -> Result<T, Oops> {
     let y = check(sink x, true)?
     return check(sink y, false)
 }
+fn first_text(xs: Slice<str>) -> Option<str> { return first(xs) }
 fn dropped<T>(sink x: T) {
     let o = Option<T>.Some(x)
     let n: Option<T> = Option<T>.None
 }
 fn main() -> i32 {
-    let none: Slice<str> = []
-    let words = [text("a"), text("b")]
-    io.println(or(first(words), text("none")))
-    io.println(or(first(none), text("none")))
+    io.println(or(first([text("a"), text("b")]), text("none")))
+    io.println(or(first_text([]), text("none")))
     io.println(or(again([7, 8]), 0))
     dropped(text("gone"))
     match twice(text("t")) {

@@ -245,6 +245,10 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 		for _, t := range iface.Templates {
 			tm := ip.templates[t.Name]
 			tm.inferred, tm.Lacks = make(map[string][]*TraitInfo), t.Lacks
+			tm.defaults = make(map[string]*pkg.ConstValue, len(t.Defaults))
+			for _, d := range t.Defaults {
+				tm.defaults[d.Name] = d.Decode()
+			}
 			for _, inf := range t.Inferred {
 				tr := resolveTrait(inf.Trait)
 				if tr == nil {
@@ -314,7 +318,11 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 		for _, s := range iface.Structs {
 			st := ip.types[s.Name]
 			for _, f := range s.Fields {
-				st.Fields = append(st.Fields, FieldInfo{Pub: f.Pub, Name: f.Name, Type: resolveIfaceType(f.Type, nil)})
+				fi := FieldInfo{Pub: f.Pub, Name: f.Name, Type: resolveIfaceType(f.Type, nil)}
+				if f.Default != nil {
+					fi.Default = f.Default.Decode()
+				}
+				st.Fields = append(st.Fields, fi)
 			}
 			for _, m := range s.Methods {
 				st.Methods[m.Name] = decodeFn(m, st, nil)
@@ -394,7 +402,7 @@ func (c *Checker) loadTemplate(t pkg.TemplateIface, ip *importedPkg, fs *diag.Fi
 }
 
 // signatureExcerpt is the source of declaration id without its method bodies, which are compiled where they are
-// declared (D3). Its line is not recorded: an edit above it must not change the interface.
+// declared (D3), and without the defaults of its fields, whose values the interface has. Its line is not recorded: an edit above it must not change the interface.
 func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Excerpt {
 	d := file.Decls[id]
 	x := fs.Excerpt(d.Span)
@@ -402,12 +410,20 @@ func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Exce
 	var sb strings.Builder
 	at := d.Span.Start
 	sb.WriteString(x.Text[:pad])
+	// cut leaves out sp, and has text in its place.
+	cut := func(sp diag.Span, text string) {
+		sb.WriteString(x.Text[pad+at-d.Span.Start : pad+sp.Start-d.Span.Start])
+		sb.WriteString(text)
+		at = sp.End
+	}
+	for _, f := range d.Fields {
+		if f.Default != ast.NoExpr {
+			cut(diag.Span{Start: file.Types[f.Type].Span.End, End: file.Exprs[f.Default].Span.End}, "")
+		}
+	}
 	for _, mid := range d.Methods {
 		if body := file.Decls[mid].Body; body != ast.NoStmt {
-			sp := file.Stmts[body].Span
-			sb.WriteString(x.Text[pad+at-d.Span.Start : pad+sp.Start-d.Span.Start])
-			sb.WriteString("{}")
-			at = sp.End
+			cut(file.Stmts[body].Span, "{}")
 		}
 	}
 	sb.WriteString(x.Text[pad+at-d.Span.Start:])
@@ -567,6 +583,11 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			}
 			ti.Inferred = append(ti.Inferred, inf)
 		}
+		for _, f := range tm.Self.Fields {
+			if v := tm.defaults[f.Name]; f.Pub && v != nil {
+				ti.Defaults = append(ti.Defaults, pkg.EncodeConst(f.Name, f.Type.Name, v))
+			}
+		}
 		iface.Templates = append(iface.Templates, ti)
 	}
 
@@ -623,7 +644,12 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 				NotSendable: whyNotSendable(t),
 			}
 			for _, f := range t.Fields {
-				si.Fields = append(si.Fields, pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: typeRef(f.Type)})
+				fi := pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: typeRef(f.Type)}
+				if f.Pub && f.Default != nil {
+					k := pkg.EncodeConst(f.Name, f.Type.Name, f.Default)
+					fi.Default = &k
+				}
+				si.Fields = append(si.Fields, fi)
 			}
 			si.Methods = pubMethods(t)
 			iface.Structs = append(iface.Structs, si)

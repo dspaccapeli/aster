@@ -89,6 +89,9 @@ func (e *Emitter) renderOpaqueStructLit(eid ast.ExprID, ex ast.Expr) string {
 			e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", place, vals[i]))
 		}
 	}
+	for _, d := range e.checked.Defaulted[eid] {
+		e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", e.fieldPlace(st, buf, d.Name), e.renderConst(d.Type, d.Value)))
+	}
 	return buf
 }
 
@@ -457,7 +460,7 @@ func (e *Emitter) emitInferredGeneric(header bool) {
 		if !tm.Pub {
 			continue
 		}
-		for _, gi := range tm.Inferred {
+		for _, gi := range tm.Written() {
 			for _, g := range gi.Methods {
 				if header {
 					e.line("%s;", e.fnProtoString(g, e.fnCSymbol(g), false))
@@ -569,6 +572,15 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 		e.line("default: break;")
 		e.line("}")
 		e.line("return h;")
+	case "Encode":
+		e.encodeValue(g, t, tm.Name, tag(self), func(i int, out string) string {
+			at := payload(self)
+			if !isEnum {
+				at = field(self, t.Fields[i])
+			}
+			pt, _ := partOf(t, i)
+			return call(pt, at, out)
+		})
 	case "Display":
 		w := e.newDisplayWriter(tr, g)
 		w.value(t, tm.Name, tag(self), func(i int) string {

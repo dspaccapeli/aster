@@ -43,8 +43,7 @@ fn run_file_streaming(dir: str) -> Result<bool, io.Error> {
 
     // Write via io.Writer on fs.File.
     var wf = create_io(sp)?
-    let payload: Slice<u8> = [104, 101, 108, 108, 111, 45, 115, 116, 114, 101, 97, 109]
-    let _ = io.write_all(inout wf, payload)?
+    let _ = io.write_all(inout wf, [104, 101, 108, 108, 111, 45, 115, 116, 114, 101, 97, 109])?
 
     // Stream fs.File -> fs.File via generic io.copy.
     var rf = open_io(sp)?

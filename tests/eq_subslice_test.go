@@ -126,7 +126,13 @@ fn swap_ends<T>(inout xs: Slice<T>) {
 }
 
 fn main() -> i32 {
-    var nums = [10, 20, 30, 40, 50]
+    var five = vec.from([10, 20, 30, 40, 50])
+    let failed = check(inout five.as_slice())
+    if failed == 0 { io.println("subslice-ok") }
+    return failed
+}
+
+fn check(inout nums: Slice<i32>) -> i32 {
     if sum(nums[1..4]) != 90 { return 1 }
     if sum(nums[0..0]) != 0 { return 2 }
     if sum(nums[5..5]) != 0 { return 3 }
@@ -168,7 +174,6 @@ fn main() -> i32 {
     }
     if joined.into_str() != "cbd" { return 11 }
 
-    io.println("subslice-ok")
     return 0
 }
 `
@@ -245,11 +250,11 @@ func TestSliceSubslicePanic(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			src := `
-fn main() -> i32 {
-    let nums = [1, 2, 3, 4]
+fn part(nums: Slice<i32>) -> i32 {
     ` + tc.expr + `
     return n as i32
 }
+fn main() -> i32 { return part([1, 2, 3, 4]) }
 `
 			code, out := buildAndRun(t, src)
 			if code == 0 || !strings.Contains(out, "slice bounds") {
@@ -267,50 +272,33 @@ func TestSliceSubsliceErrors(t *testing.T) {
 	}{
 		{
 			"store sub-slice in variable",
-			`fn main() -> i32 {
-    let nums = [1, 2, 3]
+			`fn f(nums: Slice<i32>) -> i32 {
     let sub = nums[0..2]
     return sub.len() as i32
 }`,
-			"cannot be copied into another variable",
+			"cannot be kept in a variable",
 		},
 		{
 			"assign to sub-slice",
-			`fn main() -> i32 {
-    var nums = [1, 2, 3]
-    nums[0..2] = [4, 5]
-    return 0
-}`,
-			"cannot be reassigned",
+			`fn f(inout nums: Slice<i32>) { nums[0..2] = [4, 5] }`,
+			"cannot be replaced",
 		},
 		{
 			"inout sub-slice of immutable slice",
 			`fn touch(inout xs: Slice<i32>) {}
-fn main() -> i32 {
-    let nums = [1, 2, 3]
-    touch(inout nums[0..2])
-    return 0
-}`,
+fn f(nums: Slice<i32>) { touch(inout nums[0..2]) }`,
 			"immutable variable",
 		},
 		{
 			"aliasing two inout sub-slices",
 			`fn both(inout a: Slice<i32>, inout b: Slice<i32>) {}
-fn main() -> i32 {
-    var nums = [1, 2, 3, 4]
-    both(inout nums[0..2], inout nums[2..4])
-    return 0
-}`,
+fn f(inout nums: Slice<i32>) { both(inout nums[0..2], inout nums[2..4]) }`,
 			"aliasing violation",
 		},
 		{
 			"aliasing let and inout sub-slices",
 			`fn both(a: Slice<i32>, inout b: Slice<i32>) {}
-fn main() -> i32 {
-    var nums = [1, 2, 3, 4]
-    both(nums[0..2], inout nums[2..4])
-    return 0
-}`,
+fn f(inout nums: Slice<i32>) { both(nums[0..2], inout nums[2..4]) }`,
 			"aliasing violation",
 		},
 	}

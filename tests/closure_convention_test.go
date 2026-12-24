@@ -162,15 +162,13 @@ fn main() -> i32 {
     io.println(give(Res { name: "given" }, name_of))
     let ds: sink fn(sink Res) -> str = name_of
     io.println(give(Res { name: "moved" }, sink ds))
-    let rs = [Res { name: "x" }, Res { name: "y" }]
-    each(rs, show)
+    each([Res { name: "x" }, Res { name: "y" }], show)
     var n = 1 as i64
     bump(inout n, add1)
     bump(inout n, |v| { v *= 10 })
     io.println(n)
-    let xs = [1 as i64, 2, 3]
-    io.println(over(xs, count))
-    io.println(over(xs, |v| v.len() + v[2] as usize))
+    io.println(over([1 as i64, 2, 3], count))
+    io.println(over([1 as i64, 2, 3], |v| v.len() + v[2] as usize))
     let r = Reg<i64> { v: 20 }
     io.println(r.on(inc) + r.lend(inc) + r.lend(kept))
     io.println(watch(P { a: 1, b: 2, c: 3 }))
@@ -207,6 +205,8 @@ drop moved
 moved
 show x
 show y
+drop x
+drop y
 20
 3
 6
@@ -216,8 +216,6 @@ show y
 made
 drop made
 end
-drop x
-drop y
 drop unused
 `)
 }
@@ -392,11 +390,10 @@ fn twice(f: fn(i64) -> Option<i64>, x: i64) -> Option<i64> {
 }
 fn bad() -> Result<Res, str> { return Result.Err("no") }
 fn main() -> i32 {
-    let xs = [1 as i64, 2, 3, 4]
-    let ys = filter_map(xs, half)
+    let ys = filter_map([1 as i64, 2, 3, 4], half)
     io.println(ys.len())
     io.println(ys[1])
-    let rs = filter_map(xs, |x| {
+    let rs = filter_map([1 as i64, 2, 3, 4], |x| {
         if x > 2 { return Option.Some(Res { name: "r" }) }
         return Option<Res>.None
     })

@@ -3,6 +3,7 @@ package types
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -32,12 +33,14 @@ type Template struct {
 	Inferred []*GenericImpl
 	Lacks    map[string]string
 
-	src     *ast.File // the file holding decl and impls (another package's file for an imported template)
-	decl    ast.DeclID
-	params  []ast.TypeParam
-	impls   []ast.DeclID
-	pkgPath string
-	home    *importedPkg // the package that declares it, or nil for the one being checked
+	src    *ast.File // the file holding decl and impls (another package's file for an imported template)
+	decl   ast.DeclID
+	params []ast.TypeParam
+	impls  []ast.DeclID
+	// defaults are the default values of its fields, by name. An imported type has only those of its pub fields.
+	defaults map[string]*pkg.ConstValue
+	pkgPath  string
+	home     *importedPkg // the package that declares it, or nil for the one being checked
 	// inferred gives, for an imported type, the bounds of each inferred impl's type parameters, by trait key.
 	inferred map[string][]*TraitInfo
 	state    int     // 0: impls not registered yet, 1: being registered, 2: registered
@@ -50,6 +53,7 @@ type GenericImpl struct {
 	Target  *Type      // the struct applied to the impl's target arguments
 	Trait   *TraitInfo // the trait it implements, or nil for an inherent impl or Drop
 	Drop    bool
+	Asked   bool     // it has no methods, and the compiler writes them
 	Methods []*FnSig // generic over Params, in source order
 	Span    diag.Span
 }
@@ -218,6 +222,17 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	}
 	c.flushIfSettled()
 	return inst
+}
+
+// Written are the impls whose methods the compiler writes: those that were inferred, and those that ask for it.
+func (tm *Template) Written() []*GenericImpl {
+	impls := slices.Clone(tm.Inferred)
+	for _, gi := range tm.Impls {
+		if gi.Asked {
+			impls = append(impls, gi)
+		}
+	}
+	return impls
 }
 
 func (c *Checker) flushPendingImpls() {

@@ -425,3 +425,52 @@ func (tm *Template) implOf(tr *TraitInfo) *GenericImpl {
 	}
 	return nil
 }
+
+// asked is an impl without methods, `impl core.Encode for T {}`, whose methods the compiler writes. Unlike an inferred impl
+// it counts as there from the start, like one with methods, so a type may lead back to itself and may have a Drop.
+type asked struct {
+	trait  *TraitInfo
+	target *Type
+	span   diag.Span
+}
+
+// askForImpl registers such an impl of tr for target, or, for a generic type, completes gi.
+func (c *Checker) askForImpl(span diag.Span, tr *TraitInfo, target *Type, gi *GenericImpl) {
+	if c.home == nil {
+		c.asked = append(c.asked, &asked{tr, target, span})
+	}
+	if gi == nil {
+		if c.checked.LookupTraitImpl(tr.Key(), target) != nil {
+			c.diags.Add(span, "duplicate impl of trait %q for %q", tr.Name, target.Name)
+			return
+		}
+		c.registerSynthesizedImpl(tr, target, span)
+		return
+	}
+	gi.Trait, gi.Asked = tr, true
+	for _, m := range tr.Methods {
+		sig := synthesizedSig(tr, m, target, span)
+		sig.PkgPath, sig.TypeParams = c.sourcePkg(), gi.Params
+		gi.Methods = append(gi.Methods, sig)
+	}
+}
+
+// checkAsked reports what keeps the compiler from writing the impls that were asked for.
+func (c *Checker) checkAsked() {
+	for _, a := range c.asked {
+		part := func(what, name string, t *Type) {
+			if t == nil {
+				return
+			}
+			if ok, why := c.has(t, a.trait); !ok {
+				c.diags.Add(a.span, "cannot write %s for %s: its %s %q of type %s does not implement %s%s", a.trait.Name, a.target, what, name, t, a.trait.Name, because(why))
+			}
+		}
+		for _, f := range a.target.Fields {
+			part("field", f.Name, f.Type)
+		}
+		for _, v := range a.target.Variants {
+			part("variant", v.Name, v.Payload)
+		}
+	}
+}

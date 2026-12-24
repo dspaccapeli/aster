@@ -132,9 +132,8 @@ fn main() -> i32 {
     for i in 0.."+-*/%2 \nx".len() { io.print(operator("+-*/%2 \nx"[i]))
         io.print(" ") }
     io.println("")
-    let words: Slice<str> = ["fn", "let", "var", "while", "", "lib", "a text that is longer than fifteen bytes",
-        "a text that is longer than fifteen bytez", "100%s \"quoted\" \\ \0?", "100%s \"quoted\" \\ \0!", "é", "fm", "f"]
-    for w in words { io.print(keyword(w))
+    for w in ["fn", "let", "var", "while", "", "lib", "a text that is longer than fifteen bytes",
+        "a text that is longer than fifteen bytez", "100%s \"quoted\" \\ \0?", "100%s \"quoted\" \\ \0!", "é", "fm", "f"] { io.print(keyword(w))
         io.print(" ") }
     io.println(keyword(made(1)[1..2]))
     io.println(number(-5))

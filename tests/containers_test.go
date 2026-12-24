@@ -56,6 +56,20 @@ var containerPrograms = []struct{ name, want, src string }{
 	{"replacing an element drops the old one", "1.270", `var v = rs(3)
  v[1] = R { id: 7 }
  dot()`},
+	{"from a literal", "322fine", `var v = vec.from([3, 1, 2])
+ v[1] = 2
+ for x in v { io.print(x) }
+ let texts = vec.from([text("fi"), text("ne")])
+ for t in texts { io.print(t) }`},
+	{"from a literal of vectors", "2131", `let v = vec.from([nums(2), nums(1)])
+ io.print(v[0].len())
+ io.print(v[0][1])
+ let w = vec.Vec<vec.Vec<i32>>.new().with(nums(3)).with(nums(1))
+ io.print(w[0].len())
+ io.print(w[1].len())`},
+	{"with", ".21", `let a = R { id: 1 }
+ let v = vec.Vec<R>.new().with(sink a).with(R { id: 2 })
+ dot()`},
 	{"insert", "901238;", `var v = nums(4)
  v.insert(0, 9)
  v.insert(5, 8)
@@ -303,7 +317,7 @@ func TestContainerPanics(t *testing.T) {
 
 func TestViewsCannotBeKept(t *testing.T) {
 	cases := []struct{ name, want, src, decls string }{
-		{"slice view in a variable", "a slice cannot be copied into another variable", `let v = nums(1)
+		{"slice view in a variable", "a slice cannot be kept in a variable", `let v = nums(1)
  let t = v.as_slice()`, ""},
 		{"extended with itself", "aliasing violation", `var v = nums(2)
  v.extend(v.as_slice())`, ""},

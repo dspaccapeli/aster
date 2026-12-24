@@ -249,6 +249,22 @@ func TestDeclarations(t *testing.T) {
 	}
 }
 
+func TestFieldDefaults(t *testing.T) {
+	src := "struct S<T> {\n    pub a: T\n    b: i32 = 1 + 2, c: Option<i32>\n    d: str = \"x\"\n}\n"
+	f := mustParse(t, src)
+	fields := f.Decls[f.Top[0]].Fields
+	var got []string
+	for _, fd := range fields {
+		got = append(got, src[fd.Span.Start:fd.Span.End])
+		if (fd.Default == ast.NoExpr) != !strings.Contains(got[len(got)-1], "=") {
+			t.Errorf("field %s: default %d", fd.Name, fd.Default)
+		}
+	}
+	if want := "a: T|b: i32 = 1 + 2|c: Option<i32>|d: str = \"x\""; strings.Join(got, "|") != want {
+		t.Errorf("got %s, want %s", strings.Join(got, "|"), want)
+	}
+}
+
 func TestStatements(t *testing.T) {
 	f := mustParse(t, sourceFixture(t, "statements"))
 	body := f.Stmts[f.Decls[f.Top[0]].Body]
@@ -400,6 +416,7 @@ func TestSyntaxErrors(t *testing.T) {
 		{"bad type", "fn f(x: 5) { }\n", "expected type"},
 		{"bad pattern", "fn f(e: E) { match e { 5 + 1 => { } } }\n", "expected"},
 		{"struct field without type", "struct S { x }\n", "expected"},
+		{"struct field with an empty default", "struct S { x: i32 = }\n", "expected expression"},
 		{"enum payload unclosed", "enum E { A(i32 }\n", "expected"},
 		{"trait method with body", "trait T { fn f() { } }\n", "expected"},
 		{"impl with non-method", "impl S { let x = 1 }\n", "expected method declaration"},

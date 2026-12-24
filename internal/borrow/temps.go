@@ -12,7 +12,7 @@ import (
 // appears in. Three kinds exist.
 //
 //   - A temporary is only read, as in `make().len()` or `match make() { ... }`. It is dropped at the end of
-//     its statement, like an unnamed variable declared there.
+//     its statement, like an unnamed variable declared there. The temporary of a slice literal stands for its elements.
 //   - A pending value has been evaluated and is about to move into a call or literal, as `a` is in
 //     `S { a: make(), b: other()? }`. It is dropped only if a later `?` returns before that happens.
 //   - The environment of a closure lent to a call, if it took something: `each(v, [sink r] |x| ...)`. It is

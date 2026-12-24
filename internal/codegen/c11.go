@@ -424,8 +424,8 @@ func (e *Emitter) dropCallStmt(op borrow.DropOp) string {
 	return e.dropPlaceStmt(op.Type, "&"+MangleLocal(op.Name))
 }
 
-// dropPlaceStmt drops the value of type t that ptr points at. For a slice variable that is every element
-// of the literal it was initialized with.
+// dropPlaceStmt drops the value of type t that ptr points at. For the temporary of a slice literal that is
+// every element.
 func (e *Emitter) dropPlaceStmt(t *types.Type, ptr string) string {
 	if opaque(t) {
 		return fmt.Sprintf("aster_drop_any(%s, %s);", e.typeInfoExpr(t), ptr)
@@ -1084,7 +1084,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			e.line("%s", e.opaqueStorage(t, tmp))
 			e.line("memcpy(%s, %s, %s->size);", tmp, rhs, e.typeInfoExpr(t))
 			e.line("aster_drop_any(%s, %s);", e.typeInfoExpr(t), tmp)
-		} else if s.Name == "_" && t != nil && !opaque(t) && (t.NeedsDrop() || t.Kind == types.KindSlice && t.Elem.NeedsDrop()) {
+		} else if s.Name == "_" && t != nil && !opaque(t) && t.NeedsDrop() {
 			tmp := e.freshTmp("unused")
 			e.line("%s %s = %s;", e.cType(t, false), tmp, rhs)
 			e.line("%s", e.dropPlaceStmt(t, "&"+tmp))
@@ -1690,6 +1690,9 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 				vals[i] = fmt.Sprintf("*(%s*)%s", e.cType(ft, false), vals[i]) // a fixed struct, as in Map<K, V>
 			}
 			parts = append(parts, fmt.Sprintf(".%s = %s", MangleField(fi.Name), vals[i]))
+		}
+		for _, d := range e.checked.Defaulted[eid] {
+			parts = append(parts, fmt.Sprintf(".%s = %s", MangleField(d.Name), e.renderConst(d.Type, d.Value)))
 		}
 		if len(parts) == 0 {
 			return fmt.Sprintf("((%s){ 0 })", e.cType(st, false))

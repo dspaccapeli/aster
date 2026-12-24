@@ -32,6 +32,7 @@ func (c *Cloner) Decl(id DeclID) DeclID {
 		d.Fields = append([]FieldDecl(nil), d.Fields...)
 		for i := range d.Fields {
 			d.Fields[i].Type = c.Type(d.Fields[i].Type)
+			d.Fields[i].Default = c.Expr(d.Fields[i].Default)
 		}
 	case DeclEnum:
 		d.Variants = append([]VariantDecl(nil), d.Variants...)

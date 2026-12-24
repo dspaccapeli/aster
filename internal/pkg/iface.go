@@ -81,6 +81,8 @@ type TemplateIface struct {
 	// the others, by trait. Importers take both as they are.
 	Inferred []InferredIface   `json:"inferred,omitempty"`
 	Lacks    map[string]string `json:"lacks,omitempty"`
+	// Defaults are the default values of its pub fields. Source leaves the expressions out: they may use what is private.
+	Defaults []ConstIface `json:"defaults,omitempty"`
 }
 
 // InferredIface is an inferred impl of a generic type: for the instances whose type arguments all have Bounds.
@@ -93,6 +95,9 @@ type FieldIface struct {
 	Pub  bool   `json:"pub"`
 	Name string `json:"name"`
 	Type string `json:"type"`
+	// Default is the value of a pub field that a struct literal can leave out. Like a constant's, it is used directly, so
+	// importers are rebuilt when it changes. A private field's is left out: only its own package can use it.
+	Default *ConstIface `json:"default,omitempty"`
 }
 
 type StructIface struct {

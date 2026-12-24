@@ -22,6 +22,11 @@ type ConstIface struct {
 }
 
 func EncodeConst(name, typ string, v *ConstValue) ConstIface {
+	return ConstIface{Name: name, Type: typ, Value: v.encode(typ)}
+}
+
+// encode writes the value of a constant of type typ as a Go literal.
+func (v *ConstValue) encode(typ string) string {
 	var text string
 	switch typ {
 	case "bool":
@@ -33,7 +38,7 @@ func EncodeConst(name, typ string, v *ConstValue) ConstIface {
 	default:
 		text = v.Int.String()
 	}
-	return ConstIface{Name: name, Type: typ, Value: text}
+	return text
 }
 
 // Decode returns the constant's value, or nil if it is malformed.

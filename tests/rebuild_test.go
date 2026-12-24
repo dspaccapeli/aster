@@ -125,6 +125,43 @@ pub fn get() -> i32 {
 			app:  `fn main() -> i32 { return b.pick(3, 4) }`,
 			want: []string{"a"}, release: []string{"a", "b", "app"}, code: 4, was: 3,
 		},
+		{
+			name: "a default that a literal uses",
+			a:    "pub struct C { pub x: i32 = 5, pub y: i32 = 1 }\n", edited: "pub struct C { pub x: i32 = 6, pub y: i32 = 1 }\n",
+			b:    `pub fn get() -> i32 { return a.C { y: 0 }.x }`,
+			app:  `fn main() -> i32 { return b.get() }`,
+			want: []string{"a", "b"}, code: 6, was: 5,
+		},
+		{
+			name: "a private constant that a generic type's default uses",
+			a:    "const N = 5\npub struct C<T> { pub x: T, pub y: i32 = N }\n", edited: "const N = 6\npub struct C<T> { pub x: T, pub y: i32 = N }\n",
+			b:    `pub fn get() -> i32 { return a.C<bool> { x: true }.y }`,
+			app:  `fn main() -> i32 { return b.get() }`,
+			want: []string{"a", "b"}, code: 6, was: 5,
+		},
+		{
+			name: "an impl that the compiler writes",
+			a:    "import \"std/core\"\npub struct C { pub x: i32 }\nimpl core.Encode for C {}\n", edited: "import \"std/core\"\npub struct C { pub x: i32 }\nimpl core.Encode for C { fn encode(self, out: inout fn(sink core.Event)) { out(core.Event.End)\n out(core.Event.End) } }\n",
+			b:    "import \"std/core\"\nfn n<T: core.Encode>(v: T) -> i32 {\n    var n = 0\n    v.encode([n] |e| { n += 1 })\n    return n\n}\npub fn get() -> i32 { return n(a.C { x: 0 }) }",
+			app:  `fn main() -> i32 { return b.get() }`,
+			want: []string{"a", "b"}, code: 2, was: 4,
+		},
+		{
+			name: "the default of a private field",
+			a:    "pub struct C { x: i32 = 5 }\npub fn make() -> C { return C {} }\nimpl C { pub fn get(self) -> i32 { return self.x } }\n",
+			edited: "pub struct C { x: i32 = 6 }\npub fn make() -> C { return C {} }\n" +
+				"impl C { pub fn get(self) -> i32 { return self.x } }\n",
+			b:    `pub fn get() -> i32 { return a.make().get() }`,
+			app:  `fn main() -> i32 { return b.get() }`,
+			want: []string{"a"}, code: 6, was: 5,
+		},
+		{
+			name: "how a default of the same value is written",
+			a:    "pub struct C<T> { pub x: T, pub y: i32 = 5 }\n", edited: "pub struct C<T> { pub x: T, pub y: i32 = 2 + 3 }\n",
+			b:    `pub fn get() -> i32 { return a.C<bool> { x: true }.y }`,
+			app:  `fn main() -> i32 { return b.get() }`,
+			want: []string{"a"}, code: 5,
+		},
 	}
 	for _, release := range []bool{false, true} {
 		mode := "dev"

@@ -1,0 +1,27 @@
+// Writes an order with 10 items as 808 bytes of JSON, 1M times: core.Encode, a call per field and value, and text put
+// together from many small pieces.
+import "std/core"
+import "std/io"
+import "std/json"
+import "std/vec"
+
+struct Item { id: i64, name: str, price: i32, live: bool }
+impl core.Encode for Item {}
+
+struct Order { number: i64, customer: str, note: Option<str>, items: vec.Vec<Item> }
+impl core.Encode for Order {}
+
+fn main() -> i32 {
+    var items = vec.Vec<Item>.new()
+    for i in 0..10 {
+        items.push(Item { id: i as i64 * 1000, name: "a product with a longer name", price: 1999, live: i % 2 == 0 })
+    }
+    var order = Order { number: 0, customer: "Ada", note: Option.None, items: items }
+    var bytes: usize = 0
+    for i in 0..1000000 {
+        order.number = i as i64
+        bytes += json.encode(order).len()
+    }
+    io.println(bytes)
+    return 0
+}

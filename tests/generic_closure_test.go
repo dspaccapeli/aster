@@ -69,18 +69,19 @@ fn visit_owners(xs: Slice<Owner>, f: inout fn(Owner)) {
 }
 
 fn main() -> i32 {
-    let a: Slice<i32> = [1, 2, 3, 4, 5]
+    return run([1, 2, 3, 4, 5], [N { v: 1 }, N { v: 7 }, N { v: 9 }], [Owner { id: 3 }, Owner { id: 4 }])
+}
+
+fn run(a: Slice<i32>, ns: Slice<N>, owners: Slice<Owner>) -> i32 {
     var total: i32 = 0
     for_each(a, [total] |x| { total += x })                  // 15
     let big = count_if(a, |x| x > 2)                  // 3
     let at = index_of(a, |x| x == 4)                  // 3
-    let ns: Slice<N> = [N { v: 1 }, N { v: 7 }, N { v: 9 }]
     let ge = count_ge(ns, N { v: 7 })                 // 2
     var ids: i32 = 0
     for_each(ns, [ids] |n| { ids += n.v })                  // 17
     let nb = count_if(ns, |n| n.v > 3)                // 2
     var oid: i32 = 0
-    let owners: Slice<Owner> = [Owner { id: 3 }, Owner { id: 4 }]
     visit_owners(owners, [oid] |o| { oid += o.id })         // 7
     for_each(owners, [oid] |o| { oid += o.id })             // generic over a Drop element: +7
     if oid != 14 {
