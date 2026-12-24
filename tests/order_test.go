@@ -116,8 +116,7 @@ fn main() -> i32 {
     io.println(add(p.a, p.b))
     let q = slot("x")
     io.println(add(q.n, q.m))
-    let xs: Slice<i32> = [n, bump(inout n), n, bump(inout n), n]
-    for x in xs { io.print(x) }
+    for x in [n, bump(inout n), n, bump(inout n), n] { io.print(x) }
     io.println("")
 
     // Pointer operations.

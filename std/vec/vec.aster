@@ -76,6 +76,13 @@ impl<T> Vec<T> {
         self.count = self.count.wrapping_add(1) // less than cap, so it fits; unchecked, push is small enough to inline
     }
 
+    // This vector with `x` added at the end, to write one out: `Vec<File>.new().with(sink a).with(sink b)`.
+    pub fn with(sink self, sink x: T) -> Vec<T> {
+        var v = self
+        v.push(sink x)
+        return v
+    }
+
     // Removes the last element and returns it.
     pub fn pop(inout self) -> Option<T> {
         if self.count == 0 {
@@ -267,6 +274,13 @@ impl<T: Clone> Vec<T> {
     }
 }
 
+// A vector with a clone of every element of `xs`: `vec.from([3, 1, 2])`.
+pub fn from<T: Clone>(xs: Slice<T>) -> Vec<T> {
+    var v = Vec<T>.with_capacity(xs.len())
+    v.extend(xs)
+    return v
+}
+
 impl<T: Eq> Eq for Vec<T> {
     fn eq(self, other: Vec<T>) -> bool {
         if self.count != other.count {
@@ -283,8 +297,6 @@ impl<T: Eq> Eq for Vec<T> {
 
 impl<T: Clone> Clone for Vec<T> {
     fn clone(self) -> Vec<T> {
-        var v = Vec<T>.with_capacity(self.count)
-        v.extend(self.as_slice())
-        return v
+        return from(self.as_slice())
     }
 }

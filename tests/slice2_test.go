@@ -105,8 +105,9 @@ fn main() -> i32 {
 
 func TestSlice02SliceForCast(t *testing.T) {
 	src := `
+import "std/vec"
 fn main() -> i32 {
-    var nums: Slice<i32> = [5, 10, 17, 99]
+    var nums = vec.from([5, 10, 17, 99])
     nums[1] += 5
     var sum = 0
     for i in 0..nums.len() {
@@ -129,10 +130,8 @@ fn main() -> i32 {
 
 func TestSlice02BoundsCheckPanic(t *testing.T) {
 	src := `
-fn main() -> i32 {
-    let nums: Slice<i32> = [1, 2, 3]
-    return nums[5]
-}
+fn at(nums: Slice<i32>, i: usize) -> i32 { return nums[i] }
+fn main() -> i32 { return at([1, 2, 3], 5) }
 `
 	code, out := buildAndRun(t, src)
 	if code == 0 {

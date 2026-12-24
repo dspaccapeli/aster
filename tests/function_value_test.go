@@ -39,8 +39,7 @@ fn main() -> i32 {
     let r = read
     let d: i32 = r(cell)                     // 1
     let e: i32 = compose(apply)              // 2
-    let fs: Slice<fn(i32) -> i32> = [inc, double]
-    let g: i32 = first_of(fs, 4) + fs[1](4)  // 5 + 8
+    let g: i32 = first_of([inc, double], 4) + [inc, double][1](4)  // 5 + 8
     var h: i32 = 0
     each([h, f, op] |x| { h += f(x) + op.run(x) })      // 4
     var v = pick(false)

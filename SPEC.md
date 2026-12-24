@@ -201,10 +201,11 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
 `const N: usize = 8` to use it as a `usize`. A constant whose value overflows its type is a compile error.
 
 ### 3.2 Built-in Compound Types
-- **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` and sub-slicing `slice[a..b]` (both panic on out-of-bounds or inverted ranges). It is a borrowed view, so like a closure value it can only be used (`s[i]`, `s[a..b]`, `s.len()`) or passed to a call:
-  - It cannot be returned, copied into another variable, reassigned, or stored in a struct, enum, `Option`, `Result`, `Ptr` or another slice, and it cannot be bound to a type parameter (so it cannot be sent to a thread).
-  - A slice variable is therefore always a parameter or a literal, no slice outlives its elements, and only read-only parameters can share elements.
-  - A literal moves its elements in. The variable it initializes owns them and drops them, in order, at the end of its block. Anywhere else, as in `join(["a", name])`, the literal is a temporary, which drops them at the end of its statement (§4.5).
+- **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` and sub-slicing `slice[a..b]` (both panic on out-of-bounds or inverted ranges).
+  - A `Slice<T>` is always a borrow, so the rule of §4.3 for borrowed values holds: it can be used (`s[i]`, `s[a..b]`, `s.len()`, `for x in s`) or passed to a call, never kept. It cannot be put in a variable, returned, taken with `sink`, or stored in a struct, enum, `Option`, `Result`, `Ptr` or another slice, and it cannot be bound to a type parameter (so it cannot be sent to a thread).
+  - So a name for a slice is always a parameter, no slice outlives its elements, and only read-only parameters can share elements.
+  - A literal, `[3, 1, 2]`, makes its elements and lends them to the statement it is written in: `is_sorted([3, 1, 2])`, `for x in [1, 2] { ... }`. The elements move in, as into any new value, and are dropped in order once the statement is done. A literal cannot be passed `inout`.
+  - To keep the elements, put them in a `Vec` of `std/vec`. `vec.from([3, 1, 2])` clones them, and `Vec<File>.new().with(sink a).with(sink b)` moves each one in, also those that cannot be cloned.
   - Assigning to an element, or to a struct field, drops the old value.
   - `s.as_ptr()` is the pointer to its first element, a `Ptr<T>`; like every pointer operation it is unsafe (§3.6).
 - **`str`**: Immutable byte-counted text (typically UTF-8, though raw byte APIs like `io.read_line` and `net.Conn.read` may return arbitrary bytes). String literals have
@@ -359,7 +360,7 @@ Every parameter (including `self`) has one of three modes:
    (`fn keep<T>(sink x: T) { store(sink x) }`), whatever the type turns out to be.
 
    Ordinary, method, generic, trait and callable calls all follow this rule, as does `Ptr<T>.write` (§3.6). What always
-   moves has no marker: an assignment, a `return`, a field of a struct literal, an enum's payload (`Option.Some(ticket)`)
+   moves has no marker: an assignment, a `return`, a field of a struct literal, an element of a slice literal, an enum's payload (`Option.Some(ticket)`)
    and the receiver of a `sink self` method (`handle.join()`).
 
    The marker does not permit anything. Every rule of §4.4 and §4.5 still applies: only whole values move, a borrowed
@@ -371,6 +372,19 @@ Every parameter (including `self`) has one of three modes:
    visible effects (closing a file, releasing a lock, ending a channel's stream) that is a different program. So changing
    the mode, in either direction, makes every call that names a move-only variable an error until it is written the other
    way.
+
+**What is borrowed is not kept.** A borrowed value can be used or passed to a call, never kept: not put in a variable,
+stored, returned, or given to a `sink` parameter. This is what makes lifetimes unnecessary, and it is one rule for everything
+that borrows:
+
+| | Borrows from | To keep it |
+| :--- | :--- | :--- |
+| A plain or `inout` parameter | the caller's value | take it with `sink`, or `clone()` it |
+| A `Slice<T>`: a parameter, a view such as `v.as_slice()`, a literal | the elements | `vec.from(s)`, which clones them |
+| A closure that captures `[x]`, and a callable that a function is lent (§3.5) | the variable, or the callable | capture `[sink x]`, take `sink f: fn()` |
+
+A `@copy` value and a `str` are not an exception: a plain parameter of such a type can be stored or returned because that
+makes a copy.
 
 ### 3.5 Callables and Closures
 
@@ -603,7 +617,7 @@ Because references cannot be stored in variables/structs or returned from functi
 - **`impl Drop` adds to destruction:** A value is destroyed with everything it holds, and no type has to ask for that: a struct with a `str` or a `Vec` in it frees both. An `impl Drop` is for what the fields do not say, such as a file to close or memory behind a `Ptr`. It runs first, and the fields are destroyed after it. Such a type has no `Eq`, `Hash`, `Clone` or `Display` until it writes them (§6.1).
 - **Drop order:** On block exit, `return`, `break`, or `continue`, the compiler emits `Drop.drop(inout x)` in **reverse declaration order** for every `Alive`, non-`Copy` local variable leaving scope.
 - **Reassignment:** Assigning to a mutable `Alive` variable (`x = new_val`) drops the old value of `x` before writing `new_val`. Assigning to a `Moved` `var` variable re-initializes it to `Alive` without dropping.
-- **Temporaries:** A value that is never stored in a variable (`make().len()`) is dropped at the end of its statement, after the values created later in it. A `match` owns the value it matches if that is a temporary (§5.1). On the right of `&&` or `||` it is as soon as that side has run. If a `?` returns early, values still waiting to move into a call or literal (`S { a: make(), b: other()? }`) are dropped too.
+- **Temporaries:** A value that is never stored in a variable (`make().len()`, the elements of `[a, b]`) is dropped at the end of its statement, after the values created later in it. A `match` owns the value it matches if that is a temporary (§5.1). On the right of `&&` or `||` it is as soon as that side has run. If a `?` returns early, values still waiting to move into a call or literal (`S { a: make(), b: other()? }`) are dropped too.
 - **Evaluation order:** Operands, arguments, fields and elements are evaluated left to right. In an assignment the value comes before the target.
 - **Elements in a call:** While an element, or another place that a `borrow` accessor gave, is being passed, later arguments may not change what it is in: `f(v[0], v.clear())` is an error.
 

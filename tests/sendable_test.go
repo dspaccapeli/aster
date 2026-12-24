@@ -108,7 +108,6 @@ fn main() -> i32 {
 		{"a borrowed variable that the closure does not use", m(`let x = tally()
     both([x] || {}, || {})`), `cannot capture "x": ` + tallyWhy},
 		{"a capture of a closure inside the closure", m(`let x = tally()
-    let v: Slice<i64> = [1, 2]
     both([x] || core.split_at(inout [1, 2], 1, [x] |a, b| x.bump()), || {})`), `cannot capture "x": ` + tallyWhy},
 		{"a callable that was lent", sendableHead + `fn run(f: fn()) { both([f] || f(), [f] || f()) }
 fn main() -> i32 { return 0 }`, `cannot capture "f": fn() -> unit is not Sendable: it is a callable ` + noSay},

@@ -4,6 +4,7 @@
 // an `fn` reads it, an `inout fn` may change it, and a `sink fn` uses it up.
 
 import "std/io"
+import "std/vec"
 
 struct Report {
     lines: i32,
@@ -73,16 +74,16 @@ struct Job {
 }
 
 fn main() -> i32 {
-    var xs: Slice<i32> = [5, 3, 9, 1, 7]
+    var xs = vec.from([5, 3, 9, 1, 7])
 
     var total: i32 = 0
-    for_each(xs, [total] |x| { total += x })   // 25
+    for_each(xs.as_slice(), [total] |x| { total += x })   // 25
 
     let limit: i32 = 4
-    let big = count_where(xs, [limit] |x| x > limit) // 3 (5, 9, 7)
+    let big = count_where(xs.as_slice(), [limit] |x| x > limit) // 3 (5, 9, 7)
 
     var descending: bool = true
-    sort_by(inout xs, [descending] |a, b| {
+    sort_by(inout xs.as_slice(), [descending] |a, b| {
         if descending {
             return a > b
         }

@@ -71,11 +71,8 @@ func TestSameNamedTypesFromTwoPackages(t *testing.T) {
 		{"fn", `fn fa(v: a.Pt) -> i32 { return v.x }
 fn fb(v: b.Pt) -> i32 { return v.q }
 fn main() -> i32 { return a.call(fa) * 10 + b.call(fb) }`, 12},
-		{"slice", `fn main() -> i32 {
-    let s: Slice<a.Pt> = [a.Pt { x: 1 }]
-    let t: Slice<b.Pt> = [b.Pt { p: 9, q: 2 }]
-    return s[0].x * 10 + t[0].q
-}`, 12},
+		{"slice", `fn both(s: Slice<a.Pt>, t: Slice<b.Pt>) -> i32 { return s[0].x * 10 + t[0].q }
+fn main() -> i32 { return both([a.Pt { x: 1 }], [b.Pt { p: 9, q: 2 }]) }`, 12},
 		{"option and result holding droppable types", `fn main() -> i32 {
     let s: Option<a.Res> = Option.Some(a.Res { id: 1 })
     let t: Option<b.Res> = Option.Some(b.Res { big: 9, id: 2 })
@@ -98,11 +95,8 @@ fn main() -> i32 {
     return s.v.x + t.v.q + u.v.id + w.v.id + s.one() + t.one()
 }`, 12},
 		{"a local type with the same name too", `struct Pt { z: i32 }
-fn main() -> i32 {
-    let s: Slice<a.Pt> = [a.Pt { x: 1 }]
-    let t: Slice<Pt> = [Pt { z: 5 }]
-    return s[0].x + t[0].z
-}`, 6},
+fn both(s: Slice<a.Pt>, t: Slice<Pt>) -> i32 { return s[0].x + t[0].z }
+fn main() -> i32 { return both([a.Pt { x: 1 }], [Pt { z: 5 }]) }`, 6},
 		{"traits", `fn main() -> i32 { return a.show(5) * 10 + b.show(5) }`, 12},
 	}
 	for _, tc := range cases {

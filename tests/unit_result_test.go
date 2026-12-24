@@ -203,9 +203,8 @@ fn main() -> i32 {
     match twice(true) { Result.Ok(k) => { io.println(k) } Result.Err(e) => { io.println(e) } }
     match twice(false) { Result.Ok(k) => { io.println(k) } Result.Err(e) => { io.println(e) } }
 
-    let s = [say("s0"), say("s1")]
-    let s1 = s[1]
-    for e in s { io.println("each") }
+    let s1 = [z, z][1]
+    for e in [say("s0"), say("s1")] { io.println("each") }
     var v: vec.Vec<unit> = vec.Vec.new()
     v.push(say("push"))
     v.push(z)

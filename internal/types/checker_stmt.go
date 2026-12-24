@@ -92,7 +92,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			expected = c.resolveType(s.Type)
 		}
 		rhsType := c.checkExpr(s.Expr, expected)
-		c.checkSliceInit(s, rhsType)
+		c.checkNotKept(s.Expr, rhsType)
 		if expected != nil && expected != Invalid && rhsType != Invalid && expected != rhsType {
 			c.diags.Add(s.Span, "cannot initialize %q of type %s with value of type %s", s.Name, expected, rhsType)
 		}
@@ -111,7 +111,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		lhsType := c.checkExpr(s.Target, nil)
 		c.checkAssignable(s.Target)
 		if lhsType.Kind == KindSlice {
-			c.diags.Add(s.Span, "a slice variable cannot be reassigned; assign its elements or declare a new variable")
+			c.diags.Add(s.Span, "a slice parameter cannot be replaced: it borrows its elements; assign the elements themselves")
 			return
 		}
 		if s.Op == lexer.ShlEq || s.Op == lexer.ShrEq {

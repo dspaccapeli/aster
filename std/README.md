@@ -114,6 +114,8 @@ Streaming traits & helpers (zero-copy `Slice<u8>` buffers):
 | Item | Description |
 | :--- | :--- |
 | `Vec<T>.new()`, `Vec<T>.with_capacity(n)` | An empty vector. `new` does not allocate |
+| `from(xs: Slice<T>) -> Vec<T>` | A vector with a clone of each element, if `T` has `Clone`: `vec.from([3, 1, 2])` |
+| `with(sink x: T) -> Vec<T>` | The vector with `x` moved in at the end, for elements that cannot be cloned or should not be: `Vec<File>.new().with(sink a).with(sink b)` |
 | `len`, `is_empty`, `capacity`, `reserve(n)`, `truncate(n)`, `clear` | Size. `reserve` makes room for `n` more elements |
 | `push(sink x: T)`, `pop() -> Option<T>`, `insert(i, sink x: T)`, `remove(i) -> T`, `swap(i, j)` | Changing it |
 | `v[i]`, `as_slice()` | Access. The slice is a view to pass to a function |

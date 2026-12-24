@@ -156,6 +156,7 @@ fn main() -> i32 {
 
 func TestCompoundAssignment(t *testing.T) {
 	_, out := runWithLimits(t, `import "std/io"
+import "std/vec"
 fn next(inout n: i32) -> usize { n += 1
  return 0 }
 fn main() -> i32 {
@@ -174,7 +175,7 @@ fn main() -> i32 {
     f -= 0.25
     io.println(f)
     var calls = 0
-    var s: Slice<i32> = [3]
+    var s = vec.from([3])
     s[next(inout calls)] <<= 2
     io.println(s[0] + calls)
     let nested: Option<Option<i32>> = Option.Some(Option.Some(1))

@@ -51,9 +51,8 @@ fn close_session(sink s: Session) -> i32 {
 fn main() -> i32 {
     let sess = Session { id: 7 }
     var stats = Stats { count: 0, total: 0 }
-    let items: Slice<i32> = [10, 12, 20]
 
-    match accumulate(inout stats, items) {
+    match accumulate(inout stats, [10, 12, 20]) {
         Result.Ok(sum) => {
             io.println("Accumulate succeeded!")
             let _ = close_session(sink sess)

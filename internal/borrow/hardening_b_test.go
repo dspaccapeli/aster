@@ -72,7 +72,9 @@ use_two(r, mutate_r(inout r))`,
 		},
 		{
 			"slice element borrowed while later arg mutates slice",
-			`var xs = [R { id: 1 }]
+			`return 0
+}
+fn other(inout xs: Slice<R>) -> i32 {
 use_two(xs[0], take_s(inout xs))`,
 			"already in use in the same call",
 		},

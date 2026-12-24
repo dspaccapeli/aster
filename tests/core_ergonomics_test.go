@@ -103,13 +103,11 @@ fn main() -> i32 {
     if r6.err().unwrap() != "nope" { return 25 }
 
     // 5. Slice<T>.get(i) -> Option<T>
-    let nums = [10, 20, 30]
-    if nums.get(1).unwrap() != 20 { return 26 }
-    if !nums.get(3).is_none() { return 27 }
+    if [10, 20, 30].get(1).unwrap() != 20 { return 26 }
+    if ![10, 20, 30].get(3).is_none() { return 27 }
 
-    let words = ["aa", "bb"]
-    if words.get(0).unwrap() != "aa" { return 28 }
-    if !words.get(2).is_none() { return 29 }
+    if ["aa", "bb"].get(0).unwrap() != "aa" { return 28 }
+    if !["aa", "bb"].get(2).is_none() { return 29 }
 
     var pv = vec.Vec<Pair>.new()
     pv.push(Pair { k: "x", v: 1 })
@@ -186,7 +184,7 @@ func TestCoreErgonomicsRejections(t *testing.T) {
 		},
 		{
 			"Slice.get without Clone",
-			"struct NoClone { f: fn() }\nfn nop() {}\nfn main() -> i32 { let s = [NoClone { f: nop }]; let _ = s.get(0); return 0 }\n",
+			"struct NoClone { f: fn() }\nfn nop() {}\nfn main() -> i32 { let _ = [NoClone { f: nop }].get(0); return 0 }\n",
 			`does not implement trait "Clone"`,
 		},
 	}

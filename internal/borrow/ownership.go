@@ -156,7 +156,7 @@ func (c *checker) disagreeing(first map[*varSlot]varState, others ...map[*varSlo
 }
 
 // ownsDrops reports whether a variable of type t that owns its value has something to drop. A slice is a view, and the only
-// variables that own one are those initialized with a literal, which own its elements, and the hidden ones of temps.go.
+// one that owns its elements is the temporary of a slice literal (see temps.go).
 func ownsDrops(t *types.Type) bool {
 	return t.NeedsDrop() || t.Kind == types.KindSlice && t.Elem.NeedsDrop()
 }

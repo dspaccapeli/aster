@@ -572,7 +572,11 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 
 // resolveParamType resolves the type of a parameter taken by the given mode, of a function, a method or a function type.
 func (c *Checker) resolveParamType(tid ast.TypeID, mode ast.ParamMode) *Type {
-	return c.checked.asParam(mode, c.resolveType(tid))
+	t := c.resolveType(tid)
+	if mode == ast.ModeSink {
+		t = c.noSlice(t, c.file.Types[tid].Span, "be taken with `sink`")
+	}
+	return c.checked.asParam(mode, t)
 }
 
 func (c *Checker) resolveType(tid ast.TypeID) *Type {

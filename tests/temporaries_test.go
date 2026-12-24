@@ -10,6 +10,7 @@ import (
 
 // Every R prints its id when dropped, and dot() prints a dot, so the output shows when each value goes.
 const temporariesPrelude = `
+import "std/vec"
 extern "C" fn putchar(c: i32) -> i32
 struct R { id: i32 }
 impl Drop for R { fn drop(inout self) { unsafe { putchar(48 + self.id) } } }
@@ -195,7 +196,7 @@ fn main() -> i32 { let x = f()
  let n = g(mk(1))
  dot()
  return 0 }`},
-		{"index of an assigned element", "10.2", `fn main() -> i32 { var s: Slice<R> = [mk(1)]
+		{"index of an assigned element", "10.2", `fn main() -> i32 { var s = vec.Vec<R>.new().with(mk(1))
  s[pk(mk(0)) as usize] = mk(2)
  if true { }
  dot()

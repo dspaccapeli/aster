@@ -70,8 +70,7 @@ fn count_matches<T: Eq>(xs: Slice<T>, target: T) -> i32 {
 }
 
 fn pair_matches<T: Eq>(sink a: T, sink b: T, target: T) -> i32 {
-    let xs = [a, b]
-    return count_matches(xs, target)
+    return count_matches([a, b], target)
 }
 
 fn count_some<T>(xs: Slice<Option<T>>) -> i32 {
@@ -86,8 +85,7 @@ fn count_some<T>(xs: Slice<Option<T>>) -> i32 {
 }
 
 fn wrap_pair<T>(sink a: T, sink b: T) -> i32 {
-    let opts = [Option.Some(a), Option<T>.None, Option.Some(b)]
-    return count_some(opts)
+    return count_some([Option.Some(a), Option<T>.None, Option.Some(b)])
 }
 
 fn main() -> i32 {
