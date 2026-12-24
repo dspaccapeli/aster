@@ -6,16 +6,36 @@
 //     if !out.exit.is_ok() {
 //         io.eprint(out.stderr)
 //     }
+//
+// `start` does not wait for the program:
+//
+//     var server = os.Command.new("./server").start([])?
+//     ...
+//     server.terminate()?
+//     let exit = server.wait()?
 
+import "std/core"
+import "std/io"
 import "std/text"
 import "std/vec"
 
 extern "C" fn aster_os_is_program(path: str) -> bool
-extern "C" fn aster_os_run(path: str, argv: Ptr<str>, argc: usize, env: Ptr<str>, env_count: usize, dir: str, input: str, has_input: bool, capture: bool, timeout_ms: u64, inout stdout: str, inout stderr: str) -> i32
+extern "C" fn aster_os_start(path: str, argv: Ptr<str>, argc: usize, env: Ptr<str>, env_count: usize, dir: str, input: str, has_input: bool, inout stdin: i32, inout stdout: i32, inout stderr: i32) -> i32
+extern "C" fn aster_os_leave(pid: i32)
+extern "C" fn aster_os_deadline(ms: u64) -> i64
+extern "C" fn aster_os_wait(pid: i32, deadline: i64) -> i32
+extern "C" fn aster_os_kill(pid: i32, now: bool) -> i32
+extern "C" fn aster_os_collect(stdout: i32, stderr: i32, deadline: i64, inout out: str, inout err: str) -> bool
+extern "C" fn aster_os_pipe_read(fd: i32, buf: Ptr<u8>, n: usize) -> i64
+extern "C" fn aster_os_pipe_write(fd: i32, data: str) -> i64
+extern "C" fn aster_os_pipe_close(fd: i32)
+extern "C" fn aster_str_from_bytes(src: Ptr<u8>, len: usize) -> str
 
-// What aster_os_run returns if the program ran: its exit code, or one of these.
+// What aster_os_wait returns: an exit code, or one of these.
 const SIGNALED: i32 = 1000 // and the signal's number
-const TIMED_OUT: i32 = 2000
+const RUNNING: i32 = 2000
+
+const NEVER: i64 = -1 // as a deadline
 
 // A program and how to run it. It can run any number of times, also at the same time in several threads.
 pub struct Command {
@@ -43,6 +63,14 @@ impl Exit {
             _ => return false
         }
     }
+}
+
+// The standard streams of a program.
+@copy
+pub enum Stream {
+    Stdin,
+    Stdout,
+    Stderr,
 }
 
 // How a program ended, and what it wrote.
@@ -84,7 +112,8 @@ impl Command {
         self.has_input = true
     }
 
-    // Kills the program if it takes longer. Programs that it started itself go on.
+    // Kills the program if it takes longer. Programs that it started itself go on. After `start`, the time counts from there, and
+    // it is `wait` that kills the program.
     pub fn timeout_ms(inout self, ms: u64) {
         self.timeout = ms
     }
@@ -92,31 +121,256 @@ impl Command {
     // Runs the program and waits until it ends. It shares this process's standard output and error, and its input unless
     // `input` gives another. An error means that it could not start; how it ended is in the Exit.
     pub fn run(self) -> Result<Exit, Error> {
-        return Result.Ok(self.start(false)?.exit)
+        var child = self.start([])?
+        return child.wait()
     }
 
     // Runs the program, waits until it ends and returns what it wrote. Its standard input is empty unless `input` gives one.
     pub fn output(self) -> Result<Output, Error> {
-        return self.start(true)
+        var child = self.launch([Stream.Stdout, Stream.Stderr], true)?
+        return child.output()
     }
 
-    fn start(self, capture: bool) -> Result<Output, Error> {
-        var out = Output { exit: Exit.TimedOut, stdout: "", stderr: "" }
+    // Starts the program and returns while it runs. The Child has a pipe for each stream in `piped`, and the program shares the
+    // others with this process, as in `run`. A pipe for Stdin is instead of the text that `input` gives.
+    pub fn start(self, piped: Slice<Stream>) -> Result<Child, Error> {
+        return self.launch(piped, self.has_input)
+    }
+
+    fn launch(self, piped: Slice<Stream>, has_input: bool) -> Result<Child, Error> {
+        // 0 asks for a pipe.
+        var stdin: i32 = -1
+        var stdout: i32 = -1
+        var stderr: i32 = -1
+        for s in piped {
+            match s {
+                Stream.Stdin => stdin = 0
+                Stream.Stdout => stdout = 0
+                Stream.Stderr => stderr = 0
+            }
+        }
+        let feeds = has_input && stdin < 0
+        if feeds {
+            stdin = 0
+        }
         match find_program(self.argv[0]) {
             Option.Some(path) => unsafe {
                 let argv = self.argv.as_ptr()
                 let env = self.env.as_ptr()
-                let how = aster_os_run(path, argv, self.argv.len(), env, self.env.len(), self.dir, self.input, self.has_input, capture, self.timeout, inout out.stdout, inout out.stderr)
-                done(Op.Run, how)?
-                if how < SIGNALED {
-                    out.exit = Exit.Code(how)
-                } else if how < TIMED_OUT {
-                    out.exit = Exit.Signal(how - SIGNALED)
+                let pid = aster_os_start(path, argv, self.argv.len(), env, self.env.len(), self.dir, self.input, feeds, inout stdin, inout stdout, inout stderr)
+                done(Op.Run, pid)?
+                var deadline = NEVER
+                if self.timeout > 0 {
+                    deadline = aster_os_deadline(self.timeout)
                 }
+                return Result.Ok(Child { stdin: pipe(stdin), stdout: pipe(stdout), stderr: pipe(stderr), pid: pid, deadline: deadline, over: false, exit: Option.None })
             }
             Option.None => return Result.Err(Error { op: Op.Run, code: 2 }) // ENOENT
         }
+    }
+}
+
+// A program that `Command.start` started. Dropping it closes its pipes and lets the program go on, also after this process ends.
+pub struct Child {
+    pub stdin: Option<Pipe>, // None unless `start` was asked for it. `take()` moves it out, for another thread.
+    pub stdout: Option<Pipe>,
+    pub stderr: Option<Pipe>,
+    pid: i32,
+    deadline: i64,
+    over: bool, // The system may have given the pid to another program.
+    exit: Option<Exit>, // once it is over, unless something else has asked the system for it
+}
+
+impl Drop for Child {
+    fn drop(inout self) {
+        if !self.over {
+            unsafe { aster_os_leave(self.pid) }
+        }
+    }
+}
+
+impl Child {
+    // The number that the system knows the program by.
+    pub fn id(self) -> i32 {
+        return self.pid
+    }
+
+    // Waits until the program ends. Closes `stdin` first, since the program may wait for its end. If `stdout` or `stderr` is a
+    // pipe, read it to its end before, or use `output`: a program cannot go on while its pipe is full.
+    pub fn wait(inout self) -> Result<Exit, Error> {
+        self.stdin = Option.None
+        while true {
+            match self.wait_until(NEVER)? {
+                Option.Some(exit) => return Result.Ok(exit)
+                Option.None => {}
+            }
+        }
+    }
+
+    // Waits for this time at most. None means that the program still runs. `wait_ms(0)` only looks.
+    pub fn wait_ms(inout self, ms: u64) -> Result<Option<Exit>, Error> {
+        unsafe { return self.wait_until(aster_os_deadline(ms)) }
+    }
+
+    // Waits until the program ends and returns what it wrote to its pipes and nobody has read. Closes `stdin` first, as `wait`.
+    pub fn output(inout self) -> Result<Output, Error> {
+        self.stdin = Option.None
+        let stdout = self.stdout.take()
+        let stderr = self.stderr.take()
+        var out = Output { exit: Exit.TimedOut, stdout: "", stderr: "" }
+        unsafe {
+            let all = aster_os_collect(fd_of(stdout), fd_of(stderr), self.deadline, inout out.stdout, inout out.stderr)
+            if !all && !self.over { // If it is over, then something that it started holds a pipe.
+                self.time_out()?
+            }
+        }
+        out.exit = self.wait()?
         return Result.Ok(out)
+    }
+
+    // Asks the program to end (SIGTERM). It may do something first, or go on. Does nothing if it has ended.
+    pub fn terminate(inout self) -> Result<bool, Error> {
+        return self.stop(false)
+    }
+
+    // Ends the program at once (SIGKILL). Programs that it started itself go on. Does nothing if it has ended.
+    pub fn kill(inout self) -> Result<bool, Error> {
+        return self.stop(true)
+    }
+
+    fn stop(inout self, now: bool) -> Result<bool, Error> {
+        if self.over {
+            return Result.Ok(true)
+        }
+        unsafe { return done(Op.Kill, aster_os_kill(self.pid, now)) }
+    }
+
+    fn time_out(inout self) -> Result<bool, Error> {
+        self.kill()?
+        unsafe { self.ended(aster_os_wait(self.pid, NEVER))? }
+        self.exit = Option.Some(Exit.TimedOut)
+        return Result.Ok(true)
+    }
+
+    fn wait_until(inout self, deadline: i64) -> Result<Option<Exit>, Error> {
+        if self.over {
+            if self.exit.is_none() {
+                return Result.Err(Error { op: Op.Wait, code: 10 }) // ECHILD
+            }
+            return Result.Ok(self.exit)
+        }
+        let limited = self.deadline != NEVER && (deadline == NEVER || self.deadline <= deadline)
+        var until = deadline
+        if limited {
+            until = self.deadline
+        }
+        unsafe {
+            let how = aster_os_wait(self.pid, until)
+            if how != RUNNING {
+                self.ended(how)?
+            } else if limited {
+                self.time_out()?
+            }
+        }
+        return Result.Ok(self.exit)
+    }
+
+    // Keeps what aster_os_wait returned once it is not RUNNING.
+    fn ended(inout self, how: i32) -> Result<bool, Error> {
+        self.over = true
+        done(Op.Wait, how)?
+        if how < SIGNALED {
+            self.exit = Option.Some(Exit.Code(how))
+        } else {
+            self.exit = Option.Some(Exit.Signal(how - SIGNALED))
+        }
+        return Result.Ok(true)
+    }
+}
+
+// This process's end of a stream of a program. Dropping it closes it, which ends the input of a program that reads from it.
+pub struct Pipe {
+    fd: i32,
+}
+
+impl Drop for Pipe {
+    fn drop(inout self) {
+        unsafe { aster_os_pipe_close(self.fd) }
+    }
+}
+
+fn pipe(fd: i32) -> Option<Pipe> {
+    if fd < 0 {
+        return Option.None
+    }
+    return Option.Some(Pipe { fd: fd })
+}
+
+fn fd_of(p: Option<Pipe>) -> i32 {
+    match p {
+        Option.Some(pipe) => return pipe.fd
+        Option.None => return -1
+    }
+}
+
+impl Pipe {
+    // Waits until the program has written something and returns it, up to `max` bytes. Returns "" once the program has closed the
+    // stream, as when it ends. A program that it started itself may keep it open.
+    pub fn read(inout self, max: usize) -> Result<str, Error> {
+        let size = core.min(max, 65536)
+        unsafe {
+            let buf = Ptr<u8>.alloc(size)
+            let n = aster_os_pipe_read(self.fd, buf, size)
+            var s = ""
+            if n > 0 {
+                s = aster_str_from_bytes(buf, n as usize)
+            }
+            buf.free()
+            done(Op.Read, n as i32)?
+            return Result.Ok(s)
+        }
+    }
+
+    // Reads until the program has closed the stream.
+    pub fn read_all(inout self) -> Result<str, Error> {
+        var b = core.Builder.new()
+        while true {
+            let chunk = self.read(65536)?
+            if chunk == "" {
+                break
+            }
+            b.push(chunk)
+        }
+        return Result.Ok(b.to_str())
+    }
+
+    // Writes all of `data`, and waits for the program to read if the pipe is full. It is an error if the program has closed the
+    // stream, as when it has ended.
+    pub fn write(inout self, data: str) -> Result<bool, Error> {
+        unsafe { return done(Op.Write, core.min(aster_os_pipe_write(self.fd, data), 0) as i32) }
+    }
+}
+
+fn io_result(n: i64) -> Result<usize, io.Error> {
+    if n < 0 {
+        let code = (0 - n) as i32
+        unsafe { return Result.Err(io.Error.new(code, aster_errno_text(code))) }
+    }
+    return Result.Ok(n as usize)
+}
+
+impl io.Reader for Pipe {
+    fn read_buf(inout self, inout buf: Slice<u8>) -> Result<usize, io.Error> {
+        unsafe { return io_result(aster_os_pipe_read(self.fd, buf.as_ptr(), buf.len())) }
+    }
+}
+
+impl io.Writer for Pipe {
+    fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, io.Error> {
+        if buf.len() == 0 {
+            return Result.Ok(0)
+        }
+        unsafe { return io_result(aster_os_pipe_write(self.fd, buf.as_ptr().as_str(buf.len()))) }
     }
 }
 

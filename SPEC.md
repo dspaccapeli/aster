@@ -1260,7 +1260,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `std/thread` | OS threads: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> JoinHandle<T>`; `Bound`, for types that stay on their thread (§6.3) |
 | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
-| `std/os` | Arguments, environment, working directory, exit; running other programs with `Command` |
+| `std/os` | Arguments, environment, working directory, exit; running other programs with `Command`, also in the background |
 | `std/fs` | Files, directories, links, temporary files, and paths |
 | `std/json` | `Value`, `parse` and `pretty`: reading and writing JSON |
 | `std/sha256` | SHA-256 of a text, at once or in parts |

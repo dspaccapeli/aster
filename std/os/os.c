@@ -128,8 +128,38 @@ bool aster_os_is_program(AsterStr path) {
 }
 
 /* Held from the first pipe that a program gets until it has been forked. Another program forked in between would hold the
-   pipes too, and reading from one would then wait until that program ends as well. */
+   pipes too, and reading from one would then wait until that program ends as well. Also guards left. */
 static pthread_mutex_t fork_mu = PTHREAD_MUTEX_INITIALIZER;
+
+/* Programs that nobody will wait for. The system keeps each one that has ended until this process asks about it. */
+static struct {
+    pid_t* pids;
+    size_t count, cap;
+} left;
+
+/* Forgets those that have ended. The caller holds fork_mu. */
+static void reap_left(void) {
+    size_t kept = 0;
+    for (size_t i = 0; i < left.count; i++) {
+        int status;
+        if (waitpid(left.pids[i], &status, WNOHANG) == 0) {
+            left.pids[kept++] = left.pids[i];
+        }
+    }
+    left.count = kept;
+}
+
+/* Lets a program go on by itself. */
+void aster_os_leave(int32_t pid) {
+    pthread_mutex_lock(&fork_mu);
+    if (left.count == left.cap) {
+        left.cap = left.cap ? left.cap * 2 : 8;
+        left.pids = (pid_t*)aster_realloc(left.pids, left.cap * sizeof *left.pids);
+    }
+    left.pids[left.count++] = pid;
+    reap_left();
+    pthread_mutex_unlock(&fork_mu);
+}
 
 static void close_fd(int* fd) {
     if (*fd >= 0) {
@@ -241,6 +271,11 @@ static int64_t now_ms(void) {
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+/* The time ms from now, as the functions below take it: -1 for never, and 0 has always passed. */
+int64_t aster_os_deadline(uint64_t ms) {
+    return ms > INT64_MAX / 2 ? -1 : now_ms() + (int64_t)ms;
+}
+
 /* Milliseconds until deadline, for poll: -1 if there is none, 0 if it has passed. */
 static int time_left(int64_t deadline) {
     if (deadline < 0) {
@@ -250,7 +285,7 @@ static int time_left(int64_t deadline) {
     return left <= 0 ? 0 : left > 60000 ? 60000 : (int)left;
 }
 
-/* write, without the SIGPIPE that would end this process if the program does not read all of its input. */
+/* write, without the SIGPIPE that would end this process if the program has closed its input. */
 static ssize_t write_quietly(int fd, const char* buf, size_t n) {
 #if defined(F_SETNOSIGPIPE)
     return write(fd, buf, n); /* set for fd when it was opened */
@@ -273,73 +308,129 @@ static ssize_t write_quietly(int fd, const char* buf, size_t n) {
 #endif
 }
 
+static int64_t write_all(int fd, const char* buf, size_t n) {
+    size_t done = 0;
+    while (done < n) {
+        ssize_t r = write_quietly(fd, buf + done, n - done);
+        if (r > 0) {
+            done += (size_t)r;
+        } else if (r < 0 && errno != EINTR) {
+            return -errno;
+        }
+    }
+    return (int64_t)done;
+}
+
+int64_t aster_os_pipe_write(int32_t fd, AsterStr s) {
+    return write_all(fd, aster_str_ptr(&s), aster_str_len(&s));
+}
+
+int64_t aster_os_pipe_read(int32_t fd, uint8_t* buf, size_t n) {
+    ssize_t r;
+    do {
+        r = read(fd, buf, n);
+    } while (r < 0 && errno == EINTR);
+    return r < 0 ? -errno : (int64_t)r;
+}
+
+void aster_os_pipe_close(int32_t fd) {
+    close(fd);
+}
+
 typedef struct {
-    char* data;
-    size_t used, cap;
-} Buffer;
+    int fd;
+    size_t size;
+    char data[];
+} Feed;
 
-/* Reads what is there from *fd into b. Closes *fd at the end, or after an error. */
-static void read_some(int* fd, Buffer* b) {
-    if (b->cap - b->used < 4096) {
-        b->cap = b->cap ? b->cap * 2 : 16384;
-        b->data = (char*)aster_realloc(b->data, b->cap);
-    }
-    ssize_t r = read(*fd, b->data + b->used, b->cap - b->used);
-    if (r > 0) {
-        b->used += (size_t)r;
-    } else if (r == 0 || (errno != EINTR && errno != EAGAIN)) {
+static void* run_feed(void* p) {
+    Feed* f = (Feed*)p;
+    write_all(f->fd, f->data, f->size); /* an error means that the program does not want the rest */
+    close(f->fd);
+    free(f);
+    return NULL;
+}
+
+/* Writes input to the pipe *fd and closes it, in a thread of its own, since the program may read it at any time. Takes *fd
+   over. Returns 0 or an error code. */
+static int feed(int* fd, AsterStr input) {
+    size_t size = aster_str_len(&input);
+    if (size == 0) {
         close_fd(fd);
+        return 0;
     }
+    Feed* f = (Feed*)aster_alloc(sizeof *f + size);
+    f->fd = *fd;
+    f->size = size;
+    memcpy(f->data, aster_str_ptr(&input), size);
+    pthread_t thread;
+    int err = pthread_create(&thread, NULL, run_feed, f);
+    if (err) {
+        free(f);
+        return err;
+    }
+    pthread_detach(thread);
+    *fd = -1;
+    return 0;
 }
 
-/* Writes the input to *in and reads *out and *err, all at the same time: a program that waits for one of them would otherwise
-   wait forever. Returns when the program has closed them all, or false once the deadline has passed. */
-static bool exchange(int* in, int* out, int* err, const char* input, size_t left, Buffer bufs[2], int64_t deadline) {
-    while (*in >= 0 || *out >= 0 || *err >= 0) {
-        struct pollfd p[] = { { *in, POLLOUT, 0 }, { *out, POLLIN, 0 }, { *err, POLLIN, 0 } }; /* poll skips -1 */
+/* Reads the pipes out and err to their ends, or not at all where one is -1. They are read at the same time: a program that waits
+   for one of them would otherwise wait forever. Returns false if the deadline passed before that. */
+bool aster_os_collect(int32_t out, int32_t err, int64_t deadline, AsterStr* out_text, AsterStr* err_text) {
+    struct {
+        char* data;
+        size_t used, cap;
+    } bufs[2] = { { 0 }, { 0 } };
+    struct pollfd p[] = { { out, POLLIN, 0 }, { err, POLLIN, 0 } }; /* poll skips -1 */
+    bool in_time = true;
+    while (in_time && (p[0].fd >= 0 || p[1].fd >= 0)) {
         int wait = time_left(deadline);
-        int n = poll(p, 3, wait);
-        if (n == 0 && wait == 0) {
-            return false;
-        }
-        if (n <= 0) {
-            continue;
-        }
-        if (p[0].revents) {
-            ssize_t r = write_quietly(*in, input, left);
+        int n = poll(p, 2, wait);
+        in_time = n != 0 || wait != 0;
+        for (int i = 0; i < 2 && n > 0; i++) {
+            if (!p[i].revents) {
+                continue;
+            }
+            if (bufs[i].cap - bufs[i].used < 4096) {
+                bufs[i].cap = bufs[i].cap ? bufs[i].cap * 2 : 16384;
+                bufs[i].data = (char*)aster_realloc(bufs[i].data, bufs[i].cap);
+            }
+            int64_t r = aster_os_pipe_read(p[i].fd, (uint8_t*)bufs[i].data + bufs[i].used, bufs[i].cap - bufs[i].used);
             if (r > 0) {
-                input += r;
-                left -= (size_t)r;
+                bufs[i].used += (size_t)r;
+            } else {
+                p[i].fd = -1;
             }
-            if (left == 0 || (r < 0 && errno != EINTR && errno != EAGAIN)) {
-                close_fd(in);
-            }
-        }
-        if (p[1].revents) {
-            read_some(out, &bufs[0]);
-        }
-        if (p[2].revents) {
-            read_some(err, &bufs[1]);
         }
     }
-    return true;
+    AsterStr* texts[] = { out_text, err_text };
+    for (int i = 0; i < 2; i++) {
+        if (bufs[i].used > 0) {
+            *texts[i] = aster_str_from_bytes((const uint8_t*)bufs[i].data, bufs[i].used);
+        }
+        free(bufs[i].data);
+    }
+    return in_time;
 }
 
-/* Waits until the program ends and returns its status, or false once the deadline has passed. */
-static bool wait_for(pid_t pid, int* status, int64_t deadline) {
+enum { SIGNALED = 1000, RUNNING = 2000 }; /* as in command.aster */
+
+/* Waits until the program ends or the deadline has passed. Returns its exit code, SIGNALED + a signal, or RUNNING, or the
+   negative of an error code. */
+int32_t aster_os_wait(int32_t pid, int64_t deadline) {
     long pause_ns = 200000;
     for (;;) {
-        pid_t r = waitpid(pid, status, deadline < 0 ? 0 : WNOHANG);
+        int status;
+        pid_t r = waitpid(pid, &status, deadline < 0 ? 0 : WNOHANG);
         if (r == pid) {
-            return true;
+            return WIFSIGNALED(status) ? SIGNALED + WTERMSIG(status) : WEXITSTATUS(status);
         }
-        if (r < 0 && errno != EINTR) { /* somebody else has waited for it */
-            *status = 0;
-            return true;
+        if (r < 0 && errno != EINTR) {
+            return -errno;
         }
         if (r == 0) {
             if (time_left(deadline) == 0) {
-                return false;
+                return RUNNING;
             }
             /* There is no portable way to wait for a program and a time at once. */
             struct timespec t = { 0, pause_ns };
@@ -349,106 +440,79 @@ static bool wait_for(pid_t pid, int* status, int64_t deadline) {
     }
 }
 
-/* Forks c, whose streams are set up here: `in`, `out` and `err` are this process's ends. Returns 0 or an error code. */
-static int start(Child* c, bool has_input, bool capture, int* in, int* out, int* err, pid_t* pid) {
-    int ins[2] = { -1, -1 }, outs[2] = { -1, -1 }, errs[2] = { -1, -1 }, reports[2] = { -1, -1 };
+int32_t aster_os_kill(int32_t pid, bool now) {
+    return kill(pid, now ? SIGKILL : SIGTERM) == 0 ? 0 : -errno;
+}
+
+/* Forks c, with a pipe for each of its streams where ends has 0, which is then this process's end of it. Where ends has -1, the
+   program shares this process's stream. An input is written to the first. Returns 0 or an error code. */
+static int start(Child* c, int32_t* ends[3], const AsterStr* input, pid_t* pid) {
+    int pipes[3][2] = { { -1, -1 }, { -1, -1 }, { -1, -1 } }, report[2] = { -1, -1 };
     pthread_mutex_lock(&fork_mu);
-    bool ok = open_pipe(reports) == 0 && (!has_input || open_pipe(ins) == 0) &&
-              (!capture || (open_pipe(outs) == 0 && open_pipe(errs) == 0));
-    if (ok && capture && !has_input) {
-        ins[0] = open("/dev/null", O_RDONLY | O_CLOEXEC);
-        ok = ins[0] >= 0;
+    reap_left();
+    bool ok = open_pipe(report) == 0;
+    for (int i = 0; i < 3 && ok; i++) {
+        ok = *ends[i] < 0 || open_pipe(pipes[i]) == 0;
     }
-    if (ok && has_input) {
 #if defined(F_SETNOSIGPIPE)
-        ok = fcntl(ins[1], F_SETNOSIGPIPE, 1) == 0;
+    ok = ok && (*ends[0] < 0 || fcntl(pipes[0][1], F_SETNOSIGPIPE, 1) == 0);
 #endif
-        ok = ok && fcntl(ins[1], F_SETFL, O_NONBLOCK) == 0;
-    }
+    int failed = !ok ? errno : input ? feed(&pipes[0][1], *input) : 0;
     *pid = -1;
-    if (ok) {
-        *c = (Child){ c->path, c->dir, c->argv, c->env, ins[0], outs[1], errs[1], reports[1] };
+    if (!failed) {
+        c->in = pipes[0][0];
+        c->out = pipes[1][1];
+        c->err = pipes[2][1];
+        c->report = report[1];
         *pid = fork();
         if (*pid == 0) {
             run_child(c);
         }
+        failed = *pid < 0 ? errno : 0;
     }
-    int failed = *pid < 0 ? errno : 0;
     pthread_mutex_unlock(&fork_mu);
-    close_fd(&ins[0]);
-    close_fd(&outs[1]);
-    close_fd(&errs[1]);
-    close_fd(&reports[1]);
-    if (*pid > 0) {
+    close_fd(&pipes[0][0]);
+    close_fd(&pipes[1][1]);
+    close_fd(&pipes[2][1]);
+    close_fd(&report[1]);
+    if (!failed) {
         /* exec closes the pipe, so this ends once the program runs, or could not. */
-        ssize_t r;
-        do {
-            r = read(reports[0], &failed, sizeof failed);
-        } while (r < 0 && errno == EINTR);
-        if (r == (ssize_t)sizeof failed) {
-            int status;
-            wait_for(*pid, &status, -1);
-        } else {
-            failed = 0;
+        int err;
+        if (aster_os_pipe_read(report[0], (uint8_t*)&err, sizeof err) == (int64_t)sizeof err) {
+            failed = err;
+            aster_os_wait(*pid, -1);
         }
     }
-    close_fd(&reports[0]);
-    if (failed) {
-        close_fd(&ins[1]);
-        close_fd(&outs[0]);
-        close_fd(&errs[0]);
+    close_fd(&report[0]);
+    for (int i = 0; i < 3; i++) {
+        int* end = &pipes[i][i == 0];
+        if (failed) {
+            close_fd(end);
+        }
+        *ends[i] = *end;
     }
-    *in = ins[1];
-    *out = outs[0];
-    *err = errs[0];
     return failed;
 }
 
-enum { SIGNALED = 1000, TIMED_OUT = 2000 }; /* as in command.aster */
-
-/* Runs a program until it ends. Returns its exit code, SIGNALED + a signal, or TIMED_OUT, or the negative of an error code if
-   it could not start. */
-int32_t aster_os_run(AsterStr path, const AsterStr* argv, size_t argc, const AsterStr* env, size_t env_count, AsterStr dir,
-                     AsterStr input, bool has_input, bool capture, uint64_t timeout_ms, AsterStr* out, AsterStr* err) {
-    int64_t deadline = timeout_ms == 0 || timeout_ms > INT32_MAX ? -1 : now_ms() + (int64_t)timeout_ms;
+/* Starts a program. Returns its process id, or the negative of an error code. For in, out and err see start. */
+int32_t aster_os_start(AsterStr path, const AsterStr* argv, size_t argc, const AsterStr* env, size_t env_count, AsterStr dir,
+                       AsterStr input, bool has_input, int32_t* in, int32_t* out, int32_t* err) {
     Child c = { .path = aster_cstr(path), .dir = aster_cstr(dir), .argv = c_strings(argv, argc) };
     char** vars = c_strings(env, env_count);
     int failed = c.path && c.dir && c.argv && vars ? 0 : EINVAL;
-    int in = -1, outs[2] = { -1, -1 };
     pid_t pid = -1;
     if (!failed) {
-        fflush(NULL); /* what was printed before comes before what the program prints */
+        /* What was printed before comes before what the program prints. Flushing stdin too would wait for a thread that reads it. */
+        fflush(stdout);
+        fflush(stderr);
+        int32_t* ends[] = { in, out, err };
         pthread_mutex_lock(&env_mu);
         c.env = merge_env(vars, env_count);
-        failed = start(&c, has_input, capture, &in, &outs[0], &outs[1], &pid);
+        failed = start(&c, ends, has_input ? &input : NULL, &pid);
         pthread_mutex_unlock(&env_mu);
         free(c.env);
     }
     free(c.argv);
     free(vars);
-    if (failed) {
-        return -failed;
-    }
-
-    Buffer bufs[2] = { { 0 }, { 0 } };
-    if (aster_str_len(&input) == 0) {
-        close_fd(&in);
-    }
-    int status = 0;
-    bool ended = exchange(&in, &outs[0], &outs[1], aster_str_ptr(&input), aster_str_len(&input), bufs, deadline) &&
-                 wait_for(pid, &status, deadline);
-    if (!ended) {
-        kill(pid, SIGKILL);
-        wait_for(pid, &status, -1);
-    }
-    close_fd(&in);
-    AsterStr* results[] = { out, err };
-    for (int i = 0; i < 2; i++) {
-        close_fd(&outs[i]);
-        if (bufs[i].used > 0) {
-            *results[i] = aster_str_from_bytes((const uint8_t*)bufs[i].data, bufs[i].used);
-        }
-        free(bufs[i].data);
-    }
-    return !ended ? TIMED_OUT : WIFSIGNALED(status) ? SIGNALED + WTERMSIG(status) : WEXITSTATUS(status);
+    return failed ? -failed : pid;
 }

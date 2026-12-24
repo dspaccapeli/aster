@@ -233,7 +233,7 @@ Monotonic clock (`Instant`), wall clock (`SystemTime`), and non-negative time sp
 
 ## `std/os`
 
-Process arguments, environment variables, working directory, and exit.
+Process arguments, environment variables, working directory, exit, and other programs.
 
 | Item | Description |
 | :--- | :--- |
@@ -246,11 +246,11 @@ Process arguments, environment variables, working directory, and exit.
 | `executable() -> Result<str, Error>` | The path of the program that is running |
 | `find_program(name: str) -> Option<str>` | The path of a program, looked up in `$PATH` unless `name` has a `/` |
 | `exit(code: i32)` | Flushes stdio and terminates immediately with `code` |
-| `Error` | `op()` (`Cwd`, `Chdir`, `SetEnv`, `UnsetEnv`, `Run`, `Executable`) and `code()`, implements `core.Display` |
+| `Error` | `op()` (`Cwd`, `Chdir`, `SetEnv`, `UnsetEnv`, `Run`, `Wait`, `Kill`, `Read`, `Write`, `Executable`) and `code()`, implements `core.Display` |
 
 ### `Command`
 
-Runs another program and waits until it ends. It is started directly and not through a shell, so an argument can hold spaces, quotes or `*`.
+Runs another program. It is started directly and not through a shell, so an argument can hold spaces, quotes or `*`.
 
 ```sway
 var cc = os.Command.new("cc")
@@ -264,12 +264,37 @@ if !out.exit.is_ok() { io.eprint(out.stderr) }
 | `Command.new(program)` | A name to look up in `$PATH`, or a path |
 | `arg(a)`, `args(more: Slice<str>)` | Adds arguments |
 | `env(name, value)`, `dir(path)`, `input(data)` | Sets an environment variable on top of this process's own, the working directory, and what the program reads from its standard input |
-| `timeout_ms(ms)` | Kills the program if it runs for longer |
-| `run() -> Result<Exit, Error>` | Runs it with this process's own standard output and error |
-| `output() -> Result<Output, Error>` | Runs it and returns its `exit`, `stdout` and `stderr` |
+| `timeout_ms(ms)` | Kills the program if it runs for longer. After `start`, it is `wait` or `output` that does so |
+| `run() -> Result<Exit, Error>` | Runs it until it ends, with this process's own standard output and error |
+| `output() -> Result<Output, Error>` | Runs it until it ends and returns its `exit`, `stdout` and `stderr` |
+| `start(piped: Slice<Stream>) -> Result<Child, Error>` | Starts it and returns while it runs, with a pipe for each of the streams `Stdin`, `Stdout` and `Stderr` in `piped` |
 | `enum Exit { Code(i32), Signal(i32), TimedOut }` | How it ended. `is_ok()` is true for `Code(0)` |
 
-An `Error` means that the program could not start. A `Command` can run any number of times, also in several threads at once.
+An `Error` from these means that the program could not start. A `Command` can run any number of times, also in several threads at once.
+
+### `Child`
+
+A program that runs in the background.
+
+```sway
+var server = os.Command.new("./server").start([os.Stream.Stdout])?
+var log = server.stdout.take().unwrap()
+io.print(log.read(4096)?) // waits until it writes something
+server.terminate()?
+let exit = server.wait()?
+```
+
+| Item | Description |
+| :--- | :--- |
+| `stdin`, `stdout`, `stderr` | An `Option<Pipe>` each. `take()` moves one out, for instance to read it in another thread |
+| `wait() -> Result<Exit, Error>` | Waits until it ends. Closes `stdin` first |
+| `wait_ms(ms) -> Result<Option<Exit>, Error>` | Waits for that long at most. `None` means that it still runs |
+| `output() -> Result<Output, Error>` | Waits until it ends and returns what it wrote to its pipes. Closes `stdin` first |
+| `terminate()`, `kill()` | Asks it to end (SIGTERM), or ends it at once (SIGKILL). Neither waits, or reaches programs that it started itself |
+| `id() -> i32` | Its process id |
+| `Pipe` | `read(max)` returns what is there, or `""` at the end; `read_all()`, `write(data)`. Implements `io.Reader` and `io.Writer`. Dropping it closes it |
+
+Dropping a `Child` closes its pipes and lets the program go on, also after this process ends. A program cannot go on while a pipe that it writes to is full, so read `stdout` and `stderr` before `wait`, or use `output`, which reads both. To run several programs at once, `start` them all and then call `output` on each.
 
 ## `std/fs`
 
