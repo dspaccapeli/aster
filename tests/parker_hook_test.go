@@ -19,7 +19,7 @@ func TestRuntimeParkerHookContract(t *testing.T) {
 #include "runtime.h"
 #include <stdatomic.h>
 
-#if ASTER_RUNTIME_ABI != 1
+#if ASTER_RUNTIME_ABI != 2
 #error "unexpected ASTER_RUNTIME_ABI"
 #endif
 

@@ -553,6 +553,250 @@ false
 `)
 }
 
+const reusableAsSinkOutput = `~argument
+argument 8
+~counted
+counted 3
+~temporary
+temporary 9
+~unused
+~variable
+variable 8
+~replaced
+~replacement
+replacement 1
+~result
+result 6
+~field
+field dropped
+~generic
+generic 7
+~given
+~captured
+captured 13
+~kept by generic code
+~option
+option 1
+~last in a Vec
+last 1
+~nested
+nested 6
+~chain
+chain 5
+~returned early
+thread 11
+~on a thread
+thread 11
+~eaten
+named 5
+~in a Vec
+~kept and unused
+`
+
+// An owned fn or inout fn can be used wherever an owned sink fn is expected, also after it was called. It moves there, and
+// what it captured is dropped once: after the call, or with a sink fn that is never called.
+func TestReusableCallablesAsSinkFns(t *testing.T) {
+	runClosureProgram(t, map[string]string{
+		"lib/lib.aster": `
+pub struct Job { pub run: sink fn() -> i32 }
+pub fn run(sink f: sink fn() -> i32) -> i32 { return f() }
+pub fn run_t<T>(sink f: sink fn() -> T) -> T { return f() }
+pub fn ignore(sink f: sink fn() -> i32) {}
+pub fn once<T>(sink f: fn(sink T) -> i32) -> sink fn(sink T) -> i32 { return f }
+pub fn keep<T>(sink x: T) -> sink fn(i32) -> bool {
+    let f: fn(i32) -> bool = [sink x] |n| n > 0
+    f(1)
+    return f
+}
+`,
+		"app/main.aster": `
+import "lib"
+import "std/io"
+import "std/thread"
+import "std/vec"
+
+struct Res { name: str }
+impl Drop for Res { fn drop(inout self) { io.print("~")
+    io.println(self.name) } }
+fn res(name: str) -> Res { return Res { name: name } }
+fn eat(sink r: Res) -> i32 { return r.name.len() as i32 }
+
+fn length(name: str) -> fn() -> i32 {
+    let r = res(name)
+    return [sink r] || r.name.len() as i32
+}
+fn count(name: str) -> inout fn() -> i32 {
+    let r = res(name)
+    let n = 0
+    return [sink r, sink n] || {
+        n += 1
+        return n
+    }
+}
+fn as_result(sink f: fn() -> i32) -> sink fn() -> i32 { return f }
+fn fail() -> Result<i32, str> { return Result.Err("no") }
+fn two(sink f: sink fn() -> i32, n: i32) -> i32 { return f() + n }
+fn early() -> Result<i32, str> {
+    let f = length("returned early")
+    return Result.Ok(two(f, fail()?))
+}
+fn show(what: str, n: i32) { io.print(what)
+    io.print(" ")
+    io.println(n) }
+
+fn main() -> i32 {
+    let a = length("argument")
+    a()
+    show("argument", lib.run(a))
+    var b = count("counted")
+    b()
+    b()
+    show("counted", lib.run(b))
+    show("temporary", lib.run(length("temporary")))
+    let c = length("unused")
+    lib.ignore(c)
+
+    let d: sink fn() -> i32 = length("variable")
+    show("variable", d())
+    var e: sink fn() -> i32 = length("replaced")
+    e = count("replacement")
+    show("replacement", e())
+    let f = length("result")
+    let g = as_result(f)
+    show("result", g())
+    let h = length("field")
+    lib.Job { run: h }
+    io.println("field dropped")
+
+    let i = length("generic")
+    show("generic", lib.run_t(i))
+    let j = res("captured")
+    let with: fn(sink Res) -> i32 = [sink j] |r| eat(r) + j.name.len() as i32
+    let k = lib.once(with)
+    show("captured", k(res("given")))
+    let l = lib.keep(res("kept by generic code"))
+    l(1)
+    let m = lib.keep(res("kept and unused"))
+
+    let n = count("option")
+    var o: Option<sink fn() -> i32> = Option.Some(n)
+    let p = o.take().unwrap()
+    show("option", p())
+    let q = length("in a Vec")
+    var v = vec.Vec<sink fn() -> i32>.new()
+    v.push(q)
+    v.push(count("last in a Vec"))
+    show("last", v.pop().unwrap()())
+
+    let r = length("nested")
+    let s: sink fn() -> i32 = [sink r] || lib.run(r)
+    show("nested", s())
+    let t = length("chain")
+    var u: inout fn() -> i32 = t
+    u()
+    let w: sink fn() -> i32 = u
+    show("chain", w())
+    early()
+
+    let x = "on a thread"
+    let y: @sendable fn() -> i32 = [sink x] || x.len() as i32
+    y()
+    show("thread", thread.spawn(y).join())
+    let z = res("on a thread")
+    var aa: @sendable inout fn() -> i32 = [sink z] || z.name.len() as i32
+    aa()
+    show("thread", thread.spawn(aa).join())
+    let named: fn(sink Res) -> i32 = eat
+    let bb: sink fn(sink Res) -> i32 = named
+    show("named", bb(res("eaten")))
+    return 0
+}
+`,
+	}, reusableAsSinkOutput)
+}
+
+// C that is given a sink fn ends it with aster_owned_fn_called after the call: the closure has dropped its captures by
+// then, and this frees its environment. One that is dropped without a call drops them itself.
+func TestSinkFnCalledByC(t *testing.T) {
+	runClosureProgram(t, map[string]string{
+		"app/c.h": `#include "runtime.h"
+void run_once(void* f, void* out);
+`,
+		"app/c.c": `#include "c.h"
+void run_once(void* f, void* out) {
+    AsterOwnedClosure c = *(AsterOwnedClosure*)f;
+    ((void (*)(void*, void*))c.fn)(c.env, out);
+    aster_owned_fn_called(&c);
+}
+`,
+		"app/main.aster": `
+import "std/io"
+extern "C" fn run_once(f: Ptr<unit>, out: Ptr<unit>)
+struct Res { name: str }
+impl Drop for Res { fn drop(inout self) { io.print("~")
+    io.println(self.name) } }
+fn eat(sink r: Res) -> i32 { return r.name.len() as i32 }
+fn in_c(sink f: @sendable sink fn() -> i32) -> i32 {
+    unsafe {
+        let p = Ptr<@sendable sink fn() -> i32>.alloc(1)
+        let out = Ptr<i32>.alloc(1)
+        p.write(f)
+        run_once(p.as_raw(), out.as_raw())
+        let n = out.take()
+        p.free()
+        out.free()
+        return n
+    }
+}
+fn main() -> i32 {
+    let a = Res { name: "given away" }
+    io.println(in_c([sink a] || eat(a)))
+    let b = Res { name: "read" }
+    io.println(in_c([sink b] || b.name.len() as i32))
+    io.println(in_c(|| 3))
+    let c = Res { name: "never called" }
+    let f: sink fn() -> i32 = [sink c] || eat(c)
+    return 0
+}
+`,
+	}, "~given away\n10\n~read\n4\n3\n~never called\n")
+}
+
+// C may build an owned fn. Used as a sink fn it is like any other, since what frees it is told that it was called.
+func TestFnBuiltByCAsSinkFn(t *testing.T) {
+	runClosureProgram(t, map[string]string{
+		"app/c.h": `#include "runtime.h"
+AsterOwnedClosure adder(int32_t n);
+`,
+		"app/c.c": `#include "c.h"
+static void add(void* env, void* out, const void* x) { *(int32_t*)out = *(int32_t*)env + *(const int32_t*)x; }
+static void drop(void* env, bool called) {
+    (void)called;
+    aster_free(env);
+}
+AsterOwnedClosure adder(int32_t n) {
+    int32_t* env = (int32_t*)aster_alloc(sizeof(int32_t));
+    *env = n;
+    return (AsterOwnedClosure){ (void (*)(void))add, env, drop };
+}
+`,
+		"app/main.aster": `
+import "std/io"
+extern "C" fn adder(n: i32) -> fn(i32) -> i32
+fn once(sink f: sink fn(i32) -> i32) -> i32 { return f(1) }
+fn main() -> i32 {
+    unsafe {
+        let f = adder(10)
+        io.println(f(5))
+        io.println(once(f))
+        let unused: sink fn(i32) -> i32 = adder(20)
+    }
+    return 0
+}
+`,
+	}, "15\n11\n")
+}
+
 const callablePrelude = `import "std/core"
 import "std/io"
 import "std/map"
@@ -786,8 +1030,24 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
  keep_send(f)`), `argument 1 to "keep_send" has type fn() -> unit, expected @sendable inout fn() -> unit`},
 		{"an optional fn as an optional inout fn", `fn a(sink f: Option<fn()>) { let g: Option<inout fn()> = f }`, `with value of type Option<fn() -> unit>`},
 		{"a pointer to an fn as one to an inout fn", `fn a(p: Ptr<fn()>) { let q: Ptr<inout fn()> = p }`, `with value of type Ptr<fn() -> unit>`},
-		{"fn to owned sink fn", m(`let f: fn() = || {}
- run_sink(f)`), `argument 1 to "run_sink" has type fn() -> unit, expected sink fn() -> unit`},
+		{"an fn used after it became a sink fn", m(`let f: fn() = || {}
+ run_sink(f)
+ f()`), `use of moved value "f"`},
+		{"an fn that becomes a sink fn in a loop", m(`let f: fn() = || {}
+ for i in 0..2 { run_sink(f) }`), `cannot move variable "f" defined outside loop`},
+		{"an fn in a struct as a sink fn", `struct S { f: fn() }
+` + m(`let s = S { f: || {} }
+ run_sink(s.f)`), `partial move out of struct field "f" is not allowed`},
+		{"a lent fn as a sink fn", `fn e(f: fn()) { run_sink(f) }`, lent("f")},
+		{"a lent inout fn as a sink fn", `fn e(f: inout fn()) -> sink fn() { return f }`, lent("f")},
+		{"an fn as an @sendable sink fn", m(`let f: fn() -> i32 = || 1
+ let h = thread.spawn(f)`), `argument 1 to "spawn" has type fn() -> i32, expected @sendable sink fn() -> T`},
+		{"an fn variable where a sink fn may be put in", `fn slot_once(inout f: sink fn()) {}
+` + m(`var f: fn() = || {}
+ slot_once(inout f)`), `argument 1 to "slot_once" has type fn() -> unit, expected sink fn() -> unit`},
+		{"a Vec of fns as one of sink fns", `fn a(sink v: vec.Vec<fn()>) -> vec.Vec<sink fn()> { return v }`, `cannot return value of type std/vec.Vec<fn() -> unit>`},
+		{"a callback that keeps an fn as one that keeps a sink fn", `fn hi(f: fn(sink (sink fn()))) {}
+` + m(`hi(keep)`), `function "keep" is fn(sink (fn() -> unit)) -> unit, but fn(sink (sink fn() -> unit)) -> unit is expected`},
 		{"sink fn to fn", m(`let f: sink fn() = || {}
  run(f)`), `a sink fn is used up by its call, so it cannot be passed as fn() -> unit, which may be called more than once`},
 		{"sink fn to a lent inout fn", m(`var f: sink fn() = || {}
@@ -1014,6 +1274,11 @@ fn five() -> i32 { return 5 }
  let f: fn(i32) -> i32 = [sink k] |x| x + k
  var g: inout fn(i32) -> i32 = f
  g(1)`, 1},
+		{"an fn and an inout fn used as sink fns", `let k = 1
+ let f: fn() -> i32 = [sink k] || k
+ var g: inout fn() -> i32 = [sink k] || { k += 1
+ return k }
+ let n = f() + g() + once(f) + once(g)`, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, diags, err := driver.CheckSource("t.aster", []byte(pre+callableMain(tc.body)))

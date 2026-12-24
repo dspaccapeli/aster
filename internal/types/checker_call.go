@@ -473,7 +473,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			got = c.checked.InternFn(got.Kind, p.Type.Invoke, p.Type.Sendable, got.FnParams, got.FnReturn)
 		}
 		if !c.unify(p.Type, got, bindings) {
-			c.argMismatch(a, i, sig.Name, p.Mode, got, c.checked.Substitute(p.Type, bindings))
+			c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, c.checked.Substitute(p.Type, bindings))
 		}
 	}
 
@@ -589,7 +589,7 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 		p := sig.Params[i+paramOffset]
 		got := c.checkArg(e, i, p, p.Type, sig.Name)
 		if p.Type != nil && p.Type != Invalid && got != Invalid && got != p.Type {
-			c.argMismatch(a, i, sig.Name, p.Mode, got, p.Type)
+			c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, p.Type)
 		}
 	}
 }
@@ -614,15 +614,6 @@ func (c *Checker) checkArg(e ast.Expr, i int, p ParamInfo, want *Type, fnName st
 		return c.lend(a, i, mode, got, p.Type, fnName)
 	}
 	return got
-}
-
-// argMismatch reports argument i of a call of fnName, which has type got where a parameter of this mode wants want.
-func (c *Checker) argMismatch(a ast.ExprID, i int, fnName string, mode ast.ParamMode, got, want *Type) {
-	hint := ""
-	if got.Kind == KindFnOwned && want.Kind == KindFnOwned && got.Invoke != ast.ModeSink && want.Invoke == ast.ModeSink && mode == ast.ModeSink {
-		hint = "; to use it as one, wrap it in a closure that owns it, as in `[sink f] || f()`"
-	}
-	c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s%s", i+1, fnName, got, want, hint)
 }
 
 // checkArgMode checks that argument i, at a, is written with the keyword that its parameter's mode asks for: `inout` for

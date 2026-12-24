@@ -496,8 +496,8 @@ result must be exactly those of the type. It is move-only like any other, but th
 | :--- | :--- | :--- |
 | `fn` | a lent `inout fn` | Yes, written `f`. It need not be a `var`, since nothing changes |
 | `fn` | an owned `inout fn` | Yes, it moves |
+| `fn`, `inout fn` | an owned `sink fn` | Yes, it moves. What can be called often can be called once |
 | `@sendable fn` and so on | the same without `@sendable` | Yes, lent or moved |
-| `fn`, `inout fn` | an owned `sink fn` | No; wrap it: `[sink f] \|\| f()` |
 | `inout fn` | `fn` | No: its calls change what it holds |
 | `sink fn` | `fn`, `inout fn` | No: they may be called again |
 | lent | owned | No |
@@ -545,8 +545,9 @@ code that knows the types can call each other's closures.
 - A lent callable is `AsterClosure { fn, env }` (`runtime.h`). `env` is a struct on the stack of the function that wrote
   the closure, with a pointer to each borrowed variable and the value of each one taken.
 - An owned callable is `AsterOwnedClosure { fn, env, drop_env }`. `env` is one heap block with the values, and
-  `drop_env` drops them and frees it. Calling it allocates nothing. A `sink fn` moves its captures out of `env` and
-  frees it first. A closure that holds nothing, such as a function's name, has no `env`.
+  `drop_env` drops them and frees it. Calling it allocates nothing. A `sink fn` moves its captures out of `env`, and
+  whoever called it then has `drop_env` free the block alone. A closure that holds nothing, such as a function's name,
+  has no `env`.
 - In generic code, `env` also holds the function's descriptors and witness tables (§8.2). For an owned one, those that
   generic code built on its stack are copied first, once per type for the whole program, since the closure may outlive
   the call.

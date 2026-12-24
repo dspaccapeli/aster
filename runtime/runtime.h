@@ -3,7 +3,7 @@
 
 /* Version of the C extension ABI exposed to external companion .c packages (AsterStr, AsterOwnedClosure,
    aster_type_keep, AsterParkerOps / aster_parker_*). Bump on any incompatible change. */
-#define ASTER_RUNTIME_ABI 1
+#define ASTER_RUNTIME_ABI 2
 
 /* POSIX and BSD interfaces (clock_gettime, getaddrinfo, MAP_ANONYMOUS, ...), which glibc hides under a strict
    -std=c11. Every generated file and every C file of the runtime includes this header before any other. */
@@ -57,13 +57,22 @@ typedef struct {
 } AsterClosure;
 
 /* A callable value (`fn`, `inout fn` or `sink fn`), which owns its captures: `env` is a heap block holding them, or
-   NULL if there are none, and `drop_env` drops them and frees it. The body of a sink fn takes the captures and frees
-   `env` itself, so calling one uses it up. The first two fields match AsterClosure, so the others can be lent. */
+   NULL if there are none, and `drop_env` drops them and frees it. The body of a sink fn takes the captures but leaves
+   `env`: whoever calls one then calls aster_owned_fn_called, which passes `called` as true, so that only `env` is freed.
+   An fn or inout fn keeps its captures when it is called, so its `drop_env` ignores `called` and drops them. The first
+   two fields match AsterClosure, so the others can be lent. */
 typedef struct {
     void (*fn)(void);
     void* env;
-    void (*drop_env)(void*);
+    void (*drop_env)(void*, bool called);
 } AsterOwnedClosure;
+
+/* Ends a sink fn that has been called. Its caller does this right after the call. */
+static inline void aster_owned_fn_called(AsterOwnedClosure* c) {
+    if (c->drop_env) {
+        c->drop_env(c->env, true);
+    }
+}
 
 /* Any function, and how to define the body of a generic function, so that each version of it gets its own: see
    internal/codegen/pertype.go. gcc is only asked to inline it, since it gives an error where it cannot, as for a body
@@ -455,7 +464,7 @@ static const AsterTypeInfo aster_ti_closure = { sizeof(AsterClosure), _Alignof(A
 
 static inline void aster_owned_fn_drop(AsterOwnedClosure* c) {
     if (c->drop_env) {
-        c->drop_env(c->env);
+        c->drop_env(c->env, false);
     }
 }
 static inline void aster_owned_fn_drop_ti(const AsterTypeInfo* ti, void* p) {

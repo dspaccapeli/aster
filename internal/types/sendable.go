@@ -300,11 +300,12 @@ func (c *Checker) weakened(got, want *Type) *Type {
 }
 
 // weakensTo reports whether a callable like t can be kept as one like want, whatever their parameters: an @sendable one
-// as one that is not, and an owned fn as an inout fn, whose holder may call it in fewer places. One that is lent as an
-// inout fn goes through lend.
+// as one that is not, and an owned one as one whose holder may call it less freely, from fn to inout fn to sink fn. One
+// that is lent as an inout fn goes through lend.
 func (t *Type) weakensTo(want *Type) bool {
 	if !t.isCallable() || t.Kind != want.Kind || want.Sendable && !t.Sendable {
 		return false
 	}
-	return t.Invoke == want.Invoke || t.Kind == KindFnOwned && t.Invoke == ast.ModeLet && want.Invoke == ast.ModeInout
+	return t.Invoke == want.Invoke ||
+		t.Kind == KindFnOwned && (want.Invoke == ast.ModeSink || t.Invoke == ast.ModeLet && want.Invoke == ast.ModeInout)
 }
