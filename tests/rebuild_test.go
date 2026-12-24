@@ -156,7 +156,7 @@ pub fn get() -> i32 {
 			want: []string{"a"}, code: 6, was: 5,
 		},
 		{
-			name: "how a default is written, with the same value",
+			name: "how a default of the same value is written",
 			a:    "pub struct C<T> { pub x: T, pub y: i32 = 5 }\n", edited: "pub struct C<T> { pub x: T, pub y: i32 = 2 + 3 }\n",
 			b:    `pub fn get() -> i32 { return a.C<bool> { x: true }.y }`,
 			app:  `fn main() -> i32 { return b.get() }`,
