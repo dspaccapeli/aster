@@ -115,6 +115,6 @@ func withHeaderHint(err error) error {
 	if !slices.ContainsFunc(undeclared, func(s string) bool { return strings.Contains(err.Error(), s) }) {
 		return err
 	}
-	return fmt.Errorf("%s\nnote: a C header must declare every extern \"C\" function. Set the library's headers in %s: link = [{ name = \"openssl\", headers = [\"openssl/ssl.h\"] }]. For the package's own .c files, put a .h file next to them",
+	return fmt.Errorf("%s\nnote: a C header must declare every extern \"C\" function. Set the library's headers in %s: link = [{ name = \"openssl\", headers = [\"openssl/ssl.h\"] }]. For .c files and ready-built libraries in the package, put a .h file beside its .aster files",
 		strings.TrimRight(err.Error(), "\n"), pkg.ManifestFile)
 }

@@ -134,6 +134,10 @@ func Fetch(projectDir, globalCacheDir string) (*Lockfile, error) {
 				_ = os.RemoveAll(tmpDir)
 				return nil, fmt.Errorf("fetch %s: %w", item.name, err)
 			}
+			if err := removeUnpinned(tmpDir); err != nil {
+				_ = os.RemoveAll(tmpDir)
+				return nil, fmt.Errorf("clean %s: %w", item.name, err)
+			}
 			sum, err := HashDir(tmpDir)
 			if err != nil {
 				_ = os.RemoveAll(tmpDir)
@@ -256,11 +260,7 @@ func fetchGit(spec DepSpec, destDir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD: %w", err)
 	}
-	rev := strings.TrimSpace(string(revOut))
-	if err := os.RemoveAll(filepath.Join(destDir, ".git")); err != nil {
-		return "", err
-	}
-	return rev, nil
+	return strings.TrimSpace(string(revOut)), nil
 }
 
 func fetchTarball(urlStr, destDir string) error {
@@ -339,6 +339,23 @@ func fetchTarball(urlStr, destDir string) error {
 	return nil
 }
 
+// removeUnpinned removes from dir what HashDir would leave out.
+func removeUnpinned(dir string) error {
+	return filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || path == dir || !unpinned(d.Name()) {
+			return walkErr
+		}
+		if err := os.RemoveAll(path); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return filepath.SkipDir
+		}
+		return nil
+	})
+}
+
+// copyDir copies all that HashDir counts.
 func copyDir(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -348,12 +365,22 @@ func copyDir(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(dst, rel)
-		if d.IsDir() {
-			if d.Name() == ".git" || d.Name() == ".aster-cache" {
+		if path != src && unpinned(d.Name()) {
+			if d.IsDir() {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
 			return os.MkdirAll(target, 0755)
+		}
+		if d.Type()&fs.ModeSymlink != 0 {
+			to, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			return os.Symlink(to, target)
 		}
 		if !d.Type().IsRegular() {
 			return nil

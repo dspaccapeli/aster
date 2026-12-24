@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 )
@@ -24,8 +25,8 @@ type linkInput struct {
 
 // linkIfChanged links objs into outBin unless outBin is what the same link made last time: same objects, built from the
 // same inputs, same options, and outBin untouched since. It reports whether it linked. The record of the last link
-// lives in cacheDir. A program that links installed C libraries, which libFlags name, is linked every time: nothing here
-// would notice that one of them was upgraded in place.
+// lives in cacheDir. libFlags name the C libraries. A program that links installed ones is linked every time: nothing
+// here would notice that one of them was upgraded in place. One that comes with a package is a file like any object.
 //
 // It links into a temporary file next to outBin and renames it into place, so a program that is running, or another
 // build of the same program, never sees half a file. An outBin that exists and is not a regular file, such as
@@ -35,7 +36,8 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, l
 	if err != nil {
 		return false, err
 	}
-	key, err := linkKey(cfg, toolchain, objs, absOut)
+	libs, installed := libFiles(libFlags)
+	key, err := linkKey(cfg, toolchain, append(slices.Clone(objs), libs...), absOut)
 	if err != nil {
 		return false, err
 	}
@@ -55,7 +57,7 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, l
 		}
 		return true, nil
 	}
-	if rec, err := os.ReadFile(recordPath); err == nil && len(libFlags) == 0 {
+	if rec, err := os.ReadFile(recordPath); err == nil && !installed {
 		if stamp, ok := fileStamp(absOut); ok && string(rec) == key+"\n"+stamp {
 			return false, nil
 		}
@@ -80,10 +82,23 @@ func linkIfChanged(cfg CCConfig, toolchain, cacheDir string, objs []linkInput, l
 		afterLinkRename(absOut)
 	}
 	// The record is only an optimization: if it cannot be written, the next build links again.
-	if stamped && len(libFlags) == 0 && os.MkdirAll(filepath.Dir(recordPath), 0755) == nil {
+	if stamped && !installed && os.MkdirAll(filepath.Dir(recordPath), 0755) == nil {
 		_ = os.WriteFile(recordPath, []byte(key+"\n"+stamp), 0644)
 	}
 	return true, nil
+}
+
+// libFiles returns the libraries that libFlags name by their files, and whether there are flags of other kinds, which
+// lead to installed libraries.
+func libFiles(libFlags []string) (files []linkInput, installed bool) {
+	for _, flag := range libFlags {
+		if !filepath.IsAbs(flag) {
+			installed = true
+			continue
+		}
+		files = append(files, linkInput{path: flag, identity: "library"})
+	}
+	return files, installed
 }
 
 // linkKey identifies a link by everything that goes into it. Each object counts by what it was built from, and by its

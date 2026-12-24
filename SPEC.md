@@ -920,15 +920,25 @@ allow_unsafe = ["@aster/task"]
 
 - An import is `std/<name>`, `@org/name` (or `@org/name/subpkg`), or a path relative to the project root.
 - `aster fetch` downloads `git` and `url` dependencies and pins each by SHA-256 in `aster.lock`; `aster vendor` copies the locked
-  sources into `vendor/`. `build` and `check` never use the network, and no dependency can run code during a build.
+  sources into `vendor/`. The hash covers every file, and the target of every symlink. Aster drops anything named `.git`,
+  `.aster-cache` or `.DS_Store`. `build` and `check` never use the network, and no dependency can run code during a build.
 - An external package, direct or indirect, that uses `unsafe`, `extern "C"`, companion `.c` files or `link` is an error unless
   the **root** `aster.pkg` lists it in `allow_unsafe`. `unsafe impl Sendable` counts too (§6.3).
-- `link = ["sqlite3", "openssl"]` names installed C libraries. Aster uses `pkg-config` to compile the generated wrappers and
-  companion C files and to link the program. If `pkg-config` is missing or the library is unknown, Aster tries `-l<name>`
-  for unversioned libraries. A dependency names its libraries in its own `aster.pkg`. Programs that import it link them too.
-- `link = ["openssl >= 3.0, < 4"]` limits the version. Either bound may be omitted. The build fails if `pkg-config` cannot
-  resolve the library within those bounds. `aster.lock` does not pin installed libraries.
-- A `link` entry can also specify the headers for one library (§7.2).
+- `link` names the C libraries that the project's packages call. A dependency names its libraries in its own `aster.pkg`.
+  Programs that import it link them too. An entry can also specify the headers of an installed library (§7.2).
+  - `link = ["sqlite3", "openssl"]` names installed libraries. Aster asks `pkg-config` how to compile the generated wrappers
+    and companion C files and to link the program. If `pkg-config` is not installed, Aster reads the library's `.pc` file
+    itself, from `$PKG_CONFIG_PATH`, then from `$PKG_CONFIG_LIBDIR` or, if that is not set, the `lib` and `share`
+    directories of `/usr/local`, `/usr` and, on macOS, `/opt/homebrew`. If nothing describes the library, Aster tries
+    `-l<name>` for unversioned libraries. When a build fails and the linker cannot find such a library, the error names it.
+  - `link = ["openssl >= 3.0, < 4"]` limits the version. Either bound may be omitted. The build fails if the library cannot
+    be resolved within those bounds. `aster.lock` does not pin installed libraries.
+  - `link = [{ name = "rx", path = "native" }]` names a library that comes with the package, ready-built, so that whoever
+    imports it need not have it or the language it is written in. `path` is a directory beside `aster.pkg` that holds a
+    static library for each platform: `native/darwin-arm64/librx.a`, `native/linux-amd64/librx.a` and so on. The build fails
+    on a platform that has none, and if two packages bring different libraries of one name. For a dependency,
+    `aster.lock` pins these files with the rest of its contents, and the `allow_unsafe` error says that it contains one. Such
+    a library has no version limits and no `headers`: its header goes beside the `.aster` files.
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/` on Linux and
   `~/Library/Caches/aster/` on macOS (`$ASTER_CACHE_DIR` overrides it).
 - `$ASTER_HOME` is the toolchain's home. `install.sh` puts the binary in `$ASTER_HOME/bin` (default `~/.aster/bin`).
@@ -948,7 +958,7 @@ An ordinary `extern "C"` function needs a C prototype. Use `f(void)` for a funct
 leaves the arguments unspecified. Aster checks the function's type in the generated wrapper, including declarations
 from system headers where the C compiler may suppress warnings.
 
-For each library named by a string, Aster looks for `name.h` and `name/name.h`, also trying the shorter name after
+For each installed library named by a string, Aster looks for `name.h` and `name/name.h`, also trying the shorter name after
 removing a leading `lib`. To override one library, use an inline table in `aster.pkg` before `[deps]`.
 
 ```toml
@@ -961,6 +971,12 @@ link = [
 Here Aster still discovers `sqlite3.h` automatically. The table requires a `name` with the same optional version bounds
 as a string entry and a nonempty `headers` list. Aster includes those installed headers in order and skips guessing for
 that library. Paths are relative to the C compiler's include directories.
+
+`extern "C"` is about how a function is called, not what it is written in. A static library from Rust (`#[no_mangle] extern "C"`,
+`crate-type = ["staticlib"]`), Zig (`export fn`), C++ (`extern "C"`) or Go (`//export`, `-buildmode=c-archive`) is called in the
+same way. Its header can sit beside the `.aster` files. A C++ library that uses the C++ runtime needs that linked too:
+`link = [{ name = "rx", path = "native" }, "c++"]`. The name `"c++"` stands for the platform's own runtime, which is
+`libstdc++` on Linux and `libc++` on macOS.
 
 When generating C wrappers, Aster also includes standard C headers and every `.h` file directly in the package directory.
 For companion C code, declare the function in a header beside the `.c` file and include that header in the `.c` file

@@ -23,6 +23,7 @@ link = [
         "openssl/crypto.h", "openssl/ssl.h", # both are required
     ]
     },
+    { name = "rx", path = "native/libs" },
 ]
 
 [deps]
@@ -45,6 +46,7 @@ link = [
 		{Name: "sqlite3", MinVersion: "3.40"},
 		{Name: "gtk+-3.0"},
 		{Name: "openssl", MinVersion: "3.0", BelowVersion: "4", Headers: []string{"openssl/crypto.h", "openssl/ssl.h"}},
+		{Name: "rx", Path: "native/libs"},
 	}
 	if !reflect.DeepEqual(m.Link, want) {
 		t.Fatalf("Link = %#v", m.Link)
@@ -93,6 +95,11 @@ func TestParseManifestErrors(t *testing.T) {
 		{"unsafe library header", `link = [{ name = "x", headers = ["../x.h"] }]`, "invalid C header"},
 		{"empty override", `link = [{ name = "x", headers = [] }]`, "headers"},
 		{"invalid header list", `link = [{ name = "x", headers = "x.h" }]`, "array"},
+		{"library path out of the package", `link = [{ name = "x", path = "../x" }]`, "invalid directory"},
+		{"absolute library path", `link = [{ name = "x", path = "/x" }]`, "invalid directory"},
+		{"library path without quotes", `link = [{ name = "x", path = native }]`, "path"},
+		{"headers of a library in the package", `link = [{ name = "x", path = "native", headers = ["x.h"] }]`, "beside its .aster files"},
+		{"version of a library in the package", `link = [{ name = "x >= 1", path = "native" }]`, "cannot have version limits"},
 		{"unknown link field", `link = [{ name = "x", header = ["x.h"] }]`, "unknown"},
 		{"duplicate link field", `link = [{ name = "x", name = "y", headers = ["x.h"] }]`, "duplicate"},
 		{"bad allow_unsafe", "allow_unsafe = [\"std/io\"]\n", "must start with '@'"},
@@ -137,6 +144,41 @@ func TestSplitScopedImport(t *testing.T) {
 		if _, _, ok := SplitScopedImport(bad); ok {
 			t.Fatalf("expected %q to be rejected", bad)
 		}
+	}
+}
+
+// Everything a dependency can use counts, wherever it is.
+func TestHashDirCoversAllFiles(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "native", "vendor"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	seen := make(map[string]string)
+	check := func(change string) {
+		t.Helper()
+		h, err := HashDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if other, dup := seen[h]; dup {
+			t.Fatalf("the hash is the same after %q and %q", other, change)
+		}
+		seen[h] = change
+	}
+	check("nothing")
+	lib, link := filepath.Join(dir, "native", "vendor", "libx.a"), filepath.Join(dir, "liby.a")
+	for _, text := range []string{"one", "two"} {
+		if err := os.WriteFile(lib, []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+		check("writing " + text)
+	}
+	for _, target := range []string{"native/vendor/libx.a", "elsewhere"} {
+		_ = os.Remove(link)
+		if err := os.Symlink(target, link); err != nil {
+			t.Fatal(err)
+		}
+		check("linking to " + target)
 	}
 }
 
