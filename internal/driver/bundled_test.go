@@ -85,6 +85,38 @@ func TestBundledLibrary(t *testing.T) {
 	}
 }
 
+// One manifest links the C++ runtime on every platform, though its name differs.
+func TestBundledCppLibrary(t *testing.T) {
+	cxx, err := exec.LookPath("c++")
+	if err != nil {
+		t.Skip("no C++ compiler")
+	}
+	root := bundleProject(t, "one")
+	dep := filepath.Join(root, "deps", "one")
+	src, obj := filepath.Join(t.TempDir(), "lib.cc"), filepath.Join(t.TempDir(), "lib.o")
+	body := "#include <string>\nextern \"C\" int greet_add(int a, int b) { return (int)(std::string(a, 'a') + std::string(b, 'b')).size(); }\n"
+	for file, text := range map[string]string{
+		src:                             body,
+		filepath.Join(dep, "aster.pkg"): `link = [{ name = "greet", path = "native" }, "c++"]`,
+	} {
+		if err := os.WriteFile(file, []byte(text), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib := filepath.Join(dep, "native", platform, "libgreet.a")
+	if err := os.Remove(lib); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range [][]string{{cxx, "-c", src, "-o", obj}, {"ar", "rcs", lib, obj}} {
+		if out, err := exec.Command(cmd[0], cmd[1:]...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %v\n%s", cmd, err, out)
+		}
+	}
+	if out := buildAndRunLinked(t, root); out != "42\n" {
+		t.Fatalf("got %q, want 42", out)
+	}
+}
+
 func TestBundledLibraryErrors(t *testing.T) {
 	build := func(root string) error {
 		opts := packageOptions(t)

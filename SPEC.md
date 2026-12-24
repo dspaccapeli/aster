@@ -974,8 +974,9 @@ that library. Paths are relative to the C compiler's include directories.
 
 `extern "C"` is about how a function is called, not what it is written in. A static library from Rust (`#[no_mangle] extern "C"`,
 `crate-type = ["staticlib"]`), Zig (`export fn`), C++ (`extern "C"`) or Go (`//export`, `-buildmode=c-archive`) is called in the
-same way. Its header can sit beside the `.aster` files. A C++ library that uses the C++ runtime needs that linked too: add
-`"stdc++"` to `link` on Linux, or `"c++"` on macOS.
+same way. Its header can sit beside the `.aster` files. A C++ library that uses the C++ runtime needs that linked too:
+`link = [{ name = "rx", path = "native" }, "c++"]`. The name `"c++"` stands for the platform's own runtime, which is
+`libstdc++` on Linux and `libc++` on macOS.
 
 When generating C wrappers, Aster also includes standard C headers and every `.h` file directly in the package directory.
 For companion C code, declare the function in a header beside the `.c` file and include that header in the `.c` file

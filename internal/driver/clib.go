@@ -85,6 +85,12 @@ var pkgConfigTool = "pkg-config"
 // an unknown, unconstrained library can fall back to -l.
 func resolveCLib(lib pkg.CLibrary) (cLib, error) {
 	name, req := lib.Name, lib.Requirement()
+	if req == "c++" { // the C++ runtime, whose name depends on the platform
+		if runtime.GOOS == "linux" {
+			name = "stdc++"
+		}
+		return cLib{ldflags: []string{"-l" + name}, undescribed: name}, nil
+	}
 	fallback := cLib{ldflags: []string{"-l" + name}, undescribed: name}
 	// It expects the name before each comparison, e.g. "openssl >= 3, openssl < 4".
 	query := strings.Replace(req, ", ", ", "+name+" ", 1)
