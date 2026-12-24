@@ -9,28 +9,6 @@ import (
 	"aster-lang/internal/pkg"
 )
 
-func TestAbsIncludeFlags(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	if err := os.Mkdir("inc", 0755); err != nil {
-		t.Fatal(err)
-	}
-	wd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	inc := filepath.Join(wd, "inc")
-	flags := []string{"-Iinc", "-I", "inc", "-isystem", "inc", "-isysteminc", "-I/usr/../usr/include", "-I=/x", "-Inone", "-DX=inc", "inc"}
-	want := []string{"-I" + inc, "-I", inc, "-isystem", inc, "-isystem" + inc, "-I/usr/../usr/include", "-I=/x", "-Inone", "-DX=inc", "inc"}
-	before := slices.Clone(flags)
-	if got := absIncludeFlags(flags); !slices.Equal(got, want) {
-		t.Errorf("got  %q\nwant %q", got, want)
-	}
-	if !slices.Equal(flags, before) {
-		t.Errorf("the flags it was given are now %q", flags)
-	}
-}
-
 // A C compiler that is given by a relative path runs in other directories too.
 func TestRelativeCompilerInOtherDirectory(t *testing.T) {
 	t.Chdir(t.TempDir())
@@ -46,11 +24,31 @@ func TestRelativeCompilerInOtherDirectory(t *testing.T) {
 	}
 }
 
-// clang and older gcc take what is before the first "=" for the old name.
-func TestLockedNamesInCacheWithEqualsSign(t *testing.T) {
-	p := &pkg.Package{ImportPath: "@acme/lib", DepName: "@acme/lib", SourceRoot: "/a=b/src/1234"}
-	want := []string{"-fdebug-prefix-map=@acme/lib/=/a=b/src/1234/"}
-	if got := lockedNameFlags(CCConfig{Compiler: "clang"}, p); !slices.Equal(got, want) {
-		t.Errorf("got %q, want %q", got, want)
+func TestLockedNameFlags(t *testing.T) {
+	compiler := func(command string) string {
+		path := filepath.Join(t.TempDir(), "gcc")
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+command+"\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	current, old := compiler("exit 0"), compiler(`case "$*" in *-fmacro-prefix-map*) exit 1;; esac`)
+	const debug, macro = "-fdebug-prefix-map=@acme/lib/=/src/1234/", "-fmacro-prefix-map=/src/1234/=@acme/lib/"
+	for _, tc := range []struct {
+		what, compiler, root string
+		cFiles, hFiles       []string
+		want                 []string
+	}{
+		{"C", current, "/src/1234", []string{"/src/1234/lib.c"}, nil, []string{debug, macro}},
+		{"a C header", current, "/src/1234", nil, []string{"/src/1234/lib.h"}, []string{debug, macro}},
+		{"no C", current, "/src/1234", nil, nil, []string{debug}},
+		{"C and an old compiler", old, "/src/1234", []string{"/src/1234/lib.c"}, nil, []string{debug}},
+		// clang and older gcc take what is before the first "=" for the old name.
+		{"= in the path", current, "/a=b/1234", []string{"/a=b/1234/lib.c"}, nil, []string{"-fdebug-prefix-map=@acme/lib/=/a=b/1234/"}},
+	} {
+		p := &pkg.Package{ImportPath: "@acme/lib", DepName: "@acme/lib", SourceRoot: tc.root, CFiles: tc.cFiles, HFiles: tc.hFiles}
+		if got := lockedNameFlags(CCConfig{Compiler: tc.compiler}, p); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: got %q, want %q", tc.what, got, tc.want)
+		}
 	}
 }

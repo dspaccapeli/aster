@@ -287,11 +287,17 @@ func debugFiles(t *testing.T, program string) []string {
 			if line.File == nil {
 				continue
 			}
-			if name := line.File.Name; filepath.IsAbs(name) {
-				seen[name] = true
-			} else {
-				seen[filepath.Join(dir, name)] = true
+			name := line.File.Name
+			if !filepath.IsAbs(name) {
+				name = filepath.Join(dir, name)
 			}
+			// debug/dwarf puts the directory of the compilation before some names that are absolute already.
+			if rest := strings.TrimPrefix(name, dir); filepath.IsAbs(rest) {
+				if _, err := os.Stat(rest); err == nil {
+					name = rest
+				}
+			}
+			seen[name] = true
 		}
 	}
 	var files []string
@@ -401,5 +407,61 @@ func TestSharedCodeIgnoresProjectHeaders(t *testing.T) {
 	}
 	if !slices.Contains(rep.Cached, "std/core") {
 		t.Errorf("std/core was not compiled by the first project: cached %v", rep.Cached)
+	}
+}
+
+// A C compiler that cannot rename what __FILE__ says still builds locked dependencies. Only their own C is named by path.
+func TestLockedCodeWithOldCCompiler(t *testing.T) {
+	cc := driver.ResolveCC("")
+	family := "clang"
+	if out, err := exec.Command(cc.Compiler, "--version").Output(); err != nil {
+		t.Fatal(err)
+	} else if !strings.Contains(string(out), "clang") {
+		family = "gcc"
+	}
+	old := filepath.Join(t.TempDir(), family)
+	script := "#!/bin/sh\ncase \"$*\" in *-fmacro-prefix-map*) echo 'unknown argument' >&2; exit 1;; esac\nexec '" + cc.Compiler + "' \"$@\"\n"
+	if err := os.WriteFile(old, []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	cache := t.TempDir()
+	opts := packageOptions(t)
+	opts.GlobalCacheDir, opts.CC = cache, old
+	rep := fromCheckout(t, panicProject(t, cache), "", opts)
+	for arg, want := range map[string]string{
+		"locked":   "@acme/lib/lib.aster:5: index 7 out of bounds",
+		"locked C": filepath.Join(cache, "src") + "/",
+	} {
+		out, _ := exec.Command(rep.OutputBin, arg).CombinedOutput()
+		if !strings.HasPrefix(string(out), "panic at "+want) {
+			t.Errorf("%s: got %q, want a panic at %q", arg, out, want)
+		}
+	}
+}
+
+// Directories that the environment gives for C headers may be relative to where the user is.
+func TestLockedCodeFindsHeadersFromWorkingDirectory(t *testing.T) {
+	tar := makeTarGz(t, "lib-1.0/", map[string]string{
+		"lib.aster": "extern \"C\" fn aster_acme_lib_value() -> i32\npub fn value() -> i32 { unsafe { return aster_acme_lib_value() } }\n",
+		"lib.c":     "#include \"runtime.h\"\n#include <installed.h>\nint32_t aster_acme_lib_value(void) { return INSTALLED; }\n",
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(tar) }))
+	defer srv.Close()
+	cache := t.TempDir()
+	project := writeProject(t, map[string]string{
+		"aster.pkg":                  fmt.Sprintf("allow_unsafe = [\"@acme/lib\"]\n[deps]\n\"@acme/lib\" = { url = \"%s/lib.tar.gz\" }\n", srv.URL),
+		"app/main.aster":             "import \"@acme/lib\"\nfn main() -> i32 { return lib.value() - 7 }\n",
+		"native/include/installed.h": "#define INSTALLED 7\n",
+	})
+	if _, err := pkg.Fetch(project, cache); err != nil {
+		t.Fatal(err)
+	}
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = cache
+	t.Chdir(project)
+	t.Setenv("CPATH", filepath.Join("native", "include"))
+	rep := fromCheckout(t, project, "", opts)
+	if out, err := exec.Command(rep.OutputBin).CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out)
 	}
 }

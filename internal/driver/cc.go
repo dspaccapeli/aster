@@ -139,6 +139,19 @@ func (cfg CCConfig) hasThinLTOLinker() bool {
 	return ok
 }
 
+var macroPrefixMapCache sync.Map // compiler -> bool
+
+// hasMacroPrefixMap reports whether the compiler knows -fmacro-prefix-map, which came with gcc 8 and clang 10. It asks
+// once per process.
+func (cfg CCConfig) hasMacroPrefixMap() bool {
+	if ok, found := macroPrefixMapCache.Load(cfg.Compiler); found {
+		return ok.(bool)
+	}
+	ok := exec.Command(cfg.Compiler, "-fmacro-prefix-map=a=b", "-E", "-x", "c", os.DevNull).Run() == nil
+	macroPrefixMapCache.Store(cfg.Compiler, ok)
+	return ok
+}
+
 var versionRE = regexp.MustCompile(`\b(\d+)\.\d+\.\d+`)
 
 // llvmMajor finds the major version in `clang --version` or `ld.lld --version` output, such as 18 in

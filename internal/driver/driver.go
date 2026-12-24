@@ -541,12 +541,15 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		var nameFlags []string // for the names of files
 		runtimeInc := filepath.Join(sharedDir, "runtime")
 		if byName {
-			ccDir, runtimeInc = sharedDir, "runtime"
 			if p, err = fromSharedDir(p); err != nil {
 				return nil, err
 			}
-			nameFlags = lockedNameFlags(ccCfg, p)
-			libCflags = slices.Concat(nameFlags, absIncludeFlags(libCflags))
+			if p.DepName == "" {
+				ccDir, runtimeInc = sharedDir, "runtime"
+			} else { // compiled where the user is: PKG_CONFIG_PATH and CPATH may lead to C libraries from there
+				nameFlags = lockedNameFlags(ccCfg, p)
+				libCflags = slices.Concat(nameFlags, libCflags)
+			}
 		}
 		var headerC, sourceC string
 		if isMain && opts.TestMode {
@@ -609,7 +612,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			UsesUnsafe:     cp.usesUnsafe,
 			UnsafeReason:   cp.unsafeReason,
 		}
-		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles), reliableDeps: true, inShared: byName}
+		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles), reliableDeps: true, inShared: ccDir != ""}
 		// Track transitive includes for both wrappers and companion C, even without link.
 		depFlags := func(obj string) []string {
 			depFile := obj + ".d"

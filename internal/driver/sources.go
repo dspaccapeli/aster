@@ -24,8 +24,8 @@ import (
 //	<cache>/toolchain/<hash>/std, .../runtime   where the embedded toolchain is unpacked, too
 //	<cache>/src/<sha256>                        a locked dependency, as `aster fetch` put it there
 //
-// The C compiler runs in the first of them, so there std/vec/vec.aster is the name of the file, and debug information
-// records the directory next to the name. Names in a locked dependency are mapped to the second by options.
+// For std and the runtime the C compiler runs in the first of them, so there std/vec/vec.aster is the name of the file, and
+// debug information records the directory next to the name. Names in a locked dependency are mapped to the second by options.
 
 // sharedSources is the std and runtime that a build uses.
 type sharedSources struct {
@@ -82,8 +82,8 @@ func (s *sharedSources) hash(name string) (string, bool) {
 	return pkg.HashBytes(data), true
 }
 
-// fromSharedDir returns a package of std or a locked dependency with the paths that lead to its files from the directory
-// of sharedSources, where the C compiler runs: std/core for std's, and absolute ones for a dependency's.
+// fromSharedDir returns a package of std or a locked dependency with the paths by which the C compiler reads its files:
+// std/core for std's, from the directory of sharedSources, and absolute ones for a dependency's.
 func fromSharedDir(p *pkg.Package) (*pkg.Package, error) {
 	out := *p
 	out.CFiles, out.HFiles = slices.Clone(p.CFiles), slices.Clone(p.HFiles)
@@ -109,41 +109,18 @@ func fromSharedDir(p *pkg.Package) (*pkg.Package, error) {
 	return &out, nil
 }
 
-// lockedNameFlags returns the C compiler's options for the names of files in p if it is a locked dependency: what the
-// compiler reads from the cache is called @org/pkg/... in __FILE__, and what a #line directive calls @org/pkg/... is a
+// lockedNameFlags returns the C compiler's options for the names of files in p, a locked dependency: what the compiler
+// reads from the cache is called @org/pkg/... in __FILE__, and what a #line directive calls @org/pkg/... is a
 // file in the cache for a debugger.
 func lockedNameFlags(cfg CCConfig, p *pkg.Package) []string {
-	if p.DepName == "" || isTCC(cfg.Compiler) {
+	if isTCC(cfg.Compiler) {
 		return nil
 	}
 	flags := []string{"-fdebug-prefix-map=" + p.DepName + "/=" + p.SourceRoot + "/"}
-	if !strings.Contains(p.SourceRoot, "=") { // an "=" would end the old name; without the option, __FILE__ is the path in the cache
+	// Only the dependency's own C has names that no #line directive gives. Without the option, as in an old compiler or
+	// when an "=" in the path would end the old name, __FILE__ there is the path in the cache.
+	if len(p.CFiles)+len(p.HFiles) > 0 && !strings.Contains(p.SourceRoot, "=") && cfg.hasMacroPrefixMap() {
 		flags = append(flags, "-fmacro-prefix-map="+p.SourceRoot+"/="+p.DepName+"/")
 	}
 	return flags
-}
-
-// absIncludeFlags makes the relative directories that include options name absolute, for a C compiler that runs elsewhere.
-// pkg-config prints such options when PKG_CONFIG_PATH is relative.
-func absIncludeFlags(flags []string) []string {
-	out := slices.Clone(flags)
-	for i, flag := range out {
-		for _, opt := range []string{"-I", "-isystem", "-iquote", "-idirafter"} {
-			dir, ok := strings.CutPrefix(flag, opt)
-			if i > 0 && out[i-1] == opt {
-				dir, opt, ok = flag, "", true
-			}
-			if !ok || dir == "" || filepath.IsAbs(dir) {
-				continue
-			}
-			if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-				continue // such as "=/include", which is below the sysroot
-			}
-			if abs, err := filepath.Abs(dir); err == nil {
-				out[i] = opt + abs
-			}
-			break
-		}
-	}
-	return out
 }
