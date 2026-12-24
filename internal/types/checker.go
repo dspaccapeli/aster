@@ -92,6 +92,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		CaptureIdents:    make(map[ast.ExprID]*Capture),
 		Consts:           make(map[string]*Constant),
 		ConstExprs:       make(map[ast.ExprID]*pkg.ConstValue),
+		Defaulted:        make(map[ast.ExprID][]FieldDefault),
 		ImportedGenerics: make(map[string]*ImportedGeneric),
 	}
 	c := &Checker{
@@ -182,6 +183,11 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	for _, did := range file.Top {
 		if d := file.Decls[did]; d.Kind == ast.DeclConst && c.consts[d.Name] != nil {
 			c.constant(d.Name, d.Span)
+		}
+	}
+	for _, did := range file.Top {
+		if d := file.Decls[did]; d.Kind == ast.DeclStruct {
+			c.evalDefaults(did, d)
 		}
 	}
 

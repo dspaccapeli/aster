@@ -46,7 +46,17 @@ type FieldInfo struct {
 	Pub  bool
 	Name string
 	Type *Type
-	Span diag.Span
+	// Default is the value it has where a struct literal leaves it out, or nil. For an instance of a generic struct, its
+	// template has it (see fieldDefault).
+	Default *pkg.ConstValue
+	Span    diag.Span
+}
+
+// FieldDefault is a field that a struct literal leaves out, with the value that it gets.
+type FieldDefault struct {
+	Name  string
+	Type  *Type
+	Value *pkg.ConstValue
 }
 
 type VariantInfo struct {
@@ -350,6 +360,7 @@ type CheckedFile struct {
 	StmtTypes        []*Type                        // indexed by ast.StmtID (Let/Var/For)
 	Consts           map[string]*Constant           // constants declared here
 	ConstExprs       map[ast.ExprID]*pkg.ConstValue // uses of constants, replaced by their value
+	Defaulted        map[ast.ExprID][]FieldDefault  // struct literals that leave out fields with a default
 	VariantExprs     map[ast.ExprID]VariantRef
 	BuiltinMethods   map[ast.ExprID]string // e.g. "len"
 	BorrowIndex      map[ast.ExprID]*FnSig // v[i] on a user type: the borrow accessor it calls

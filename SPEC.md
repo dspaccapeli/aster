@@ -94,7 +94,7 @@ ConstDecl   = "const" Ident [ ":" Type ] "=" Expr ;       (* §3.1.1 *)
 Attributes  = { "@" Ident [ "(" ( StringLit | Ident { "," Ident } ) ")" ] } ;
 
 StructDecl  = "struct" Ident [ TypeParams ] "{" { FieldDecl } "}" ;
-FieldDecl   = [ "pub" ] Ident ":" Type [ "," ] ;
+FieldDecl   = [ "pub" ] Ident ":" Type [ "=" Expr ] [ "," ] ;   (* a default, §3.3 *)
 
 EnumDecl    = "enum" Ident [ TypeParams ] "{" { VariantDecl } "}" ;
 VariantDecl = Ident [ "(" Type ")" ] [ "," ] ;
@@ -233,6 +233,25 @@ the same name hides them. The compiler knows them only for `?` (§5.2). Other na
   `extern "C" fn(A, B) -> R` is a bare C function pointer (§7.2).
 - A type cannot contain itself by value, directly or through other types (`struct N { next: Option<N> }`), because it would
   have no finite size. A recursive type holds the next value behind a `Ptr` (§3.6), which its owner allocates and frees.
+
+#### Default field values
+
+A field can have a default, and a struct literal may leave out the fields that have one:
+
+```sway
+pub struct Conf { pub host: str, pub port: u16 = 80, pub retries: i32 = 3 }
+
+let c = Conf { host: "example.com", port: 8080 }     // retries is 3
+```
+
+- A default follows the rules of a constant (§3.1.1): it is made of literals, operators, casts and constants, and its field is
+  a number, `bool` or `str`. So leaving a field out runs no code. A default cannot use the other fields.
+- A field without a default has to be written, so adding one without to a struct is still an error at every literal.
+- A generic struct's fields can have defaults too, except those whose type is a type parameter.
+- A literal in another package can leave out `pub` fields only. A struct with a private field has no literal outside its
+  package, also if that field has a default, so a type can still rely on its package having made every value of it.
+- The default of a `pub` field is part of the package's interface, by its value: changing the value rebuilds the packages that
+  import it, as for a `pub const`. That of a private field is not.
 
 #### Generic structs and enums
 

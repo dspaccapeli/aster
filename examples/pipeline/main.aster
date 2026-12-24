@@ -20,8 +20,8 @@ impl Drop for Session {
 
 @copy
 struct Stats {
-    count: i32,
-    total: i32,
+    count: i32 = 0,
+    total: i32 = 0,
 }
 
 fn validate_item(x: i32) -> Result<i32, ParseErr> {
@@ -50,7 +50,7 @@ fn close_session(sink s: Session) -> i32 {
 
 fn main() -> i32 {
     let sess = Session { id: 7 }
-    var stats = Stats { count: 0, total: 0 }
+    var stats = Stats {}
 
     match accumulate(inout stats, [10, 12, 20]) {
         Result.Ok(sum) => {

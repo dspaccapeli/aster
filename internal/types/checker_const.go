@@ -57,8 +57,67 @@ func (c *Checker) constant(name string, use diag.Span) *Constant {
 }
 
 func (c *Checker) evalConst(d ast.Decl) *Constant {
+	var want *Type
+	if d.Type != ast.NoType {
+		if want = c.resolveType(d.Type); want == Invalid {
+			return nil
+		}
+	}
+	return c.evalConstExpr("a constant", d.Name, d.Value, want, d.Span)
+}
+
+// evalDefaults evaluates the default values of the fields of struct declaration d. They follow the rules of constants, so
+// a struct literal that leaves a field out runs nothing, and other packages need only the value.
+func (c *Checker) evalDefaults(did ast.DeclID, d ast.Decl) {
+	t := c.checked.NamedTypes[d.Name]
+	tm := c.templates[d.Name]
+	if tm != nil {
+		if tm.decl != did {
+			return
+		}
+		t = tm.Self
+	}
+	if t == nil || t.Kind != KindStruct {
+		return
+	}
+	for _, f := range d.Fields {
+		fi, _ := t.FieldByName(f.Name)
+		if f.Default == ast.NoExpr || fi == nil || fi.Type == Invalid {
+			continue
+		}
+		value := &pkg.ConstValue{} // if there is an error, literals may still leave the field out
+		if !fi.Type.isConst() {
+			c.diags.Add(c.file.Exprs[f.Default].Span, "field %q of type %s cannot have a default: a default is a constant, so the field must be a number, bool or str", f.Name, fi.Type)
+		} else if k := c.evalConstExpr("a default", f.Name, f.Default, fi.Type, f.Span); k != nil {
+			value = k.Value
+		}
+		if tm == nil {
+			fi.Default = value
+			continue
+		}
+		if tm.defaults == nil {
+			tm.defaults = make(map[string]*pkg.ConstValue)
+		}
+		tm.defaults[f.Name] = value
+	}
+}
+
+// fieldDefault is the default of field f of struct t, or nil.
+func (c *Checker) fieldDefault(t *Type, f *FieldInfo) *pkg.ConstValue {
+	if t.InstArgs != nil {
+		return c.templateOf(t).defaults[f.Name]
+	}
+	return f.Default
+}
+
+// isConst reports whether a constant can have type t.
+func (t *Type) isConst() bool { return t.IsNumeric() || t == Bool || t == Str }
+
+// evalConstExpr evaluates the value of name, which what describes, as the constant that it has to be. want is the type
+// that it is declared with, or nil. The result is nil if there is an error, which has then been reported.
+func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type, span diag.Span) *Constant {
 	var bad *ast.Expr
-	c.file.AnyExpr(d.Value, func(_ ast.ExprID, e ast.Expr) bool {
+	c.file.AnyExpr(value, func(_ ast.ExprID, e ast.Expr) bool {
 		switch e.Kind {
 		case ast.ExprIntLit, ast.ExprFloatLit, ast.ExprBoolLit, ast.ExprStrLit, ast.ExprIdent, ast.ExprUnary, ast.ExprBinary, ast.ExprCast,
 			ast.ExprField: // pkg.NAME, or Enum.Variant for `Enum.Variant as i32`; there is nothing else to take a field of
@@ -68,30 +127,24 @@ func (c *Checker) evalConst(d ast.Decl) *Constant {
 		return true
 	})
 	if bad != nil {
-		c.diags.Add(bad.Span, "the value of a constant can only use literals, operators, casts and other constants")
+		c.diags.Add(bad.Span, "the value of %s can only use literals, operators, casts and other constants", what)
 		return nil
 	}
 
-	var want *Type
-	if d.Type != ast.NoType {
-		if want = c.resolveType(d.Type); want == Invalid {
-			return nil
-		}
-	}
 	before := len(c.diags.Diags)
-	t := c.checkExpr(d.Value, want)
+	t := c.checkExpr(value, want)
 	if t == Invalid || len(c.diags.Diags) > before {
 		return nil
 	}
 	if want != nil && t != want {
-		c.diags.Add(d.Span, "cannot initialize %q of type %s with value of type %s", d.Name, want, t)
+		c.diags.Add(span, "cannot initialize %q of type %s with value of type %s", name, want, t)
 		return nil
 	}
-	if !t.IsNumeric() && t != Bool && t != Str {
-		c.diags.Add(d.Span, "a constant must be a number, bool or str, got %s", t)
+	if !t.isConst() {
+		c.diags.Add(span, "%s must be a number, bool or str, got %s", what, t)
 		return nil
 	}
-	v := c.eval(d.Value)
+	v := c.eval(value)
 	if v == nil {
 		return nil
 	}

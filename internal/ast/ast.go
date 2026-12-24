@@ -122,10 +122,11 @@ type Attr struct {
 }
 
 type FieldDecl struct {
-	Pub  bool
-	Name string
-	Type TypeID
-	Span diag.Span
+	Pub     bool
+	Name    string
+	Type    TypeID
+	Default ExprID // the value it has where a struct literal leaves it out, or NoExpr
+	Span    diag.Span
 }
 
 type VariantDecl struct {
