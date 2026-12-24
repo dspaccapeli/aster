@@ -24,6 +24,7 @@ static void aster_thread_unref(AsterThread* t) {
 static void* aster_thread_entry(void* raw) {
     AsterThread* t = (AsterThread*)raw;
     ((void (*)(void*, void*))t->fn_once.fn)(t->fn_once.env, t->result_slot);
+    aster_owned_fn_called(&t->fn_once);
     aster_thread_unref(t);
     return NULL;
 }

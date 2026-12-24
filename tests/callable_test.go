@@ -553,6 +553,53 @@ false
 `)
 }
 
+// C that is given a sink fn ends it with aster_owned_fn_called after the call: the closure has dropped its captures by
+// then, and this frees its environment. One that is dropped without a call drops them itself.
+func TestSinkFnCalledByC(t *testing.T) {
+	runClosureProgram(t, map[string]string{
+		"app/c.h": `#include "runtime.h"
+void run_once(void* f, void* out);
+`,
+		"app/c.c": `#include "c.h"
+void run_once(void* f, void* out) {
+    AsterOwnedClosure c = *(AsterOwnedClosure*)f;
+    ((void (*)(void*, void*))c.fn)(c.env, out);
+    aster_owned_fn_called(&c);
+}
+`,
+		"app/main.aster": `
+import "std/io"
+extern "C" fn run_once(f: Ptr<unit>, out: Ptr<unit>)
+struct Res { name: str }
+impl Drop for Res { fn drop(inout self) { io.print("~")
+    io.println(self.name) } }
+fn eat(sink r: Res) -> i32 { return r.name.len() as i32 }
+fn in_c(sink f: @sendable sink fn() -> i32) -> i32 {
+    unsafe {
+        let p = Ptr<@sendable sink fn() -> i32>.alloc(1)
+        let out = Ptr<i32>.alloc(1)
+        p.write(f)
+        run_once(p.as_raw(), out.as_raw())
+        let n = out.take()
+        p.free()
+        out.free()
+        return n
+    }
+}
+fn main() -> i32 {
+    let a = Res { name: "given away" }
+    io.println(in_c([sink a] || eat(a)))
+    let b = Res { name: "read" }
+    io.println(in_c([sink b] || b.name.len() as i32))
+    io.println(in_c(|| 3))
+    let c = Res { name: "never called" }
+    let f: sink fn() -> i32 = [sink c] || eat(c)
+    return 0
+}
+`,
+	}, "~given away\n10\n~read\n4\n3\n~never called\n")
+}
+
 const callablePrelude = `import "std/core"
 import "std/io"
 import "std/map"

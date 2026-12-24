@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -68,7 +69,11 @@ func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 		args = append(args, arg)
 	}
 	fn := fmt.Sprintf("((void (*)(%s))(%s).fn)", strings.Join(ptypes, ", "), fnVar)
+	usesUp := ct.Invoke == ast.ModeSink // the body took the captures, so only the environment is left to free
 	if ret == types.Unit {
+		if usesUp {
+			return fmt.Sprintf("(%s(%s), aster_owned_fn_called(&%s))", fn, strings.Join(args, ", "), fnVar)
+		}
 		return fmt.Sprintf("%s(%s)", fn, strings.Join(args, ", "))
 	}
 	out := e.freshTmp("cret")
@@ -80,6 +85,9 @@ func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 		args[1] = "&" + out
 	}
 	e.preStmts = append(e.preStmts, fmt.Sprintf("%s(%s);", fn, strings.Join(args, ", ")))
+	if usesUp {
+		e.preStmts = append(e.preStmts, fmt.Sprintf("aster_owned_fn_called(&%s);", fnVar))
+	}
 	return out
 }
 
@@ -195,7 +203,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	}
 	e.emitLambdaFn(fnName, envType, info, hasEnv, func() {
 		if info.Type.Invoke == ast.ModeSink && hasEnv {
-			// The body owns the captures from here on: move them out of the environment and free it.
+			// The body owns the captures from here on: move them out of the environment, which the caller frees.
 			for _, cp := range info.Captures {
 				name := MangleLocal(cp.Name)
 				if opaque(cp.Type) {
@@ -204,7 +212,6 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 					e.line("%s %s = _env->%s;", e.cType(cp.Type, false), name, name)
 				}
 			}
-			e.line("aster_free(_env);")
 		}
 		e.emitClosureBody(eid, ex, info.Type.FnReturn)
 	})
@@ -226,12 +233,20 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 	return fmt.Sprintf("((AsterClosure){ (void (*)(void))%s, %s })", fnName, env)
 }
 
-// emitEnvDrop emits the function that drops what a closure's environment owns, and frees it if it is a heap block.
+// emitEnvDrop emits the function that drops what a closure's environment owns, and frees it if it is a heap block. For a
+// sink fn that has been called, whose body took the captures, only the block is left. An fn or inout fn drops them either
+// way.
 func (e *Emitter) emitEnvDrop(fnName, envType string, info *types.LambdaInfo, onHeap bool) {
-	e.line("static void %s_drop(void* _envp) {", fnName)
+	e.line("static void %s_drop(void* _envp, bool _called) {", fnName)
 	e.indent++
 	e.line("%s* _env = (%s*)_envp;", envType, envType)
 	e.unpackHidden()
+	mayBeTaken := info.Type.Invoke == ast.ModeSink && slices.ContainsFunc(info.Captures, func(cp *types.Capture) bool {
+		return cp.Sink && cp.Type.NeedsDrop()
+	})
+	if mayBeTaken {
+		e.line("if (!_called) {")
+	}
 	e.indent--
 	e.withDescriptors(func() {
 		e.indent++
@@ -248,6 +263,11 @@ func (e *Emitter) emitEnvDrop(fnName, envType string, info *types.LambdaInfo, on
 		}
 		e.indent--
 	})
+	if mayBeTaken {
+		e.indent++
+		e.line("}")
+		e.indent--
+	}
 	if onHeap {
 		e.indent++
 		e.line("aster_free(_env);")
