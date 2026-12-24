@@ -32,7 +32,7 @@ func installCLib(t *testing.T) (upgrade func(body string)) {
 		t.Helper()
 		src := write("greet.c", "int greet_add(int a, int b) { "+body+" }\n", 0644)
 		obj, lib := filepath.Join(dir, "greet.o"), filepath.Join(dir, "libgreet.a")
-		if err := driver.CompileToObject(driver.ResolveCC(""), "", src, nil, nil, obj, false); err != nil {
+		if err := driver.CompileToObject(driver.ResolveCC(""), src, nil, nil, obj, false); err != nil {
 			t.Fatal(err)
 		}
 		if out, err := exec.Command("ar", "rcs", lib, obj).CombinedOutput(); err != nil {

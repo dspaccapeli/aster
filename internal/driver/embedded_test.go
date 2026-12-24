@@ -115,7 +115,7 @@ func TestCheckoutIsEmbeddedTree(t *testing.T) {
 		}
 	}
 	for _, std := range []string{stdDir, linked} {
-		tree, err := readSourceTree(toolchainFS{"std": std, "runtime": runtimeDir})
+		tree, err := readSourceTree(toolchainDirs{"std": std, "runtime": runtimeDir})
 		if err != nil {
 			t.Fatal(err)
 		}

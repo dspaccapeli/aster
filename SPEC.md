@@ -1110,22 +1110,29 @@ what the generated C computes besides them defined.
   every link; gcc uses its own LTO (`-flto=auto`).
 
 ### 8.5 Source Paths in Panics and Debug Information
-The objects of `std/*`, the runtime and locked dependencies are shared by every project on the machine (§7.1), so they do
-not depend on where their sources were when they were compiled. Moving or deleting a checkout neither recompiles anything
-nor makes a panic name a file that is gone.
+**Panics** call every file by a name that says nothing about where it is, in C files and headers too. So a program does not
+name directories of the machine that built it.
 
-- **Panics** name shared files by package, C files and headers included: `std/vec/vec.aster:102`, `std/core/core.c:34`,
-  `runtime/runtime.h:340`, `@org/pkg/file.aster:5`. The C compiler's errors in `std/` and the runtime do so too, but
-  errors in Aster code always give the file's path.
-- **The project's own**, vendored and `path` packages keep their paths, so they recompile after the project has moved. A
-  package of `std/` that is itself built or tested keeps them, too.
-- **Debug information** of a dev build leads to a copy in the shared cache, in a directory named after its contents, so
-  gdb and lldb show the sources that were compiled with nothing to set up, whatever has happened to the checkout since:
+| Package | Name |
+| :--- | :--- |
+| The project's own | The path from the directory of `aster.pkg`: `app/main.aster:3` |
+| A dependency, however it was obtained | `@org/pkg/file.aster:5` |
+| `std/` and the runtime | `std/vec/vec.aster:102`, `std/core/core.c:34`, `runtime/runtime.h:340` |
 
-  | Sources | Directory |
-  | :--- | :--- |
-  | `std/`, `runtime/` | `<cache>/toolchain/<hash>/`, for a checkout as for the copy embedded in the compiler |
-  | A locked dependency | `<cache>/src/<sha256>/`, with the SHA-256 in `aster.lock` |
+Without an `aster.pkg`, names start where imports are looked up, and a file that is built on its own has just its name. A C
+compiler without `-fmacro-prefix-map` (before gcc 8 and clang 10) leaves `__FILE__` in C files a path.
+
+**Errors** of `aster check` and `aster build`, and **debug information** of a dev build, have to lead to the file itself, so
+they have its path. A project's packages therefore recompile after the project has moved.
+
+The objects of `std/`, the runtime and locked dependencies are shared by every project on the machine (§7.1), and do not
+depend on where their sources were. They are compiled from a copy in the shared cache, in a directory named after its
+contents. So gdb and lldb show the sources that were compiled, whatever has happened to a checkout since:
+
+| Sources | Directory |
+| :--- | :--- |
+| `std/`, `runtime/` | `<cache>/toolchain/<hash>/`, for a checkout as for the copy embedded in the compiler |
+| A locked dependency | `<cache>/src/<sha256>/`, with the SHA-256 in `aster.lock` |
 
 - **On another machine**, or once the cache is cleared, say where the sources are now. A standalone compiler of the same
   version unpacks the same `<hash>`, and `aster env` prints where. A checkout of that version will do as well:
@@ -1133,12 +1140,8 @@ nor makes a panic name a file that is gone.
   (gdb)  set substitute-path <cache>/toolchain/<hash> /path/to/aster
   (lldb) settings set target.source-map <cache>/toolchain/<hash> /path/to/aster
   ```
-  To map everything to a copy of the cache, give the two cache directories instead. The debugger shows the old path: in
-  gdb `info source`, in lldb `source list -n <function>`.
 - C files that shared code reads from `std/` and the runtime count by their contents, not by path or time, when Aster
   decides what to recompile (§7.2).
-- A C compiler without `-fmacro-prefix-map` (before gcc 8 and clang 10) names the C files of a locked dependency by their
-  path in the cache.
 
 ---
 

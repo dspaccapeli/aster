@@ -364,12 +364,13 @@ func TestErrorsInSharedSources(t *testing.T) {
 	project := writeProject(t, map[string]string{"app/main.aster": "import \"std/probe\"\nfn main() -> i32 { return probe.value() }\n"})
 	for _, tc := range []struct{ file, text, want string }{
 		{"std/probe/probe.aster", "pub fn value() -> i32 {\n    return \"text\"\n}\n", "/std/probe/probe.aster:2:"},
-		{"std/probe/probe.c", "#include \"runtime.h\"\n#error stop\n", "std/probe/probe.c:2:"},
+		{"std/probe/probe.aster", "extern \"C\" fn no_such_function()\npub fn value() -> i32 {\n    unsafe { no_such_function() }\n    return 0\n}\n", "/std/probe/probe.aster:1:"},
+		{"std/probe/probe.c", "#include \"runtime.h\"\n#error stop\n", "/std/probe/probe.c:2:"},
+		{"runtime/core.c", "#include \"runtime.h\"\n#error stop\n", "/runtime/core.c:2:"},
 	} {
-		root := checkout(t, map[string]string{"std/probe/probe.aster": "pub fn value() -> i32 { return 0 }\n", tc.file: tc.text})
-		if strings.HasPrefix(tc.want, "/") {
-			tc.want = root + tc.want
-		}
+		root := checkout(t, map[string]string{"std/probe/probe.aster": "pub fn value() -> i32 { return 0 }\n"})
+		writeFile(t, filepath.Join(root, filepath.FromSlash(tc.file)), tc.text)
+		tc.want = root + tc.want
 		_, err := driver.BuildProject(project, "app", driver.Options{
 			StdDir: filepath.Join(root, "std"), RuntimeDir: filepath.Join(root, "runtime"),
 			GlobalCacheDir: t.TempDir(), Output: filepath.Join(project, "program"),
@@ -410,7 +411,7 @@ func TestSharedCodeIgnoresProjectHeaders(t *testing.T) {
 	}
 }
 
-// The project's own code says where it is by path, so it is compiled again in a new place, and only it.
+// Debug information leads to the project's own code, so that is compiled again in a new place, and only that.
 func TestMovedProject(t *testing.T) {
 	parent, cache := t.TempDir(), t.TempDir()
 	first, second := filepath.Join(parent, "first"), filepath.Join(parent, "second")
@@ -443,12 +444,15 @@ fn main() -> i32 {
 		for arg, want := range map[string]string{
 			"plain":    "calc/calc.aster:2: integer overflow",
 			"generic":  "calc/calc.aster:6: index 7 out of bounds",
-			"vendored": "vendor/@acme/lib/lib.aster:2: integer overflow",
+			"vendored": "@acme/lib/lib.aster:2: integer overflow",
 		} {
 			out, _ := exec.Command(rep.OutputBin, arg).CombinedOutput()
-			if !strings.HasPrefix(string(out), "panic at "+filepath.Join(project, want)) {
-				t.Errorf("%s: got %q, want a panic at %s in %s", arg, out, want, project)
+			if !strings.HasPrefix(string(out), "panic at "+want) {
+				t.Errorf("%s: got %q, want a panic at %s", arg, out, want)
 			}
+		}
+		if files := debugFiles(t, rep.OutputBin); !slices.Contains(files, filepath.Join(project, "calc", "calc.aster")) {
+			t.Errorf("debug information does not lead to calc.aster in %s, only to %v", project, files)
 		}
 		return rep
 	}
@@ -464,7 +468,7 @@ fn main() -> i32 {
 	wantUpToDate(t, "a second build in the new place", build(second))
 }
 
-// A C compiler that cannot rename what __FILE__ says still builds locked dependencies. Only their own C is named by path.
+// A C compiler that cannot rename what __FILE__ says still builds everything. Only panics in C files have the path then.
 func TestLockedCodeWithOldCCompiler(t *testing.T) {
 	cc := driver.ResolveCC("")
 	family := "clang"
@@ -474,7 +478,11 @@ func TestLockedCodeWithOldCCompiler(t *testing.T) {
 		family = "gcc"
 	}
 	old := filepath.Join(t.TempDir(), family)
-	script := "#!/bin/sh\ncase \"$*\" in *-fmacro-prefix-map*) echo 'unknown argument' >&2; exit 1;; esac\nexec '" + cc.Compiler + "' \"$@\"\n"
+	command := "exec '" + cc.Compiler + "'"
+	if cc.Sysroot != "" {
+		command += " -isysroot '" + cc.Sysroot + "'"
+	}
+	script := "#!/bin/sh\ncase \"$*\" in *-fmacro-prefix-map*) echo 'unknown argument' >&2; exit 1;; esac\n" + command + " \"$@\"\n"
 	if err := os.WriteFile(old, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -483,8 +491,11 @@ func TestLockedCodeWithOldCCompiler(t *testing.T) {
 	opts.GlobalCacheDir, opts.CC = cache, old
 	rep := fromCheckout(t, panicProject(t, cache), "", opts)
 	for arg, want := range map[string]string{
-		"locked":   "@acme/lib/lib.aster:5: index 7 out of bounds",
-		"locked C": filepath.Join(cache, "src") + "/",
+		"std":            "std/vec/vec.aster:",
+		"std C":          filepath.Join(cache, "toolchain") + "/",
+		"runtime header": "runtime/runtime.h:",
+		"locked":         "@acme/lib/lib.aster:5: index 7 out of bounds",
+		"locked C":       filepath.Join(cache, "src") + "/",
 	} {
 		out, _ := exec.Command(rep.OutputBin, arg).CombinedOutput()
 		if !strings.HasPrefix(string(out), "panic at "+want) {
@@ -517,5 +528,32 @@ func TestLockedCodeFindsHeadersFromWorkingDirectory(t *testing.T) {
 	rep := fromCheckout(t, project, "", opts)
 	if out, err := exec.Command(rep.OutputBin).CombinedOutput(); err != nil {
 		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+// A program that is given to others does not say where it was built.
+func TestReleaseProgramNamesNoDirectories(t *testing.T) {
+	cache := t.TempDir()
+	project := panicProject(t, cache)
+	writeFile(t, filepath.Join(project, "app", "native.c"), "#include \"runtime.h\"\nvoid aster_app_fail(void) { aster_panic(\"native\", __FILE__, __LINE__); }\n")
+	own := `    if args[1] == "own" { return args[args.len()].len() as i32 }
+    if args[1] == "own C" { unsafe { aster_app_fail() } }
+    return 0
+`
+	writeFile(t, filepath.Join(project, "app", "main.aster"),
+		strings.Replace(panicProgram, "    return 0\n", own, 1)+"extern \"C\" fn aster_app_fail()\n")
+	root := checkout(t, nil)
+	rep := fromCheckout(t, project, root, driver.Options{GlobalCacheDir: cache, Release: true})
+	program := readFile(t, rep.OutputBin)
+	for what, dir := range map[string]string{"project": project, "cache": cache, "checkout": root} {
+		if strings.Contains(program, dir) {
+			t.Errorf("the program names the directory of the %s", what)
+		}
+	}
+	for arg, want := range map[string]string{"own": "app/main.aster:", "own C": "app/native.c:2: native"} {
+		out, _ := exec.Command(rep.OutputBin, arg).CombinedOutput()
+		if !strings.HasPrefix(string(out), "panic at "+want) {
+			t.Errorf("%s: got %q, want a panic at %q", arg, out, want)
+		}
 	}
 }

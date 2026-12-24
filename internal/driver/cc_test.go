@@ -177,7 +177,7 @@ func TestMissingCCSaysHowToInstallOne(t *testing.T) {
 		install = "xcode-select --install"
 	}
 	for _, cc := range compilers {
-		err := CompileToObject(CCConfig{Compiler: cc}, "", src, nil, nil, filepath.Join(dir, "a.o"), false)
+		err := CompileToObject(CCConfig{Compiler: cc}, src, nil, nil, filepath.Join(dir, "a.o"), false)
 		if err == nil {
 			t.Fatalf("%s: compiled", cc)
 		}

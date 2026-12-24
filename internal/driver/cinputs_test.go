@@ -32,8 +32,8 @@ func TestCInputsRequireCompleteDepfiles(t *testing.T) {
 	if err := os.WriteFile(valid, []byte("out.o: "+strings.ReplaceAll(src, " ", "\\ ")+"\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	shared := t.TempDir()
-	if in := readCInputs([]string{valid}, shared, false); in == nil || len(in.Stamps) != 1 || in.Stamps[src] == "" {
+	toolchain := toolchainDirs{"std": t.TempDir(), "runtime": t.TempDir()}
+	if in := readCInputs([]string{valid}, toolchain); in == nil || len(in.Stamps) != 1 || in.Stamps[src] == "" {
 		t.Fatalf("want source stamp, got %v", in)
 	}
 	for _, contents := range []string{"", "not a make rule", "out.o: ", "out.o: " + filepath.Join(dir, "missing.h")} {
@@ -41,11 +41,11 @@ func TestCInputsRequireCompleteDepfiles(t *testing.T) {
 		if err := os.WriteFile(bad, []byte(contents), 0644); err != nil {
 			t.Fatal(err)
 		}
-		if in := readCInputs([]string{valid, bad}, shared, false); in != nil {
+		if in := readCInputs([]string{valid, bad}, toolchain); in != nil {
 			t.Fatalf("want nil for incomplete dependencies %q, got %v", contents, in)
 		}
 	}
-	if in := readCInputs([]string{valid, filepath.Join(dir, "missing.d")}, shared, false); in != nil {
+	if in := readCInputs([]string{valid, filepath.Join(dir, "missing.d")}, toolchain); in != nil {
 		t.Fatalf("want nil for a missing depfile, got %v", in)
 	}
 }

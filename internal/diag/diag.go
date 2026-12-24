@@ -3,6 +3,7 @@ package diag
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -84,11 +85,11 @@ func (fs *FileSet) AddFiles(names []string, srcs [][]byte) *File {
 	return f
 }
 
-// Rename gives files the new names that names holds for them, in the positions asked for from now on.
-func (fs *FileSet) Rename(names map[string]string) {
+// Rename calls each file named in from by the name at the same index of to.
+func (fs *FileSet) Rename(from, to []string) {
 	rename := func(name *string) {
-		if to, ok := names[*name]; ok {
-			*name = to
+		if i := slices.Index(from, *name); i >= 0 {
+			*name = to[i]
 		}
 	}
 	for _, f := range fs.files {

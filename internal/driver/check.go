@@ -152,9 +152,6 @@ type packageSource struct {
 	fs   *diag.FileSet
 	file *diag.File
 	hash string
-	// names is what files are called in the interface and the generated C, where that is not their path. The errors of
-	// the checks always give the path.
-	names map[string]string
 }
 
 // readPackage joins a package's files into one compilation unit that remembers where each file starts.
@@ -257,7 +254,6 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	if diags.HasErrors() {
 		return nil, errors.New(diags.Format(src.fs))
 	}
-	src.fs.Rename(src.names)
 	iface := types.BuildInterface(p.ImportPath, checked, src.fs)
 	iface.Deps = deps
 	return &checkedPackage{

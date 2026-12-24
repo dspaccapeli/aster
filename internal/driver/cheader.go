@@ -3,8 +3,6 @@ package driver
 import (
 	"fmt"
 	"os"
-	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -61,9 +59,9 @@ type cInputs struct {
 	Shared map[string]string `json:"shared,omitempty"`
 }
 
-// readCInputs records the files that depFiles list, or returns nil if the dependency data is incomplete. sharedDir is the
-// copy of std and the runtime that the C compiler read (see sharedSources), and inShared says that it ran there.
-func readCInputs(depFiles []string, sharedDir string, inShared bool) *cInputs {
+// readCInputs records the files that depFiles list, or returns nil if the dependency data is incomplete. The C compiler
+// read std and the runtime from toolchain.
+func readCInputs(depFiles []string, toolchain toolchainDirs) *cInputs {
 	in := &cInputs{Stamps: make(map[string]string), Shared: make(map[string]string)}
 	for _, depFile := range depFiles {
 		data, err := os.ReadFile(depFile)
@@ -77,13 +75,10 @@ func readCInputs(depFiles []string, sharedDir string, inShared bool) *cInputs {
 			return nil
 		}
 		for _, f := range inputs {
-			name, shared := strings.CutPrefix(f, sharedDir+"/")
-			if shared || inShared && !filepath.IsAbs(f) {
-				data, err := os.ReadFile(filepath.Join(sharedDir, name))
-				if err != nil {
+			if name, ok := toolchain.nameOf(f); ok {
+				if in.Shared[name], ok = toolchain.hash(name); !ok {
 					return nil
 				}
-				in.Shared[path.Clean(name)] = pkg.HashBytes(data)
 				continue
 			}
 			stamp, ok := fileStamp(f)
@@ -97,7 +92,7 @@ func readCInputs(depFiles []string, sharedDir string, inShared bool) *cInputs {
 }
 
 // unchanged reports whether every file still is as it was, those of std and the runtime wherever this build has them.
-func (in *cInputs) unchanged(shared *sharedSources) bool {
+func (in *cInputs) unchanged(toolchain toolchainDirs) bool {
 	if in == nil {
 		return true // no C but what the compiler generated
 	}
@@ -107,7 +102,7 @@ func (in *cInputs) unchanged(shared *sharedSources) bool {
 		}
 	}
 	for name, want := range in.Shared {
-		if hash, ok := shared.hash(name); !ok || hash != want {
+		if hash, ok := toolchain.hash(name); !ok || hash != want {
 			return false
 		}
 	}

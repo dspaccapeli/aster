@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -29,18 +30,35 @@ type Package struct {
 	// Immutable is true for std/* and content-addressed locked dependencies (git/url), which may be
 	// cached in the machine-wide shared build cache.
 	Immutable bool
-	// SourceRoot is set for std/* and locked dependencies, whose import paths say what their sources are wherever they
-	// are: it is the directory of the "std" or "@org/pkg" that ImportPath starts with. It is "" for the project's own,
-	// vendored and path packages.
-	SourceRoot string
+	// SourceRoot is the directory that the names of the package's files start from, and SourceBase what it is called in
+	// them: "std", "@org/pkg" for a dependency, or "" for the project.
+	SourceRoot, SourceBase string
 	// Link lists the installed C libraries named by `link` in the aster.pkg of the project or dependency this package
 	// belongs to.
 	Link []CLibrary
 }
 
-// SourceName names one of the package's files by its import path, as std/vec/vec.aster.
+// SourceName is what a panic calls one of the package's files. It does not depend on where the project, the dependency or
+// the compiler is: app/main.aster, @org/pkg/file.aster, std/vec/vec.aster.
 func (p *Package) SourceName(file string) string {
-	return p.ImportPath + "/" + filepath.Base(file)
+	rel, ok := within(p.SourceRoot, file)
+	if !ok {
+		return file
+	}
+	return path.Join(p.SourceBase, rel)
+}
+
+// within returns the path that leads from dir to file, with slashes, if file is in dir.
+func within(dir, file string) (string, bool) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", false
+	}
+	if file, err = filepath.Abs(file); err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(dir, file)
+	return filepath.ToSlash(rel), err == nil && filepath.IsLocal(rel)
 }
 
 // Prelude is the package whose Option and Result every package sees without importing it.
@@ -87,7 +105,6 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		dir       string
 		depName   string
 		depRoot   string // the dependency's own root, which may hold its aster.pkg
-		srcRoot   string // see Package.SourceRoot
 		immutable bool
 	}
 
@@ -158,7 +175,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				}
 				cand := filepath.Join(base, subRel)
 				if isDir(cand) {
-					return resolved{dir: cand, depName: depName, depRoot: base, srcRoot: base, immutable: true}, nil
+					return resolved{dir: cand, depName: depName, depRoot: base, immutable: true}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in %s (looked in %s)", impPath, depName, cand)
 			}
@@ -221,7 +238,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			sub := strings.TrimPrefix(impPath, "std/")
 			cand := filepath.Join(opts.StdDir, filepath.FromSlash(sub))
 			if isDir(cand) {
-				return resolved{dir: cand, srcRoot: opts.StdDir, immutable: true}, nil
+				return resolved{dir: cand, immutable: true}, nil
 			}
 		}
 		if strings.HasPrefix(impPath, "@") {
@@ -238,6 +255,26 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 		}
 		return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
+	}
+
+	// sourceRoot returns SourceRoot and SourceBase of a package. A project starts where its aster.pkg is. Without one, it
+	// starts where imports are looked up, and a file that is built on its own has just its name.
+	sourceRoot := func(impPath string, res resolved) (root, base string) {
+		if res.depName != "" {
+			return res.depRoot, res.depName
+		}
+		if _, ok := within(opts.StdDir, res.dir); ok && opts.StdDir != "" {
+			return opts.StdDir, "std"
+		}
+		if opts.Manifest != nil {
+			if _, ok := within(opts.Manifest.Dir, res.dir); ok {
+				return opts.Manifest.Dir, ""
+			}
+		}
+		if impPath == opts.EntryPkg && opts.EntryFile != "" {
+			return res.dir, ""
+		}
+		return opts.RootDir, ""
 	}
 
 	var visit func(impPath string) error
@@ -331,6 +368,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		}
 		sort.Strings(imports)
 
+		root, base := sourceRoot(impPath, res)
 		p := &Package{
 			ImportPath:      impPath,
 			Dir:             res.dir,
@@ -341,7 +379,8 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			ImplicitPrelude: implicit,
 			DepName:         res.depName,
 			Immutable:       res.immutable,
-			SourceRoot:      res.srcRoot,
+			SourceRoot:      root,
+			SourceBase:      base,
 			Link:            manifest.Link,
 		}
 		pkgs[impPath] = p
