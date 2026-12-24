@@ -297,7 +297,8 @@ static ssize_t write_quietly(int fd, const char* buf, size_t n) {
     pthread_sigmask(SIG_BLOCK, &pipe_only, &before);
     ssize_t r = write(fd, buf, n);
     int err = errno;
-    if (r < 0 && err == EPIPE && !sigismember(&pending, SIGPIPE)) {
+    /* The signal also comes with a count, if the program closed its input after it had taken a part. */
+    if (r < (ssize_t)n && !sigismember(&pending, SIGPIPE)) {
         const struct timespec at_once = { 0, 0 };
         while (sigtimedwait(&pipe_only, NULL, &at_once) < 0 && errno == EINTR) {
         }
