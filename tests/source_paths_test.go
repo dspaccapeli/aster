@@ -410,6 +410,60 @@ func TestSharedCodeIgnoresProjectHeaders(t *testing.T) {
 	}
 }
 
+// The project's own code says where it is by path, so it is compiled again in a new place, and only it.
+func TestMovedProject(t *testing.T) {
+	parent, cache := t.TempDir(), t.TempDir()
+	first, second := filepath.Join(parent, "first"), filepath.Join(parent, "second")
+	calc := `pub fn add(a: i32, b: i32) -> i32 {
+    return a + b
+}
+pub fn pick<T>(x: T, i: usize) -> i32 {
+    let numbers = [1, 2, 3]
+    return numbers[i]
+}
+`
+	writeFile(t, filepath.Join(first, "calc", "calc.aster"), calc)
+	writeFile(t, filepath.Join(first, "aster.pkg"), "")
+	writeFile(t, filepath.Join(first, "vendor", "@acme", "lib", "lib.aster"), "pub fn negate(a: i32) -> i32 {\n    return -a\n}\n")
+	writeFile(t, filepath.Join(first, "app", "main.aster"), `import "@acme/lib"
+import "calc"
+import "std/os"
+fn main() -> i32 {
+    let args = os.args()
+    if args[1] == "vendored" { return lib.negate(-2147483647 - 1) }
+    if args[1] == "generic" { return calc.pick(true, args.len() + 5) }
+    return calc.add(2147483647, 1)
+}
+`)
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = cache
+	build := func(project string) *driver.BuildReport {
+		t.Helper()
+		rep := fromCheckout(t, project, "", opts)
+		for arg, want := range map[string]string{
+			"plain":    "calc/calc.aster:2: integer overflow",
+			"generic":  "calc/calc.aster:6: index 7 out of bounds",
+			"vendored": "vendor/@acme/lib/lib.aster:2: integer overflow",
+		} {
+			out, _ := exec.Command(rep.OutputBin, arg).CombinedOutput()
+			if !strings.HasPrefix(string(out), "panic at "+filepath.Join(project, want)) {
+				t.Errorf("%s: got %q, want a panic at %s in %s", arg, out, want, project)
+			}
+		}
+		return rep
+	}
+	build(first)
+	if err := os.Rename(first, second); err != nil {
+		t.Fatal(err)
+	}
+	rep := build(second)
+	slices.Sort(rep.Recompiled)
+	if want := []string{"@acme/lib", "app", "calc"}; !slices.Equal(rep.Recompiled, want) {
+		t.Errorf("after the move: compiled %v, want %v", rep.Recompiled, want)
+	}
+	wantUpToDate(t, "a second build in the new place", build(second))
+}
+
 // A C compiler that cannot rename what __FILE__ says still builds locked dependencies. Only their own C is named by path.
 func TestLockedCodeWithOldCCompiler(t *testing.T) {
 	cc := driver.ResolveCC("")

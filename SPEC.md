@@ -1117,8 +1117,8 @@ nor makes a panic name a file that is gone.
 - **Panics** name shared files by package, C files and headers included: `std/vec/vec.aster:102`, `std/core/core.c:34`,
   `runtime/runtime.h:340`, `@org/pkg/file.aster:5`. The C compiler's errors in `std/` and the runtime do so too, but
   errors in Aster code always give the file's path.
-- **The project's own**, vendored and `path` packages keep their paths. A package of `std/` that is itself built or
-  tested keeps them, too.
+- **The project's own**, vendored and `path` packages keep their paths, so they recompile after the project has moved. A
+  package of `std/` that is itself built or tested keeps them, too.
 - **Debug information** of a dev build leads to a copy in the shared cache, in a directory named after its contents, so
   gdb and lldb show the sources that were compiled with nothing to set up, whatever has happened to the checkout since:
 

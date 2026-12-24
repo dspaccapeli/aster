@@ -470,6 +470,14 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err != nil {
 			return nil, err
 		}
+		if !byName {
+			// Panics and debug information name the package's files by path, so its objects are out of date when it moves.
+			dir, err := filepath.Abs(p.Dir)
+			if err != nil {
+				return nil, err
+			}
+			src.hash = pkg.HashBytes([]byte(src.hash + " " + dir))
+		}
 		if len(p.Link) > 0 {
 			// aster.pkg is not among the package's files, but its objects depend on what it says about C libraries.
 			src.hash = pkg.HashBytes([]byte(fmt.Sprintf("%s %q %q", src.hash, p.Link, libCflags)))
