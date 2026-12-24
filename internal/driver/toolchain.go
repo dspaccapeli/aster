@@ -61,6 +61,9 @@ func toolchainKey(cfg CCConfig, runtimeDir string, sources []string) (string, er
 	// The LTO mode changes what objects hold (ThinLTO and full LTO bitcode differ), and it depends on whether a
 	// matching lld is installed, which this compiler's hash does not cover.
 	key := fmt.Sprintf("%s\n%s\n%s\n%s\n%s\n%t\n%s", self, pkg.HashBytes(header), cc, cfg.Sysroot, cfg.Sanitizer, cfg.Release, cfg.lto())
+	if cfg.DebugStd { // the runtime's objects lead to where it is
+		key += "\n" + runtimeDir
+	}
 	return pkg.HashBytes([]byte(key)), nil
 }
 

@@ -13,15 +13,16 @@ import (
 // files every time. Output that follows Go's random map order differs between builds.
 func TestReproducibleOutput(t *testing.T) {
 	src := filepath.Join(writeProject(t, map[string]string{"main.aster": channelProgram}), "main.aster")
+	cache := filepath.Join(t.TempDir(), "cache") // always the same, as #line directives lead to the copy of std in it
 	for _, release := range []bool{false, true} {
-		first := generatedFiles(t, src, release)
+		first := generatedFiles(t, src, cache, release)
 		for _, ext := range []string{".c", ".h", ".iface"} {
 			if !hasExt(first, ext) {
 				t.Fatalf("the build generated no %s file", ext)
 			}
 		}
 		for i := 2; i <= 6; i++ {
-			next := generatedFiles(t, src, release)
+			next := generatedFiles(t, src, cache, release)
 			if len(next) != len(first) {
 				t.Errorf("release %v: build %d generated %d files, build 1 generated %d", release, i, len(next), len(first))
 			}
@@ -34,11 +35,13 @@ func TestReproducibleOutput(t *testing.T) {
 	}
 }
 
-// generatedFiles builds src with an empty cache and returns the contents of the .c, .h and .iface files generated for
+// generatedFiles empties cache, builds src with it and returns the contents of the .c, .h and .iface files generated for
 // it and the packages it imports, by path in the cache.
-func generatedFiles(t *testing.T, src string, release bool) map[string]string {
+func generatedFiles(t *testing.T, src, cache string, release bool) map[string]string {
 	t.Helper()
-	cache := t.TempDir()
+	if err := os.RemoveAll(cache); err != nil {
+		t.Fatal(err)
+	}
 	opts := packageOptions(t)
 	opts.Release, opts.CacheDir, opts.GlobalCacheDir = release, cache, cache
 	opts.Output = filepath.Join(t.TempDir(), "app")

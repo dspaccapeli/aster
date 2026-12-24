@@ -17,16 +17,12 @@ import (
 
 // The binary carries every file of std/ and runtime/, as they are in the repository.
 func TestEmbeddedToolchainMatchesRepository(t *testing.T) {
-	files, err := embeddedFiles(aster.Toolchain)
+	embedded, err := readSourceTree(aster.Toolchain)
 	if err != nil {
 		t.Fatal(err)
 	}
-	embedded := map[string]bool{}
-	for _, f := range files {
-		embedded[f] = true
-	}
 	for _, want := range []string{"std/core/core.aster", "std/io/io.aster", "std/vec/vec.aster", "runtime/runtime.h", "runtime/core.c"} {
-		if !embedded[want] {
+		if embedded[want] == nil {
 			t.Errorf("%s is not embedded", want)
 		}
 	}
@@ -84,6 +80,48 @@ func TestEmbeddedHashFollowsContents(t *testing.T) {
 	}
 	if hash(a) == hash(renamed) {
 		t.Error("a renamed file does not change the hash")
+	}
+}
+
+// A checkout is the same tree as the copy embedded in a compiler built from it, whatever editors and file managers leave
+// in it, and whether its files are symbolic links or not.
+func TestCheckoutIsEmbeddedTree(t *testing.T) {
+	want, err := toolchainHash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdDir, err := filepath.Abs("../../std")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtimeDir := filepath.Join(t.TempDir(), "other name")
+	if err := os.CopyFS(runtimeDir, os.DirFS("../../runtime")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(runtimeDir, ".DS_Store"), []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("nowhere", filepath.Join(runtimeDir, ".#runtime.h")); err != nil {
+		t.Fatal(err)
+	}
+	linked := t.TempDir()
+	packages, err := os.ReadDir(stdDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range packages {
+		if err := os.Symlink(filepath.Join(stdDir, p.Name()), filepath.Join(linked, p.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, std := range []string{stdDir, linked} {
+		tree, err := readSourceTree(toolchainDirs{"std": std, "runtime": runtimeDir})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := tree.hash(); got != want {
+			t.Errorf("%s has hash %s, the embedded tree %s", std, got, want)
+		}
 	}
 }
 
@@ -151,12 +189,11 @@ func testConcurrentUnpack(t *testing.T, parent string) {
 // checkUnpacked checks that dir holds every embedded file, unchanged.
 func checkUnpacked(t *testing.T, dir string) {
 	t.Helper()
-	files, err := embeddedFiles(aster.Toolchain)
+	files, err := readSourceTree(aster.Toolchain)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range files {
-		want, _ := fs.ReadFile(aster.Toolchain, f)
+	for f, want := range files {
 		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
 		if err != nil {
 			t.Fatal(err)

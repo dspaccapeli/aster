@@ -23,11 +23,13 @@ type Emitter struct {
 	fnState
 	tmpID    int
 	lastFile string
-	loops    []*loopCtx      // enclosing loops, innermost last
-	lifted   strings.Builder // closure bodies lifted to static C functions (and their environment structs)
-	lamID    int
-	descs    *descriptors  // descriptors the function being emitted computes on entry
-	tparams  []*types.Type // type parameters of the enclosing generic function (kept inside closure bodies)
+	// sourceName returns what panics call a file, if not its path.
+	sourceName func(path string) string
+	loops      []*loopCtx      // enclosing loops, innermost last
+	lifted     strings.Builder // closure bodies lifted to static C functions (and their environment structs)
+	lamID      int
+	descs      *descriptors  // descriptors the function being emitted computes on entry
+	tparams    []*types.Type // type parameters of the enclosing generic function (kept inside closure bodies)
 	// The Ptr.read or Ptr.take being rendered is consumed on the spot, so it needs no storage of its own (renderConsumed).
 	consumedNow bool
 
@@ -126,6 +128,7 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked
 	pkgName := p.ImportPath
 	// 1. Header (pkg.h)
 	h := newEmitter(pkgName, fs, checked, drops)
+	h.sourceName = p.SourceName
 	h.perType = iface != nil
 	h.registerGenerics()
 	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
@@ -183,6 +186,7 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, fs *diag.FileSet, checked
 
 	// 2. Implementation (pkg.c)
 	c := newEmitter(pkgName, fs, checked, drops)
+	c.sourceName = p.SourceName
 	c.perType, c.typesDone = iface != nil, len(checked.TypeOrder)
 	c.registerGenerics()
 	c.line("#include %q", SanitizePkgName(pkgName)+".h")
@@ -1168,7 +1172,8 @@ func (e *Emitter) narrow(t *types.Type, expr string) string {
 	return expr
 }
 
-// panicLoc renders the file and line arguments of a runtime check for expression eid. The line is given
+// panicLoc renders the file and line arguments of a runtime check for expression eid. The file is given by its name (see
+// pkg.Package.SourceName), while #line directives have its path, for debuggers and the C compiler's errors. The line is given
 // outright because a statement can become several C lines, which would make __LINE__ drift. An accessor that
 // gives a place is the body of `v[i]` or `v.name()`, so it blames the place that says so, which its callers pass along.
 func (e *Emitter) panicLoc(eid ast.ExprID) string {
@@ -1177,7 +1182,11 @@ func (e *Emitter) panicLoc(eid ast.ExprID) string {
 	}
 	if e.fs != nil {
 		if pos := e.fs.Position(e.file.Exprs[eid].Span); pos.Line > 0 {
-			return fmt.Sprintf("__FILE__, %d", pos.Line)
+			name := pos.File
+			if e.sourceName != nil {
+				name = e.sourceName(name)
+			}
+			return fmt.Sprintf("%s, %d", quoteCString(name), pos.Line)
 		}
 	}
 	return "__FILE__, __LINE__"

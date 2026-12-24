@@ -19,6 +19,8 @@ type CCConfig struct {
 	Sysroot   string
 	Release   bool
 	Sanitizer string // optional: "thread", "address", or "undefined"
+	// DebugStd says that std, dependencies and the runtime are compiled like the project's own packages (see Options).
+	DebugStd bool
 	// LTOCacheDir is where ThinLTO keeps the code it generated for each module, so a release link only
 	// re-optimizes the modules that changed. Empty means no cache.
 	LTOCacheDir string
@@ -136,6 +138,22 @@ func (cfg CCConfig) hasThinLTOLinker() bool {
 		}
 	}
 	thinLTOLinkerCache.Store(cfg.Compiler, ok)
+	return ok
+}
+
+var macroPrefixMapCache sync.Map // compiler -> bool
+
+// hasMacroPrefixMap reports whether the compiler knows -fmacro-prefix-map, which came with gcc 8 and clang 10. It asks
+// once per process.
+func (cfg CCConfig) hasMacroPrefixMap() bool {
+	if isTCC(cfg.Compiler) {
+		return false
+	}
+	if ok, found := macroPrefixMapCache.Load(cfg.Compiler); found {
+		return ok.(bool)
+	}
+	ok := exec.Command(cfg.Compiler, "-fmacro-prefix-map=a=b", "-E", "-x", "c", os.DevNull).Run() == nil
+	macroPrefixMapCache.Store(cfg.Compiler, ok)
 	return ok
 }
 
@@ -271,6 +289,8 @@ func (cfg CCConfig) Describe() string {
 		case ltoGCC:
 			s += ", LTO"
 		}
+	} else if cfg.DebugStd {
+		s = "dev: -O0 -g, also std and dependencies"
 	} else {
 		s = "dev: -O0 -g; std and dependencies -O2"
 	}

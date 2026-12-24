@@ -3,6 +3,7 @@ package diag
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -82,6 +83,21 @@ func (fs *FileSet) AddFiles(names []string, srcs [][]byte) *File {
 	f := fs.AddFile(names[0], joined)
 	f.parts = parts
 	return f
+}
+
+// Rename calls each file named in from by the name at the same index of to.
+func (fs *FileSet) Rename(from, to []string) {
+	rename := func(name *string) {
+		if i := slices.Index(from, *name); i >= 0 {
+			*name = to[i]
+		}
+	}
+	for _, f := range fs.files {
+		rename(&f.Name)
+		for i := range f.parts {
+			rename(&f.parts[i].name)
+		}
+	}
 }
 
 // Excerpt is a piece of a source file, starting on the given line.

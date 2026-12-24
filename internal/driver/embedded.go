@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
-	"sort"
+	"slices"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -19,47 +22,93 @@ import (
 
 // The aster binary carries std/ and runtime/ (see aster.Toolchain). When the lookup in findToolchainSubdir finds no copy
 // on disk, they are unpacked into <cache>/toolchain/<hash>/, where the C compiler can read them, and so can people.
-// <hash> changes with their contents, so a compiler with a different std never uses another one's copy. Cached objects
-// do not depend on where std is: packages are keyed by their sources and the build by the runtime's contents (see
-// toolchainKey).
+// <hash> changes with their contents, so a compiler with a different std never uses another one's copy. A std/ and
+// runtime/ found on disk are copied there too before anything is compiled with them (see sharedSources).
 
 // Only the embedded copy is immutable. The cache can be cleared or damaged while the language server runs.
 var toolchainHash = sync.OnceValues(func() (string, error) {
 	return embeddedHash(aster.Toolchain)
 })
 
-// embeddedFiles lists the files in the embedded or unpacked toolchain, sorted by path.
-func embeddedFiles(fsys fs.FS) ([]string, error) {
-	var files []string
-	err := fs.WalkDir(fsys, ".", func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			if !d.Type().IsRegular() {
-				return fmt.Errorf("unexpected file type in toolchain: %s", path)
-			}
-			files = append(files, path)
+// sourceTree holds the files of a std/ and a runtime/ by path, as std/vec/vec.aster.
+type sourceTree map[string][]byte
+
+// readSourceTree reads std/ and runtime/ in fsys, without the files that go:embed leaves out: those whose names start
+// with "." or "_". So a checkout and the copy embedded in a compiler built from it are the same tree.
+func readSourceTree(fsys fs.FS) (sourceTree, error) {
+	tree := make(sourceTree)
+	var walk func(dir string) error
+	walk = func(dir string) error {
+		entries, err := fs.ReadDir(fsys, dir)
+		if err != nil {
+			return err
 		}
-		return err
-	})
-	sort.Strings(files)
-	return files, err
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), ".") || strings.HasPrefix(e.Name(), "_") {
+				continue
+			}
+			name := path.Join(dir, e.Name())
+			info, err := fs.Stat(fsys, name) // follows a symbolic link, as reading the package does
+			if errors.Is(err, fs.ErrNotExist) {
+				continue // the link leads nowhere
+			}
+			if err != nil {
+				return err
+			}
+			switch {
+			case info.IsDir():
+				err = walk(name)
+			case info.Mode().IsRegular():
+				tree[name], err = fs.ReadFile(fsys, name)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, dir := range []string{"std", "runtime"} {
+		if _, err := fs.Stat(fsys, dir); errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err := walk(dir); err != nil {
+			return nil, err
+		}
+	}
+	return tree, nil
 }
 
-// embeddedHash is the SHA-256 of every embedded path and its contents, in sorted order, shortened to 16 characters.
+// hash is the SHA-256 of every path and its contents, in sorted order, shortened to 16 characters.
+func (t sourceTree) hash() string {
+	h := sha256.New()
+	for _, name := range slices.Sorted(maps.Keys(t)) {
+		fmt.Fprintf(h, "%s\x00%d\x00", name, len(t[name]))
+		h.Write(t[name])
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// write writes the files below dir.
+func (t sourceTree) write(dir string) error {
+	for name, data := range t {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(file, data, 0644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// embeddedHash is the hash of the tree in fsys, embedded or unpacked.
 func embeddedHash(fsys fs.FS) (string, error) {
-	files, err := embeddedFiles(fsys)
+	tree, err := readSourceTree(fsys)
 	if err != nil {
 		return "", err
 	}
-	h := sha256.New()
-	for _, path := range files {
-		data, err := fs.ReadFile(fsys, path)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(h, "%s\x00%d\x00", path, len(data))
-		h.Write(data)
-	}
-	return hex.EncodeToString(h.Sum(nil))[:16], nil
+	return tree.hash(), nil
 }
 
 // sharedCacheDir is the machine-wide cache of a build: Options.GlobalCacheDir, or Options.CacheDir when only that is
@@ -91,13 +140,19 @@ func embeddedToolchainDir(opts Options) (string, error) {
 }
 
 // unpackToolchain writes the embedded files to parent/<hash> unless they are there already, and returns that folder.
-// Other processes may unpack at the same time: each writes a temporary folder beside the target and renames it into
-// place, and one that finds the target already there uses it and deletes its own.
 func unpackToolchain(parent string) (string, error) {
 	hash, err := toolchainHash()
 	if err != nil {
 		return "", fmt.Errorf("read the embedded standard library: %w", err)
 	}
+	return storeSourceTree(parent, hash, func() (sourceTree, error) { return readSourceTree(aster.Toolchain) })
+}
+
+// storeSourceTree writes the tree with the given hash to parent/<hash> unless it is there already, and returns that
+// folder. read is called only when there is something to write. Other processes may write the same tree at the same time:
+// each writes a temporary folder beside the target and renames it into place, and one that finds the target already
+// there uses it and deletes its own.
+func storeSourceTree(parent, hash string, read func() (sourceTree, error)) (string, error) {
 	target := filepath.Join(parent, hash)
 	complete := func() bool {
 		got, err := embeddedHash(os.DirFS(target))
@@ -107,7 +162,7 @@ func unpackToolchain(parent string) (string, error) {
 		return target, nil
 	}
 	cannot := func(err error) error {
-		return fmt.Errorf("cannot unpack the standard library and runtime into %s: %v\n"+
+		return fmt.Errorf("cannot write the standard library and runtime to %s: %v\n"+
 			"Set ASTER_CACHE_DIR to a directory you can write to", target, err)
 	}
 	if err := os.MkdirAll(parent, 0755); err != nil {
@@ -141,7 +196,11 @@ func unpackToolchain(parent string) (string, error) {
 	if err := os.Chmod(tmp, 0755); err != nil {
 		return "", cannot(err)
 	}
-	if err := os.CopyFS(tmp, aster.Toolchain); err != nil {
+	tree, err := read()
+	if err != nil {
+		return "", cannot(err)
+	}
+	if err := tree.write(tmp); err != nil {
 		return "", cannot(err)
 	}
 	// Only move a damaged copy aside once its replacement is ready.
