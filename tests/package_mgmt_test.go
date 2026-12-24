@@ -401,15 +401,11 @@ fn main() -> i32 { return unsafelib.secret() }
 	}
 }
 
-func TestFetchGitDependency(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Skip("git not installed")
-	}
-	gitRepo := t.TempDir()
-	writeFile(t, filepath.Join(gitRepo, "greet.aster"), `pub fn num() -> i32 { return 77 }`)
-	runGit := func(args ...string) {
+// gitIn returns a func that runs git in dir.
+func gitIn(t *testing.T, dir string) func(args ...string) {
+	return func(args ...string) {
 		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", gitRepo}, args...)...)
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
 		cmd.Env = append(os.Environ(),
 			"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com",
 			"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com",
@@ -418,6 +414,56 @@ func TestFetchGitDependency(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
+}
+
+// If a tag moves, a fetch notices any change to what the dependency holds, and what the lock file does not pin is not
+// fetched at all.
+func TestLockPinsAllFetchedFiles(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	repo, proj, cache := t.TempDir(), t.TempDir(), t.TempDir()
+	lib := filepath.Join(repo, "vendor", "libx.a")
+	writeFile(t, lib, "one")
+	writeFile(t, filepath.Join(repo, ".aster-cache", "libx.a"), "one")
+	if err := os.Symlink("vendor/libx.a", filepath.Join(repo, "liby.a")); err != nil {
+		t.Fatal(err)
+	}
+	runGit := gitIn(t, repo)
+	runGit("init")
+	runGit("add", "-f", ".")
+	runGit("commit", "-m", "one")
+	runGit("tag", "v1")
+	writeFile(t, filepath.Join(proj, "aster.pkg"), fmt.Sprintf("[deps]\n\"@acme/x\" = { git = %q, tag = \"v1\" }\n", repo))
+	lf, err := pkg.Fetch(proj, cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cache, "src", lf.Packages["@acme/x"].SHA256, ".aster-cache")); !os.IsNotExist(err) {
+		t.Fatalf("a directory that the lock file does not pin was fetched: %v", err)
+	}
+	if _, err := pkg.Vendor(proj, cache); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(proj, "vendor", "@acme", "x", "liby.a")); err != nil || string(got) != "one" {
+		t.Fatalf("vendored symlink: got %q, %v", got, err)
+	}
+
+	writeFile(t, lib, "two")
+	runGit("commit", "-am", "two")
+	runGit("tag", "-f", "v1")
+	if _, err := pkg.Fetch(proj, t.TempDir()); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatalf("want a checksum mismatch, got %v", err)
+	}
+}
+
+func TestFetchGitDependency(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	gitRepo := t.TempDir()
+	writeFile(t, filepath.Join(gitRepo, "greet.aster"), `pub fn num() -> i32 { return 77 }`)
+	runGit := gitIn(t, gitRepo)
 	runGit("init")
 	runGit("add", ".")
 	runGit("commit", "-m", "init")

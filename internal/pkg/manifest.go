@@ -32,7 +32,7 @@ type CLibrary struct {
 	Name         string
 	MinVersion   string   // the oldest version that will do, or ""
 	BelowVersion string   // the version from which on none will do, or ""
-	Headers      []string // installed headers to use instead of guessing for this library
+	Headers      []string // installed headers to use instead of guessing for this library, if it is an installed one
 	// Path is the directory of a library that comes with the package, relative to its aster.pkg, or "" for an installed
 	// one. It holds <os>-<arch>/lib<name>.a for each platform.
 	Path string
@@ -116,8 +116,8 @@ func SplitScopedImport(impPath string) (depName, subPath string, ok bool) {
 	return depName, subPath, true
 }
 
-// A link entry is a quoted requirement, or an inline table that also names the library's headers or, for a library that
-// comes with the package, where it is.
+// A link entry is a quoted requirement, or an inline table that also names an installed library's headers or where in the
+// package a library that comes with it is.
 func parseLinkEntry(raw string) (CLibrary, error) {
 	var headers []string
 	var path string
@@ -140,7 +140,11 @@ func parseLinkEntry(raw string) (CLibrary, error) {
 				return CLibrary{}, fmt.Errorf("path: %w", err)
 			}
 		}
-		if _, ok := fields["headers"]; ok || path == "" {
+		if path != "" {
+			if _, ok := fields["headers"]; ok {
+				return CLibrary{}, fmt.Errorf("headers are for installed libraries; put those of one that comes with the package beside its .aster files")
+			}
+		} else {
 			headers, err = parseArray(fields["headers"], parseHeader)
 			if err != nil {
 				return CLibrary{}, fmt.Errorf("headers: %w", err)
@@ -550,28 +554,41 @@ func FormatLockfile(lf *Lockfile) []byte {
 	return []byte(sb.String())
 }
 
-// HashDir computes a deterministic SHA-256 over all regular files in dir, ignoring VCS/cache directories.
+// unpinned reports whether HashDir leaves out files and directories of this name, which tools make. Fetch removes them, so
+// a dependency has nothing that aster.lock does not pin.
+func unpinned(name string) bool {
+	return name == ".git" || name == ".aster-cache" || name == ".DS_Store"
+}
+
+// HashDir computes a deterministic SHA-256 over all files in dir but the unpinned ones. A symlink counts by where it leads.
 func HashDir(dir string) (string, error) {
 	var rels []string
+	links := make(map[string]string)
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		name := d.Name()
-		if d.IsDir() {
-			if name == ".git" || name == ".aster-cache" || name == "vendor" {
+		if path != dir && unpinned(d.Name()) {
+			if d.IsDir() {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if name == ".DS_Store" || !d.Type().IsRegular() {
+		isLink := d.Type()&fs.ModeSymlink != 0
+		if !isLink && !d.Type().IsRegular() {
 			return nil
 		}
 		rel, err := filepath.Rel(dir, path)
 		if err != nil {
 			return err
 		}
-		rels = append(rels, filepath.ToSlash(rel))
+		rel = filepath.ToSlash(rel)
+		if isLink {
+			if links[rel], err = os.Readlink(path); err != nil {
+				return err
+			}
+		}
+		rels = append(rels, rel)
 		return nil
 	})
 	if err != nil {
@@ -580,6 +597,10 @@ func HashDir(dir string) (string, error) {
 	sort.Strings(rels)
 	h := sha256.New()
 	for _, rel := range rels {
+		if target, ok := links[rel]; ok {
+			fmt.Fprintf(h, "%s\x00symlink\x00%s\x00", rel, target) // a file has its size there
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
 		if err != nil {
 			return "", err

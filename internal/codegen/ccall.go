@@ -40,6 +40,9 @@ func (e *Emitter) emitCCalls(libs []pkg.CLibrary, localHeaders []string) {
 		e.line("#include <%s.h>", h) // runtime.h includes the rest of the standard ones
 	}
 	for _, lib := range libs {
+		if lib.Path != "" {
+			continue // its header comes with the package too, and one of that name on this machine may be of another version
+		}
 		if len(lib.Headers) > 0 {
 			for _, h := range lib.Headers {
 				e.line("#include <%s>", h)

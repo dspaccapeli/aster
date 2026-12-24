@@ -51,6 +51,11 @@ func bundleProject(t *testing.T, name string) string {
 
 // A program with a library from a package is linked again only when that library changes.
 func TestBundledLibrary(t *testing.T) {
+	installed := t.TempDir()
+	if err := os.WriteFile(filepath.Join(installed, "greet.h"), []byte("#error the package comes with its own header\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("C_INCLUDE_PATH", installed)
 	root := bundleProject(t, "one")
 	opts := packageOptions(t)
 	opts.GlobalCacheDir = t.TempDir()
