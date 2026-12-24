@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -140,6 +141,8 @@ func (e *Emitter) emitSynthesizedMethod(impl *types.TraitImpl, sig *types.FnSig,
 		e.emitSynthDisplay(impl, sig)
 	case "Hash":
 		e.emitSynthHash(impl.Target)
+	case "Encode":
+		e.emitSynthEncode(impl, sig)
 	}
 	e.indent--
 	e.line("}")
@@ -160,7 +163,7 @@ func (e *Emitter) deferPrivate() {
 		if tm.Pub {
 			continue
 		}
-		for _, gi := range tm.Inferred {
+		for _, gi := range tm.Written() {
 			for _, g := range gi.Methods {
 				name := e.fnCSymbol(g)
 				decl := "static " + e.fnProtoString(g, name, false) + ";\n"
@@ -392,6 +395,63 @@ func (e *Emitter) emitSynthDisplay(impl *types.TraitImpl, sig *types.FnSig) {
 		write := e.checked.LookupTraitImpl(impl.Trait.Key(), pt).Methods[sig.Name]
 		return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(write), val, w.builder)
 	})
+}
+
+func (e *Emitter) emitSynthEncode(impl *types.TraitImpl, sig *types.FnSig) {
+	t := impl.Target
+	a := e.synthValAccess("self", t)
+	e.encodeValue(sig, t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int, out string) string {
+		pt, member := partOf(t, i)
+		val := fmt.Sprintf("(%s).%s", a, MangleField(member))
+		if !passByValue(pt) {
+			val = "&" + val
+		}
+		encode := e.checked.LookupTraitImpl(impl.Trait.Key(), pt).Methods[sig.Name]
+		return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(encode), val, out)
+	})
+}
+
+// encodeValue writes the body of sig, a core.Encode.encode that the compiler writes, for a value of type t that is called
+// name where it is declared. tag is the C expression for an enum's variant, and part gives the C call that encodes the
+// field or payload with index i to out.
+func (e *Emitter) encodeValue(sig *types.FnSig, t *types.Type, name, tag string, part func(i int, out string) string) {
+	out := MangleLocal(sig.Params[1].Name)
+	event := sig.Params[1].Type.FnParams[0].Type
+	ct := e.cType(event, false)
+	say := func(variant, text string) {
+		i := slices.IndexFunc(event.Variants, func(v types.VariantInfo) bool { return v.Name == variant })
+		payload := ""
+		if event.Variants[i].Payload != nil {
+			payload = fmt.Sprintf(", .%s = aster_str_lit(%s, %d)", MangleField(variant), quoteCString(text), len(text))
+		}
+		e.line("((void (*)(void*, void*, void*))%s.fn)(%s.env, NULL, &(%s){ .tag = %d%s });", out, out, ct, i, payload)
+	}
+	if t.Kind == types.KindStruct {
+		say("Begin", name)
+		for i, f := range t.Fields {
+			say("Field", f.Name)
+			e.line("%s;", part(i, out))
+		}
+		say("End", "")
+		return
+	}
+	e.line("switch (%s) {", tag)
+	for i, v := range t.Variants {
+		e.line("case %d:", i)
+		e.indent++
+		if v.Payload == nil {
+			say("Text", v.Name)
+		} else {
+			say("Begin", name)
+			say("Field", v.Name)
+			e.line("%s;", part(i, out))
+			say("End", "")
+		}
+		e.line("break;")
+		e.indent--
+	}
+	e.line("default: break;")
+	e.line("}")
 }
 
 // partOf is the type and name of field or variant i of t.

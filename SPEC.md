@@ -26,7 +26,7 @@ The principles behind these goals, and the decisions already settled, are listed
 - Partial moves or conditional moves (no runtime drop flags).
 - Unwinding panics (`panic = abort` only).
 - `async` / `await` (stackless coroutines).
-- Macros / `comptime`. The code they are most often used for, comparing, hashing, copying and printing a type, comes by itself (§6.1).
+- Macros / `comptime`. The code they are most often used for, comparing, hashing, copying and printing a type, comes by itself, and writing it as JSON comes for one line (§6.1).
 - Associated types, default trait methods, blanket impls, or `Deref` coercions.
 - Throwaway built-in indexing hacks for `Vec`/`Map` (only `Slice<T>` and `str` have built-in `[i]`; library types define theirs with `borrow`, §4.6).
 
@@ -830,6 +830,30 @@ io.println(Shape.Circle(3))     // Shape.Circle(3), and Shape.Dot
 `Err(e)`). `Builder.push` and `io.print`/`println` take any `T: Display`, so `io.println(p)` prints a `Point`. The
 form that comes by itself looks like the literal that makes the value, except that text is not quoted.
 
+**`Encode`** (`fn encode(self, out: inout fn(sink Event))`, in `std/core`) is how a value says what it is made of, so that a
+library can write it in a format of its own, as `json.encode(v)` does. A type asks for it with an impl that has no methods, and the
+compiler writes the method:
+
+```sway
+struct Conf { host: str, port: u16 }
+impl core.Encode for Conf {}
+
+io.println(json.encode(Conf { host: "a", port: 80 }))   // {"host":"a","port":80}
+```
+
+- **It has to be asked for**, unlike the four above: it tells all fields, private ones as well, to whoever calls it, and once a
+  value is saved or sent, the names of its fields are a format that others rely on.
+- `encode` calls `out` with one `core.Event` after another: here `Begin("Conf")`, `Field("host")`, `Text("a")`, `Field("port")`,
+  `Uint(80)`, `End`. A variant without a payload is its name as a `Text`, and one with a payload is a value with that one part:
+  `Shape.Circle(3)` is `{"Circle":3}` in JSON.
+- Everything that the type holds needs `Encode`. If something lacks it, the impl is an error that names it. The number types, `bool`, `str`,
+  `Vec` and a `Map` with `str` keys have it, `Option` is its value or `Event.None`, and `Result` is an enum like any other.
+- It is an impl like one with a method, so a type may lead back to itself or have an `impl Drop`. A generic type says what it
+  needs: `impl<T: core.Encode> core.Encode for Pair<T> {}`.
+- To leave out a field or to give it another name, write the method. `self.host.encode(inout out)` encodes a part.
+- An impl without methods means this for `core.Encode` only. For any other trait it is an error, unless the trait has none.
+- Only writing has a trait. JSON is read as a `json.Value`.
+
 **`Ord`** (`fn cmp(self, other: Self) -> i32`, in `std/core`) is the order of a type's values, and what `<`, `<=`, `>` and `>=`
 call: `a < b` is `a.cmp(b) < 0`, and so on. Nothing has it by itself, since fields do not say which of them comes first:
 
@@ -855,8 +879,8 @@ fn less<T: core.Ord>(a: T, b: T) -> bool { return a < b }
 - **Integers, `bool` and `str` have it; floats do not**, because `NaN` has no place in an order. The operators compare numbers
   directly, without `cmp`, so floats still have all four, but not in generic code that asks for `core.Ord`.
 
-> **Implementation note:** `Drop`, `Eq`, `Clone`, `Hash` and `Sendable` are known to the compiler. `Display` and `Ord` are
-> ordinary traits in `std/core`; the compiler writes the impls of `Display`, and calls `Ord` for the ordering operators.
+> **Implementation note:** `Drop`, `Eq`, `Clone`, `Hash` and `Sendable` are known to the compiler. `Display`, `Encode` and `Ord`
+> are ordinary traits in `std/core`; the compiler writes the impls of `Display`, and those of `Encode` that have no methods, and calls `Ord` for the ordering operators.
 
 **`Hash`** (`fn hash(self) -> u64`) is what `Map` keys need, with `Eq`. Integers, `bool` and `str` have it; floats do not, because
 `NaN` is not equal to itself. Hashes depend on a random seed chosen when the program starts, so that someone who picks a
@@ -1284,7 +1308,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 
 | Package | Contents |
 | :--- | :--- |
-| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `to_str`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
+| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `to_str`, `Encode`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
 | `std/text` | Searching, trimming, splitting, joining, replacing and `format` over `str`; number parsing |
 | `std/io` | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line`; the `Reader` and `Writer` traits |
 | `std/mem` | `unsafe fn` allocation wrappers over `Ptr<unit>` and `Buffer`, an owned, bounds-checked byte buffer |
@@ -1295,7 +1319,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
 | `std/os` | Arguments, environment, working directory, exit; running other programs with `Command`, also in the background |
 | `std/fs` | Files, directories, links, temporary files, and paths |
-| `std/json` | `Value`, `parse` and `pretty`: reading and writing JSON |
+| `std/json` | `Value`, `parse` and `pretty`: reading and writing JSON; `encode`, for any type with `core.Encode` |
 | `std/sha256` | SHA-256 of a text, at once or in parts |
 | `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) and property tests (`check`) for `aster test` |
 | `@aster/task` | Tasks: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |

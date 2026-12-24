@@ -27,6 +27,8 @@ Some names you might expect to find here are built into the compiler instead:
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
 | `split_at<T>(inout s: Slice<T>, mid: usize, f: inout fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`). A struct or enum has it when everything it holds does (`Point { x: 1, y: 2 }`), or implements `core.Display` itself |
+| `trait Encode { fn encode(self, out: inout fn(sink Event)) }` | What a value is made of, for libraries that write it in a format of their own (SPEC §6.1). `impl core.Encode for T {}` has the compiler write the method. Implemented for the number types, `bool`, `str`, `Option`, `Result`, `vec.Vec`, `map.Map` with `str` keys and `json.Value` |
+| `enum Event { Begin(str), Field(str), End, List(usize), EndList, None, Bool(bool), Int(i64), Uint(u64), Float(f64), Text(str) }` | What `encode` tells, in order |
 | `to_str<T: Display>(v: T) -> str` | The text that `v` prints as |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
 | `Own<T>` | Memory that one value owns, for types that manage their own storage (below) |
@@ -344,6 +346,10 @@ var doc = json.parse(text)?
 let name = doc["user"]["name"].as_str().unwrap_or("?")
 doc["user"]["age"] = json.Value.Int(37)
 io.println(doc)
+
+struct Point { x: i32, y: i32 }
+impl core.Encode for Point {}
+io.println(json.encode(Point { x: 1, y: 2 }))   // {"x":1,"y":2}
 ```
 
 | Item | Description |
@@ -351,6 +357,7 @@ io.println(doc)
 | `enum Value { Null, Bool(bool), Int(i64), Float(f64), Str(str), Array(vec.Vec<Value>), Object(map.Map<str, Value>) }` | Any JSON value. A number is an `Int` if it has no fraction or exponent and fits, and a `Float` otherwise. An object keeps the order of its members |
 | `parse(s) -> Result<Value, Error>` | Reads one value. If an object has a name twice, the last one counts. Arrays and objects can be 128 deep |
 | `io.println(v)`, `core.to_str(v)` | The text for programs, without spaces. A `Float` that is infinite or NaN, which JSON does not have, becomes `null` |
+| `encode<T: core.Encode>(v: T) -> str` | The JSON of a value of any type with `core.Encode`: a struct is an object, a `Vec` an array, `None` is `null`, and a variant is `"Dot"` or `{"Circle":3}` |
 | `pretty(v) -> str` | The text for people, with two spaces per level |
 | `v[name]` | The member `name` of an object, to read or change. Panics if there is none; `v[name] = x` does not add one |
 | `get(name) -> Option<Value>` | A copy of the member, or `None` |

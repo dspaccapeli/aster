@@ -7,6 +7,10 @@
 //     point.insert("x", json.Value.Int(1))
 //     io.println(json.Value.Object(point)) // {"x":1}
 //
+//     struct Point { x: i32, y: i32 }
+//     impl core.Encode for Point {}
+//     io.println(json.encode(Point { x: 1, y: 2 })) // {"x":1,"y":2}
+//
 // The text for programs to read is what a Value prints as, so `core.to_str(v)` gives it. `pretty(v)` is for people.
 
 import "std/core"
@@ -225,15 +229,20 @@ fn write_float(x: f64, inout b: core.Builder) {
 
 fn write_str(s: str, inout b: core.Builder) {
     let hex = "0123456789abcdef"
-    b.push("\"")
+    put(inout b, '"')
     var start: usize = 0 // of what is still to be written
-    for i in 0..s.len() {
-        let c = s[i]
-        if c >= ' ' && c != '"' && c != '\\' {
-            continue
+    while true {
+        let i = plain_end(s, start)
+        if i == s.len() {
+            if start == 0 {
+                b.push(s)
+            } else {
+                b.push(s[start..i])
+            }
+            break
         }
         b.push(s[start..i])
-        start = i + 1
+        let c = s[i]
         match c {
             '"' => b.push("\\\"")
             '\\' => b.push("\\\\")
@@ -246,9 +255,21 @@ fn write_str(s: str, inout b: core.Builder) {
                 b.push(hex[low..low + 1])
             }
         }
+        start = i + 1
     }
-    b.push(s[start..s.len()])
-    b.push("\"")
+    put(inout b, '"')
+}
+
+// Appends a character of ASCII.
+fn put(inout b: core.Builder, c: u8) {
+    unsafe { b.push_byte(c) }
+}
+
+extern "C" fn aster_json_plain(s: str, from: usize) -> usize
+
+// Where the first byte of `s` is, from `start` on, that has to be escaped, or its length.
+fn plain_end(s: str, start: usize) -> usize {
+    unsafe { return aster_json_plain(s, start) }
 }
 
 // The escape of control character c without its last digit.
@@ -257,6 +278,72 @@ fn escape_start(c: u8) -> str {
         return "\\u001"
     }
     return "\\u000"
+}
+
+// The JSON of any value whose type has core.Encode, without spaces. A struct is an object, a Vec an array and Option.None null.
+pub fn encode<T: core.Encode>(v: T) -> str {
+    var b = core.Builder.with_capacity(256)
+    var comma = false
+    v.encode([b, comma] |e| { write_event(e, inout b, inout comma) })
+    return b.into_str()
+}
+
+// `comma` says whether the next field or value comes after another.
+fn write_event(e: core.Event, inout b: core.Builder, inout comma: bool) {
+    match e {
+        Event.End => {
+            put(inout b, '}')
+            comma = true
+            return
+        }
+        Event.EndList => {
+            put(inout b, ']')
+            comma = true
+            return
+        }
+        _ => {
+            if comma {
+                put(inout b, ',')
+            }
+        }
+    }
+    comma = true
+    match e {
+        Event.Begin(_) => {
+            put(inout b, '{')
+            comma = false
+        }
+        Event.List(_) => {
+            put(inout b, '[')
+            comma = false
+        }
+        Event.Field(name) => {
+            write_str(name, inout b)
+            put(inout b, ':')
+            comma = false
+        }
+        Event.None => b.push("null")
+        Event.Bool(x) => b.push(x)
+        Event.Int(n) => b.push(n)
+        Event.Uint(n) => b.push(n)
+        Event.Float(x) => write_float(x, inout b)
+        Event.Text(s) => write_str(s, inout b)
+        Event.End | Event.EndList => {}
+    }
+}
+
+impl core.Encode for Value {
+    fn encode(self, out: inout fn(sink core.Event)) {
+        match self {
+            Value.Null => out(core.Event.None)
+            Value.Bool(x) => out(core.Event.Bool(x))
+            Value.Int(n) => out(core.Event.Int(n))
+            Value.Float(x) => out(core.Event.Float(x))
+            Value.Str(s) => out(core.Event.Text(s))
+            Value.Array(items) => items.encode(inout out)
+            Value.Object(members) => members.encode(inout out)
+        }
+    }
 }
 
 // --- Reading ---

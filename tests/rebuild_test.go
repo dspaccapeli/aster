@@ -140,6 +140,13 @@ pub fn get() -> i32 {
 			want: []string{"a", "b"}, code: 6, was: 5,
 		},
 		{
+			name: "an impl that the compiler writes",
+			a:    "import \"std/core\"\npub struct C { pub x: i32 }\nimpl core.Encode for C {}\n", edited: "import \"std/core\"\npub struct C { pub x: i32 }\nimpl core.Encode for C { fn encode(self, out: inout fn(sink core.Event)) { out(core.Event.End)\n out(core.Event.End) } }\n",
+			b:    "import \"std/core\"\nfn n<T: core.Encode>(v: T) -> i32 {\n    var n = 0\n    v.encode([n] |e| { n += 1 })\n    return n\n}\npub fn get() -> i32 { return n(a.C { x: 0 }) }",
+			app:  `fn main() -> i32 { return b.get() }`,
+			want: []string{"a", "b"}, code: 2, was: 4,
+		},
+		{
 			name: "the default of a private field",
 			a:    "pub struct C { x: i32 = 5 }\npub fn make() -> C { return C {} }\nimpl C { pub fn get(self) -> i32 { return self.x } }\n",
 			edited: "pub struct C { x: i32 = 6 }\npub fn make() -> C { return C {} }\n" +

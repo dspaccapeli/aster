@@ -12,6 +12,7 @@ go run ./bench/buildbench                      # synthetic project: 10 library p
 go run ./bench/buildbench -pkgs 20 -fns 150     # bigger (about 57k lines)
 go run ./bench/buildbench -closures             # functions that take, make and call closures of every kind
 go run ./bench/buildbench -types 60             # 10 packages of 60 structs and enums that only hold data
+go run ./bench/buildbench -types 60 -encode     # the same, each with an `impl core.Encode` for the compiler to write
 go run ./bench/buildbench -types 60 -traits     # the same, each compared, hashed, cloned and printed
 go run ./bench/buildbench -project examples/parallel_workers -entry app
 ```
@@ -81,6 +82,7 @@ otherwise the run fails. The best of N runs is reported.
 | `sort` | A generic quicksort of 1M `i64`, `i32` and 16-byte structs: a generic function that calls itself, and comparisons through a trait |
 | `intmap` | 6M operations on a `Map<i64, i64>`: hashing and comparing numbers in generic code |
 | `sharedtext` | 4 threads that each copy one shared `str` 2M times: they contend for its count (Rust: `Arc<str>`; Go does not count) |
+| `json` | An order with 10 items written as 808 bytes of JSON, 1M times: `core.Encode` and `core.Builder` (Go: `encoding/json`) |
 | `pipeline` | 2M jobs through bounded channels to 4 worker threads and back to a collecting thread (`std/thread`, `std/sync`; Go: goroutines; Rust: threads) |
 
 Besides the best wall time, the runner prints the build time, the CPU time and the peak memory (RSS) of the best run.
@@ -230,6 +232,22 @@ bottom one is edited:
 | A new `pub fn` | 954 ms | 244 ms | 2.2 s | 1.2 s |
 | A field of a private type | 956 ms | 225 ms | 1.4 s | 0.4 s |
 | Everything, std cached | 944 ms | 933 ms | 4.6 s | 4.5 s |
+
+### `core.Encode` (Apple M-series, Apple clang 17, 2026-12-24)
+
+What it costs to build when each of 600 types, half of them `pub`, asks for it and nothing uses it: medians of 3, twice.
+
+| `buildbench -types 60` | Without | `-encode` |
+| :--- | ---: | ---: |
+| dev, std cached | 369–377 ms | 416–481 ms |
+| dev, edit in the bottom package | 160–162 ms | 179 ms |
+| release, std cached | 601–610 ms | 670–677 ms |
+| release, edit in the bottom package | 261–262 ms | 293–297 ms |
+
+A type that does not ask costs nothing. A `pub` type that does costs about 0.6 ms of the C compiler, 1.1 ms in release.
+
+The `json` kernel, which writes 808 bytes of JSON 1M times, took 1,254 ms with `json.encode` and 1,353 ms with Go's `encoding/json`. About a
+fifth of that is the walk over the value, 111 calls of a closure.
 
 ### Against Go and Rust, 57k lines
 

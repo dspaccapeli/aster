@@ -3,6 +3,7 @@ package types
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -52,6 +53,7 @@ type GenericImpl struct {
 	Target  *Type      // the struct applied to the impl's target arguments
 	Trait   *TraitInfo // the trait it implements, or nil for an inherent impl or Drop
 	Drop    bool
+	Asked   bool     // it has no methods, and the compiler writes them
 	Methods []*FnSig // generic over Params, in source order
 	Span    diag.Span
 }
@@ -220,6 +222,17 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	}
 	c.flushIfSettled()
 	return inst
+}
+
+// Written are the impls whose methods the compiler writes: those that were inferred, and those that ask for it.
+func (tm *Template) Written() []*GenericImpl {
+	impls := slices.Clone(tm.Inferred)
+	for _, gi := range tm.Impls {
+		if gi.Asked {
+			impls = append(impls, gi)
+		}
+	}
+	return impls
 }
 
 func (c *Checker) flushPendingImpls() {

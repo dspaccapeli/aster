@@ -242,7 +242,7 @@ func (e *Emitter) genericDecls() {
 	}
 	for _, tm := range e.checked.Templates {
 		if tm.Pub {
-			for _, gi := range tm.Inferred {
+			for _, gi := range tm.Written() {
 				for _, g := range gi.Methods {
 					each(g)
 				}
@@ -307,7 +307,7 @@ func (e *Emitter) registerGenerics() {
 		}
 	}
 	for _, tm := range e.checked.Templates {
-		for _, gi := range tm.Inferred {
+		for _, gi := range tm.Written() {
 			for _, g := range gi.Methods {
 				add(g)
 			}

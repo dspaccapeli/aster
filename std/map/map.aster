@@ -9,6 +9,7 @@
 // table of positions, so a loop sees them in that order. remove moves the last entry into the removed one's
 // place.
 
+import "std/core"
 import "std/vec"
 
 const INDEX_MASK: u64 = 0x0000FFFFFFFFFFFF
@@ -281,5 +282,17 @@ impl<K: Eq + Hash, V: Eq> Eq for Map<K, V> {
 impl<K: Clone, V: Clone> Clone for Map<K, V> {
     fn clone(self) -> Map<K, V> {
         return Map<K, V> { entries: self.entries.clone(), hashes: self.hashes.clone(), slots: self.slots.clone() }
+    }
+}
+
+// A map from text has a part for each entry. Other maps have no Encode, since the parts of a value are named by text.
+impl<V: core.Encode> core.Encode for Map<str, V> {
+    fn encode(self, out: inout fn(sink core.Event)) {
+        out(core.Event.Begin("Map"))
+        for e in self {
+            out(core.Event.Field(e.key))
+            e.value.encode(inout out)
+        }
+        out(core.Event.End)
     }
 }

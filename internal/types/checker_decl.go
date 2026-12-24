@@ -541,6 +541,10 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 		}
 	}
 
+	if traitInfo != nil && len(d.Methods) == 0 && traitInfo == c.preludeTrait("Encode") && (target.Kind == KindStruct || target.Kind == KindEnum) {
+		c.askForImpl(d.Span, traitInfo, target, gi)
+		return
+	}
 	if traitInfo != nil {
 		for _, req := range traitInfo.Methods {
 			if _, ok := implMethods[req.Name]; !ok {

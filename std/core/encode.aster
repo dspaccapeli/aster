@@ -1,0 +1,140 @@
+// Encode: a value says what it is made of, one Event at a time, so that a library can write it in a format of its own.
+// For JSON that is json.encode. A type asks for it, and the compiler writes the method:
+//
+//     struct Conf { host: str, port: u16 }
+//     impl core.Encode for Conf {}
+//
+// Conf { host: "a", port: 80 } is then Begin("Conf"), Field("host"), Text("a"), Field("port"), Uint(80), End.
+
+pub enum Event {
+    Begin(str), // a value with named parts: the name of its type. Then a Field and a value for each part, and End
+    Field(str),
+    End,
+    List(usize), // that many values follow, and then EndList
+    EndList,
+    None, // no value, as for Option.None
+    Bool(bool),
+    Int(i64),
+    Uint(u64),
+    Float(f64),
+    Text(str),
+}
+
+// Everything that a struct holds is told, its private fields too. An enum's variant is its name as a Text, or, if it has a
+// payload, a value with that one part: Shape.Circle(3) is Begin("Shape"), Field("Circle"), Int(3), End. To tell something
+// else, as to leave out a password, write the method.
+pub trait Encode {
+    fn encode(self, out: inout fn(sink Event))
+}
+
+impl Encode for i8 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Int(self as i64))
+    }
+}
+
+impl Encode for i16 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Int(self as i64))
+    }
+}
+
+impl Encode for i32 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Int(self as i64))
+    }
+}
+
+impl Encode for i64 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Int(self))
+    }
+}
+
+impl Encode for isize {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Int(self as i64))
+    }
+}
+
+impl Encode for u8 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Uint(self as u64))
+    }
+}
+
+impl Encode for u16 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Uint(self as u64))
+    }
+}
+
+impl Encode for u32 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Uint(self as u64))
+    }
+}
+
+impl Encode for u64 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Uint(self))
+    }
+}
+
+impl Encode for usize {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Uint(self as u64))
+    }
+}
+
+impl Encode for f32 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Float(self as f64))
+    }
+}
+
+impl Encode for f64 {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Float(self))
+    }
+}
+
+impl Encode for bool {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Bool(self))
+    }
+}
+
+impl Encode for str {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Text(self))
+    }
+}
+
+// The value itself, or Event.None.
+impl<T: Encode> Encode for Option<T> {
+    fn encode(self, out: inout fn(sink Event)) {
+        match self {
+            Option.Some(v) => v.encode(inout out)
+            Option.None => out(Event.None)
+        }
+    }
+}
+
+// What the compiler writes for an enum, by hand: it does so only outside this package.
+impl<T: Encode, E: Encode> Encode for Result<T, E> {
+    fn encode(self, out: inout fn(sink Event)) {
+        out(Event.Begin("Result"))
+        match self {
+            Result.Ok(v) => {
+                out(Event.Field("Ok"))
+                v.encode(inout out)
+            }
+            Result.Err(e) => {
+                out(Event.Field("Err"))
+                e.encode(inout out)
+            }
+        }
+        out(Event.End)
+    }
+}

@@ -44,6 +44,7 @@ type Checker struct {
 	vouches       []vouch             // the `unsafe impl Sendable`s of this package
 	curSameThread bool                // in the body of a @same_thread function
 	exactType     map[ast.ExprID]bool // an inout argument: what the callee stores in it must fit its own type
+	asked         []*asked            // impls with no methods, which the compiler writes: see structural.go
 	structural    []*TraitInfo        // Eq, Hash, Clone and core.Display: see structural.go
 	verdicts      map[structuralKey]*verdict
 	deciding      []*decision // the verdicts being worked out, outermost first
@@ -200,6 +201,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	}
 	c.boundsReady = true
 	c.inferImpls()
+	c.checkAsked()
 	c.flushIfSettled()
 	c.checkVouches()
 	for _, name := range sortedKeys(c.templates) {
