@@ -1,0 +1,160 @@
+// Paths. A path is a str with `/` between its parts. Except for `abs` and `real_path`, these functions work on the text alone:
+// they do not look at the disk, so `link/..` counts as the directory that `link` is in, even if `link` is a symlink that
+// leads elsewhere.
+
+import "std/core"
+import "std/os"
+import "std/text"
+import "std/vec"
+
+// One path out of several parts, cleaned. Empty parts are left out:
+//
+//     fs.join([root, "src", name])
+pub fn join(parts: Slice<str>) -> str {
+    var used = vec.Vec<str>.with_capacity(parts.len())
+    for part in parts {
+        if part != "" {
+            used.push(part)
+        }
+    }
+    if used.is_empty() {
+        return ""
+    }
+    return clean(text.join(used.as_slice(), "/"))
+}
+
+// The shortest path that means the same: without `.`, `//`, a `/` at the end, or a `..` that a part before it cancels. It is
+// "." if nothing is left.
+pub fn clean(path: str) -> str {
+    let rooted = is_abs(path)
+    var parts = vec.Vec<str>.new()
+    for part in text.split(path, "/") {
+        match part {
+            "" | "." => {}
+            ".." => {
+                if !parts.is_empty() && parts[parts.len() - 1] != ".." {
+                    let _ = parts.pop()
+                } else if !rooted {
+                    parts.push(part)
+                }
+            }
+            _ => parts.push(part)
+        }
+    }
+    if rooted {
+        return text.format("/{}", [text.join(parts.as_slice(), "/")])
+    }
+    if parts.is_empty() {
+        return "."
+    }
+    return text.join(parts.as_slice(), "/")
+}
+
+pub fn is_abs(path: str) -> bool {
+    return text.starts_with(path, "/")
+}
+
+// `path` without `/` at its end, unless it is the root.
+fn without_end(path: str) -> str {
+    var end = path.len()
+    while end > 1 && path[end - 1] == '/' {
+        end -= 1
+    }
+    return path[0..end]
+}
+
+// The last part of `path`, such as "main.aster". It is "." for an empty path, and "/" for the root.
+pub fn base(path: str) -> str {
+    let p = without_end(path)
+    if p == "" {
+        return "."
+    }
+    match text.rfind(p, "/") {
+        Option.Some(i) => {
+            if p.len() > 1 {
+                return p[i + 1..p.len()]
+            }
+            return p
+        }
+        Option.None => return p
+    }
+}
+
+// The directory that `path` is in: all but its last part, cleaned. It is "." if there is only one part.
+pub fn dir(path: str) -> str {
+    let p = without_end(path)
+    match text.rfind(p, "/") {
+        Option.Some(i) => return clean(p[0..i + 1])
+        Option.None => return "."
+    }
+}
+
+// What the last part's name ends in from its last `.` on, such as ".aster". It is "" if there is none, and for a name that only
+// starts with one, such as ".gitignore".
+pub fn ext(path: str) -> str {
+    let name = base(path)
+    match text.rfind(name, ".") {
+        Option.Some(i) => {
+            if i > 0 && name != ".." {
+                return name[i..name.len()]
+            }
+            return ""
+        }
+        Option.None => return ""
+    }
+}
+
+// The path that leads from `from` to `to`, such as "../lib/a.aster" from "src" to "lib/a.aster". None if the text does not tell:
+// when only one of them starts at the root, or `from` goes up out of a directory whose name it does not say.
+pub fn rel(from: str, to: str) -> Option<str> {
+    if is_abs(from) != is_abs(to) {
+        return Option.None
+    }
+    let a = parts_of(from)
+    let b = parts_of(to)
+    var same: usize = 0
+    while same < a.len() && same < b.len() && a[same] == b[same] {
+        same += 1
+    }
+    var out = vec.Vec<str>.new()
+    for i in same..a.len() {
+        if a[i] == ".." {
+            return Option.None
+        }
+        out.push("..")
+    }
+    for i in same..b.len() {
+        out.push(b[i])
+    }
+    if out.is_empty() {
+        return Option.Some(".")
+    }
+    return Option.Some(text.join(out.as_slice(), "/"))
+}
+
+// The names in a path, once it is clean.
+fn parts_of(path: str) -> vec.Vec<str> {
+    var out = vec.Vec<str>.new()
+    for part in text.split(clean(path), "/") {
+        if part != "" && part != "." {
+            out.push(part)
+        }
+    }
+    return out
+}
+
+// `path` from the root on, cleaned. One that does not start there counts from the working directory.
+pub fn abs(path: str) -> Result<str, Error> {
+    if is_abs(path) {
+        return Result.Ok(clean(path))
+    }
+    match os.cwd() {
+        Result.Ok(cwd) => return Result.Ok(join([cwd, path]))
+        Result.Err(e) => return Result.Err(Error { op: Op.Abs, code: e.code() })
+    }
+}
+
+// The path from the root to what `path` names, with every symlink on the way followed. It must exist.
+pub fn real_path(path: str) -> Result<str, Error> {
+    unsafe { return taken(Op.RealPath, aster_fs_real_path(path)) }
+}

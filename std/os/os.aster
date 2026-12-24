@@ -1,4 +1,4 @@
-// std/os: command-line arguments, environment variables, working directory, and process exit.
+// std/os: command-line arguments, environment variables, working directory, process exit, and other programs (command.aster).
 //
 //     let argv = os.args()
 //     match os.env("HOME") {
@@ -15,6 +15,7 @@ extern "C" fn aster_os_env_fetch(name: str) -> Ptr<u8>
 extern "C" fn aster_os_env_set(name: str, value: str) -> i32
 extern "C" fn aster_os_env_unset(name: str) -> i32
 extern "C" fn aster_os_cwd_fetch() -> Ptr<u8>
+extern "C" fn aster_os_executable() -> Ptr<u8>
 extern "C" fn aster_os_chdir(path: str) -> i32
 extern "C" fn aster_os_exit(code: i32)
 extern "C" fn aster_cstr_take(p: Ptr<u8>) -> str
@@ -27,6 +28,8 @@ pub enum Op {
     Chdir,
     SetEnv,
     UnsetEnv,
+    Run,
+    Executable,
 }
 
 @copy
@@ -52,6 +55,8 @@ impl core.Display for Error {
             Op.Chdir => b.push("chdir: ")
             Op.SetEnv => b.push("set_env: ")
             Op.UnsetEnv => b.push("unset_env: ")
+            Op.Run => b.push("run: ")
+            Op.Executable => b.push("executable: ")
         }
         unsafe { b.push(aster_errno_text(self.code)) }
     }
@@ -104,6 +109,17 @@ pub fn cwd() -> Result<str, Error> {
         let p = aster_os_cwd_fetch()
         if p.is_null() {
             return Result.Err(Error { op: Op.Cwd, code: aster_errno_last() })
+        }
+        return Result.Ok(aster_cstr_take(p))
+    }
+}
+
+// The path of the running program's own file.
+pub fn executable() -> Result<str, Error> {
+    unsafe {
+        let p = aster_os_executable()
+        if p.is_null() {
+            return Result.Err(Error { op: Op.Executable, code: aster_errno_last() })
         }
         return Result.Ok(aster_cstr_take(p))
     }

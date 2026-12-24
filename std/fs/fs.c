@@ -86,8 +86,8 @@ void aster_fs_close(int32_t fd) {
     close(fd);
 }
 
-/* Stats fd when fd >= 0, otherwise path. */
-int32_t aster_fs_stat(int32_t fd, AsterStr path, uint64_t* size_bytes, uint32_t* mode_bits, int32_t* kind,
+/* Stats fd when fd >= 0, otherwise path, and what it leads to if it is a symlink and follow is set. */
+int32_t aster_fs_stat(int32_t fd, AsterStr path, bool follow, uint64_t* size_bytes, uint32_t* mode_bits, int32_t* kind,
                       int64_t* mtime) {
     struct stat st;
     int rc;
@@ -95,7 +95,7 @@ int32_t aster_fs_stat(int32_t fd, AsterStr path, uint64_t* size_bytes, uint32_t*
         rc = fstat(fd, &st);
     } else {
         const char* p = aster_cstr(path);
-        rc = p ? stat(p, &st) : -1;
+        rc = !p ? -1 : follow ? stat(p, &st) : lstat(p, &st);
     }
     if (rc == 0) {
         *size_bytes = (uint64_t)st.st_size;
@@ -126,6 +126,116 @@ int32_t aster_fs_remove(AsterStr path) {
 int32_t aster_fs_remove_dir(AsterStr path) {
     const char* p = aster_cstr(path);
     return result(p ? rmdir(p) : -1);
+}
+
+/* Removes name in the directory dirfd, and what is in it. A directory is opened without following a symlink, and what is in
+   it is named relative to the open directory: nobody can swap one for a symlink meanwhile and have this remove files
+   elsewhere. Returns 0 or -1. */
+static int remove_tree(int dirfd, const char* name) {
+    if (unlinkat(dirfd, name, 0) == 0 || errno == ENOENT) {
+        return 0;
+    }
+    int err = errno; /* EISDIR or EPERM for a directory */
+    int fd = openat(dirfd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno == ENOTDIR || errno == ELOOP) {
+            errno = err;
+        }
+        return -1;
+    }
+    DIR* d = fdopendir(fd);
+    if (!d) {
+        close(fd);
+        return -1;
+    }
+    /* Removing entries while reading them may skip some, so it reads again until nothing is left. */
+    err = 0;
+    for (bool removed = true; removed && !err;) {
+        removed = false;
+        rewinddir(d);
+        struct dirent* ent;
+        while (!err && (errno = 0, ent = readdir(d)) != NULL) {
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+                continue;
+            }
+            removed = true;
+            if (remove_tree(fd, ent->d_name) != 0) {
+                err = errno;
+            }
+        }
+        if (!err) {
+            err = errno;
+        }
+    }
+    closedir(d);
+    if (err) {
+        errno = err;
+        return -1;
+    }
+    return unlinkat(dirfd, name, AT_REMOVEDIR) == 0 || errno == ENOENT ? 0 : -1;
+}
+
+int32_t aster_fs_remove_all(AsterStr path) {
+    const char* p = aster_cstr(path);
+    return result(p ? remove_tree(AT_FDCWD, p) : -1);
+}
+
+int32_t aster_fs_symlink(AsterStr target, AsterStr path) {
+    const char* t = aster_cstr(target);
+    const char* p = aster_cstr(path);
+    return result(t && p ? symlink(t, p) : -1);
+}
+
+uint8_t* aster_fs_read_link(AsterStr path) {
+    const char* p = aster_cstr(path);
+    if (!p) {
+        aster_errno_set(errno);
+        return NULL;
+    }
+    for (size_t cap = 256;; cap *= 2) {
+        char* buf = (char*)aster_alloc(cap);
+        ssize_t n = readlink(p, buf, cap);
+        if (n >= 0 && (size_t)n < cap) {
+            buf[n] = '\0';
+            return (uint8_t*)buf;
+        }
+        int err = errno;
+        free(buf);
+        if (n < 0) {
+            aster_errno_set(err);
+            return NULL;
+        }
+    }
+}
+
+uint8_t* aster_fs_real_path(AsterStr path) {
+    const char* p = aster_cstr(path);
+    char* real = p ? realpath(p, NULL) : NULL;
+    aster_errno_set(real ? 0 : errno);
+    return (uint8_t*)real;
+}
+
+/* Makes an empty file, or a directory, whose path is prefix and six more characters. */
+uint8_t* aster_fs_make_temp(AsterStr prefix, bool dir) {
+    const char* p = aster_cstr(prefix);
+    if (!p) {
+        aster_errno_set(errno);
+        return NULL;
+    }
+    size_t n = strlen(p);
+    char* path = (char*)aster_alloc(n + 7);
+    memcpy(path, p, n);
+    memcpy(path + n, "XXXXXX", 7);
+    int fd = dir ? (mkdtemp(path) ? 0 : -1) : mkstemp(path);
+    if (fd < 0) {
+        aster_errno_set(errno);
+        free(path);
+        return NULL;
+    }
+    if (!dir) {
+        close(fd);
+    }
+    return (uint8_t*)path;
 }
 
 int32_t aster_fs_rename(AsterStr from, AsterStr to) {

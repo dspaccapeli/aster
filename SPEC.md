@@ -1251,16 +1251,19 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 
 | Package | Contents |
 | :--- | :--- |
-| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
-| `std/text` | Searching, trimming, splitting, joining and replacing over `str`; number parsing |
+| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `to_str`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
+| `std/text` | Searching, trimming, splitting, joining, replacing and `format` over `str`; number parsing |
 | `std/io` | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line`; the `Reader` and `Writer` traits |
 | `std/mem` | `unsafe fn` allocation wrappers over `Ptr<unit>` and `Buffer`, an owned, bounds-checked byte buffer |
-| `std/vec` | `Vec<T>`, a growable array that owns its elements |
+| `std/vec` | `Vec<T>`, a growable array that owns its elements, with a stable `sort` and `sort_by` |
 | `std/map` | `Map<K, V>`, an insertion-ordered hash map (`Eq + Hash` keys) |
 | `std/thread` | OS threads: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> JoinHandle<T>`; `Bound`, for types that stay on their thread (§6.3) |
 | `std/sync` | `Mutex<T>`, `Shared<T>`, `Atomic` (an `i64`), channels as `Receiver<T>` and `Sender<T>`, and `select` (§10.1) |
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
-| `std/os`, `std/fs` | Arguments, environment, working directory, exit; files and directories |
+| `std/os` | Arguments, environment, working directory, exit; running other programs with `Command` |
+| `std/fs` | Files, directories, links, temporary files, and paths |
+| `std/json` | `Value`, `parse` and `pretty`: reading and writing JSON |
+| `std/sha256` | SHA-256 of a text, at once or in parts |
 | `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) and property tests (`check`) for `aster test` |
 | `@aster/task` | Tasks: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
 | `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |

@@ -1,0 +1,143 @@
+// Other programs. They are started directly, not through a shell, so an argument can hold spaces, quotes or `*`.
+//
+//     var cc = os.Command.new("cc")
+//     cc.args(["-O2", "-c", path])
+//     let out = cc.output()?
+//     if !out.exit.is_ok() {
+//         io.eprint(out.stderr)
+//     }
+
+import "std/text"
+import "std/vec"
+
+extern "C" fn aster_os_is_program(path: str) -> bool
+extern "C" fn aster_os_run(path: str, argv: Ptr<str>, argc: usize, env: Ptr<str>, env_count: usize, dir: str, input: str, has_input: bool, capture: bool, timeout_ms: u64, inout stdout: str, inout stderr: str) -> i32
+
+// What aster_os_run returns if the program ran: its exit code, or one of these.
+const SIGNALED: i32 = 1000 // and the signal's number
+const TIMED_OUT: i32 = 2000
+
+// A program and how to run it. It can run any number of times, also at the same time in several threads.
+pub struct Command {
+    argv: vec.Vec<str>, // the program first
+    env: vec.Vec<str>, // variables to set, as NAME=value
+    dir: str,
+    input: str,
+    has_input: bool,
+    timeout: u64, // in milliseconds, or 0
+}
+
+// How a program ended.
+@copy
+pub enum Exit {
+    Code(i32), // by itself, with this code, where 0 means success
+    Signal(i32), // stopped by this signal, as when it crashed
+    TimedOut, // stopped after the time that `timeout_ms` set
+}
+
+impl Exit {
+    // Whether the program says that it succeeded.
+    pub fn is_ok(self) -> bool {
+        match self {
+            Exit.Code(code) => return code == 0
+            _ => return false
+        }
+    }
+}
+
+// How a program ended, and what it wrote.
+pub struct Output {
+    pub exit: Exit,
+    pub stdout: str,
+    pub stderr: str,
+}
+
+impl Command {
+    // The program is a path if it has a `/`, and otherwise the name of one in a directory of $PATH. See `find_program`.
+    pub fn new(program: str) -> Command {
+        var argv = vec.Vec<str>.new()
+        argv.push(program)
+        return Command { argv: argv, env: vec.Vec<str>.new(), dir: "", input: "", has_input: false, timeout: 0 }
+    }
+
+    pub fn arg(inout self, a: str) {
+        self.argv.push(a)
+    }
+
+    pub fn args(inout self, more: Slice<str>) {
+        self.argv.extend(more)
+    }
+
+    // The program gets this process's environment variables. This one is added, or has another value there.
+    pub fn env(inout self, name: str, value: str) {
+        self.env.push(text.format("{}={}", [name, value]))
+    }
+
+    // The directory that the program starts in. It is this process's own otherwise.
+    pub fn dir(inout self, path: str) {
+        self.dir = path
+    }
+
+    // What the program reads from its standard input.
+    pub fn input(inout self, data: str) {
+        self.input = data
+        self.has_input = true
+    }
+
+    // Kills the program if it takes longer. Programs that it started itself go on.
+    pub fn timeout_ms(inout self, ms: u64) {
+        self.timeout = ms
+    }
+
+    // Runs the program and waits until it ends. It shares this process's standard output and error, and its input unless
+    // `input` gives another. An error means that it could not start; how it ended is in the Exit.
+    pub fn run(self) -> Result<Exit, Error> {
+        return Result.Ok(self.start(false)?.exit)
+    }
+
+    // Runs the program, waits until it ends and returns what it wrote. Its standard input is empty unless `input` gives one.
+    pub fn output(self) -> Result<Output, Error> {
+        return self.start(true)
+    }
+
+    fn start(self, capture: bool) -> Result<Output, Error> {
+        var out = Output { exit: Exit.TimedOut, stdout: "", stderr: "" }
+        match find_program(self.argv[0]) {
+            Option.Some(path) => unsafe {
+                let argv = self.argv.as_ptr()
+                let env = self.env.as_ptr()
+                let how = aster_os_run(path, argv, self.argv.len(), env, self.env.len(), self.dir, self.input, self.has_input, capture, self.timeout, inout out.stdout, inout out.stderr)
+                done(Op.Run, how)?
+                if how < SIGNALED {
+                    out.exit = Exit.Code(how)
+                } else if how < TIMED_OUT {
+                    out.exit = Exit.Signal(how - SIGNALED)
+                }
+            }
+            Option.None => return Result.Err(Error { op: Op.Run, code: 2 }) // ENOENT
+        }
+        return Result.Ok(out)
+    }
+}
+
+// The path of the program that `Command.new(name)` runs: `name` itself if it has a `/`, and otherwise the first file of that name
+// that can be run in the directories of $PATH. None if there is none.
+pub fn find_program(name: str) -> Option<str> {
+    if text.contains(name, "/") {
+        return Option.Some(name)
+    }
+    if name == "" {
+        return Option.None
+    }
+    for dir in text.split(env("PATH")?, ":") {
+        if dir != "" {
+            let path = text.format("{}/{}", [dir, name])
+            unsafe {
+                if aster_os_is_program(path) {
+                    return Option.Some(path)
+                }
+            }
+        }
+    }
+    return Option.None
+}

@@ -1,6 +1,6 @@
 # Standard library & official `@aster/*` packages
 
-The standard library (`std/`) is deliberately minimal and portable: 12 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`, `test`). Higher-level concurrency and networking ([`@aster/task`](https://github.com/dspaccapeli/aster-task), [`@aster/net`](https://github.com/dspaccapeli/aster-net)) live in their own repositories and are wired through `aster.pkg` and `allow_unsafe`. All of them compile through the same package pipeline as user packages.
+The standard library (`std/`) is deliberately minimal and portable: 14 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`, `json`, `sha256`, `test`). Higher-level concurrency and networking ([`@aster/task`](https://github.com/dspaccapeli/aster-task), [`@aster/net`](https://github.com/dspaccapeli/aster-net)) live in their own repositories and are wired through `aster.pkg` and `allow_unsafe`. All of them compile through the same package pipeline as user packages.
 
 Some names you might expect to find here are built into the compiler instead:
 
@@ -27,6 +27,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
 | `split_at<T>(inout s: Slice<T>, mid: usize, f: inout fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`). A struct or enum has it when everything it holds does (`Point { x: 1, y: 2 }`), or implements `core.Display` itself |
+| `to_str<T: Display>(v: T) -> str` | The text that `v` prints as |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
 | `Own<T>` | Memory that one value owns, for types that manage their own storage (below) |
 
@@ -75,7 +76,7 @@ String slicing, searching, trimming, splitting, joining, replacement, and number
 
 | Item | Description |
 | :--- | :--- |
-| `slice(s, start, end) -> str` | Byte sub-slice `s[start..end]` (panics out of bounds) |
+| `slice(s, start, end) -> Option<str>` | Byte sub-slice `s[start..end]`, or `None` out of bounds, where `s[start..end]` panics |
 | `starts_with(s, prefix) -> bool`, `ends_with(s, suffix) -> bool` | Prefix and suffix checks |
 | `find(s, needle) -> Option<usize>`, `rfind(s, needle) -> Option<usize>` | First or last byte offset of `needle` |
 | `contains(s, needle) -> bool` | Whether `needle` occurs in `s` |
@@ -84,6 +85,8 @@ String slicing, searching, trimming, splitting, joining, replacement, and number
 | `lines(s) -> vec.Vec<str>` | Split on `\n`, stripping optional `\r` and a single trailing newline |
 | `join(parts: Slice<str>, sep: str) -> str` | Concatenate `parts` with `sep` between them |
 | `replace(s, old, new) -> str` | Replace all non-overlapping occurrences of `old` with `new` |
+| `format(template, parts: Slice<str>) -> str` | `template` with each `{}` replaced by the next part: `text.format("{}:{}", [path, core.to_str(line)])`. Other braces stay as they are. Panics if the numbers of `{}` and parts differ |
+| `checked_format(template, parts) -> Option<str>` | The same, with `None` where `format` panics |
 | `parse_i64(s) -> Option<i64>`, `parse_u64(s) -> Option<u64>`, `parse_f64(s) -> Option<f64>` | Strict decimal parsing (rejects whitespace, trailing characters, overflow, hex floats, and NaN/Inf) |
 
 ## `std/io`
@@ -93,7 +96,7 @@ literals. Each `println` is a single write, so lines from different threads do n
 
 `print`, `println`, `eprint` and `eprintln` take any `T: core.Display`: text, numbers, `bool`, `Option`, `Result`, and
 structs and enums that hold only such values (`Point { x: 1, y: 2 }`), or that implement it themselves. `flush` flushes both streams. Floats print as the shortest decimal that reads back as the
-same number. There is no formatting.
+same number. `text.format` fills in a template.
 
 `read_line() -> Option<str>` reads one line of standard input without its line ending, and returns `None` at the end of the input.
 
@@ -114,12 +117,14 @@ Streaming traits & helpers (zero-copy `Slice<u8>` buffers):
 | `len`, `is_empty`, `capacity`, `reserve(n)`, `truncate(n)`, `clear` | Size. `reserve` makes room for `n` more elements |
 | `push(sink x: T)`, `pop() -> Option<T>`, `insert(i, sink x: T)`, `remove(i) -> T`, `swap(i, j)` | Changing it |
 | `v[i]`, `as_slice()` | Access. The slice is a view to pass to a function |
+| `sort()` | If `T` has `Ord`: the least first |
+| `sort_by(cmp: inout fn(T, T) -> i32)` | In the order that `cmp` gives, which works like `Ord.cmp`: `people.sort_by(\|a, b\| a.age.cmp(b.age))` |
 | `contains(x)`, `index_of(x) -> Option<usize>`, `eq` | If `T` has `Eq` |
 | `extend(xs: Slice<T>)`, `clone`, `get(i) -> Option<T>` | If `T` has `Clone`. `get` gives a copy, or `None` out of bounds |
 | `as_ptr`, `set_len` | `unsafe`, for code that fills the memory itself |
 
-An index out of bounds panics. The argument of `push` may not come straight from the same vector, so `v.push(v[0])` needs a
-variable for the element first.
+An index out of bounds panics. Sorting is stable, so elements that compare as equal keep their order. It takes about
+`n log n` comparisons at most, fewer where parts are in order already, and room for up to as many more elements meanwhile.
 
 ## `std/map`
 
@@ -238,8 +243,33 @@ Process arguments, environment variables, working directory, and exit.
 | `unset_env(name) -> Result<bool, Error>` | Removes an environment variable |
 | `cwd() -> Result<str, Error>` | Current working directory |
 | `chdir(path: str) -> Result<bool, Error>` | Changes the current working directory |
+| `executable() -> Result<str, Error>` | The path of the program that is running |
+| `find_program(name: str) -> Option<str>` | The path of a program, looked up in `$PATH` unless `name` has a `/` |
 | `exit(code: i32)` | Flushes stdio and terminates immediately with `code` |
-| `Error` | `op()` (`Cwd`, `Chdir`, `SetEnv`, `UnsetEnv`) and `code()`, implements `core.Display` |
+| `Error` | `op()` (`Cwd`, `Chdir`, `SetEnv`, `UnsetEnv`, `Run`, `Executable`) and `code()`, implements `core.Display` |
+
+### `Command`
+
+Runs another program and waits until it ends. It is started directly and not through a shell, so an argument can hold spaces, quotes or `*`.
+
+```sway
+var cc = os.Command.new("cc")
+cc.args(["-O2", "-c", path])
+let out = cc.output()?
+if !out.exit.is_ok() { io.eprint(out.stderr) }
+```
+
+| Item | Description |
+| :--- | :--- |
+| `Command.new(program)` | A name to look up in `$PATH`, or a path |
+| `arg(a)`, `args(more: Slice<str>)` | Adds arguments |
+| `env(name, value)`, `dir(path)`, `input(data)` | Sets an environment variable on top of this process's own, the working directory, and what the program reads from its standard input |
+| `timeout_ms(ms)` | Kills the program if it runs for longer |
+| `run() -> Result<Exit, Error>` | Runs it with this process's own standard output and error |
+| `output() -> Result<Output, Error>` | Runs it and returns its `exit`, `stdout` and `stderr` |
+| `enum Exit { Code(i32), Signal(i32), TimedOut }` | How it ended. `is_ok()` is true for `Code(0)` |
+
+An `Error` means that the program could not start. A `Command` can run any number of times, also in several threads at once.
 
 ## `std/fs`
 
@@ -256,8 +286,61 @@ Files, directories, and metadata. Dropping a `File` closes it.
 | `File.metadata(self) -> Result<Metadata, Error>` | Metadata for an open file |
 | `read_file`, `write_file`, `append_file` | Whole-file convenience functions |
 | `metadata(path)`, `exists(path)` | Entry metadata (`size`, `mode`, `is_file`, `is_dir`, `is_symlink`, `mtime_ms`) |
+| `symlink_metadata(path)` | The same of a symbolic link itself, where `metadata` follows it |
 | `remove`, `remove_dir`, `rename`, `mkdir`, `mkdir_all`, `read_dir` | Directory and path operations (`read_dir` excludes `.` and `..`) |
-| `Error` | `op()` and `code()`, implements `core.Display` |
+| `remove_all(path)` | Removes a file, or a directory with all it holds. Links in it are removed, not followed |
+| `walk(path, visit: inout fn(str, Metadata) -> bool)` | Visits `path` and all below it, in the order of their names. `visit` returns whether to go into a directory. Links are not followed |
+| `symlink(target, path)`, `read_link(path)` | Makes a symbolic link; what one says |
+| `temp_dir()`, `make_temp_dir(parent, prefix)`, `make_temp_file(parent, prefix)` | `$TMPDIR` or `/tmp`; a new directory or empty file with a name that nothing else has |
+| `Error` | `op()`, `code()` and `is_not_found()`, implements `core.Display` |
+
+### Paths
+
+A path is a `str`. These work on the text alone and never look at the disk, except for the last two. They give the same as Go's `path/filepath`.
+
+| Item | Description |
+| :--- | :--- |
+| `join(parts: Slice<str>) -> str` | `fs.join(["src", name])`: the parts with `/` between them, cleaned. Empty parts are left out |
+| `clean(path)` | The shortest path that means the same: no `//`, `.` or `a/..` |
+| `base(path)`, `dir(path)`, `ext(path)` | `"a/b.txt"` has the base `b.txt`, the directory `a` and the extension `.txt` |
+| `is_abs(path)` | Whether it starts with `/` |
+| `rel(from, to) -> Option<str>` | How to get to `to` from the directory `from`, or `None` if the texts do not say |
+| `abs(path) -> Result<str, Error>` | The path from the root, using the working directory |
+| `real_path(path) -> Result<str, Error>` | The same with every symbolic link followed; the file must exist |
+
+## `std/json`
+
+JSON (RFC 8259), as strict as Go's `encoding/json`.
+
+```sway
+var doc = json.parse(text)?
+let name = doc["user"]["name"].as_str().unwrap_or("?")
+doc["user"]["age"] = json.Value.Int(37)
+io.println(doc)
+```
+
+| Item | Description |
+| :--- | :--- |
+| `enum Value { Null, Bool(bool), Int(i64), Float(f64), Str(str), Array(vec.Vec<Value>), Object(map.Map<str, Value>) }` | Any JSON value. A number is an `Int` if it has no fraction or exponent and fits, and a `Float` otherwise. An object keeps the order of its members |
+| `parse(s) -> Result<Value, Error>` | Reads one value. If an object has a name twice, the last one counts. Arrays and objects can be 128 deep |
+| `io.println(v)`, `core.to_str(v)` | The text for programs, without spaces. A `Float` that is infinite or NaN, which JSON does not have, becomes `null` |
+| `pretty(v) -> str` | The text for people, with two spaces per level |
+| `v[name]` | The member `name` of an object, to read or change. Panics if there is none; `v[name] = x` does not add one |
+| `get(name) -> Option<Value>` | A copy of the member, or `None` |
+| `as_str`, `as_i64`, `as_f64`, `as_bool`, `is_null` | The value as an `Option` of that type. `as_f64` takes an `Int` too |
+| `Error` | `line`, `column` (from 1, in bytes) and `message`; prints as `line 2, column 5: expected , or ]` |
+
+`match` reaches the elements of an array and lists the members of an object. `Value` has `Eq` and `Clone`.
+
+## `std/sha256`
+
+SHA-256 (FIPS 180-4), for checking files and naming things by their content. It is no way to store passwords, for which it is too fast.
+
+| Item | Description |
+| :--- | :--- |
+| `hex(data: str) -> str` | The hash of `data` as 64 hexadecimal digits |
+| `Hasher.new()`, `update(data)` | The hash of data that comes in parts |
+| `digest() -> vec.Vec<u8>`, `hex() -> str` | The hash of the data so far, as 32 bytes or as digits. More can follow |
 
 ## `std/test`
 
