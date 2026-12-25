@@ -208,7 +208,7 @@ use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 
   - To keep the elements, put them in a `Vec` of `std/vec`. `vec.from([3, 1, 2])` clones them, and `Vec<File>.new().with(sink a).with(sink b)` moves each one in, also those that cannot be cloned.
   - Assigning to an element, or to a struct field, drops the old value.
   - `s.as_ptr()` is the pointer to its first element, a `Ptr<T>`; like every pointer operation it is unsafe (§3.6).
-- **`str`**: Immutable byte-counted text (typically UTF-8, though raw byte APIs like `io.read_line` and `net.Conn.read` may return arbitrary bytes). String literals have
+- **`str`**: Immutable byte-counted text (typically UTF-8, though raw byte APIs like `io.read_line` and `fs.File.read` may return arbitrary bytes). String literals have
   type `str`. A `str` can be stored, returned, put in containers and sent to threads, like a number:
   - Copying is implicit: `let b = a` and storing `a` in a struct make a copy and leave `a` usable. A copy does not copy the
     text: text made at run time keeps a count of the values that point at it, and is freed when the last one is dropped.
@@ -573,8 +573,10 @@ What several threads may do at once follows from the type. They can all run one 
 `@sendable inout fn` can be lent to one thread or moved to one, and exclusivity keeps the others out. A
 `@sendable sink fn` moves to the thread that runs it.
 
+Say that `tasks.both(f, g)` runs two `@sendable inout fn()` at the same time (§10.2):
+
 ```sway
-fn parallel(f: @sendable fn()) { task.join([f] || f(), [f] || f()) }   // an error for `inout fn`
+fn parallel(f: @sendable fn()) { tasks.both([f] || f(), [f] || f()) }   // an error for `inout fn`
 ```
 
 #### Generic code
@@ -920,9 +922,9 @@ built-in trait with no methods, which the compiler works out:
 | A type parameter `T` | If it has the bound: `T: Sendable` |
 | `fn`, `inout fn`, `sink fn` | If written `@sendable` (§3.5) |
 
-It is required where a value gets to another thread: by `thread.spawn` and `@aster/task`'s `spawn` and `join`, and by
-`Shared<T>.new`, `Mutex<T>.new` and `Receiver<T>.new`. Only the constructors ask for it. If a `Shared<T>` exists, its `T` was
-checked, so `fn f<T>(s: sync.Shared<T>)` needs no bound.
+It is required where a value gets to another thread: by `thread.spawn`, by a package's functions that run a closure on
+another thread, and by `Shared<T>.new`, `Mutex<T>.new` and `Receiver<T>.new`. In `std/sync` only these constructors ask for
+it. If a `Shared<T>` exists, its `T` was checked, so `fn f<T>(s: sync.Shared<T>)` needs no bound.
 
 One marker is enough for what Rust splits into `Send` and `Sync`. A type that is not safe to read while it changes says so
 with `inout self`, and exclusivity (§4.4) then keeps other readers out.
@@ -988,12 +990,12 @@ A project's root may hold a declarative `aster.pkg` (D15). It names external pac
 
 ```toml
 name = "myapp"
-allow_unsafe = ["@aster/task"]
+allow_unsafe = ["@carol/tasks"]
 
 [deps]
-"@aster/task" = { git = "https://github.com/dspaccapeli/aster-task.git", tag = "v0.0.2" }
-"@alice/json" = { url = "https://example.com/json-1.2.0.tar.gz" }
-"@bob/csv"    = { git = "https://example.com/csv.git", tag = "v1.0.0" }
+"@alice/json"  = { url = "https://example.com/json-1.2.0.tar.gz" }
+"@bob/csv"     = { git = "https://example.com/csv.git", tag = "v1.0.0" }
+"@carol/tasks" = { git = "https://example.com/tasks.git", tag = "v0.3.0" }
 ```
 
 - An import is `std/<name>`, `@org/name` (or `@org/name/subpkg`), or a path relative to the project root.
@@ -1186,8 +1188,8 @@ function that calls itself with an ever larger type, after the first few.
 ### 8.3 Minimal Runtime (`runtime.h` and `core.c`)
 `runtime/` holds only the language ABI, safety checks and a few shared helpers (D13). `runtime.h` is included by every
 generated `.c` file, and `core.c` is compiled once per toolchain (cached like a package) and linked in. A library's C code
-lives as `*.c`/`*.h` files inside its own package directory, and is compiled and linked only when the package is imported:
-`std/sync/chan.c`, `@aster/task`'s `task.c` (the task scheduler and timers), `@aster/net`'s `net.c` (the kqueue/epoll poller).
+lives as `*.c`/`*.h` files inside its own package directory, and is compiled and linked only when the package is imported.
+So `std/sync/chan.c` is part of a program that imports `std/sync`, and external packages work the same way.
 `runtime.h` has:
 - `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
@@ -1196,8 +1198,8 @@ lives as `*.c`/`*.h` files inside its own package directory, and is compiled and
   build faster to compile and to run than inlining them there does.
 - `aster_alloc` / `aster_realloc` / `aster_free` (checked `malloc` wrappers), plus zero-initializing and copy/fill helpers used by `std/mem`
 - The *parker* (`aster_park`, `aster_unpark`), which every wait goes through. A plain thread waits on a condition
-  variable; `@aster/task`, when imported, registers a hook so that a task waits by switching away from its stack. The same
-  wait lists therefore serve both (§10.3).
+  variable. A package that runs tasks registers a hook, which makes a task wait without holding its thread. The same wait
+  lists therefore serve both (§10.3).
 
 Library packages add, in their own C files:
 - `std/thread`: `aster_thread_spawn_any` / `aster_thread_join_any` (`pthread`).
@@ -1322,10 +1324,11 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `std/json` | `Value`, `parse` and `pretty`: reading and writing JSON; `encode`, for any type with `core.Encode` |
 | `std/sha256` | SHA-256 of a text, at once or in parts |
 | `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) and property tests (`check`) for `aster test` |
-| `@aster/task` | Tasks: `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> Task<T>`, `join(f, g)` (§10.2), `sleep(ms)`, `yield()` (§10.3) |
-| `@aster/net` | TCP: `listen`, `Listener.accept`, `connect`, `Conn.read`, `Conn.write`, timeouts, errors as `net.Error` (§10.4) |
 
-`@aster/task` ([dspaccapeli/aster-task](https://github.com/dspaccapeli/aster-task)) and `@aster/net` ([dspaccapeli/aster-net](https://github.com/dspaccapeli/aster-net)) are official external packages imported through `aster.pkg` (§7.1).
+Two packages are official but not part of `std` or of this specification:
+[`@aster/task`](https://github.com/dspaccapeli/aster-task) for tasks and fork-join, and
+[`@aster/net`](https://github.com/dspaccapeli/aster-net) for TCP. A project adds them like any external package (§7.1). Their
+repositories have their own versions and describe what they offer.
 
 ### 10.1 Sharing state across threads
 
@@ -1373,12 +1376,16 @@ while sync.select([jobs, quit, stop] |s| {
 }) { if stop { break } }
 ```
 
-### 10.2 Fork-join
+### 10.2 Borrowing across threads
 
-`task.join(f: @sendable inout fn(), g: @sendable inout fn())` (in `@aster/task`) runs `f` here and `g` as a task,
-and returns when both are done. Because neither outlives the call, they may borrow the caller's variables. The compiler
-checks their captures for `Sendable` (§6.3) and enforces exclusive access to overlapping places (§4.4). Results come back
-through captured variables.
+`thread.spawn` takes a `sink fn`, which owns what it captures, because the thread may outlive the call. A function that runs
+closures on other threads and returns only when they are done can take `@sendable inout fn()` instead, and then they may
+borrow the caller's variables. The compiler checks their captures for `Sendable` (§6.3) and enforces exclusive access to
+overlapping places (§4.4). Results come back through captured variables. That the function really waits is a promise of the
+`unsafe` code below it.
+
+`std` has no such function, but a package can. Say that `tasks.both(f: @sendable inout fn(), g: @sendable inout fn())` runs `f`
+and `g` at the same time:
 
 ```sway
 fn scale(inout s: Slice<f64>, k: f64) {
@@ -1387,7 +1394,7 @@ fn scale(inout s: Slice<f64>, k: f64) {
         return
     }
     core.split_at(inout s, s.len() / 2, [k] |lo, hi| {  // two halves that can be changed at the same time
-        task.join([lo, k] || scale(inout lo, k), [hi, k] || scale(inout hi, k))
+        tasks.both([lo, k] || scale(inout lo, k), [hi, k] || scale(inout hi, k))
     })
 }
 scale(inout v.as_slice(), 2.0)
@@ -1395,85 +1402,22 @@ scale(inout v.as_slice(), 2.0)
 
 - `core.split_at(inout s, mid, f)` runs `f` with `s[0..mid]` and `s[mid..]` as two `inout` slices. It is ordinary
   Aster over `s.as_ptr()`, and panics if `mid` is past the end.
-- While four `join`s per CPU are already running, `g` runs here after `f` instead, so deeply nested joins do not flood the
-  scheduler.
 - Two threads may read the same variable at once. That is safe because a value changes only through an `inout`
   argument or a `sink` capture, which the exclusivity rule keeps to one closure. A library type whose read-only (`self`) methods change memory
   through `Ptr` is not `Sendable`, so the closures cannot use it, unless its package promises that this is safe (§6.3).
 
-> **Implementation note:** where the runtime cannot switch stacks (§10.3), `g` runs on an OS thread, and at most one per CPU.
+### 10.3 Threads and tasks
 
-### 10.3 Tasks
+`std/thread` starts OS threads. A package can also offer *tasks*: lightweight threads, many of which share one OS thread
+(D12). For the language and `std`:
 
-`task.spawn(f)` starts `f` as a *task*: a lightweight thread, many of which run on one worker thread per CPU (D12).
-It takes the same `@sendable sink fn() -> T` as `thread.spawn`, with `T: Sendable` and the same `sink` captures, and
-returns a `Task<T>` whose `join` waits for the result. Tasks and threads follow the same rules and share through the same
-`std/sync` types, so which one runs a piece of code is a choice made where it starts, not a kind of function (no `async`, P5).
+- Tasks and threads follow the same rules for closures (§3.5) and `Sendable` (§6.3), and share through the same `std/sync` types.
+  So which one runs a piece of code is a choice made where it starts, not a kind of function (no `async`, P5).
+- Waiting in `std/sync` or in `time.sleep` goes through the runtime's parker (§8.3): a task lets other tasks use its OS thread
+  meanwhile, and a plain thread just waits.
+- The C code of a package can wait through the parker too. A call that blocks without it holds the OS thread, also in a task:
+  reading a file, `io.read_line`, or joining a `JoinHandle` of `std/thread`.
+- A task that waited may go on on another thread. A value that must stay on one thread cannot be made in a task
+  (`thread.Bound`, §6.3).
 
-```sway
-let results = sync.Receiver<i64>.new(100)
-for i in 0..10000 {
-    let tx = results.sender()
-    task.spawn([sink tx, sink i] || {
-        tx.send(work(i))
-        return 0
-    })
-}
-```
-
-- A task waiting on a channel, a `Mutex`, `select`, `Task.join` or `task.sleep(ms)` gives its worker to another task.
-  `task.yield()` lets others run first. There is no preemption: a task that computes without waiting keeps its worker.
-- A task that waited may go on on another worker, and so on another thread. A value that must stay on one thread cannot be
-  made in a task (`thread.Bound`, §6.3).
-- Each task has 512 KB of reserved stack with a guard page below; only the pages it touches use memory. A deeper
-  recursion crashes on the guard page, as a thread's does.
-- A task spawned or woken by another task runs next on the same worker, so passing values between tasks takes no
-  system call. Each worker has its own run queue, and a worker out of work steals half of another's, as in Go.
-- Where the runtime cannot switch stacks (a CPU other than arm64 and x86-64), each task is an OS thread.
-
-> **Implementation note:** a C call that blocks (reading a file, `io.read_line`) holds its worker, and so does
-> joining an OS thread's `JoinHandle` from a task. Sockets from `@aster/net` do not: they park the task (§10.4).
-
-### 10.4 TCP
-
-`@aster/net` connects and listens over TCP. Every call returns a `Result` whose error, a `net.Error`, holds the call and
-the system's error code, and prints as `connect: Connection refused` (P4).
-
-```sway
-fn serve(sink conn: net.Conn) -> Result<i32, net.Error> {
-    var c = conn
-    while true {
-        let data = c.read(4096)?
-        if data.len() == 0 {
-            return Result.Ok(0)                   // the peer closed
-        }
-        c.write(data)?
-    }
-    return Result.Ok(0)
-}
-
-let l = net.listen("127.0.0.1", 8080)?
-while true {
-    let c = l.accept()?
-    task.spawn([sink c] || {
-        match serve(sink c) {
-            Result.Ok(n) => return n
-            Result.Err(e) => return 1
-        }
-    })
-}
-```
-
-- `listen(host, port)` (port 0 picks a free one, `Listener.port` says which; host `""` means every address),
-  `Listener.accept()`, `connect(host, port)`. Dropping a `Listener` or a `Conn` closes it.
-- `Conn.read(max)` returns what has arrived, up to `max` bytes, as a `str` that need not be UTF-8, and `""` once the
-  peer has closed. `Conn.write(data)` writes all of `data`. Both take `inout self`: one task at a time uses a
-  connection, and it moves to another with a `sink` capture.
-- `accept_timeout`, `connect_timeout`, `read_timeout` and `write_timeout` take a limit in milliseconds; the error's
-  `is_timeout()` says that it passed. `Conn.shutdown_read`, `shutdown_write` and `shutdown` close one or both directions.
-- In a task, a call that would block parks the task until the socket is ready. A thread just waits. Any number of
-  tasks may wait on one socket, such as several accepting on a `Shared<net.Listener>`.
-
-> **Implementation note:** sockets are non-blocking and registered once, edge-triggered, with kqueue (macOS, BSD) or
-> epoll (Linux); a poller thread wakes the parked tasks. Host names resolve through `getaddrinfo`, which holds the
-> worker while it looks a name up (a numeric address does not). No UDP or Unix sockets yet.
+How tasks are scheduled, how large their stacks are and how they are started is up to the package.
