@@ -258,9 +258,9 @@ fifth of that is the walk over the value, 111 calls of a closure.
 
 Three changes to release builds. Generic code keeps values of up to 64 bytes in a buffer of a fixed size, where it had an array
 whose size the C compiler only found out after inlining: swapping two structs of 16 bytes moved the stack pointer, on macOS with
-a check of the stack each time. A version of a generic function is given its own versions of what the body calls with a type of its own
-as well, as `Map` does with `Vec<u64>`: they were in `std/map`'s object, out of ThinLTO's reach. And a `Map` lookup no longer
-reads the whole hash of an entry whose tag matches. Best of 9 runs, alternating:
+a check of the stack each time. A version of a generic function is given its own versions of what the body calls in other
+packages with a type of its own as well, as `Map` does with `Vec<u64>`: they were in `std/map`'s object, out of ThinLTO's
+reach. And a `Map` lookup no longer reads the whole hash of an entry whose tag matches. Best of 9 runs, alternating:
 
 | Kernel | v0.0.9 | After | Rust |
 | :--- | ---: | ---: | ---: |

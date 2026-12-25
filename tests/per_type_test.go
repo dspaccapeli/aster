@@ -241,27 +241,30 @@ func TestVersionsPerType(t *testing.T) {
 	}
 }
 
+// packageC builds the project in root, whose program is app, and returns the C of one of its packages.
+func packageC(t *testing.T, root, name string, release bool) string {
+	t.Helper()
+	opts := packageOptions(t)
+	opts.Release = release
+	opts.CacheDir = filepath.Join(root, "cache")
+	opts.Output = filepath.Join(root, "bin")
+	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		t.Fatalf("%.3000s", err)
+	}
+	paths, err := filepath.Glob(filepath.Join(opts.CacheDir, "*", name+".c"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("%s.c: %v, %v", name, paths, err)
+	}
+	data, err := os.ReadFile(paths[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
 // The versions are there, and call each other: nothing else would show if release code went back to the shared body.
 func TestVersionsCallVersions(t *testing.T) {
-	cSource := func(release bool) string {
-		root := perTypeProject(t)
-		opts := packageOptions(t)
-		opts.Release = release
-		opts.CacheDir = filepath.Join(root, "cache")
-		opts.Output = filepath.Join(root, "bin")
-		if _, err := driver.BuildProject(root, "app", opts); err != nil {
-			t.Fatal(err)
-		}
-		paths, err := filepath.Glob(filepath.Join(opts.CacheDir, "*", "app.c"))
-		if err != nil || len(paths) != 1 {
-			t.Fatalf("app.c: %v, %v", paths, err)
-		}
-		data, err := os.ReadFile(paths[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(data)
-	}
+	cSource := func(release bool) string { return packageC(t, perTypeProject(t), "app", release) }
 
 	if dev := cSource(false); strings.Contains(dev, "aster_V_") || strings.Contains(dev, "_body(") {
 		t.Error("a dev build has versions per type")
@@ -401,5 +404,116 @@ fn main() -> i32 {
 				t.Fatalf("release %v, sanitizer %q: exit %d, output:\n%s\nwant:\n%s", release, san, code, out, want)
 			}
 		}
+	}
+}
+
+// What generic code calls with types of its own, in ways that a version made in another package must not mix up or miss.
+var ownTypesFiles = map[string]string{
+	"shelf/shelf.aster": `import "std/core"
+import "std/vec"
+
+pub struct Item { name: str, n: i64 }
+fn first() -> Item { return Item { name: "a name too long to be kept in place", n: 41 } }
+fn none() -> vec.Vec<Item> { return vec.Vec<Item>.new() }
+
+fn boxed<X>(sink x: X) -> vec.Vec<X> {
+    var v = vec.Vec<X>.new()
+    v.push(sink x)
+    return v
+}
+fn second<A, B>(sink a: A, sink b: B) -> B { return b }
+
+// The type parameters of these hide the struct Item, values of which they still get from first and none.
+pub fn direct<Item>(sink x: Item) -> i64 {
+    var own = none()
+    own.push(first())
+    var given = vec.Vec<Item>.new()
+    given.push(sink x)
+    return own[0].n + given.len() as i64
+}
+pub fn through<Item>(sink x: Item) -> i64 {
+    let own = boxed(boxed(first()))
+    let given = boxed(boxed(sink x))
+    return own[0][0].n + given[0].len() as i64
+}
+pub fn mixed<Item>(sink x: Item) -> i64 { return second(sink x, first()).n + 1 }
+
+// A private generic type, whose clone, eq and hash the compiler writes.
+struct Pair<X> { x: X, y: X }
+
+pub fn pairs<T: Clone + Eq + Hash>(sink x: T) -> i64 {
+    let a = Pair<i64> { x: 1, y: 2 }
+    let b = Pair<T> { x: x.clone(), y: x }
+    var n: i64 = 0
+    if a == a.clone() && a.hash() == a.clone().hash() { n += 1 }
+    if b == b.clone() && b.hash() == b.clone().hash() { n += 10 }
+    return n
+}
+
+// A private generic type that keeps values of another one.
+struct Slot<X> { cost: i64, item: X }
+struct Queue<X> { slots: vec.Vec<Slot<X>> }
+impl<X> Queue<X> {
+    fn add(inout self, cost: i64, sink x: X) {
+        self.slots.push(Slot<X> { cost: cost, item: x })
+        let last = self.slots.len() - 1
+        if self.slots[last].cost < self.slots[0].cost { self.slots.swap(0, last) }
+    }
+}
+
+pub fn cheapest<T>(sink x: T) -> i64 {
+    var q = Queue<usize> { slots: vec.Vec.new() }
+    for i in 0..5 as usize { q.add((i * 3 % 5) as i64 + 7, i) }
+    return q.slots[0].cost
+}
+`,
+	"app/main.aster": `import "shelf"
+import "std/io"
+
+fn main() -> i32 {
+    io.println(shelf.direct(5 as u8))
+    io.println(shelf.direct("text"))
+    io.println(shelf.through(5 as u8))
+    io.println(shelf.through("text"))
+    io.println(shelf.mixed(5 as u8))
+    io.println(shelf.mixed("text"))
+    io.println(shelf.pairs(5 as u8))
+    io.println(shelf.pairs("text"))
+    io.println(shelf.cheapest("text"))
+    return 0
+}
+`,
+}
+
+func TestGenericCodeWithTypesOfItsOwn(t *testing.T) {
+	want := "42\n42\n42\n42\n42\n42\n11\n11\n7\n"
+	for _, release := range []bool{false, true} {
+		for _, san := range append([]string{""}, sanitizerModes()...) {
+			root := writeProject(t, ownTypesFiles)
+			opts := packageOptions(t)
+			opts.Release, opts.Sanitizer = release, san
+			opts.CacheDir = filepath.Join(root, "cache")
+			opts.Output = filepath.Join(root, "bin")
+			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+				t.Fatalf("release %v, sanitizer %q: %.3000s", release, san, err)
+			}
+			if code, out := runSanitized(t, opts.Output); code != 0 || out != want {
+				t.Fatalf("release %v, sanitizer %q: exit %d, output:\n%s\nwant:\n%s", release, san, code, out, want)
+			}
+		}
+	}
+}
+
+// Only shelf can name the type that its Queue keeps in a Vec, so a version of Queue's methods made by the app would call
+// Vec's shared code.
+func TestVersionsStayWherePrivateTypesAre(t *testing.T) {
+	root := writeProject(t, ownTypesFiles)
+	if c := packageC(t, root, "app", true); strings.Contains(c, "Queue") {
+		t.Error("the app has code for shelf's Queue<usize>")
+	}
+	c := packageC(t, root, "shelf", true)
+	m := regexp.MustCompile(`static const AsterFn aster_V_shelf_M_Queue_add__usize_fns\[\] = \{ (.*) \};`).FindStringSubmatch(c)
+	if m == nil || strings.Contains(m[1], ")aster_std") {
+		t.Errorf("shelf's Queue<usize>.add calls %q", m)
 	}
 }

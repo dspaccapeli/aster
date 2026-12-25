@@ -41,7 +41,8 @@ type genericFn struct {
 	at   map[string]int
 }
 
-// genericUse is a call of a generic function with types that mention the type parameters of the calling one.
+// genericUse is a call of a generic function that a version of the calling one makes to a version of its own: with types that
+// mention the calling one's type parameters, or any that every package can name (see passed).
 type genericUse struct {
 	sym  string
 	pkg  string // the package that declares it
@@ -76,7 +77,7 @@ func (e *Emitter) genericFn(g *types.FnSig, targs []*types.Type) string {
 	if !generic && !e.passed(g, targs) {
 		return e.concreteFn(g, targs)
 	}
-	if e.gen == nil {
+	if e.gen == nil || e.hidesAny(targs) {
 		return sym
 	}
 	k, ok := e.gen.at[key]
@@ -102,23 +103,28 @@ func (e *Emitter) concreteFn(g *types.FnSig, targs []*types.Type) string {
 
 // passed reports whether the body being emitted is given what it calls for g with targs, although targs mention no type
 // parameter, such as a method of a Map<K, V>'s Vec<u64>. A version made in another package then calls one made there as
-// well, which the C compiler can inline, rather than one of this package. That takes types and traits that the other
-// package can name.
+// well, which the C compiler can inline, rather than one of this package. That takes types that the other package can
+// name. A g of this package may use others in turn, such as a private Slot<u64> for a Queue<u64>, so only this package is
+// sure to have versions of all that it calls.
 func (e *Emitter) passed(g *types.FnSig, targs []*types.Type) bool {
-	if e.gen == nil {
-		return false
-	}
-	for i, tp := range g.TypeParams {
-		if !nameable(targs[i]) {
+	return e.gen != nil && g.PkgPath != e.pkgName && !e.hidesAny(targs) &&
+		!slices.ContainsFunc(targs, func(t *types.Type) bool { return !nameable(t) })
+}
+
+// hidesAny reports whether one of ts mentions a type that has the name of a type parameter of the function being emitted,
+// which hides it there. Uses are told apart, and listed in the interface, by the names of their types, so such a one
+// would be taken for the type parameter.
+func (e *Emitter) hidesAny(ts []*types.Type) bool {
+	var hidden func(t *types.Type) bool
+	hidden = func(t *types.Type) bool {
+		if t == nil || t.Kind == types.KindTypeParam {
 			return false
 		}
-		for _, b := range tp.Bounds {
-			if b.PkgPath == e.pkgName && !b.Pub { // another package's is pub, or it would not be known here
-				return false
-			}
-		}
+		return slices.ContainsFunc(e.gen.sig.TypeParams, func(tp *types.Type) bool { return tp.Name == t.String() }) ||
+			hidden(t.Elem) || slices.ContainsFunc(t.InstArgs, hidden) || hidden(t.FnReturn) ||
+			slices.ContainsFunc(t.FnParams, func(p types.ParamInfo) bool { return hidden(p.Type) })
 	}
-	return true
+	return slices.ContainsFunc(ts, hidden)
 }
 
 // nameable reports whether every package can name t.
@@ -240,7 +246,7 @@ func fnTable(name string, fns []string) string {
 }
 
 // genericDecl declares what makes versions of sig, a generic function defined here, for this package and others.
-func (e *Emitter) genericDecl(sig *types.FnSig, linkage string) string {
+func (e *Emitter) genericDecl(sig *types.FnSig) string {
 	sym := e.fnCSymbol(sig)
 	ret, params, names := e.fnParts(sig, false)
 	list := strings.Join(params, ", ")
@@ -248,8 +254,8 @@ func (e *Emitter) genericDecl(sig *types.FnSig, linkage string) string {
 	for _, n := range names[e.hiddenCount(sig):] {
 		args += ", " + n
 	}
-	return fmt.Sprintf("%s%s %s(%s);\n#define %s_SIG(name) %s name(%s)\n#define %s_DO(...) %s%s_body(__VA_ARGS__%s)\n",
-		linkage, ret, sym, list, sym, ret, list, sym, returning(ret), sym, args)
+	return fmt.Sprintf("%s %s(%s);\n#define %s_SIG(name) %s name(%s)\n#define %s_DO(...) %s%s_body(__VA_ARGS__%s)\n",
+		ret, sym, list, sym, ret, list, sym, returning(ret), sym, args)
 }
 
 func returning(ret string) string {
@@ -275,7 +281,7 @@ func (e *Emitter) genericDecls() {
 	}
 	each := func(sig *types.FnSig) {
 		if sig != nil && len(sig.TypeParams) > 0 {
-			e.sb.WriteString(e.genericDecl(sig, ""))
+			e.sb.WriteString(e.genericDecl(sig))
 		}
 	}
 	for _, did := range e.file.Top {
@@ -285,11 +291,9 @@ func (e *Emitter) genericDecls() {
 		}
 	}
 	for _, tm := range e.checked.Templates {
-		if tm.Pub {
-			for _, gi := range tm.Written() {
-				for _, g := range gi.Methods {
-					each(g)
-				}
+		for _, gi := range tm.Written() {
+			for _, g := range gi.Methods {
+				each(g)
 			}
 		}
 	}
