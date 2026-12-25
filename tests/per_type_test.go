@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -289,11 +290,116 @@ func TestVersionsCallVersions(t *testing.T) {
 			t.Errorf("quick for %s calls shared code: %s", ty, fns)
 		}
 	}
+	// A Map has a Vec<u64> whatever its types are, and its versions call the app's versions of Vec's methods for u64, not
+	// some in std/map's code, which the C compiler could not inline.
+	find := regexp.MustCompile(`static const AsterFn aster_V_std_smap_M_Map_find_with_hash__i64\w*_fns\[\] = \{ (.*) \};`).FindStringSubmatch(c)
+	if find == nil || !strings.Contains(find[1], "(AsterFn)aster_V_std_svec_M_Vec_as_ptr__u64") {
+		t.Errorf("Map.find_with_hash calls %q", find)
+	}
+	// The app cannot make the version for a type that is private to sorting, so sorting's own code calls that.
+	if fns := table("aster_V_sorting_F_marks__str"); strings.Contains(fns, "marked") {
+		t.Errorf("marks is given its call with a private type: %s", fns)
+	}
 	// What cannot have a version calls the shared body.
 	if fns := table("aster_V_sorting_F_marks__str"); !strings.Contains(fns, "(AsterFn)aster_sorting_F_both") {
 		t.Errorf("marks calls %s", fns)
 	}
 	if n := strings.Count(c, "_SIG(aster_V_app_F_deep__") / 2; n < 2 || n > 6 {
 		t.Errorf("%d versions of a function that calls itself with ever larger types", n)
+	}
+}
+
+// Generic code keeps small values in a buffer of a fixed size, and larger ones in one of their own size. These are values
+// on both sides of the limit (ASTER_SMALL in runtime.h), which have to come through every kind of temporary unharmed.
+func TestStorageForValuesOfEverySize(t *testing.T) {
+	var types, calls strings.Builder
+	want := ""
+	for _, words := range []int{1, 2, 7, 8, 9, 40} { // of 8 bytes: 8 are ASTER_SMALL
+		name := fmt.Sprintf("W%d", words)
+		var fields, inits, sum []string
+		total := 0
+		for i := range words {
+			fields = append(fields, fmt.Sprintf("f%d: i64", i))
+			inits = append(inits, fmt.Sprintf("f%d: n * %d", i, i+1))
+			sum = append(sum, fmt.Sprintf("self.f%d", i))
+			total += i + 1
+		}
+		fmt.Fprintf(&types, "struct %s { %s }\nfn make_%s(n: i64) -> %s { return %s { %s } }\nimpl Sum for %s { fn sum(self) -> i64 { return %s } }\n",
+			name, strings.Join(fields, ", "), name, name, name, strings.Join(inits, ", "), name, strings.Join(sum, " + "))
+		fmt.Fprintf(&calls, "    run(make_%s(1), make_%s(10), make_%s(100))\n", name, name, name)
+		want += fmt.Sprintf("%d %d %d\n", 100*total, total, 10*total)
+	}
+	fmt.Fprintf(&calls, "    run(Text { s: text(1) }, Text { s: text(22) }, Text { s: text(333) })\n")
+	want += "28 26 27\n"
+	src := `import "std/core"
+import "std/io"
+import "std/vec"
+
+trait Sum { fn sum(self) -> i64 }
+struct Text { s: str }
+impl Sum for Text { fn sum(self) -> i64 { return self.s.len() as i64 } }
+fn text(n: i64) -> str {
+    var b = core.Builder.new()
+    b.push("made while it is running ")
+    b.push(n)
+    return b.to_str()
+}
+` + types.String() + `
+fn pass<T>(sink x: T) -> T { return x }
+fn maybe<T>(sink x: T, yes: bool) -> Option<T> {
+    if yes { return Option.Some(x) }
+    return Option.None
+}
+fn second<T>(sink x: T, sink y: T, sink z: T) -> T {
+    let last = pass(sink z)
+    let last_small = pass(sink y) // names like those of last's buffers
+    let last_large = pass(sink x)
+    var v = vec.Vec<T>.new()
+    v.push(sink last_large)
+    v.push(sink last)
+    v.push(sink last_small)
+    v.swap(0, 2)
+    match v.pop() {
+        Option.Some(item) => { return item },
+        Option.None => { panic("empty") },
+    }
+}
+fn call<T>(f: fn() -> T) -> T { return f() }
+fn run<T: Sum + Clone>(sink a: T, sink b: T, sink c: T) {
+    var v = vec.Vec<T>.new()
+    v.push(second(a.clone(), b.clone(), c.clone())) // a
+    v.push(sink b)
+    v.push(sink a)
+    match maybe(sink c, true) {
+        Option.Some(x) => { v.push(pass(sink x)) },
+        Option.None => {},
+    }
+    v.swap(0, 3) // c b a a
+    v.swap(1, 2) // c a b a
+    io.print(v[0].sum())
+    io.print(" ")
+    io.print(v[1].sum())
+    io.print(" ")
+    io.println(call([v] || v[2].clone()).sum())
+}
+
+fn main() -> i32 {
+` + calls.String() + `    return 0
+}
+`
+	for _, release := range []bool{false, true} {
+		for _, san := range append([]string{""}, sanitizerModes()...) {
+			root := writeProject(t, map[string]string{"app/main.aster": src})
+			opts := packageOptions(t)
+			opts.Release, opts.Sanitizer = release, san
+			opts.CacheDir = filepath.Join(root, "cache")
+			opts.Output = filepath.Join(root, "bin")
+			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+				t.Fatalf("release %v, sanitizer %q: %.3000s", release, san, err)
+			}
+			if code, out := runSanitized(t, opts.Output); code != 0 || out != want {
+				t.Fatalf("release %v, sanitizer %q: exit %d, output:\n%s\nwant:\n%s", release, san, code, out, want)
+			}
+		}
 	}
 }

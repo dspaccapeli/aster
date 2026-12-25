@@ -159,7 +159,6 @@ impl<K: Eq + Hash, V> Map<K, V> {
         var i = (h as usize) & mask
         unsafe {
             let sp = self.slots.as_ptr()
-            let hp = self.hashes.as_ptr()
             while true {
                 let slot = sp.add(i).read()
                 if slot == 0 {
@@ -167,7 +166,8 @@ impl<K: Eq + Hash, V> Map<K, V> {
                 }
                 if (slot & TAG_MASK) == want_tag {
                     let p = ((slot & INDEX_MASK) - 1) as usize
-                    if hp.add(p).read() == h && self.entries[p].key.eq(k) {
+                    // The tag rules out nearly every other key, so reading the whole hash as well costs more than it saves.
+                    if self.entries[p].key.eq(k) {
                         return Option.Some(p)
                     }
                 }

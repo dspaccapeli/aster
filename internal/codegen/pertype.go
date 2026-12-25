@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"aster-lang/internal/pkg"
@@ -72,8 +73,8 @@ func (e *Emitter) genericFn(g *types.FnSig, targs []*types.Type) string {
 		generic = generic || types.ContainsTypeParam(t)
 		key += " " + t.String()
 	}
-	if !generic {
-		return e.version(sym, targs, nil)
+	if !generic && !e.passed(g, targs) {
+		return e.concreteFn(g, targs)
 	}
 	if e.gen == nil {
 		return sym
@@ -88,6 +89,49 @@ func (e *Emitter) genericFn(g *types.FnSig, targs []*types.Type) string {
 		return fmt.Sprintf("((__typeof__(&%s))_fn[%d])", sym, k)
 	}
 	return fmt.Sprintf("((__typeof__(&%s))_f%d)", sym, k)
+}
+
+// concreteFn is what a call of g with targs, which mention no type parameter, calls: this package's version, if it has one.
+func (e *Emitter) concreteFn(g *types.FnSig, targs []*types.Type) string {
+	sym := e.fnCSymbol(g)
+	if !e.perType {
+		return sym
+	}
+	return e.version(sym, targs, nil)
+}
+
+// passed reports whether the body being emitted is given what it calls for g with targs, although targs mention no type
+// parameter, such as a method of a Map<K, V>'s Vec<u64>. A version made in another package then calls one made there as
+// well, which the C compiler can inline, rather than one of this package. That takes types and traits that the other
+// package can name.
+func (e *Emitter) passed(g *types.FnSig, targs []*types.Type) bool {
+	if e.gen == nil {
+		return false
+	}
+	for i, tp := range g.TypeParams {
+		if !nameable(targs[i]) {
+			return false
+		}
+		for _, b := range tp.Bounds {
+			if b.PkgPath == e.pkgName && !b.Pub { // another package's is pub, or it would not be known here
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// nameable reports whether every package can name t.
+func nameable(t *types.Type) bool {
+	switch t.Kind {
+	case types.KindSlice, types.KindPtr:
+		return nameable(t.Elem)
+	case types.KindStruct, types.KindEnum:
+		return t.Pub && !slices.ContainsFunc(t.InstArgs, func(a *types.Type) bool { return !nameable(a) })
+	case types.KindFnLent, types.KindFnOwned, types.KindCFn:
+		return !slices.ContainsFunc(t.FnParams, func(p types.ParamInfo) bool { return !nameable(p.Type) }) && nameable(t.FnReturn)
+	}
+	return true
 }
 
 // version names the version for targs of the generic function with C symbol sym, which from calls, or gives sym if it
@@ -270,7 +314,11 @@ func (e *Emitter) genericDef(sig *types.FnSig, linkage string, body func()) {
 	var fns []string
 	bodyParams := "const AsterFn* _fn"
 	for i, u := range g.uses {
-		fns = append(fns, u.sym)
+		fn := u.sym
+		if !slices.ContainsFunc(u.args, types.ContainsTypeParam) {
+			fn = e.version(u.sym, u.args, nil)
+		}
+		fns = append(fns, fn)
 		bodyParams += fmt.Sprintf(", AsterFn _f%d", i)
 	}
 	proto := fmt.Sprintf("%s %s_body(%s, %s)", ret, sym, bodyParams, strings.Join(params, ", "))

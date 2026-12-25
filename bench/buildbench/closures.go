@@ -92,7 +92,7 @@ func writeClosures(root string, nPkgs, nFns int) int {
 			b.WriteString(strings.NewReplacer("$I", fmt.Sprint(i), "$PREV", prev, "$N", fmt.Sprint(4+i%7), "$M",
 				fmt.Sprint(i+3)).Replace(closureFn))
 		}
-		b.WriteString(topFn(k, nFns))
+		b.WriteString(topFn(k, nFns-1, nFns))
 		write(fmt.Sprintf("lib%d/lib%d.aster", k, k), b.String())
 	}
 	write("app/main.aster", appMain(nPkgs))

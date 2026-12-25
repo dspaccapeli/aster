@@ -95,9 +95,15 @@ func (e *Emitter) renderOpaqueStructLit(eid ast.ExprID, ex ast.Expr) string {
 	return buf
 }
 
-// opaqueStorage declares name as storage for a value of opaque type t, aligned for any type.
+// opaqueStorage declares name as storage for a value of opaque type t, aligned for any type. In a release build a small
+// value gets a buffer of a fixed size: the C compiler can keep it in registers in a version for one type, which it cannot
+// do with an array whose size it only finds out after it has inlined the body.
 func (e *Emitter) opaqueStorage(t *types.Type, name string) string {
-	return fmt.Sprintf("_Alignas(max_align_t) uint8_t %s[%s->size];", name, e.typeInfoExpr(t))
+	size := e.typeInfoExpr(t) + "->size"
+	if e.perType {
+		return fmt.Sprintf("ASTER_STORAGE(%s, %s);", name, size)
+	}
+	return fmt.Sprintf("_Alignas(max_align_t) uint8_t %s[%s];", name, size)
 }
 
 // hiddenArgs are the descriptors and witness tables that a call of a generic function passes for its type parameters tps,
@@ -190,7 +196,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	for _, l := range pre {
 		fmt.Fprintf(&sb, "    %s\n", l)
 	}
-	fmt.Fprintf(&sb, "    %s%s(%s);\n", ret, e.genericFn(g, s.TypeArgs), strings.Join(args, ", "))
+	fmt.Fprintf(&sb, "    %s%s(%s);\n", ret, e.concreteFn(g, s.TypeArgs), strings.Join(args, ", "))
 	for _, l := range post {
 		fmt.Fprintf(&sb, "    %s\n", l)
 	}
@@ -258,8 +264,9 @@ func genericPtr(t *types.Type) bool {
 }
 
 // callsGeneric reports whether a call of s, a method of an instance, goes straight to the generic method: when the
-// instance's arguments mention type parameters, so that the code making the call is generic itself.
-func callsGeneric(s *types.FnSig) bool {
+// instance's arguments mention type parameters, so that the code making the call is generic itself, or when the call is
+// one that the versions of such code make to versions of their own.
+func (e *Emitter) callsGeneric(s *types.FnSig) bool {
 	if s == nil || s.Generic == nil {
 		return false
 	}
@@ -268,7 +275,7 @@ func callsGeneric(s *types.FnSig) bool {
 			return true
 		}
 	}
-	return false
+	return e.passed(s.Generic, s.TypeArgs)
 }
 
 // localWitness builds, on entry to the function being emitted, the witness table of impl for an instance whose
