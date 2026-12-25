@@ -8,7 +8,7 @@
   <strong>Memory-safe systems programming without a garbage collector or lifetime annotations — built to compile like Go and run like Rust.</strong>
 </p>
 
-> **Status:** `v0.0.8` (pre-alpha). The compiler (written in Go, targeting C11), minimal portable `std/`, package manager with `allow_unsafe` auditing, `aster test`, `aster lsp`, and official `@aster/task` + `@aster/net` packages are all working. Expect rough edges on the road to `v0.1.0`.
+> **Status:** `v0.0.9` (pre-alpha). The compiler (written in Go, targeting C11), minimal portable `std/`, package manager with `allow_unsafe` auditing, `aster test`, `aster lsp`, and official `@aster/task` + `@aster/net` packages are all working. Expect rough edges on the road to `v0.1.0`.
 
 ---
 

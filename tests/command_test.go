@@ -518,6 +518,7 @@ fn main() -> i32 {
 func TestUnknownExitIsAnError(t *testing.T) {
 	src := commandPrelude + `
 extern "C" fn ignore_children()
+extern "C" fn heed_children()
 
 fn main() -> i32 {
     unsafe { ignore_children() }
@@ -529,12 +530,14 @@ fn main() -> i32 {
     io.println(c.wait().is_err())
     io.println(c.wait().is_err())
     io.println(c.kill().is_ok())
+    unsafe { heed_children() }   // LeakSanitizer waits for a child of its own at exit
     return 0
 }
 `
-	files := map[string]string{"app/main.aster": src, "app/signals.h": "void ignore_children(void);\n", "app/signals.c": `#include "signals.h"
+	files := map[string]string{"app/main.aster": src, "app/signals.h": "void ignore_children(void);\nvoid heed_children(void);\n", "app/signals.c": `#include "signals.h"
 #include <signal.h>
 void ignore_children(void) { signal(SIGCHLD, SIG_IGN); }
+void heed_children(void) { signal(SIGCHLD, SIG_DFL); }
 `}
 	runInEveryMode(t, files, "wait: No child processes\ntrue\ntrue\ntrue\n")
 }
