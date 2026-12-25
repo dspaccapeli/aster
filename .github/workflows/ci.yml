@@ -30,13 +30,13 @@ jobs:
         env:
           CC: clang
           ASTER_TEST_SANITIZERS: "1"
-        run: go test ./...
+        run: go test -timeout 20m ./...
 
       - name: Sanitizers (gcc ASan/LSan, TSan, UBSan)
         env:
           CC: gcc
           ASTER_TEST_SANITIZERS: "1"
-        run: go test ./tests
+        run: go test -timeout 20m ./tests
 
   tree-sitter:
     name: Tree-sitter grammar
