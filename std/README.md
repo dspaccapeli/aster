@@ -1,6 +1,8 @@
-# Standard library & official `@aster/*` packages
+# Standard library
 
-The standard library (`std/`) is deliberately minimal and portable: 14 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`, `json`, `sha256`, `test`). Higher-level concurrency and networking ([`@aster/task`](https://github.com/dspaccapeli/aster-task), [`@aster/net`](https://github.com/dspaccapeli/aster-net)) live in their own repositories and are wired through `aster.pkg` and `allow_unsafe`. All of them compile through the same package pipeline as user packages.
+The standard library (`std/`) is deliberately minimal and portable: 14 core packages with zero per-architecture assembly and zero platform event loops (`core`, `text`, `io`, `vec`, `map`, `mem`, `thread`, `sync`, `time`, `os`, `fs`, `json`, `sha256`, `test`). It compiles through the same package pipeline as user packages.
+
+Tasks and TCP are in two official packages, [`@aster/task`](https://github.com/dspaccapeli/aster-task) and [`@aster/net`](https://github.com/dspaccapeli/aster-net). They have their own repositories, which describe them, and a project adds them through `aster.pkg` like any external package (SPEC §7.1).
 
 Some names you might expect to find here are built into the compiler instead:
 
@@ -104,8 +106,8 @@ same number. `text.format` fills in a template.
 
 Streaming traits & helpers (zero-copy `Slice<u8>` buffers):
 - `Error` (`new(code, message)`, `code()`, `message()`, implements `Eq` and `core.Display`)
-- `trait Reader { fn read_buf(inout self, inout buf: Slice<u8>) -> Result<usize, Error> }` (implemented by `fs.File` and `@aster/net.Conn`)
-- `trait Writer { fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, Error> }` (implemented by `core.Builder`, `fs.File`, and `@aster/net.Conn`)
+- `trait Reader { fn read_buf(inout self, inout buf: Slice<u8>) -> Result<usize, Error> }` (implemented by `fs.File`)
+- `trait Writer { fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, Error> }` (implemented by `core.Builder` and `fs.File`)
 - `write_all<W: Writer>(inout w: W, buf: Slice<u8>) -> Result<usize, Error>`
 - `copy<R: Reader, W: Writer>(inout r: R, inout w: W) -> Result<usize, Error>`
 
@@ -163,39 +165,6 @@ OS threads on top of `pthread`.
 | `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result |
 | `Bound`, `Bound.new()` | A field for a type that must stay on the thread that made it, such as a window: `struct Window { id: i64, home: thread.Bound }` is not `Sendable`. `new` panics in a task, which can change threads |
 
-## `@aster/task` *(official package: [dspaccapeli/aster-task](https://github.com/dspaccapeli/aster-task))*
-
-Lightweight threads: many tasks on one worker thread per CPU (SPEC §10.3), plus work-stealing fork-join (SPEC §10.2). Same closure rules as `thread.spawn`; tasks
-and threads share through `std/sync`, whose waits park a task instead of blocking its worker.
-
-| Item | Description |
-| :--- | :--- |
-| `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> Task<T>` | Starts `f` as a task: `task.spawn([sink job] \|\| work(job))` |
-| `Task<T>.join(sink self) -> T` | Waits for the task and returns its result; dropping a `Task<T>` without joining lets it finish on its own and drops its result |
-| `join(f: @sendable inout fn(), g: @sendable inout fn())` | Runs `f` here and `g` on the work-stealing task pool, and returns when both are done: `task.join([a] \|\| { a += 1 }, [b] \|\| { b += 1 })`. They may borrow the caller's variables, but not both change the same one. Under heavy nesting, `g` runs here after `f`. |
-| `sleep(ms: i64)` | Waits `ms` milliseconds while other tasks run |
-| `yield()` | Lets other tasks run first |
-
-A task has a 512 KB stack. A C call that blocks, such as reading a file, still holds its worker.
-
-## `@aster/net` *(official package: [dspaccapeli/aster-net](https://github.com/dspaccapeli/aster-net))*
-
-TCP (SPEC §10.4). In a task, a call that would block parks the task until the socket is ready, so one program can
-serve many thousands of connections on a few threads; a thread just waits.
-
-| Item | Description |
-| :--- | :--- |
-| `listen(host: str, port: u16) -> Result<Listener, Error>` | Port 0 picks a free one; host `""` means every address |
-| `Listener.accept(self) -> Result<Conn, Error>`, `accept_timeout(self, ms)` | Waits for the next connection (optionally with a millisecond timeout) |
-| `Listener.port(self) -> u16` | The port it listens on |
-| `connect(host: str, port: u16) -> Result<Conn, Error>`, `connect_timeout(host, port, ms)` | Connects, trying each address the name resolves to |
-| `Conn.read(inout self, max: usize) -> Result<str, Error>`, `read_timeout(inout self, max, ms)` | What has arrived, up to `max` bytes (raw bytes, not required to be valid UTF-8); `""` once the peer closed |
-| `Conn.write(inout self, data: str) -> Result<usize, Error>`, `write_timeout(inout self, data, ms)` | Writes all of `data` |
-| `Conn.shutdown_read()`, `shutdown_write()`, `shutdown()` | Half-close read, half-close write (`SHUT_WR`), or shut down both directions |
-| `Error` | `op()` (`Listen`, `Accept`, `Connect`, `Read`, `Write`, `Shutdown`), `code()`, and `is_timeout()`; prints as `connect: Connection refused` |
-
-Dropping a `Listener` or `Conn` closes it.
-
 ## `std/sync`
 
 What threads share. Every type is a handle: `clone()` gives another handle to the same mutex, value or channel, handles
@@ -233,7 +202,7 @@ Monotonic clock (`Instant`), wall clock (`SystemTime`), and non-negative time sp
 | `Instant.elapsed()`, `duration_since(earlier)`, `checked_duration_since(earlier)`, `checked_add/sub`, `Ord` | Elapsed time and monotonic arithmetic |
 | `SystemTime.now()` / `time.system_now()`, `from_unix_secs`, `from_unix_millis` | Wall-clock UTC timestamp (not monotonic) |
 | `SystemTime.unix_secs/millis/nanos`, `subsec_nanos`, `duration_since(earlier) -> Option<Duration>`, `checked_add/sub`, `Ord` | Wall-clock accessors and checked arithmetic |
-| `sleep(d: Duration)` | Sleeps for `d`: inside an `@aster/task` task, parks the task so its worker runs other tasks; on an OS thread, sleeps with `nanosleep` (retrying on `EINTR`) |
+| `sleep(d: Duration)` | Sleeps for `d`. A task lets other tasks run meanwhile (SPEC §10.3); an OS thread sleeps with `nanosleep` (retrying on `EINTR`) |
 
 ## `std/os`
 
