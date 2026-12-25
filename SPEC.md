@@ -1228,11 +1228,11 @@ what the generated C computes besides them defined.
   that generic std code is inlined where it is used, in a version for the type it is used with (§8.2).
   ```sh
   clang ... -O2 -flto=thin -c pkg.c -o pkg.o
-  clang -O2 -flto=thin -fuse-ld=lld -Wl,--thinlto-cache-dir=<cache>/lto *.o -lpthread -o app
+  clang -O2 -flto=thin -fuse-ld=lld -Xlinker --thinlto-cache-dir=<cache>/lto *.o -lpthread -o app
   ```
   ThinLTO optimizes each package on its own core, and its cache keeps the code generated for every package whose
   inputs did not change, so a release rebuild costs about what the change costs. Apple's linker runs ThinLTO itself
-  (`-Wl,-cache_path_lto,<cache>/lto`). Without an lld from clang's LLVM release or a newer one (an older lld cannot
+  (`-Xlinker -cache_path_lto -Xlinker <cache>/lto`). Without an lld from clang's LLVM release or a newer one (an older lld cannot
   read clang's bitcode), clang falls back to full LTO (`-flto`), which re-optimizes the whole program on one core at
   every link; gcc uses its own LTO (`-flto=auto`).
 

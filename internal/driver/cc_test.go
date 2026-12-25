@@ -90,10 +90,10 @@ func TestProfileFlags(t *testing.T) {
 		if !hasAll(f, "-flto=thin") {
 			t.Errorf("ThinLTO link: %v", f)
 		}
-		if runtime.GOOS == "darwin" && !hasAll(f, "-Wl,-cache_path_lto,/cache") {
+		if runtime.GOOS == "darwin" && !hasAll(f, "-Xlinker", "-cache_path_lto", "/cache") {
 			t.Errorf("ThinLTO link without a cache: %v", f)
 		}
-		if runtime.GOOS != "darwin" && !hasAll(f, "-fuse-ld=lld", "-Wl,--thinlto-cache-dir=/cache") {
+		if runtime.GOOS != "darwin" && !hasAll(f, "-fuse-ld=lld", "-Xlinker", "--thinlto-cache-dir=/cache") {
 			t.Errorf("ThinLTO link without lld or a cache: %v", f)
 		}
 	case ltoFull:

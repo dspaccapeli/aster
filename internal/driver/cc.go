@@ -234,11 +234,12 @@ func (cfg CCConfig) linkFlags() []string {
 			args = append(args, "-fuse-ld=lld")
 		}
 		if cfg.LTOCacheDir != "" {
+			// -Xlinker, since -Wl would split a path at its commas.
 			if runtime.GOOS == "darwin" {
-				args = append(args, "-Wl,-cache_path_lto,"+cfg.LTOCacheDir, "-Wl,-prune_after_lto,604800")
+				args = append(args, "-Xlinker", "-cache_path_lto", "-Xlinker", cfg.LTOCacheDir, "-Wl,-prune_after_lto,604800")
 			} else {
 				// Entries unused for a week go, and the cache stays under 1 GiB.
-				args = append(args, "-Wl,--thinlto-cache-dir="+cfg.LTOCacheDir,
+				args = append(args, "-Xlinker", "--thinlto-cache-dir="+cfg.LTOCacheDir,
 					"-Wl,--thinlto-cache-policy=prune_after=168h:cache_size_bytes=1g")
 			}
 		}
