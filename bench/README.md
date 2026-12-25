@@ -10,6 +10,7 @@ release-mode run time close to C. Treat the numbers as indicative, since they de
 ```sh
 go run ./bench/buildbench                      # synthetic project: 10 library packages of 100 functions + an app
 go run ./bench/buildbench -pkgs 20 -fns 150     # bigger (about 57k lines)
+go run ./bench/buildbench -chain                # each function called once, by the next one: the worst case for release builds
 go run ./bench/buildbench -closures             # functions that take, make and call closures of every kind
 go run ./bench/buildbench -types 60             # 10 packages of 60 structs and enums that only hold data
 go run ./bench/buildbench -types 60 -encode     # the same, each with an `impl core.Encode` for the compiler to write
@@ -36,7 +37,11 @@ go run ./bench/buildbench -project examples/parallel_workers -entry app
 | `check` | Not a build: the time `aster check` takes for the whole program |
 
 It uses private caches, so the machine-wide cache is left alone. Besides the median of `-reps` builds it prints the
-fastest and the slowest, the size of the generated C and of the objects, and the peak memory of both compilers.
+fastest and the slowest, the size of the program, of the generated C and of the objects, and the peak memory of both
+compilers.
+
+In the synthetic project most functions that are called have two callers. Until 2026-12-25 it was what `-chain` still makes,
+and the numbers below from before then are of that.
 
 ### Driver benchmarks
 
@@ -99,7 +104,7 @@ builds every one of them, without timing it, so they cannot go stale. Kernels th
 
 ### Linux, 4 cores (clang 18, gcc 13, Go 1.24, Rust 1.97)
 
-`go run ./bench/buildbench`, a synthetic project of 11 packages and 19k lines; medians of 3:
+`go run ./bench/buildbench -chain`, a synthetic project of 11 packages and 19k lines; medians of 3:
 
 | Profile | Build | Total | Aster -> C | C -> obj (summed) | Link |
 | :--- | :--- | ---: | ---: | ---: | ---: |
@@ -248,6 +253,27 @@ A type that does not ask costs nothing. A `pub` type that does costs about 0.6 m
 
 The `json` kernel, which writes 808 bytes of JSON 1M times, took 1,254 ms with `json.encode` and 1,353 ms with Go's `encoding/json`. About a
 fifth of that is the walk over the value, 111 calls of a closure.
+
+### Fixed-size temporaries and `Map` lookups (Apple M1 Pro, Apple clang 21, 2026-12-25)
+
+Three changes to release builds. Generic code keeps values of up to 64 bytes in a buffer of a fixed size, where it had an array
+whose size the C compiler only found out after inlining: swapping two structs of 16 bytes moved the stack pointer, on macOS with
+a check of the stack each time. A version of a generic function is given its own versions of what the body calls in other
+packages with a type of its own as well, as `Map` does with `Vec<u64>`: they were in `std/map`'s object, out of ThinLTO's
+reach. And a `Map` lookup no longer reads the whole hash of an entry whose tag matches. Best of 9 runs, alternating:
+
+| Kernel | v0.0.9 | After | Rust |
+| :--- | ---: | ---: | ---: |
+| `intmap` | 216 ms | 172 ms | 173 ms |
+| `sort` | 254 ms | 235 ms | 205 ms |
+
+`fib`, `lcg`, `sieve`, `stackpop`, `unwrap`, `json` and `wordcount` stayed as they were, within 3 ms or 1%, and so did builds.
+`go run ./bench/buildbench` after the change, medians of 3; before it every row was the same within noise:
+
+| Profile | Cold | Cold, std cached | No-op | Edit in `app` | Edit in the bottom package | Program |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| dev | 447 ms | 374 ms | 7 ms | 91 ms | 156 ms | 781 KB |
+| release | 1,777 ms | 1,753 ms | 7 ms | 98 ms | 731 ms | 648 KB |
 
 ### Against Go and Rust, 57k lines
 

@@ -1180,9 +1180,10 @@ static void V_sort_i64(const AsterTypeInfo* ti_T, const Ord_Witness* w_T_Ord, Ve
     pkg_sort_body(..., V_quick_i64, &TI_i64, &WI_i64_Ord, v);
 }
 ```
-The C compiler makes of it the code of a function written for that type. An interface lists, in release builds, which
-generic functions each one calls and with which types, so that a package can make versions of what it only reaches through
-others. The shared version is called where there can be none: for a type or trait that is private to another package, and for a
+That includes those of other packages that it calls with a type of its own, as the methods of a `Map` call those of
+`Vec<u64>`. The C compiler makes of it the code of a function written for that type. An interface lists, in release
+builds, which generic functions each one calls and with which types, so that a package can make versions of what it only
+reaches through others. The shared version is called where there can be none: for a type or trait that is private to another package, and for a
 function that calls itself with an ever larger type, after the first few.
 
 ### 8.3 Minimal Runtime (`runtime.h` and `core.c`)

@@ -6,6 +6,7 @@
 //
 //	go run ./bench/buildbench                          # a synthetic project, 10 packages of 100 functions
 //	go run ./bench/buildbench -pkgs 20 -fns 150         # a bigger one (about 57k lines)
+//	go run ./bench/buildbench -chain                    # each function called once, by the next one: the worst case for LTO
 //	go run ./bench/buildbench -closures                 # functions that use every kind of callable
 //	go run ./bench/buildbench -types 60                 # packages of 60 structs and enums that only store data
 //	go run ./bench/buildbench -types 60 -encode         # the same, each with an impl core.Encode for the compiler to write
@@ -22,7 +23,8 @@
 //	             package is compiled again, since its interface does not change
 //	edit-iface   a function added to that package's interface: what imports it is compiled again too
 //
-// After them come the time to only check the program, and the size of the C and objects made from the project's packages.
+// After them come the time to only check the program, the size of the program, and that of the C and objects made from the
+// project's packages.
 //
 // The caches are private temporary directories; the machine-wide cache is not touched. Files the benchmark edits are
 // put back when it ends, also when it fails or is interrupted.
@@ -50,6 +52,7 @@ import (
 func main() {
 	nPkgs := flag.Int("pkgs", 10, "synthetic project: library packages, each depending on the previous one")
 	nFns := flag.Int("fns", 100, "synthetic project: functions per package")
+	chain := flag.Bool("chain", false, "synthetic project: call each function once, from the next one, instead of from two others")
 	closures := flag.Bool("closures", false, "synthetic project: use functions that take, make and call closures")
 	nTypes := flag.Int("types", 0, "synthetic project: instead of functions, structs and enums per package")
 	traits := flag.Bool("traits", false, "with -types: compare, hash, clone and print each type")
@@ -88,7 +91,7 @@ func main() {
 		case *closures:
 			lines = writeClosures(root, *nPkgs, *nFns)
 		default:
-			lines = writeSynthetic(root, *nPkgs, *nFns)
+			lines = writeSynthetic(root, *nPkgs, *nFns, *chain)
 		}
 		leaf = filepath.Join(root, "lib0", "lib0.aster")
 		fmt.Printf("synthetic project: %d packages, %d lines of Aster\n", *nPkgs+1, lines)
@@ -210,8 +213,10 @@ func main() {
 		fmt.Printf("%-8s %s\n", "", rep.Profile)
 		cBytes, cFns := measure(local, ".c")
 		oBytes, _ := measure(local, ".o")
-		fmt.Printf("%-8s the project's packages: %d KB of C with %d functions, %d KB of objects; peak memory: compiler %d MB, C compiler %d MB\n\n", "",
-			cBytes/1000, cFns, oBytes/1000, peakMB(syscall.RUSAGE_SELF), peakMB(syscall.RUSAGE_CHILDREN))
+		program, err := os.Stat(opts.Output)
+		check(err)
+		fmt.Printf("%-8s the program: %d KB; the project's packages: %d KB of C with %d functions, %d KB of objects; peak memory: compiler %d MB, C compiler %d MB\n\n", "",
+			program.Size()/1000, cBytes/1000, cFns, oBytes/1000, peakMB(syscall.RUSAGE_SELF), peakMB(syscall.RUSAGE_CHILDREN))
 	}
 	fmt.Println("Aster->C: finding, checking and emitting packages as C. C->obj: wall time of the C compiler runs, which run in")
 	fmt.Println("parallel (summed: their times added up). link: in release builds this includes link-time optimization.")
@@ -255,8 +260,10 @@ func linkCell(r *driver.BuildReport) string {
 func ms(d time.Duration) string { return fmt.Sprintf("%.0f ms", float64(d.Microseconds())/1000) }
 
 // writeSynthetic writes a chain of library packages, lib0 <- lib1 <- ... <- app, whose functions loop, branch and
-// use Vec, and returns its number of lines.
-func writeSynthetic(root string, nPkgs, nFns int) int {
+// use Vec, and returns its number of lines. Function i calls function (i-1)/2, so that most of those that are called have
+// two callers. If chain, it calls function i-1: each has one caller, and link-time optimization makes a package one huge
+// function.
+func writeSynthetic(root string, nPkgs, nFns int, chain bool) int {
 	lines := 0
 	write := func(path, text string) {
 		writeSource(path, text)
@@ -271,8 +278,10 @@ func writeSynthetic(root string, nPkgs, nFns int) int {
 		b.WriteString("import \"std/vec\"\n")
 		for i := 0; i < nFns; i++ {
 			prev := "x"
-			if i > 0 {
+			if i > 0 && chain {
 				prev = fmt.Sprintf("f%d(x)", i-1)
+			} else if i > 0 {
+				prev = fmt.Sprintf("f%d(x)", (i-1)/2)
 			}
 			fmt.Fprintf(&b, `
 pub fn f%d(x: i64) -> i64 {
@@ -295,18 +304,26 @@ pub fn f%d(x: i64) -> i64 {
 }
 `, i, prev, 4+i%7, i+3, k)
 		}
-		b.WriteString(topFn(k, nFns))
+		first := nFns / 2 // of those that no other function calls
+		if chain {
+			first = nFns - 1
+		}
+		b.WriteString(topFn(k, first, nFns))
 		write(filepath.Join(root, fmt.Sprintf("lib%d", k), fmt.Sprintf("lib%d.aster", k)), b.String())
 	}
 	write(filepath.Join(root, "app", "main.aster"), appMain(nPkgs))
 	return lines
 }
 
-// topFn is the function of lib<k> that the next package calls.
-func topFn(k, nFns int) string {
-	top := fmt.Sprintf("f%d(x)", nFns-1)
+// topFn is the function of lib<k> that the next package calls. It calls the functions from number first on.
+func topFn(k, first, nFns int) string {
+	var calls []string
+	for i := first; i < nFns; i++ {
+		calls = append(calls, fmt.Sprintf("f%d(x)", i))
+	}
+	top := strings.Join(calls, " + ")
 	if k > 0 {
-		top = fmt.Sprintf("lib%d.top(f%d(x))", k-1, nFns-1)
+		top = fmt.Sprintf("lib%d.top(%s)", k-1, top)
 	}
 	return fmt.Sprintf("\npub fn top(x: i64) -> i64 {\n    return %s\n}\n", top)
 }

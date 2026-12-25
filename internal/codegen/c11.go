@@ -1865,7 +1865,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		if mSig, ok := e.checked.MethodCalls[eid]; ok {
 			ids := []ast.ExprID{ex.LHS, ex.RHS}
 			var call string
-			if callsGeneric(mSig) {
+			if e.callsGeneric(mSig) {
 				call = e.genericCall(mSig.Generic, mSig.TypeArgs, ids)
 			} else {
 				args := e.renderOrdered(ids, func(i int) (string, string) {
@@ -1950,7 +1950,7 @@ func comparison(op lexer.Kind, call string) string {
 // place of opaque type is that pointer.
 func (e *Emitter) renderPlace(eid ast.ExprID, sig *types.FnSig, args []ast.ExprID) string {
 	var p string
-	if callsGeneric(sig) {
+	if e.callsGeneric(sig) {
 		p = e.genericCall(sig.Generic, sig.TypeArgs, args, e.panicLoc(eid))
 	} else {
 		parts := e.renderOrdered(args, func(i int) (string, string) {
@@ -2048,7 +2048,7 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 		}
 		return e.genericCall(g, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...))
 	}
-	if mSig, ok := e.checked.MethodCalls[eid]; ok && callsGeneric(mSig) {
+	if mSig, ok := e.checked.MethodCalls[eid]; ok && e.callsGeneric(mSig) {
 		return e.genericCall(mSig.Generic, mSig.TypeArgs, append([]ast.ExprID{callee.LHS}, ex.Args...))
 	}
 	if mSig, ok := e.checked.MethodCalls[eid]; ok {
@@ -2066,7 +2066,7 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 	if targs, isGen := e.checked.GenericCalls[eid]; isGen {
 		return e.genericCall(sig, targs, ex.Args)
 	}
-	if callsGeneric(sig) {
+	if e.callsGeneric(sig) {
 		return e.genericCall(sig.Generic, sig.TypeArgs, ex.Args) // a static method, such as Vec<T>.new()
 	}
 	ext := isForeign(sig)
@@ -2129,7 +2129,7 @@ func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
 	if acc == nil {
 		sliceT = e.checked.ExprTypes[s.Expr]
 		val = e.renderExpr(s.Expr)
-	} else if callsGeneric(acc) {
+	} else if e.callsGeneric(acc) {
 		sliceT = acc.Return
 		val = e.genericCall(acc.Generic, acc.TypeArgs, []ast.ExprID{s.Expr})
 	} else {

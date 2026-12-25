@@ -103,6 +103,13 @@ typedef void (*AsterFn)(void);
 #define ASTER_BODY inline
 #endif
 
+/* Storage for a value of size bytes, aligned for any type: see opaqueStorage in internal/codegen/instance.go. */
+#define ASTER_SMALL 64
+#define ASTER_STORAGE(name, size) \
+    _Alignas(max_align_t) uint8_t _small_##name[ASTER_SMALL]; \
+    _Alignas(max_align_t) uint8_t _large_##name[(size) <= ASTER_SMALL ? 1 : (size)]; \
+    uint8_t* name = (size) <= ASTER_SMALL ? _small_##name : _large_##name
+
 /* A value of type unit, wherever one is stored. C's void is only the return type of a function that returns nothing,
    what Ptr<unit> points at, and what generic code calls a type it does not know. */
 typedef uint8_t AsterUnit;
