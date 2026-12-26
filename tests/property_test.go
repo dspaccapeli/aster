@@ -208,8 +208,11 @@ fn no_runs() { test.check(0, |g| true) }
 		"no_runs":                    "panic at p_test.aster: test.check needs at least one run\n  in property.aster",
 	}
 	run := regexp.MustCompile(`^test\.check failed on run \d+\. (The smallest values found:\n  )?`)
+	options := func(san string) driver.TestOptions {
+		return driver.TestOptions{Build: testBuildOpts(san), Shrink: 2 * time.Minute} // the smallest values, on a slow machine too
+	}
 	for _, san := range append([]string{""}, sanitizerModes()...) {
-		got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(san)})
+		got := runProperties(t, src, options(san))
 		if len(got) != len(want) {
 			t.Errorf("sanitizer %q: %d results, want %d", san, len(got), len(want))
 		}
@@ -221,8 +224,8 @@ fn no_runs() { test.check(0, |g| true) }
 	}
 
 	// The same values each time, so a failure does not come and go.
-	first := runProperties(t, src, driver.TestOptions{Build: testBuildOpts("")})
-	for name, out := range runProperties(t, src, driver.TestOptions{Build: testBuildOpts("")}) {
+	first := runProperties(t, src, options(""))
+	for name, out := range runProperties(t, src, options("")) {
 		if out != first[name] {
 			t.Errorf("%s: another output the second time:\n%s\nfirst:\n%s", name, out, first[name])
 		}
