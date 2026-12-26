@@ -1,6 +1,7 @@
 #include "runtime.h"
 
 #ifdef ASTER_TRACE
+#include <errno.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unwind.h>
@@ -60,9 +61,12 @@ static void trace_print(const char* file, int line) {
         argv[n++] = addresses[i];
     }
     if (t.n > TRACE_MAX) argv[n++] = "...";
+    fflush(stderr);
     pid_t pid;
     int status;
-    if (posix_spawn(&pid, trace_aster, NULL, NULL, argv, environ) == 0) waitpid(pid, &status, 0);
+    if (posix_spawn(&pid, trace_aster, NULL, NULL, argv, environ) == 0) {
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    }
 }
 
 _Noreturn void aster_abort(const char* file, int line) {

@@ -38,6 +38,7 @@ type program struct {
 type function struct {
 	symbol string
 	addr   uint64
+	size   uint64
 	object string
 	built  int64 // when the object file was written
 }
@@ -63,7 +64,7 @@ func open(file, root string) (*program, error) {
 		}
 		for _, s := range symbols {
 			if elf.ST_TYPE(s.Info) == elf.STT_FUNC {
-				p.fns = append(p.fns, function{symbol: s.Name, addr: s.Value})
+				p.fns = append(p.fns, function{symbol: s.Name, addr: s.Value, size: s.Size})
 			}
 		}
 		p.debug, err = f.DWARF()
@@ -74,14 +75,21 @@ func open(file, root string) (*program, error) {
 		return nil, err
 	}
 	defer f.Close()
+	if f.Symtab == nil {
+		return nil, errors.New("no symbol table")
+	}
 	const objectFile, fn = 0x66, 0x24 // N_OSO and N_FUN in <mach-o/stab.h>
 	var in function
 	for _, s := range f.Symtab.Syms {
 		if s.Type == objectFile {
 			in.object, in.built = s.Name, int64(s.Value)
-		} else if s.Type == fn && s.Name != "" { // a second one, without a name, has the function's size
-			in.symbol, in.addr = strings.TrimPrefix(s.Name, "_"), s.Value
-			p.fns = append(p.fns, in)
+		} else if s.Type == fn {
+			if s.Name != "" {
+				in.symbol, in.addr, in.size = strings.TrimPrefix(s.Name, "_"), s.Value, 0
+				p.fns = append(p.fns, in)
+			} else if len(p.fns) > 0 { // a second one, without a name, has the function's size
+				p.fns[len(p.fns)-1].size = s.Value
+			}
 		}
 	}
 	return p, nil
@@ -104,6 +112,10 @@ func (p *program) objectOf(f function) *object {
 	}
 	defer m.Close()
 	if o.debug, err = m.DWARF(); err != nil {
+		o.debug = nil
+		return o
+	}
+	if m.Symtab == nil {
 		o.debug = nil
 		return o
 	}
@@ -151,10 +163,17 @@ func (p *program) callAt(addr uint64) (call, bool) {
 			f = g
 		}
 	}
+	if f.symbol == "" || (f.size > 0 && addr >= f.addr+f.size) {
+		return call{}, false
+	}
 	debug := p.debug
 	if f.object != "" {
 		o := p.objectOf(f)
-		debug, addr = o.debug, addr-f.addr+o.addrs[f.symbol]
+		base, ok := o.addrs[f.symbol]
+		if !ok {
+			return call{}, false
+		}
+		debug, addr = o.debug, addr-f.addr+base
 	}
 	if debug == nil {
 		return call{}, false
@@ -243,20 +262,31 @@ func Print(w io.Writer, args []string) error {
 		}
 		addrs = append(addrs, addr)
 	}
+	if len(addrs) < 2 {
+		return nil
+	}
 	p, err := open(args[0], args[2])
 	if err != nil {
 		return err
 	}
-	moved := addrs[0]
+	var moved uint64
+	found := false
 	for _, f := range p.fns {
 		if f.symbol == anchor {
-			moved -= f.addr
+			moved, found = addrs[0]-f.addr, true
+			break
 		}
+	}
+	if !found {
+		return nil
 	}
 
 	var calls []call
 	known := map[uint64]call{} // a recursive function is at the same address many times
 	for _, addr := range addrs[1:] {
+		if addr < moved+1 {
+			continue
+		}
 		c, ok := known[addr]
 		if !ok {
 			if c, ok = p.callAt(addr - moved - 1); !ok { // a call returns to what comes after it
