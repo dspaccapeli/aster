@@ -171,7 +171,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 
 ## Go deeper
 
-- **[Learn Aster in 30 minutes](https://dspaccapeli.github.io/aster/book/learn/index.html)** — The tutorial, for people who can program but know neither Rust nor C.
+- **[Learn Aster in 30 minutes](https://dspaccapeli.github.io/aster/book/learn/index.html)** — The tutorial, for people who can program but know neither Rust nor C. After the 30-minute Primer come real programs (packages, files, JSON, dependencies) and advanced topics (`unsafe`, calling C).
 - **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 21 settled design decisions (**D1–D21**).
 - **[SPEC.md](SPEC.md)** — Full language specification (syntax, types, ownership, traits, generics, concurrency, ABI).
 - **[std/README.md](std/README.md)** — Minimal portable `std/` (14 packages).

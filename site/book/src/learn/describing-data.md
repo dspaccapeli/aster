@@ -1,44 +1,59 @@
 # Describing data
 
-*Minutes 3–7*
+*Minutes 3–8*
 
 ## Variables and control flow
 
-`let` gives a value a name that stays as it is. `var` makes a variable that can change.
+`let` gives a value a name that stays as it is. `var` makes a variable that can change. `const` is for a value that is the same in the whole program.
 
 ```rust
 import "std/io"
 
-fn average(a: f64, b: f64) -> f64 {
-    return (a + b) / 2.0
+const PASS_MARK = 50
+
+fn grade(points: i32) -> str {
+    if points >= 90 {
+        return "excellent"
+    } else if points >= PASS_MARK {
+        return "passed"
+    } else {
+        return "failed"
+    }
+}
+
+fn average(a: i32, b: i32) -> f64 {
+    return (a + b) as f64 / 2.0
 }
 
 fn main() {
     let name = "Ada"
-    var points = 10
-    points += 5
+    var points = 45
+    points += 10
+    io.println(name)
+    io.println(grade(points))
 
-    if points > 12 {
-        io.println(name)
-    }
-    for round in 1..4 {
+    for round in 1..7 {
+        if round % 2 == 0 || round == 5 {
+            continue // even rounds and the fifth don't count
+        }
         io.println(round)
     }
-    io.println(average(3.0, 4.0))
+    io.println(average(3, 4))
 }
 ```
 
 ```text
 Ada
+passed
 1
-2
 3
 3.5
 ```
 
-The compiler works out the types of `name` and `points` from their values. `1..4` counts from 1 up to 4, without the 4. There is a `while` loop too.
-
-Types never change by themselves: to add an `i32` to an `f64`, write `points as f64`.
+- The compiler works out the types of `name` and `points` from their values.
+- `1..7` counts from 1 up to 7, without the 7. `continue` goes on with the next round, and `break` leaves the loop. There is a `while` loop too.
+- `%` is the remainder of a division. `&&` means and, `||` means or, and `!` means not.
+- Types never change by themselves. `(a + b) as f64` turns the sum into an `f64`, a number with a fraction, so that it can be divided by `2.0`.
 
 ## Structs and enums
 
@@ -125,3 +140,26 @@ main.aster:8:5: error: non-exhaustive match on Light: missing variant "Amber"
 ```
 
 So when you add a variant to an enum later, the compiler lists every `match` that has to deal with it.
+
+`match` works on numbers and texts as well. There you can't list every value, so `_` stands for all the others:
+
+```rust
+import "std/io"
+
+fn is_yes(answer: str) -> bool {
+    match answer {
+        "y" | "yes" => return true,
+        _ => return false,
+    }
+}
+
+fn main() {
+    io.println(is_yes("yes"))
+    io.println(is_yes("maybe"))
+}
+```
+
+```text
+true
+false
+```
