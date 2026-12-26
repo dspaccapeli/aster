@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_call:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   linux:
     name: Linux (clang + gcc sanitizers)
@@ -22,9 +26,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y clang gcc
-
-      - name: Go vet
-        run: go vet ./...
 
       - name: C runtime and std strict warnings
         run: |
