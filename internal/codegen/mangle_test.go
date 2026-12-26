@@ -5,9 +5,9 @@ import "testing"
 func TestParseSymbol(t *testing.T) {
 	for _, path := range []string{"app", "std/vec", "a_b/c", "a/b_", "@acme/lib-1.0", "lam", "sx/x_s"} {
 		for symbol, closure := range map[string]bool{
-			MangleFn(path, "f_1"):                        false,
-			MangleMethod(path, "T_1", "", "f"):           false,
-			MangleMethod(path, "T", "Show", "show"):      false,
+			mangleFn(path, "f_1"):                        false,
+			mangleMethod(path, "T_1", "", "f"):           false,
+			mangleMethod(path, "T", "Show", "show"):      false,
 			"aster_lam_" + SanitizePkgName(path) + "_12": true,
 		} {
 			if got, c := ParseSymbol(symbol); got != path || c != closure {
@@ -15,7 +15,7 @@ func TestParseSymbol(t *testing.T) {
 			}
 		}
 	}
-	for _, symbol := range []string{"main", "aster_panic", "aster_std_sthread_start", MangleDrop("app", "T"), MangleTypeInfo("app", "T"),
+	for _, symbol := range []string{"main", "aster_panic", "aster_std_sthread_start", mangleDrop("app", "T"), mangleTypeInfo("app", "T"),
 		"aster_IW_aster_Inst_std_svec_Vec_int32_t__get", "aster_", "aster_x_x4"} {
 		if got, _ := ParseSymbol(symbol); got != "" {
 			t.Errorf("%s: got package %q, want none", symbol, got)

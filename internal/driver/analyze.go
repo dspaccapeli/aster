@@ -209,15 +209,6 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 		}
 	}
 
-	// Register explicit import aliases if any differ from default.
-	for _, imp := range astFile.Imports {
-		if imp.Alias != "" {
-			if iface, ok := ifaces[imp.Path]; ok {
-				importsMap[imp.Alias] = iface
-			}
-		}
-	}
-
 	checked := types.CheckWithImports(entryPkg, astFile, importsMap, fs, diags)
 	if !diags.HasErrors() {
 		borrow.Check(checked, diags)

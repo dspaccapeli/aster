@@ -36,9 +36,9 @@ jobs:
 
       - name: Tag matches the version constant
         run: |
-          want=$(sed -n 's/^const version = "aster \(v[^"]*\)"$/\1/p' cmd/aster/main.go)
+          want="v$(sed -n 's/^const Number = "\([^"]*\)"$/\1/p' internal/version/version.go)"
           if [ "$TAG" != "$want" ]; then
-            echo "::error::tag $TAG differs from version \"$want\" in cmd/aster/main.go"
+            echo "::error::tag $TAG differs from version \"$want\" in internal/version/version.go"
             exit 1
           fi
 

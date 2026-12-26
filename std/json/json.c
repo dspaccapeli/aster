@@ -2,8 +2,6 @@
 
 #include "runtime.h"
 
-#include <string.h>
-
 /* The place of the first byte of s, from `from` on, that a JSON string cannot hold as it is: a control character, a quote or
    a backslash. The length of s if there is none. Looks at eight bytes at a time. */
 size_t aster_json_plain(AsterStr s, size_t from) {

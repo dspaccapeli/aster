@@ -342,15 +342,7 @@ func findLocalBinding(fs *diag.FileSet, file *ast.File, name string, off int) (d
 
 func resolveImportAlias(file *ast.File, alias string) string {
 	for _, imp := range file.Imports {
-		a := imp.Alias
-		if a == "" {
-			idx := len(imp.Path) - 1
-			for idx >= 0 && imp.Path[idx] != '/' {
-				idx--
-			}
-			a = imp.Path[idx+1:]
-		}
-		if a == alias {
+		if imp.Alias == alias {
 			return imp.Path
 		}
 	}

@@ -60,7 +60,7 @@ func formatPos(fs *diag.FileSet, span diag.Span) string {
 }
 
 // checkAllowUnsafe verifies that an external dependency using unsafe is explicitly listed in the
-// root aster.pkg's allow_unsafe list (1A: dependency-level "@org/pkg" covers subpackages too).
+// root aster.pkg's allow_unsafe list (dependency-level "@org/pkg" covers subpackages too).
 func checkAllowUnsafe(p *pkg.Package, usesUnsafe bool, reason string, allowed map[string]bool) error {
 	if p.DepName == "" || !usesUnsafe {
 		return nil

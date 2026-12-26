@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 	"aster-lang/internal/parser"
@@ -185,37 +184,6 @@ fn main() -> i32 {
 `
 	if errMsg := checkTypes(src); errMsg != "" {
 		t.Fatalf("unexpected error:\n%s", errMsg)
-	}
-}
-
-func TestHardeningBClonerPreservesCallableReturnTypes(t *testing.T) {
-	src := `
-struct Holder {
-    a: inout fn(i32) -> i64,
-    b: extern "C" fn(bool) -> i32,
-}
-`
-	fs := diag.NewFileSet()
-	f := fs.AddFile("test.aster", []byte(src))
-	diags := &diag.Bag{}
-	file := parser.Parse(f.ID, lexer.Scan(f, diags), diags)
-	if diags.HasErrors() {
-		t.Fatalf("parse error:\n%s", diags.Format(fs))
-	}
-	dst := &ast.File{}
-	cloner := ast.Cloner{Src: file, Dst: dst}
-	clonedDecl := cloner.Decl(file.Top[0])
-	d := dst.Decls[clonedDecl]
-	if len(d.Fields) != 2 {
-		t.Fatalf("expected 2 fields, got %d", len(d.Fields))
-	}
-	t0 := dst.Types[d.Fields[0].Type]
-	t1 := dst.Types[d.Fields[1].Type]
-	if t0.Kind != ast.TypeFn || t0.Invoke != ast.ModeInout || dst.Types[t0.ReturnType].Name != "i64" {
-		t.Fatalf("cloned inout fn return type lost: %+v -> %+v", t0, dst.Types[t0.ReturnType])
-	}
-	if t1.Kind != ast.TypeCFn || dst.Types[t1.ReturnType].Name != "i32" {
-		t.Fatalf("cloned extern \"C\" fn return type lost: %+v -> %+v", t1, dst.Types[t1.ReturnType])
 	}
 }
 

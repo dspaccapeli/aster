@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"aster-lang/internal/driver"
+	"aster-lang/internal/version"
 )
 
 type document struct {
@@ -164,7 +165,7 @@ func (s *Server) handleInitialize(msg rpcMessage) {
 		},
 		ServerInfo: &ServerInfo{
 			Name:    "aster-lsp",
-			Version: "0.0.1",
+			Version: version.Number,
 		},
 	}
 	if s.isRequest(msg) {

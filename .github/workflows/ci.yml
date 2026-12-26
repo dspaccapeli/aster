@@ -26,6 +26,11 @@ jobs:
       - name: Go vet
         run: go vet ./...
 
+      - name: C runtime and std strict warnings
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime runtime/core.c std/*/*.c
+          gcc -std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime runtime/core.c std/*/*.c
+
       - name: Tests and sanitizers (clang ASan/LSan, TSan, UBSan)
         env:
           CC: clang
@@ -64,3 +69,18 @@ jobs:
 
       - name: Shellcheck (POSIX sh)
         run: shellcheck --shell=sh install.sh
+
+  lint:
+    name: Go lint (unused, ineffassign, govet)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v7
+        with:
+          version: latest

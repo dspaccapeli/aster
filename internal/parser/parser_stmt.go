@@ -340,5 +340,3 @@ func (p *Parser) parsePattern() (ast.Pattern, bool) {
 		return ast.Pattern{}, false
 	}
 }
-
-// --- Pratt Expression Parser ---

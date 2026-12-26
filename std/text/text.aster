@@ -173,7 +173,7 @@ pub fn join(parts: Slice<str>, sep: str) -> str {
         }
         b.push(parts[i])
     }
-    return b.to_str()
+    return b.into_str()
 }
 
 // `template` with each `{}` in it replaced by the next of `parts`:
@@ -236,7 +236,7 @@ pub fn replace(s: str, old: str, replacement: str) -> str {
         }
     }
     b.push(s[start..n])
-    return b.to_str()
+    return b.into_str()
 }
 
 // The number written in digits from byte `start` of `s` on. None if there are no digits, anything else, or more than `limit`.

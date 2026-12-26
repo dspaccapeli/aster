@@ -54,10 +54,10 @@ func (e *Emitter) fieldPlace(st *types.Type, base, name string) string {
 	f, idx := st.FieldByName(name)
 	var at string
 	if fixed(st) && !opaque(f.Type) {
-		return fmt.Sprintf("(((%s*)(%s))->%s)", e.cType(st, false), base, MangleField(name))
+		return fmt.Sprintf("(((%s*)(%s))->%s)", e.cType(st, false), base, mangleField(name))
 	}
 	if fixed(st) {
-		at = fmt.Sprintf("(&((%s*)(%s))->%s)", e.cType(st, false), base, MangleField(name))
+		at = fmt.Sprintf("(&((%s*)(%s))->%s)", e.cType(st, false), base, mangleField(name))
 	} else {
 		at = fmt.Sprintf("((uint8_t*)(%s) + %s->layout->off[%d])", base, e.typeInfoExpr(st), idx)
 	}
@@ -169,7 +169,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 	for i := range s.Params {
 		p := sigParam(s, i)
 		gp := sigParam(g, i)
-		v := MangleLocal(p.Name)
+		v := mangleLocal(p.Name)
 		switch {
 		case opaque(gp.Type):
 			if !e.paramIsPtr(p, false) {
@@ -512,18 +512,18 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 		return fmt.Sprintf("((uint8_t*)%s + %s)", base, payloadOffset(e.typeInfoExpr(t)))
 	}
 	tag := func(base string) string { return fmt.Sprintf("(*(const uint32_t*)%s)", base) }
-	self, other := MangleLocal("self"), MangleLocal("other")
-	parts := func(each func(i int, pt *types.Type, at func(base string) string, name string)) {
+	self, other := mangleLocal("self"), mangleLocal("other")
+	parts := func(each func(i int, pt *types.Type, at func(base string) string)) {
 		if t.Kind == types.KindStruct {
 			for i, f := range t.Fields {
 				f := f
-				each(i, f.Type, func(base string) string { return field(base, f) }, f.Name)
+				each(i, f.Type, func(base string) string { return field(base, f) })
 			}
 			return
 		}
 		for i, v := range t.Variants {
 			if v.Payload != nil && v.Payload != types.Unit {
-				each(i, v.Payload, payload, v.Name)
+				each(i, v.Payload, payload)
 			}
 		}
 	}
@@ -532,7 +532,7 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 	case "Eq":
 		if !isEnum {
 			conds := []string{"true"}
-			parts(func(_ int, pt *types.Type, at func(string) string, _ string) {
+			parts(func(_ int, pt *types.Type, at func(string) string) {
 				conds = append(conds, call(pt, at(self), at(other)))
 			})
 			e.line("return %s;", strings.Join(conds, " && "))
@@ -540,14 +540,14 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 		}
 		e.line("if (%s != %s) return false;", tag(self), tag(other))
 		e.line("switch (%s) {", tag(self))
-		parts(func(i int, pt *types.Type, at func(string) string, _ string) {
+		parts(func(i int, pt *types.Type, at func(string) string) {
 			e.line("case %d: return %s;", i, call(pt, at(self), at(other)))
 		})
 		e.line("default: return true;")
 		e.line("}")
 	case "Clone":
 		if !isEnum {
-			parts(func(_ int, pt *types.Type, at func(string) string, _ string) {
+			parts(func(_ int, pt *types.Type, at func(string) string) {
 				e.line("%s;", call(pt, at("out_ret"), at(self)))
 			})
 			if len(t.Fields) == 0 {
@@ -557,7 +557,7 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 		}
 		e.line("*(uint32_t*)out_ret = %s;", tag(self))
 		e.line("switch (%s) {", tag(self))
-		parts(func(i int, pt *types.Type, at func(string) string, _ string) {
+		parts(func(i int, pt *types.Type, at func(string) string) {
 			e.line("case %d: %s; break;", i, call(pt, at("out_ret"), at(self)))
 		})
 		e.line("default: break;")
@@ -565,7 +565,7 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 	case "Hash":
 		if !isEnum {
 			e.line("uint64_t h = aster_hash_u64(%d);", len(t.Fields))
-			parts(func(_ int, pt *types.Type, at func(string) string, _ string) {
+			parts(func(_ int, pt *types.Type, at func(string) string) {
 				e.line("h = aster_hash_mix(h, %s);", call(pt, at(self)))
 			})
 			e.line("return h;")
@@ -573,7 +573,7 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 		}
 		e.line("uint64_t h = aster_hash_u64((uint64_t)%s);", tag(self))
 		e.line("switch (%s) {", tag(self))
-		parts(func(i int, pt *types.Type, at func(string) string, _ string) {
+		parts(func(i int, pt *types.Type, at func(string) string) {
 			e.line("case %d: h = aster_hash_mix(h, %s); break;", i, call(pt, at(self)))
 		})
 		e.line("default: break;")

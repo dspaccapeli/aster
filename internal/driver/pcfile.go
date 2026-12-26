@@ -51,9 +51,13 @@ func (r pcRequirement) allows(version string) bool {
 	return true
 }
 
-// debianTriplet names the directories in which Debian and its relatives keep libraries of this CPU.
+// debianTriplet names the directories in which Debian and its relatives keep libraries of this CPU,
+// or "" if this GOARCH has no known Debian multiarch triplet.
 func debianTriplet() string {
 	cpu := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
+	if cpu == "" {
+		return ""
+	}
 	return cpu + "-linux-gnu"
 }
 
@@ -64,7 +68,11 @@ func pcDirs() []string {
 		return append(dirs, filepath.SplitList(only)...)
 	}
 	prefixes := []string{"/usr/local", "/usr"}
-	subdirs := []string{"lib/" + debianTriplet(), "lib64", "lib", "share"}
+	var subdirs []string
+	if t := debianTriplet(); t != "" {
+		subdirs = append(subdirs, "lib/"+t)
+	}
+	subdirs = append(subdirs, "lib64", "lib", "share")
 	if runtime.GOOS == "darwin" {
 		prefixes = []string{"/opt/homebrew", "/usr/local", "/usr"}
 		subdirs = []string{"lib", "share"}
@@ -253,7 +261,10 @@ func parseRequires(s string) []pcRequirement {
 // withoutSystemDirs drops -I and -L for the directories that compilers and linkers search anyway. Naming them would move
 // them ahead of others, which breaks headers that include the next one of their own name.
 func withoutSystemDirs(flags []string) []string {
-	system := []string{"-I/usr/include", "-L/usr/lib", "-L/usr/lib64", "-L/lib", "-L/lib64", "-L/usr/lib/" + debianTriplet(), "-L/lib/" + debianTriplet()}
+	system := []string{"-I/usr/include", "-L/usr/lib", "-L/usr/lib64", "-L/lib", "-L/lib64"}
+	if t := debianTriplet(); t != "" {
+		system = append(system, "-L/usr/lib/"+t, "-L/lib/"+t)
+	}
 	return slices.DeleteFunc(flags, func(flag string) bool {
 		return len(flag) > 2 && slices.Contains(system, flag[:2]+filepath.Clean(flag[2:]))
 	})

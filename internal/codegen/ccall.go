@@ -153,7 +153,7 @@ func (e *Emitter) emitCCall(sig *types.FnSig) {
 func convertCStruct(t *types.Type, target, value string, toC bool) string {
 	var fields []string
 	for _, f := range t.Fields {
-		dst, src := f.Name, MangleField(f.Name)
+		dst, src := f.Name, mangleField(f.Name)
 		if !toC {
 			dst, src = src, dst
 		}

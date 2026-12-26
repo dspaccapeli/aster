@@ -1,6 +1,7 @@
 package lsp
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/url"
 	"path/filepath"
@@ -308,7 +309,7 @@ func positionToOffset(fs *diag.FileSet, fileID int, targetPath string, pos Posit
 			return lineStart + colBytes, true
 		}
 		// Advance to next line.
-		nl := strings.IndexByte(string(f.Src[lineStart:]), '\n')
+		nl := bytes.IndexByte(f.Src[lineStart:], '\n')
 		if nl < 0 {
 			break
 		}

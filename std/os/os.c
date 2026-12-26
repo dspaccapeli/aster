@@ -8,7 +8,6 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
-#include <time.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #endif
@@ -265,15 +264,9 @@ static _Noreturn void run_child(const Child* c) {
     _exit(127);
 }
 
-static int64_t now_ms(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
-}
-
 /* The time ms from now, as the functions below take it: -1 for never, and 0 has always passed. */
 int64_t aster_os_deadline(uint64_t ms) {
-    return ms > INT64_MAX / 2 ? -1 : now_ms() + (int64_t)ms;
+    return ms > INT64_MAX / 2 ? -1 : aster_now_ms() + (int64_t)ms;
 }
 
 /* Milliseconds until deadline, for poll: -1 if there is none, 0 if it has passed. */
@@ -281,7 +274,7 @@ static int time_left(int64_t deadline) {
     if (deadline < 0) {
         return -1;
     }
-    int64_t left = deadline - now_ms();
+    int64_t left = deadline - aster_now_ms();
     return left <= 0 ? 0 : left > 60000 ? 60000 : (int)left;
 }
 

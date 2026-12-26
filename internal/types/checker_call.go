@@ -145,8 +145,11 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 				c.checked.BuiltinMethods[eid] = "int." + callee.Text
 				if kind == "checked" {
 					tm := c.templates["Option"]
-					if tm == nil {
+					if tm == nil && c.prelude != nil {
 						tm = c.prelude.templates["Option"]
+					}
+					if tm == nil {
+						return Invalid
 					}
 					return c.instantiate(tm, []*Type{recvT}, e.Span)
 				}

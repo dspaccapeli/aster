@@ -50,7 +50,7 @@ func (e *Emitter) witnessType(tr *types.TraitInfo) string {
 	if tr.PkgPath == "" {
 		return "aster_W_" + sanitizeIdent(tr.Name)
 	}
-	return MangleWitnessType(tr.PkgPath, tr.Name)
+	return mangleWitnessType(tr.PkgPath, tr.Name)
 }
 
 // emitWitnessDecls emits witness struct typedefs for all traits defined in this package, and the built-in ones.
@@ -204,9 +204,9 @@ func (e *Emitter) emitUsed() {
 
 func (e *Emitter) synthValAccess(name string, t *types.Type) string {
 	if !passByValue(t) {
-		return fmt.Sprintf("(*%s)", MangleLocal(name))
+		return fmt.Sprintf("(*%s)", mangleLocal(name))
 	}
-	return MangleLocal(name)
+	return mangleLocal(name)
 }
 
 func (e *Emitter) emitSynthEq(t *types.Type) {
@@ -224,8 +224,8 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 		for _, f := range t.Fields {
 			impl := e.checked.LookupTraitImpl("Eq", f.Type)
 			eqSig := impl.Methods["eq"]
-			fa := fmt.Sprintf("(%s).%s", a, MangleField(f.Name))
-			fb := fmt.Sprintf("(%s).%s", b, MangleField(f.Name))
+			fa := fmt.Sprintf("(%s).%s", a, mangleField(f.Name))
+			fb := fmt.Sprintf("(%s).%s", b, mangleField(f.Name))
 			if !passByValue(f.Type) {
 				fa = "&" + fa
 				fb = "&" + fb
@@ -248,8 +248,8 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 			}
 			impl := e.checked.LookupTraitImpl("Eq", v.Payload)
 			eqSig := impl.Methods["eq"]
-			fa := fmt.Sprintf("(%s).%s", a, MangleField(v.Name))
-			fb := fmt.Sprintf("(%s).%s", b, MangleField(v.Name))
+			fa := fmt.Sprintf("(%s).%s", a, mangleField(v.Name))
+			fb := fmt.Sprintf("(%s).%s", b, mangleField(v.Name))
 			if !passByValue(v.Payload) {
 				fa = "&" + fa
 				fb = "&" + fb
@@ -272,11 +272,11 @@ func (e *Emitter) emitSynthClone(t *types.Type) {
 		for _, f := range t.Fields {
 			impl := e.checked.LookupTraitImpl("Clone", f.Type)
 			clSig := impl.Methods["clone"]
-			fa := fmt.Sprintf("(%s).%s", a, MangleField(f.Name))
+			fa := fmt.Sprintf("(%s).%s", a, mangleField(f.Name))
 			if !passByValue(f.Type) {
 				fa = "&" + fa
 			}
-			parts = append(parts, fmt.Sprintf(".%s = %s(%s)", MangleField(f.Name), e.fnCSymbol(clSig), fa))
+			parts = append(parts, fmt.Sprintf(".%s = %s(%s)", mangleField(f.Name), e.fnCSymbol(clSig), fa))
 		}
 		if len(parts) == 0 {
 			e.line("return (%s){ 0 };", e.cType(t, false))
@@ -297,11 +297,11 @@ func (e *Emitter) emitSynthClone(t *types.Type) {
 			}
 			impl := e.checked.LookupTraitImpl("Clone", v.Payload)
 			clSig := impl.Methods["clone"]
-			fa := fmt.Sprintf("(%s).%s", a, MangleField(v.Name))
+			fa := fmt.Sprintf("(%s).%s", a, mangleField(v.Name))
 			if !passByValue(v.Payload) {
 				fa = "&" + fa
 			}
-			e.line("case %d: return (%s){ .tag = %d, .%s = %s(%s) };", i, e.cType(t, false), i, MangleField(v.Name), e.fnCSymbol(clSig), fa)
+			e.line("case %d: return (%s){ .tag = %d, .%s = %s(%s) };", i, e.cType(t, false), i, mangleField(v.Name), e.fnCSymbol(clSig), fa)
 		}
 		e.line("default: return %s;", a)
 		e.indent--
@@ -327,7 +327,7 @@ func (e *Emitter) newDisplayWriter(tr *types.TraitInfo, sig *types.FnSig) *displ
 	return &displayWriter{
 		e:       e,
 		pushStr: e.fnCSymbol(e.checked.LookupTraitImpl(tr.Key(), types.Str).Methods[name]),
-		builder: MangleLocal(sig.Params[1].Name),
+		builder: mangleLocal(sig.Params[1].Name),
 	}
 }
 
@@ -389,7 +389,7 @@ func (e *Emitter) emitSynthDisplay(impl *types.TraitImpl, sig *types.FnSig) {
 	w := e.newDisplayWriter(impl.Trait, sig)
 	w.value(t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int) string {
 		pt, member := partOf(t, i)
-		val := fmt.Sprintf("(%s).%s", a, MangleField(member))
+		val := fmt.Sprintf("(%s).%s", a, mangleField(member))
 		if !passByValue(pt) {
 			val = "&" + val
 		}
@@ -403,7 +403,7 @@ func (e *Emitter) emitSynthEncode(impl *types.TraitImpl, sig *types.FnSig) {
 	a := e.synthValAccess("self", t)
 	e.encodeValue(sig, t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int, out string) string {
 		pt, member := partOf(t, i)
-		val := fmt.Sprintf("(%s).%s", a, MangleField(member))
+		val := fmt.Sprintf("(%s).%s", a, mangleField(member))
 		if !passByValue(pt) {
 			val = "&" + val
 		}
@@ -416,14 +416,14 @@ func (e *Emitter) emitSynthEncode(impl *types.TraitImpl, sig *types.FnSig) {
 // name where it is declared. tag is the C expression for an enum's variant, and part gives the C call that encodes the
 // field or payload with index i to out.
 func (e *Emitter) encodeValue(sig *types.FnSig, t *types.Type, name, tag string, part func(i int, out string) string) {
-	out := MangleLocal(sig.Params[1].Name)
+	out := mangleLocal(sig.Params[1].Name)
 	event := sig.Params[1].Type.FnParams[0].Type
 	ct := e.cType(event, false)
 	say := func(variant, text string) {
 		i := slices.IndexFunc(event.Variants, func(v types.VariantInfo) bool { return v.Name == variant })
 		payload := ""
 		if event.Variants[i].Payload != nil {
-			payload = fmt.Sprintf(", .%s = aster_str_lit(%s, %d)", MangleField(variant), quoteCString(text), len(text))
+			payload = fmt.Sprintf(", .%s = aster_str_lit(%s, %d)", mangleField(variant), quoteCString(text), len(text))
 		}
 		e.line("((void (*)(void*, void*, void*))%s.fn)(%s.env, NULL, &(%s){ .tag = %d%s });", out, out, ct, i, payload)
 	}
@@ -468,7 +468,7 @@ func partOf(t *types.Type, i int) (*types.Type, string) {
 func (e *Emitter) emitExportedTIs() {
 	for _, t := range e.checked.TypeOrder {
 		if t.Pub && t.PkgPath == e.pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !types.ContainsTypeParam(t) {
-			e.needTI(t, true)
+			e.needTI(t)
 		}
 	}
 }
@@ -476,7 +476,7 @@ func (e *Emitter) emitExportedTIs() {
 // witnessInst names the witness table of impl.
 func (e *Emitter) witnessInst(impl *types.TraitImpl) string {
 	pkg := e.pkgOf(impl.PkgPath)
-	return MangleWitnessInst(pkg, targetSym(pkg, impl.Target), traitSym(pkg, impl.Trait.PkgPath, impl.Trait.Name))
+	return mangleWitnessInst(pkg, targetSym(pkg, impl.Target), traitSym(pkg, impl.Trait.PkgPath, impl.Trait.Name))
 }
 
 // concreteWitness points to the witness table of impl, a trait impl of a concrete type, emitting it on first use. Every
@@ -498,7 +498,7 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 	trsym := traitSym(e.pkgName, impl.Trait.PkgPath, impl.Trait.Name)
 	for _, tm := range impl.Trait.Methods {
 		sig := impl.Methods[tm.Name]
-		thunkName := MangleThunk(e.pkgName, tsym, trsym, tm.Name)
+		thunkName := mangleThunk(e.pkgName, tsym, trsym, tm.Name)
 		retC := e.cReturnType(tm.Return, false)
 		thunkParams := []string{"const void* _w"}
 		var callArgs []string
@@ -546,7 +546,7 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 
 	var fields []string
 	for _, tm := range impl.Trait.Methods {
-		fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, MangleThunk(e.pkgName, tsym, trsym, tm.Name)))
+		fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, mangleThunk(e.pkgName, tsym, trsym, tm.Name)))
 	}
 	if len(fields) == 0 {
 		fields = []string{"NULL"}
@@ -575,7 +575,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 	case types.KindStruct:
 		e.line("uint64_t h = aster_hash_u64(%d);", len(t.Fields))
 		for _, f := range t.Fields {
-			e.line("h = aster_hash_mix(h, %s);", part(f.Type, fmt.Sprintf("(%s).%s", a, MangleField(f.Name))))
+			e.line("h = aster_hash_mix(h, %s);", part(f.Type, fmt.Sprintf("(%s).%s", a, mangleField(f.Name))))
 		}
 		e.line("return h;")
 	case types.KindEnum:
@@ -584,7 +584,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 			e.line("switch ((%s).tag) {", a)
 			for i, v := range t.Variants {
 				if v.Payload != nil && v.Payload != types.Unit {
-					e.line("case %d: h = aster_hash_mix(h, %s); break;", i, part(v.Payload, fmt.Sprintf("(%s).%s", a, MangleField(v.Name))))
+					e.line("case %d: h = aster_hash_mix(h, %s); break;", i, part(v.Payload, fmt.Sprintf("(%s).%s", a, mangleField(v.Name))))
 				}
 			}
 			e.line("default: break;")
@@ -598,7 +598,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 
 // needTI emits the descriptor of concrete type t on first use and names it. The descriptor of an exported type of this
 // package is exported; that of an imported type is declared by its package's header.
-func (e *Emitter) needTI(t *types.Type, exportPub bool) string {
+func (e *Emitter) needTI(t *types.Type) string {
 	switch t.Kind {
 	case types.KindPtr, types.KindCFn:
 		return "(&aster_ti_ptr)"
@@ -611,7 +611,7 @@ func (e *Emitter) needTI(t *types.Type, exportPub bool) string {
 	case types.KindUnit:
 		return "(&aster_ti_unit)"
 	}
-	name := MangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)
+	name := mangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)
 	if t.PkgPath != "" && t.PkgPath != e.pkgName || e.tiDone[name] {
 		return "(&" + name + ")"
 	}
@@ -619,12 +619,12 @@ func (e *Emitter) needTI(t *types.Type, exportPub bool) string {
 	ct := e.cType(t, false)
 	dropRef := "NULL"
 	if t.NeedsDrop() {
-		dt := MangleDropThunk(e.pkgName, t.Name)
+		dt := mangleDropThunk(e.pkgName, t.Name)
 		fmt.Fprintf(&e.tiDefs, "static void %s(const AsterTypeInfo* ti, void* p) { (void)ti; %s((%s*)p); }\n", dt, e.dropFn(t), ct)
 		dropRef = dt
 	}
 	linkage := "static "
-	if exportPub && t.Pub && t.PkgPath == e.pkgName {
+	if t.Pub && t.PkgPath == e.pkgName {
 		linkage = ""
 	}
 	fmt.Fprintf(&e.tiDefs, "%sconst AsterTypeInfo %s = { sizeof(%s), _Alignof(%s), %s, NULL };\n", linkage, name, ct, ct, dropRef)

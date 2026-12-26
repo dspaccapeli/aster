@@ -471,21 +471,32 @@ static inline void aster_str_drop(AsterStr* s) {
     }
 }
 
+/* Copies up to 16 bytes with overlapping loads/stores so short copies avoid a memcpy call. */
+static inline void aster_copy_short(char* dst, const char* src, size_t len) {
+    if (len >= 8) {
+        uint64_t a, b;
+        memcpy(&a, src, 8);
+        memcpy(&b, src + len - 8, 8);
+        memcpy(dst, &a, 8);
+        memcpy(dst + len - 8, &b, 8);
+    } else if (len >= 4) {
+        uint32_t a, b;
+        memcpy(&a, src, 4);
+        memcpy(&b, src + len - 4, 4);
+        memcpy(dst, &a, 4);
+        memcpy(dst + len - 4, &b, 4);
+    } else if (len > 0) {
+        char a = src[0], b = src[len / 2], c = src[len - 1];
+        dst[0] = a;
+        dst[len / 2] = b;
+        dst[len - 1] = c;
+    }
+}
+
 /* A str that holds the len bytes at src itself: at most ASTER_STR_SHORT. */
 static inline AsterStr aster_str_short(const char* src, size_t len) {
     AsterStr s = { ._word = { 0 } };
-    /* The first and the last bytes, which overlap: a few moves, where memcpy would be a call. */
-    if (len >= 8) {
-        memcpy(s._text, src, 8);
-        memcpy(s._text + len - 8, src + len - 8, 8);
-    } else if (len >= 4) {
-        memcpy(s._text, src, 4);
-        memcpy(s._text + len - 4, src + len - 4, 4);
-    } else if (len > 0) {
-        s._text[0] = src[0];
-        s._text[len / 2] = src[len / 2];
-        s._text[len - 1] = src[len - 1];
-    }
+    aster_copy_short(s._text, src, len);
     s._len = len;
     return s;
 }
@@ -653,6 +664,14 @@ int aster_cpu_count(void);
 void aster_cond_init_monotonic(pthread_cond_t* cv);
 void aster_cond_timedwait_ms(pthread_cond_t* cv, pthread_mutex_t* mu, int64_t left_ms);
 
+#if defined(__aarch64__)
+#define ASTER_CPU_RELAX() __asm__ volatile("yield")
+#elif defined(__x86_64__)
+#define ASTER_CPU_RELAX() __asm__ volatile("pause")
+#else
+#define ASTER_CPU_RELAX() ((void)0)
+#endif
+
 /* Locks mu, first trying for a short while without sleeping: such a lock is held for a few instructions, and on
    macOS a contended pthread mutex goes to the kernel at once. Go's runtime locks spin the same way. */
 static inline void aster_spin_lock(pthread_mutex_t* mu) {
@@ -660,16 +679,11 @@ static inline void aster_spin_lock(pthread_mutex_t* mu) {
         if (pthread_mutex_trylock(mu) == 0) {
             return;
         }
-#if defined(__aarch64__)
-        __asm__ volatile("yield");
-#elif defined(__x86_64__)
-        __asm__ volatile("pause");
-#endif
+        ASTER_CPU_RELAX();
     }
     pthread_mutex_lock(mu);
 }
 
-/* s as a C string, with no copy: every str is followed by a zero byte. NULL, with errno EINVAL, if it also holds one. */
 /* The text of the variable s as a C string, good for as long as aster_str_ptr(&s) is, or NULL and EINVAL in errno if it
    holds a zero byte. */
 #define aster_cstr(s) aster_cstr_of(&(s))

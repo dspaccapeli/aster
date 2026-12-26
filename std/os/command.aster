@@ -341,7 +341,7 @@ impl Pipe {
             }
             b.push(chunk)
         }
-        return Result.Ok(b.to_str())
+        return Result.Ok(b.into_str())
     }
 
     // Writes all of `data`, and waits for the program to read if the pipe is full. It is an error if the program has closed the

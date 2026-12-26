@@ -44,12 +44,11 @@ type TestSummary struct {
 }
 
 type testTarget struct {
-	label      string // display label for the package or file
-	isFile     bool
-	filePath   string
-	rootDir    string
-	entryPkg   string
-	singleFile string
+	label    string // display label for the package or file
+	isFile   bool
+	filePath string
+	rootDir  string
+	entryPkg string
 }
 
 // RunTests discovers, compiles (one binary per package), and runs @test functions in parallel.
