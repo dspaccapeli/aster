@@ -23,12 +23,12 @@ func runProperties(t *testing.T, src string, opts driver.TestOptions) map[string
 		t.Fatalf("RunTests: %v", err)
 	}
 	got := make(map[string]string)
-	place := regexp.MustCompile(`panic at \S*/(\w+\.aster):\d+`)
+	place := regexp.MustCompile(`(?m)^(panic at|  in) \S*/(\w+\.aster):\d+`)
 	for _, r := range sum.Results {
 		if r.Passed {
 			got[r.Name] = "passed"
 		} else {
-			got[r.Name] = place.ReplaceAllString(r.Output, "panic at $1")
+			got[r.Name] = place.ReplaceAllString(r.Output, "$1 $2")
 		}
 	}
 	return got
@@ -144,6 +144,20 @@ fn two_mistakes() {
     })
 }
 
+fn grade(n: i64) {
+    if n > 500000 { panic("large") }
+    if n == 1 { panic("small") }
+}
+
+// Two mistakes in a function that one call leads to.
+@test
+fn two_mistakes_in_a_call() {
+    test.check(1000, |g| {
+        grade(g.between(0, 1000000))
+        return true
+    })
+}
+
 @test
 fn the_second_check() {
     test.check(100, |g| g.any_bool() || true)
@@ -170,7 +184,7 @@ fn nested() {
 @test
 fn no_runs() { test.check(0, |g| true) }
 `
-	const isFalse = "panic at property.aster: the property is false"
+	const isFalse = "panic at p_test.aster: the property is false\n  in property.aster"
 	want := map[string]string{
 		"holds":                      "passed",
 		"a_limit":                    "any_i64 1000\n" + isFalse,
@@ -182,15 +196,16 @@ fn no_runs() { test.check(0, |g| true) }
 		"two_equal":                  "any_i64 0\n  any_i64 0\n" + isFalse,
 		"length_before_the_elements": "between 1\n  between 42\n" + isFalse,
 		"a_type_of_the_program":      "between -7\n  text \"ba\"\n" + isFalse,
-		"a_message":                  "text \"\\\"\"\nassertion failed: got , want \"\npanic at test.aster: test.eq failed",
+		"a_message":                  "text \"\\\"\"\nassertion failed: got , want \"\npanic at p_test.aster: test.eq failed\n  in test.aster",
 		"text_as_it_is_written":      "text \"é\\0\\t\\\\é\"\n" + isFalse,
 		"a_panic":                    "any_i64 0\n  any_i64 0\n  any_i64 0\n  index 2\npanic at p_test.aster: index out of bounds",
 		"two_mistakes":               "between 500001\npanic at p_test.aster: large",
+		"two_mistakes_in_a_call":     "between 500001\npanic at p_test.aster: large\n  in p_test.aster",
 		"the_second_check":           "any_bool false\n" + isFalse,
 		"nothing_made":               "It made no values.\n" + isFalse,
-		"after_a_check":              "assertion failed: got 1, want 2\npanic at test.aster: test.eq failed",
-		"nested":                     "It made no values.\npanic at property.aster: test.check cannot run inside another test.check",
-		"no_runs":                    "panic at property.aster: test.check needs at least one run",
+		"after_a_check":              "assertion failed: got 1, want 2\npanic at p_test.aster: test.eq failed\n  in test.aster",
+		"nested":                     "It made no values.\npanic at p_test.aster: test.check cannot run inside another test.check\n  in property.aster",
+		"no_runs":                    "panic at p_test.aster: test.check needs at least one run\n  in property.aster",
 	}
 	run := regexp.MustCompile(`^test\.check failed on run \d+\. (The smallest values found:\n  )?`)
 	for _, san := range append([]string{""}, sanitizerModes()...) {

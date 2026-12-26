@@ -126,6 +126,30 @@ pub fn get() -> i32 {
 			want: []string{"a"}, release: []string{"a", "b", "app"}, code: 4, was: 3,
 		},
 		{
+			// Its calls pass the line that they are at from now on (SPEC §5.3).
+			name: "a function that starts to panic",
+			a:    "pub fn get() -> i32 { return 5 }\n", edited: "pub fn get() -> i32 {\n    if 1 + 1 == 3 { panic(\"no\") }\n    return 6\n}\n",
+			b:    `pub fn twice() -> i32 { return a.get() + a.get() }`,
+			app:  `fn main() -> i32 { return b.twice() }`,
+			want: []string{"a", "b"}, code: 12, was: 10,
+		},
+		{
+			name:   "a method of a generic type that starts to panic",
+			a:      "pub struct C<T> { pub x: T }\nimpl<T> C<T> { pub fn n(self) -> i32 { return 5 } }\n",
+			edited: "pub struct C<T> { pub x: T }\nimpl<T> C<T> { pub fn n(self) -> i32 {\n    if 1 + 1 == 3 { panic(\"no\") }\n    return 6\n} }\n",
+			b:      `pub fn get() -> i32 { return a.C<bool> { x: true }.n() }`,
+			app:    `fn main() -> i32 { return b.get() }`,
+			want:   []string{"a", "b"}, code: 6, was: 5,
+		},
+		{
+			name:   "a function that panics for another reason",
+			a:      "pub fn get(n: i32) -> i32 {\n    if n == 9 { panic(\"no\") }\n    return 5\n}\n",
+			edited: "pub fn get(n: i32) -> i32 {\n    if n == 8 { panic(\"not that\") }\n    if n == 9 { panic(\"no\") }\n    return 6\n}\n",
+			b:      `pub fn twice() -> i32 { return a.get(1) + a.get(2) }`,
+			app:    `fn main() -> i32 { return b.twice() }`,
+			want:   []string{"a"}, code: 12, was: 10,
+		},
+		{
 			name: "a default that a literal uses",
 			a:    "pub struct C { pub x: i32 = 5, pub y: i32 = 1 }\n", edited: "pub struct C { pub x: i32 = 6, pub y: i32 = 1 }\n",
 			b:    `pub fn get() -> i32 { return a.C { y: 0 }.x }`,

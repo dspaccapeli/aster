@@ -287,6 +287,27 @@ reach. And a `Map` lookup no longer reads the whole hash of an entry whose tag m
 | dev | 447 ms | 374 ms | 7 ms | 91 ms | 156 ms | 781 KB |
 | release | 1,777 ms | 1,753 ms | 7 ms | 98 ms | 731 ms | 648 KB |
 
+### Panics that name the call (Apple M1 Pro, Apple clang 21, 2026-12-26)
+
+A function that says `panic(msg)` is passed the file and line of each call (SPEC §5.3). Before and after, alternating. The loops
+call `unwrap` and `expect` 60M times each, and `Vec.swap` 100M times. The last three rows are a program with 3,000 calls of `unwrap`
+and `expect` in 300 functions, far more than most have.
+
+| | Before | After |
+| :--- | ---: | ---: |
+| Release, loop of `unwrap` and `expect` | 102 ms | 102 ms |
+| Release, loop of `Vec.swap` | 98 ms | 98 ms |
+| Dev, loop of `unwrap` and `expect` | 1,129 ms | 880 ms |
+| Dev, loop of `Vec.swap` | 2,507 ms | 2,569 ms |
+| Machine code, release | 39 KB | 114 KB |
+| Rebuild after an edit, dev | 319 ms | 342 ms |
+| Rebuild after an edit, release | 478 ms | 498 ms |
+
+- The kernels `unwrap`, `stackpop`, `sort`, `intmap` and `fib` stayed within 1%, and `wordcount` within its noise.
+- Each call that can fail takes about 25 bytes in a release build, for a line of its own. Before, the C compiler merged all of a
+  function's failures into one, since they said the same.
+- The dev loop of `unwrap` is faster because `unwrap` has its own `panic` now and does not go through `expect`.
+
 ### On the homepage (Linux, 2 cores at 2.3 GHz, clang 18.1, Go 1.27.5, Rust 1.100.1, 2026-12-25)
 
 The table on the website's homepage (`site/index.html`) comes from these. When you measure again, change both.

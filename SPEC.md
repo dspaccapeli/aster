@@ -761,7 +761,20 @@ While a non-`@copy` payload is in use, the same statement may not also move `o` 
 `o?.len() + clear(inout o)` is an error.
 
 ### 5.3 Panics
-An out-of-bounds index and a division by zero panic. So does `panic(msg: str)`, which prints the message and source location to `stderr` and calls `abort()`. No stack unwinding.
+An out-of-bounds index and a division by zero panic. So does `panic(msg: str)`. A panic prints a message and where it happened to `stderr` and calls `abort()`. No stack unwinding.
+
+`panic(msg)` says that something is wrong, and often that is how the function was called. So it names the line that called the function
+it is in, and then its own:
+```
+panic at main.aster:3: no players
+  in std/core/option.aster:26
+```
+- This holds for every function and method, with nothing to write, in dev and release builds. `a.expect("no players")` at line 3 is such a call.
+- Only the direct call is named, not the calls that led to it.
+- There is no such line, and only the panic's own is printed, in `main`, a `@test` function, a closure and a method of a trait, and when the
+  function was used as a value (`run(fail)`).
+- A failed check, such as an index out of bounds or an overflow, is reported at its own line only.
+- In an accessor that gives a place, a panic of either kind is reported only at the line that says `value[i]` (§4.6).
 
 ---
 
@@ -969,6 +982,8 @@ go on on another thread (§10.3).
   3. **`pkg.c` → `pkg.o`** — compiled object file.
 - Modifying a function body only recompiles that package's `.c` → `.o` and re-links; dependent packages are not re-parsed
   or re-typechecked. This holds for the methods of generic types too, which are compiled only where they are declared.
+  The exception is a function that gets its first `panic(msg)` or loses its last one: its calls pass the line they are at
+  (§5.3, §8.3), so the packages that can call it are rebuilt.
 
 **Type identity.** A type is identified by its declaring package and name: `a.Pt` and `b.Pt` are unrelated, and so are
 `Slice<a.Pt>` and `Slice<b.Pt>`. The same holds for traits. A `.iface` file writes its own package's types bare and every
@@ -1193,6 +1208,9 @@ lives as `*.c`/`*.h` files inside its own package directory, and is compiled and
 So `std/sync/chan.c` is part of a program that imports `std/sync`, and external packages work the same way.
 `runtime.h` has:
 - `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
+- `aster_panic_in(msg, file, line, in_file, in_line)`, for a `panic(msg)` that names the call as well (§5.3). The function
+  it is in has two more parameters in C, the file and line of the call, as an accessor that gives a place has. Where no
+  line of Aster calls it, they are `NULL` and 0.
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
 - `aster_add_i32(a, b, file, line)` and the like for every integer type, which panic on overflow (§3.1). They are C99 inline
   functions with one compiled copy in `core.c`: optimized code inlines them, and `-O0` code calls that copy, which makes a dev

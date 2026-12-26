@@ -303,6 +303,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 				PkgPath:    iface.PkgPath,
 				Pub:        true,
 				Unsafe:     fi.Unsafe,
+				Panics:     fi.Panics,
 				IsExtern:   fi.Extern,
 				Name:       fi.Name,
 				OwnerType:  owner,
@@ -422,8 +423,12 @@ func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Exce
 		}
 	}
 	for _, mid := range d.Methods {
-		if body := file.Decls[mid].Body; body != ast.NoStmt {
-			cut(file.Stmts[body].Span, "{}")
+		if m := file.Decls[mid]; m.Body != ast.NoStmt {
+			stub := "{}"
+			if m.Panics { // calls depend on it (FnSig.CallLine)
+				stub = "{ panic() }"
+			}
+			cut(file.Stmts[m.Body].Span, stub)
 		}
 	}
 	sb.WriteString(x.Text[pad+at-d.Span.Start:])
@@ -612,6 +617,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			Params:     params,
 			Return:     typeRef(sig.Return),
 			Unsafe:     sig.Unsafe,
+			Panics:     sig.Panics,
 			Extern:     sig.IsExtern,
 			Borrow:     sig.Borrow,
 			View:       sig.View,

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -112,14 +113,20 @@ func shrinkFailure(binPath, name, record string, rec []uint64, out string, err e
 
 var (
 	panicPlace = regexp.MustCompile(`(?m)^panic at (.*?:\d+): `)
+	panicIn    = regexp.MustCompile(`(?m)^  in (.*:\d+)$`) // the line after the message, if the first one names a call
 	sanSummary = regexp.MustCompile(`(?m)^SUMMARY: \S+ \S+`)
 )
 
-// failureKind tells apart the ways a test can fail, without the values that a message has: by where it panicked, or else by
-// what the sanitizer or the system says.
+// failureKind tells apart the ways a test can fail, without the values that a message has: by where it panicked and the call
+// that led there, or else by what the sanitizer or the system says.
 func failureKind(out string, err error) string {
-	if all := panicPlace.FindAllStringSubmatch(out, -1); all != nil {
-		return all[len(all)-1][1]
+	if all := panicPlace.FindAllStringSubmatchIndex(out, -1); all != nil {
+		last := all[len(all)-1]
+		msg := out[last[1]:]
+		if strings.HasPrefix(msg, "the property is false\n") { // std/test/property.aster says so at several lines
+			return "false"
+		}
+		return out[last[2]:last[3]] + strings.Join(panicIn.FindAllString(msg, -1), "")
 	}
 	if s := sanSummary.FindString(out); s != "" {
 		return s

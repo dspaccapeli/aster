@@ -383,6 +383,7 @@ func (p *Parser) parseFnAfterKeyword(start diag.Span, pub bool, attrs []ast.Attr
 	if !ok {
 		return ast.NoDecl
 	}
+	p.panics = false
 	body := p.parseBlock()
 	end := start.End
 	if body != ast.NoStmt {
@@ -391,6 +392,7 @@ func (p *Parser) parseFnAfterKeyword(start diag.Span, pub bool, attrs []ast.Attr
 	return p.file.AddDecl(ast.Decl{
 		Kind:       ast.DeclFn,
 		Pub:        pub,
+		Panics:     p.panics,
 		Attrs:      attrs,
 		Span:       diag.Span{File: start.File, Start: start.Start, End: end},
 		Name:       name,

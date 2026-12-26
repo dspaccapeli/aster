@@ -165,6 +165,9 @@ _Noreturn static inline void aster_panic_str(AsterStr msg, const char* file, int
     aster_panic(aster_str_ptr(&msg), file, line);
 }
 
+/* panic(msg) at line in_line of a function that was called from line, or from C if file is NULL. */
+_Noreturn void aster_panic_in(AsterStr msg, const char* file, int line, const char* in_file, int in_line);
+
 /* Checks slice sub-range lo..hi against len, returning hi - lo. */
 static inline size_t aster_slice_range_check(size_t lo, size_t hi, size_t len, const char* file, int line) {
     if (lo > hi || hi > len) {

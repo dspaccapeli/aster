@@ -999,7 +999,7 @@ func (e *Emitter) fnParts(sig *types.FnSig, isExtern bool) (ret string, params, 
 			add(e.cParamType(p, false), MangleLocal(p.Name))
 		}
 	}
-	if sig.Borrow {
+	if sig.CallLine() {
 		add("const char*", "_file")
 		add("int", "_line")
 	}
@@ -1250,6 +1250,27 @@ func (e *Emitter) panicLoc(eid ast.ExprID) string {
 	if e.curFn != nil && e.curFn.Borrow {
 		return "_file, _line"
 	}
+	return e.lineOf(eid)
+}
+
+// callLine is what a call at eid of sig passes after its arguments: the line it is at, if sig's panics name it.
+func (e *Emitter) callLine(sig *types.FnSig, eid ast.ExprID) []string {
+	if sig == nil || !sig.CallLine() {
+		return nil
+	}
+	return []string{e.panicLoc(eid)}
+}
+
+// noCallLine is what a call that is not at a line of Aster passes instead, such as that of a function used as a value.
+func noCallLine(sig *types.FnSig) []string {
+	if !sig.CallLine() {
+		return nil
+	}
+	return []string{"NULL, 0"}
+}
+
+// lineOf renders the file and line that expression eid is at, as panicLoc says.
+func (e *Emitter) lineOf(eid ast.ExprID) string {
 	if e.fs != nil {
 		if pos := e.fs.Position(e.file.Exprs[eid].Span); pos.Line > 0 {
 			name := pos.File
@@ -1665,7 +1686,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return e.renderNamedFn(fnSig, e.checked.ExprTypes[eid])
 		}
 		if fnSig, ok := e.checked.CFnPointers[eid]; ok {
-			return e.fnCSymbol(fnSig)
+			return e.cFnPointer(fnSig)
 		}
 		if e.ptrParams[ex.Text] {
 			return fmt.Sprintf("(*%s)", MangleLocal(ex.Text))
@@ -1724,7 +1745,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return e.renderNamedFn(fnSig, e.checked.ExprTypes[eid]) // pkg.name used as a value
 		}
 		if fnSig, ok := e.checked.CFnPointers[eid]; ok {
-			return e.fnCSymbol(fnSig)
+			return e.cFnPointer(fnSig)
 		}
 		if bt := e.checked.ExprTypes[ex.LHS]; opaque(bt) {
 			return e.fieldPlace(bt, e.renderExpr(ex.LHS), ex.Text)
@@ -2002,6 +2023,9 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 	}
 	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 		argStr := e.renderExpr(ex.Args[0])
+		if e.curFn != nil && e.curFn.Panics && !e.curFn.Borrow {
+			return fmt.Sprintf("aster_panic_in(%s, _file, _line, %s)", argStr, e.lineOf(eid))
+		}
 		return fmt.Sprintf("aster_panic_str(%s, %s)", argStr, e.panicLoc(eid))
 	}
 	if method, ok := strings.CutPrefix(e.checked.BuiltinMethods[eid], "int."); ok {
@@ -2046,10 +2070,10 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 		if mSig.Generic != nil {
 			g = mSig.Generic
 		}
-		return e.genericCall(g, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...))
+		return e.genericCall(g, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...), e.callLine(g, eid)...)
 	}
 	if mSig, ok := e.checked.MethodCalls[eid]; ok && e.callsGeneric(mSig) {
-		return e.genericCall(mSig.Generic, mSig.TypeArgs, append([]ast.ExprID{callee.LHS}, ex.Args...))
+		return e.genericCall(mSig.Generic, mSig.TypeArgs, append([]ast.ExprID{callee.LHS}, ex.Args...), e.callLine(mSig, eid)...)
 	}
 	if mSig, ok := e.checked.MethodCalls[eid]; ok {
 		ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
@@ -2057,23 +2081,23 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 			p := sigParam(mSig, i)
 			return e.renderCallArg(ids[i], p, false), e.cParamType(p, false)
 		})
-		return fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(args, ", "))
+		return fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(append(args, e.callLine(mSig, eid)...), ", "))
 	}
 	sig := e.checked.PkgFnCalls[eid]
 	if sig == nil {
 		sig = e.checked.Fns[callee.Text]
 	}
 	if targs, isGen := e.checked.GenericCalls[eid]; isGen {
-		return e.genericCall(sig, targs, ex.Args)
+		return e.genericCall(sig, targs, ex.Args, e.callLine(sig, eid)...)
 	}
 	if e.callsGeneric(sig) {
-		return e.genericCall(sig.Generic, sig.TypeArgs, ex.Args) // a static method, such as Vec<T>.new()
+		return e.genericCall(sig.Generic, sig.TypeArgs, ex.Args, e.callLine(sig, eid)...) // a static method, such as Vec<T>.new()
 	}
 	ext := isForeign(sig)
 	args := e.renderOrdered(ex.Args, func(i int) (string, string) {
 		return e.renderCallArg(ex.Args[i], sig.Params[i], ext), e.cParamType(sig.Params[i], ext)
 	})
-	return fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
+	return fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(append(args, e.callLine(sig, eid)...), ", "))
 }
 
 func quoteCString(s string) string {
@@ -2131,10 +2155,11 @@ func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
 		val = e.renderExpr(s.Expr)
 	} else if e.callsGeneric(acc) {
 		sliceT = acc.Return
-		val = e.genericCall(acc.Generic, acc.TypeArgs, []ast.ExprID{s.Expr})
+		val = e.genericCall(acc.Generic, acc.TypeArgs, []ast.ExprID{s.Expr}, e.callLine(acc, s.Expr)...)
 	} else {
 		sliceT = acc.Return
-		val = fmt.Sprintf("%s(%s)", e.fnCSymbol(acc), e.renderCallArg(s.Expr, acc.Params[0], false))
+		args := append([]string{e.renderCallArg(s.Expr, acc.Params[0], false)}, e.callLine(acc, s.Expr)...)
+		val = fmt.Sprintf("%s(%s)", e.fnCSymbol(acc), strings.Join(args, ", "))
 	}
 	elem := e.checked.StmtTypes[sid]
 	e.flushPreStmts()

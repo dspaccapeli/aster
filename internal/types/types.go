@@ -306,6 +306,7 @@ type FnSig struct {
 	Borrow     bool  // an accessor that gives a place, `borrow [i](self) -> T` or `borrow name(self) -> T`: returns a Ptr<T> to it
 	View       bool  // a named accessor, `borrow name(self) -> V`: what it gives is a part of self, valid for one statement
 	PlaceType  *Type // if Borrow: T, the type of the place
+	Panics     bool  // calls `panic` itself, and Aster calls it: the message names the line of the call as well (see CallLine)
 	ABI        string
 	TypeParams []*Type // non-empty for generic functions, and for methods of a generic struct (its impl's parameters)
 	// For a method of an instance of a generic struct: the generic method, compiled once, and the instance's arguments
@@ -315,6 +316,11 @@ type FnSig struct {
 	Params   []ParamInfo
 	Return   *Type
 	Span     diag.Span
+}
+
+// CallLine reports whether a call of the function in C passes the file and line that it is at, for the messages of panics.
+func (s *FnSig) CallLine() bool {
+	return s.Borrow || s.Panics
 }
 
 // PlaceCall returns the accessor through which the call eid, `v.name(...)`, gives a place in v, or nil if eid is anything
