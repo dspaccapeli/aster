@@ -1,1 +1,0 @@
-{{#include ../../../../docs/PRINCIPLES.md}}

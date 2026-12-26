@@ -13,47 +13,20 @@ import (
 	"strings"
 )
 
-var include = regexp.MustCompile(`^\{\{#include ([^}:]+)\}\}\s*$`)
-
-// findIncludes returns the pages of the book that are a file from elsewhere in the repository: from the path of the file
-// to that of the page, relative to the book's src/. Such a page holds one line, {{#include ../path/to/file.md}}, which
-// mdBook itself understands too.
-func findIncludes(root string) (map[string]string, error) {
-	src := filepath.Join(root, "site", "book", "src")
-	included := map[string]string{}
-	err := filepath.WalkDir(src, func(file string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || filepath.Ext(file) != ".md" {
-			return err
-		}
-		text, err := os.ReadFile(file)
-		if err != nil {
-			return err
-		}
-		m := include.FindSubmatch(text)
-		if m == nil {
-			return nil
-		}
-		source, err := filepath.Rel(root, filepath.Join(filepath.Dir(file), string(m[1])))
-		if err != nil {
-			return err
-		}
-		page, err := filepath.Rel(src, file)
-		if err != nil {
-			return err
-		}
-		included[filepath.ToSlash(source)] = filepath.ToSlash(page)
-		return nil
-	})
-	return included, err
+// included has the files from elsewhere in the repository that are pages of the book. SUMMARY.md lists them under
+// reference/, where stageBook writes them.
+var included = map[string]string{
+	"SPEC.md":            "spec.md",
+	"std/README.md":      "std.md",
+	"docs/PRINCIPLES.md": "principles.md",
 }
 
 // codeOrLink matches inline code, so that what looks like a link in it is left alone, or the target of a link.
 var codeOrLink = regexp.MustCompile("`[^`]*`|\\]\\([^)\\s]+\\)")
 
-// rewriteLinks makes the text of the file source work as the given page of the book. A link to a file that is a page of
-// the book leads there, and one to any other file leads to GitHub.
-func rewriteLinks(text, source, page string, included map[string]string, root string) (string, error) {
-	var bad error
+// rewriteLinks makes the text of an included file work as a page of the book. A link to a file that is a page of the book
+// leads there, and one to any other file leads to GitHub, where checkSite checks that it exists.
+func rewriteLinks(text, source string) string {
 	link := func(target string) string {
 		if strings.HasPrefix(target, "#") || strings.Contains(target, "://") {
 			return target
@@ -63,15 +36,8 @@ func rewriteLinks(text, source, page string, included map[string]string, root st
 			anchor = "#" + anchor
 		}
 		file = path.Join(path.Dir(source), file)
-		if to, ok := included[file]; ok {
-			rel, err := filepath.Rel(filepath.FromSlash(path.Dir(page)), filepath.FromSlash(to))
-			if err != nil {
-				bad = err
-			}
-			return filepath.ToSlash(rel) + anchor
-		}
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(file))); err != nil {
-			bad = fmt.Errorf("%s links to %s, which does not exist", source, target)
+		if page, ok := included[file]; ok {
+			return page + anchor
 		}
 		return repoURL + "blob/master/" + file + anchor // GitHub sends a folder on to tree/
 	}
@@ -97,7 +63,7 @@ func rewriteLinks(text, source, page string, included map[string]string, root st
 			return "](" + link(m[2:len(m)-1]) + ")"
 		})
 	}
-	return strings.Join(lines, "\n"), bad
+	return strings.Join(lines, "\n")
 }
 
 var (

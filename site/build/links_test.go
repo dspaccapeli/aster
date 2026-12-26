@@ -10,7 +10,6 @@ import (
 const repoRoot = "../.."
 
 func TestRewriteLinks(t *testing.T) {
-	included := map[string]string{"SPEC.md": "reference/spec.md", "std/README.md": "reference/std.md"}
 	for _, c := range []struct{ name, source, text, want string }{
 		{"a page of the book", "SPEC.md", "[std](std/README.md)", "[std](std.md)"},
 		{"a place in one", "std/README.md", "[C](../SPEC.md#72-calling-c)", "[C](spec.md#72-calling-c)"},
@@ -21,17 +20,13 @@ func TestRewriteLinks(t *testing.T) {
 		{"inline code", "SPEC.md", "`borrow [i: usize](self)`", "`borrow [i: usize](self)`"},
 		{"a code block", "SPEC.md", "```sway\nf[i](x)\n```\n[a](SPEC.md)", "```rust\nf[i](x)\n```\n[a](spec.md)"},
 	} {
-		got, err := rewriteLinks(c.text, c.source, "reference/page.md", included, repoRoot)
-		if err != nil || got != c.want {
-			t.Errorf("%s: got %q, %v; want %q", c.name, got, err, c.want)
+		if got := rewriteLinks(c.text, c.source); got != c.want {
+			t.Errorf("%s: got %q; want %q", c.name, got, c.want)
 		}
-	}
-	if _, err := rewriteLinks("[x](no/such.md)", "SPEC.md", "reference/spec.md", included, repoRoot); err == nil {
-		t.Error("a link to a file that does not exist is accepted")
 	}
 }
 
-// The files that the book includes are found, and their links lead somewhere.
+// The files that the book includes become its reference pages.
 func TestStageBook(t *testing.T) {
 	staged := t.TempDir()
 	if err := stageBook(repoRoot, staged); err != nil {

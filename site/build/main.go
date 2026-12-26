@@ -124,13 +124,13 @@ func clearSite(out string) error {
 	return os.MkdirAll(out, 0755)
 }
 
-// stageBook copies site/book to the folder staged, with the files that its pages include in place of those pages.
+// stageBook copies site/book to the folder staged, with the included files as its reference pages.
 func stageBook(root, staged string) error {
 	if err := os.CopyFS(staged, os.DirFS(filepath.Join(root, "site", "book"))); err != nil {
 		return err
 	}
-	included, err := findIncludes(root)
-	if err != nil {
+	reference := filepath.Join(staged, "src", "reference")
+	if err := os.MkdirAll(reference, 0755); err != nil {
 		return err
 	}
 	for source, page := range included {
@@ -138,11 +138,7 @@ func stageBook(root, staged string) error {
 		if err != nil {
 			return err
 		}
-		expanded, err := rewriteLinks(string(text), source, page, included, root)
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(staged, "src", filepath.FromSlash(page)), []byte(expanded), 0644); err != nil {
+		if err := os.WriteFile(filepath.Join(reference, page), []byte(rewriteLinks(string(text), source)), 0644); err != nil {
 			return err
 		}
 	}

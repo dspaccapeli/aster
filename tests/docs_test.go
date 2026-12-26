@@ -20,7 +20,6 @@ import (
 //	rust           a whole program, which has to compile
 //	rust,error     a whole program that does not compile
 //	rust,test      the main_test.aster of the program before it
-//	rust,fragment  lines of a whole program of the same page
 //	text           what the block before it gives: what the program prints, the compiler's error, or what aster test prints
 //	text,input     what the program before it reads from its standard input
 //
@@ -67,8 +66,6 @@ type docExample struct {
 
 func docExamples(t *testing.T, path string) (examples []docExample) {
 	t.Helper()
-	var programs []string
-	var fragments []docBlock
 	for _, b := range docBlocks(t, path) {
 		var last *docExample
 		if len(examples) > 0 {
@@ -78,9 +75,6 @@ func docExamples(t *testing.T, path string) (examples []docExample) {
 		switch b.info {
 		case "rust", "rust,error":
 			examples = append(examples, docExample{docBlock: b})
-			programs = append(programs, unindent(b.code))
-		case "rust,fragment":
-			fragments = append(fragments, b)
 		case "text", "text,input", "rust,test":
 			if last == nil {
 				fail("needs a program before it")
@@ -106,20 +100,7 @@ func docExamples(t *testing.T, path string) (examples []docExample) {
 			}
 		}
 	}
-	for _, f := range fragments {
-		if !strings.Contains(strings.Join(programs, "\n"), unindent(f.code)) {
-			t.Errorf("%s:%d: no program of this page has these lines", path, f.line)
-		}
-	}
 	return examples
-}
-
-func unindent(code string) string {
-	lines := strings.Split(code, "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimSpace(line)
-	}
-	return strings.Join(lines, "\n")
 }
 
 func TestTutorial(t *testing.T) {
