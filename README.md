@@ -8,6 +8,18 @@
   <strong>Memory-safe systems programming without a garbage collector or lifetime annotations — built to compile like Go and run like Rust.</strong>
 </p>
 
+<p align="center">
+  <a href="https://dspaccapeli.github.io/aster/">Website</a> ·
+  <a href="https://dspaccapeli.github.io/aster/book/install.html">Install</a> ·
+  <a href="https://dspaccapeli.github.io/aster/book/learn/index.html">Learn Aster in 30 minutes</a>
+</p>
+
+```sh
+curl -fsSL https://dspaccapeli.github.io/aster/install.sh | sh    # macOS and Linux, with clang or gcc
+aster init hello && cd hello
+aster run
+```
+
 > **Status:** `v0.0.9` (pre-alpha). The compiler (written in Go, targeting C11), minimal portable `std/`, package manager with `allow_unsafe` auditing, `aster test`, `aster lsp`, and official `@aster/task` + `@aster/net` packages are all working. Expect rough edges on the road to `v0.1.0`.
 
 ---
@@ -67,9 +79,9 @@ More runnable programs in [examples/](examples): `hello.aster`, `c_interop` (cal
 
 ---
 
-## Quickstart
+## Building from source
 
-Requirements: Go (see [go.mod](go.mod)) and a C11 compiler on `PATH` (`clang` by default; override with `--cc=` or `$CC`). Linux and macOS are supported.
+To use Aster, [install a release](https://dspaccapeli.github.io/aster/book/install.html). To work on it, you need Go (see [go.mod](go.mod)) and a C11 compiler on `PATH` (`clang` by default; override with `--cc=` or `$CC`). Linux and macOS are supported.
 
 ```sh
 go build -o aster ./cmd/aster
@@ -159,6 +171,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 
 ## Go deeper
 
+- **[Learn Aster in 30 minutes](https://dspaccapeli.github.io/aster/book/learn/index.html)** — The tutorial, for people who can program but know neither Rust nor C.
 - **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — The 7 core principles (**P1–P7**) and 21 settled design decisions (**D1–D21**).
 - **[SPEC.md](SPEC.md)** — Full language specification (syntax, types, ownership, traits, generics, concurrency, ABI).
 - **[std/README.md](std/README.md)** — Minimal portable `std/` (14 packages).
@@ -172,6 +185,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 | `internal/` | Compiler passes & tooling (`lexer`, `parser`, `ast`, `types`, `borrow`, `pkg`, `codegen`, `driver`, `lsp`) |
 | `runtime/` | Minimal C core (`runtime.h` + `core.c`: ABI types, safety checks, Parker hook, clock/errno helpers) |
 | `std/` | Minimal portable core (`core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `os`, `fs`, `test`) |
+| `site/` | The [website](https://dspaccapeli.github.io/aster/) and the tutorial. `go run ./site/build -serve :8000` builds it with [mdBook](https://rust-lang.github.io/mdBook/) and serves it |
 | `editors/` | Tree-sitter grammar and highlight queries (`editors/tree-sitter/`) |
 | `tests/` | End-to-end language, runtime, stdlib, package-management, and sanitizer tests |
 | `examples/`, `bench/` | Runnable examples and C/Go/Rust benchmark suite |

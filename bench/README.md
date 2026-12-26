@@ -43,6 +43,18 @@ compilers.
 In the synthetic project most functions that are called have two callers. Until 2026-12-25 it was what `-chain` still makes,
 and the numbers below from before then are of that.
 
+### Against Go and Rust
+
+```sh
+go run ./bench/buildbench -pkgs 20 -fns 150 -against -reps 5
+```
+
+This writes the synthetic project in Go and in Rust as well, function by function, and times `aster build`, `go build` and
+`cargo build`, and the two that have one with `--release`. A full build finds the standard library built, but nothing of the
+project. The edit is to the body of a function in the package that all others depend on. Every time is new work: no two
+edits are the same, and ThinLTO's cache is emptied before a full build. Without `cargo` on the PATH, Rust is left out. The
+caches are private here too.
+
 ### Driver benchmarks
 
 ```sh
@@ -275,6 +287,31 @@ reach. And a `Map` lookup no longer reads the whole hash of an entry whose tag m
 | dev | 447 ms | 374 ms | 7 ms | 91 ms | 156 ms | 781 KB |
 | release | 1,777 ms | 1,753 ms | 7 ms | 98 ms | 731 ms | 648 KB |
 
+### On the homepage (Linux, 2 cores at 2.3 GHz, clang 18.1, Go 1.27.5, Rust 1.100.1, 2026-12-25)
+
+The table on the website's homepage (`site/index.html`) comes from these. When you measure again, change both.
+
+`go run ./bench/buildbench -pkgs 20 -fns 150 -against -reps 5`, medians of 5:
+
+| | Full | One function changed | Optimized, full | Optimized, one function changed |
+| :--- | ---: | ---: | ---: | ---: |
+| Aster | 2,978 ms | 313 ms | 20,440 ms | 1,884 ms |
+| Go | 2,803 ms | 429 ms | the same | the same |
+| Rust | 4,809 ms | 1,094 ms | 14,214 ms | 14,213 ms |
+
+`go run ./bench/runtimebench -runs 30`, with the name of each kernel, best of 30:
+
+| Kernel | Aster | C | Go | Rust |
+| :--- | ---: | ---: | ---: | ---: |
+| `fib` | 397 ms | 254 ms | 393 ms | 268 ms |
+| `sort` | 302 ms | 219 ms | 419 ms | 263 ms |
+| `intmap` | 264 ms | – | 523 ms | 381 ms |
+
+- `intmap` depends on what else the machine does to its memory: over the day Go took from 399 to 699 ms, Rust from 339 to
+  476 ms and Aster from 237 to 311 ms, always in this order.
+- `pipeline` is not on the homepage, since with 2 cores for 5 threads it says little: in seven rounds Aster took from 136 to
+  378 ms and Rust from 305 to 450 ms, while Go stayed at 155 to 159 ms.
+
 ### Against Go and Rust, 57k lines
 
 The `buildbench` project at 20 packages of 150 functions, written the same way in Aster, Go (20 packages) and Rust (a
@@ -319,4 +356,4 @@ Notes:
 - Scalar code (`fib`, `lcg`) matches C (`clang -O2`). Rust is ~25% faster on `lcg`, at opt-level 2 as at 3: its newer LLVM unrolls the loop and computes two steps of the recurrence independently, where clang keeps one serial multiply-add chain. A newer clang speeds up Aster and C alike.
 - `pipeline` was measured later than the other rows (M1 Pro, current build profiles, a machine in normal use), so compare it across its own row only. It uses OS threads and lock-free bounded channels (Rust's model) with 128-byte cache-line padding. Aster runs ahead of Rust and about 12% behind Go, and takes about 1.75× Go's CPU time.
 - `wordcount` uses `core.Builder.into_str` (zero-copy) and `Map.update` (single-lookup upsert with packed hash-tag slots). Its row is from before short text was kept in the `str`, which halved its time.
-- Build times against Go and Rust on a large code base are under "Against Go and Rust" above; the scaling numbers once quoted here (Aster 2.3× faster than Rust on cold release builds) did not hold up when remeasured.
+- Build times against Go and Rust on a large code base are under "Against Go and Rust, 57k lines" above; the scaling numbers once quoted here (Aster 2.3× faster than Rust on cold release builds) did not hold up when remeasured.

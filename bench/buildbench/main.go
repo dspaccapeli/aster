@@ -12,6 +12,7 @@
 //	go run ./bench/buildbench -types 60 -encode         # the same, each with an impl core.Encode for the compiler to write
 //	go run ./bench/buildbench -types 60 -traits         # the same, each compared, hashed, cloned and printed
 //	go run ./bench/buildbench -project examples/parallel_workers -entry app
+//	go run ./bench/buildbench -pkgs 20 -fns 150 -against  # the same project in Go and Rust too, with their own build commands
 //
 // For each profile it times these builds, each the median of -reps, with the fastest and the slowest:
 //
@@ -60,6 +61,7 @@ func main() {
 	derive := flag.Bool("derive", false, "with -types -traits: write @derive and debug_print(), for a compiler up to b599657")
 	project := flag.String("project", "", "benchmark this project directory instead of a synthetic one")
 	entry := flag.String("entry", "app", "with -project: the entry package (a directory of the project)")
+	rivals := flag.Bool("against", false, "synthetic project: time the build commands of Aster, Go and Rust on it instead")
 	reps := flag.Int("reps", 3, "times each build is repeated; the median is reported")
 	profiles := flag.String("profiles", "dev,release", "profiles to compare")
 	flag.Parse()
@@ -80,6 +82,11 @@ func main() {
 	tmp, err := os.MkdirTemp("", "aster-buildbench-*")
 	check(err)
 	atCleanup(func() { _ = os.RemoveAll(tmp) })
+
+	if *rivals {
+		against(repo, tmp, *nPkgs, *nFns, *reps)
+		return
+	}
 
 	root, leaf := *project, ""
 	if root == "" {
@@ -317,15 +324,19 @@ pub fn f%d(x: i64) -> i64 {
 
 // topFn is the function of lib<k> that the next package calls. It calls the functions from number first on.
 func topFn(k, first, nFns int) string {
-	var calls []string
-	for i := first; i < nFns; i++ {
-		calls = append(calls, fmt.Sprintf("f%d(x)", i))
-	}
-	top := strings.Join(calls, " + ")
+	top := callsFrom(first, nFns)
 	if k > 0 {
 		top = fmt.Sprintf("lib%d.top(%s)", k-1, top)
 	}
 	return fmt.Sprintf("\npub fn top(x: i64) -> i64 {\n    return %s\n}\n", top)
+}
+
+func callsFrom(first, nFns int) string {
+	var calls []string
+	for i := first; i < nFns; i++ {
+		calls = append(calls, fmt.Sprintf("f%d(x)", i))
+	}
+	return strings.Join(calls, " + ")
 }
 
 func appMain(nPkgs int) string {

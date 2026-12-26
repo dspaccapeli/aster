@@ -1,0 +1,21 @@
+[book]
+title = "Aster"
+description = "Learn Aster, a memory-safe systems language without a garbage collector or lifetimes."
+language = "en"
+
+[build]
+create-missing = false
+
+[output.html]
+additional-css = ["theme/aster.css"]
+git-repository-url = "https://github.com/dspaccapeli/aster"
+# GitHub Pages only uses a 404 page at the root of the site.
+input-404 = ""
+
+# Aster's code is marked as rust, which is the closest highlighter. The Rust playground cannot run it.
+[output.html.playground]
+runnable = false
+
+# No page with the whole book in one.
+[output.html.print]
+enable = false

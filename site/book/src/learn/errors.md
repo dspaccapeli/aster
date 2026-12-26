@@ -1,0 +1,117 @@
+# When things go wrong
+
+*Minutes 13–17*
+
+Aster has no exceptions and no null. A function that can fail says so in the type of its result, and the caller has to look before it gets the value.
+
+## Something may be missing: `Option`
+
+`Option<T>` is an enum with two variants: `Some(T)` holds a value, and `None` means that there is none.
+
+```rust
+import "std/io"
+
+fn position(names: Slice<str>, wanted: str) -> Option<usize> {
+    for i in 0..names.len() {
+        if names[i] == wanted {
+            return Option.Some(i)
+        }
+    }
+    return Option.None
+}
+
+fn main() {
+    match position(["Ada", "Grace", "Alan"], "Grace") {
+        Option.Some(i) => io.println(i),
+        Option.None => io.println("not here"),
+    }
+    io.println(position(["Ada"], "Linus"))
+    io.println(position(["Ada"], "Linus").unwrap_or(0))
+}
+```
+
+```text
+1
+None
+0
+```
+
+`Slice<str>` is a borrowed list of texts: the function can read it but not keep it. `usize` is the type of lengths and positions. `unwrap_or(0)` gives the value, or 0 if there is none.
+
+## Something may fail: `Result` and `?`
+
+`Result<T, E>` is either `Ok(T)` or `Err(E)`, where `E` says what went wrong. An enum is a good type for that.
+
+This program reads players from lines such as `Ada: 42`:
+
+```rust
+import "std/io"
+import "std/text"
+
+struct Player {
+    name: str,
+    points: i64,
+}
+
+enum ParseError {
+    MissingColon,
+    BadNumber(str),
+}
+
+fn parse_points(s: str) -> Result<i64, ParseError> {
+    match text.parse_i64(text.trim(s)) {
+        Option.Some(n) => return Result.Ok(n),
+        Option.None => return Result.Err(ParseError.BadNumber(s)),
+    }
+}
+
+fn parse_player(line: str) -> Result<Player, ParseError> {
+    let parts = text.split(line, ":")
+    if parts.len() != 2 {
+        return Result.Err(ParseError.MissingColon)
+    }
+    let points = parse_points(parts[1])?
+    return Result.Ok(Player { name: parts[0], points: points })
+}
+
+fn main() {
+    for line in ["Ada: 42", "Grace 17", "Alan:lots"] {
+        match parse_player(line) {
+            Result.Ok(player) => io.println(player),
+            Result.Err(error) => io.println(error),
+        }
+    }
+}
+```
+
+```text
+Player { name: Ada, points: 42 }
+ParseError.MissingColon
+ParseError.BadNumber(lots)
+```
+
+The `?` after `parse_points(parts[1])` is the short way to pass a failure on. If the result is `Ok`, the line goes on with the value inside. If it is `Err`, `parse_player` returns that error right there. `?` works on an `Option` too, in a function that returns an `Option`.
+
+You can see every place where a function may stop early, because each one has a `?` or a `return`.
+
+## Mistakes in the program: panics
+
+A missing name in a file is something to expect. An index past the end of a list is a mistake in the program, and there the program stops with a *panic*:
+
+```rust
+import "std/io"
+import "std/vec"
+
+fn main() {
+    let scores = vec.from([8, 3, 12])
+    io.println(scores.get(7))
+    io.println(scores[7])
+}
+```
+
+```text
+None
+panic at main.aster:7: index out of bounds
+```
+
+Nothing catches a panic. Use the form that returns an `Option`, here `get`, wherever a value may be missing in normal use. Numbers follow the same idea: a sum that is too large for its type panics, and `a.checked_add(b)` returns an `Option`.
