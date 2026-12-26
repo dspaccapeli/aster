@@ -1,6 +1,6 @@
 # Ownership
 
-*Minutes 7–13*
+*Minutes 8–14*
 
 Aster has no garbage collector, and you never free memory yourself. Instead, every value has one owner, and it is cleaned up when its owner is done with it. The compiler checks this, so a program cannot use a value that is gone.
 

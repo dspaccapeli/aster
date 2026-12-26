@@ -44,9 +44,39 @@ fn main() {
 - `[limit]` borrows `limit` while `keep` runs. To give a closure a variable to keep, write `[sink limit]`. You need that when the closure outlives the call, as on the next page.
 - `as_slice()` lends the elements of a `Vec` to a function that takes a `Slice`.
 
+## `Map`
+
+`Map<K, V>` finds a value by its key:
+
+```rust
+import "std/io"
+import "std/map"
+
+fn main() {
+    var ages = map.Map<str, i32>.new()
+    ages.insert("Ada", 36)
+    ages.insert("Grace", 85)
+
+    ages["Ada"] += 1
+    io.println(ages["Ada"])
+    io.println(ages.get("Linus"))
+    io.println(ages.remove("Grace"))
+    io.println(ages.contains("Grace"))
+}
+```
+
+```text
+37
+None
+true
+false
+```
+
+`ages["Linus"]` would panic, because there is no such key. Only `insert` and `update` add one. `remove` says whether the key was there.
+
 ## A word counter
 
-`Map<K, V>` finds a value by its key. With a `Map`, a `Vec` and two closures you can count the words of a text:
+With a `Map`, a `Vec` and a few closures you can count the words of a text:
 
 ```rust
 import "std/core"

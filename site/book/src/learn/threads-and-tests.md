@@ -123,11 +123,10 @@ ok    2 passed (366.9ms)
 
 ## Where to go next
 
-You have now seen most of the language. From here:
+That was the Primer. You can now read most Aster code and write small programs. From here:
 
-- Read the [examples](https://github.com/dspaccapeli/aster/tree/master/examples). `pipeline` and `closures` use what you just learned, and `c_interop` calls a C function.
-- Look through the [standard library](../reference/std.md). It has files, paths, JSON, time and running other programs.
+- Go on with the second stage, [Real programs](packages.md): several files, text, JSON, dependencies and builds. Each page stands on its own, so you can pick what you need.
 - Set up [your editor](../install.md#editor-setup), so that you see errors as you type.
-- Look things up in the [language specification](../reference/spec.md). [Principles and decisions](../reference/principles.md) says why Aster is the way it is.
+- Read the [examples](https://github.com/dspaccapeli/aster/tree/master/examples). `pipeline` and `closures` use what you just learned.
 
 If you got stuck somewhere, that is a mistake in this tutorial. Please [open an issue](https://github.com/dspaccapeli/aster/issues/new) that says where.

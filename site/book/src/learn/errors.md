@@ -1,6 +1,6 @@
 # When things go wrong
 
-*Minutes 13–17*
+*Minutes 14–18*
 
 Aster has no exceptions and no null. A function that can fail says so in the type of its result, and the caller has to look before it gets the value.
 
@@ -115,3 +115,13 @@ panic at main.aster:7: index out of bounds
 ```
 
 Nothing catches a panic. Use the form that returns an `Option`, here `get`, wherever a value may be missing in normal use. Numbers follow the same idea: a sum that is too large for its type panics, and `a.checked_add(b)` returns an `Option`.
+
+You can ask for a panic too, when you are sure that something can't happen:
+
+| Write | What it does |
+| :--- | :--- |
+| `option.unwrap()` | gives the value inside, and panics if there is none |
+| `option.expect("no players")` | the same, with a message of yours |
+| `panic("no players")` | always panics |
+
+`unwrap` and `expect` work on a `Result` as well. They are handy in a first draft and in tests. In a finished program, each one is a place where it may stop.

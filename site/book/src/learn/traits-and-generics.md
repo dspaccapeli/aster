@@ -1,6 +1,6 @@
 # Traits and generics
 
-*Minutes 17–22*
+*Minutes 18–22*
 
 ## A trait, and a function that needs it
 

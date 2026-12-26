@@ -34,6 +34,7 @@ Hello from Aster!
 - `import "std/io"` makes the standard package for input and output available as `io`.
 - A function says the type of each parameter, and after `->` the type of its result. An `i32` is a whole number of 32 bits.
 - A line ends a statement, so there are no semicolons.
+- `//` starts a comment, which goes on to the end of the line.
 
 `aster run` compiled the program to native code before running it. When you only want to know whether a program is correct, `aster check` is faster.
 

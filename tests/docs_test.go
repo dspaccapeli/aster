@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"html"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,8 +23,9 @@ import (
 //	rust,test      the main_test.aster of the program before it
 //	text           what the block before it gives: what the program prints, the compiler's error, or what aster test prints
 //	text,input     what the program before it reads from its standard input
+//	c,file=add.c   in any language: another file of the project, for the programs after it on the page
 //
-// Blocks in other languages, such as sh, are not checked.
+// An sh block after a program that says "aster run -- ..." gives it these arguments. Other blocks are not checked.
 
 type docBlock struct {
 	line int // of the opening fence
@@ -60,13 +62,20 @@ func docBlocks(t *testing.T, path string) []docBlock {
 // docExample is a program with the blocks that belong to it, which are nil if the page does not have them.
 type docExample struct {
 	docBlock
+	files            map[string]string // the other files of the project, by path
+	args             []string
 	input, output    *string
 	test, testOutput *string
 }
 
 func docExamples(t *testing.T, path string) (examples []docExample) {
 	t.Helper()
+	files := map[string]string{}
 	for _, b := range docBlocks(t, path) {
+		if _, name, ok := strings.Cut(b.info, ",file="); ok {
+			files[name] = b.code
+			continue
+		}
 		var last *docExample
 		if len(examples) > 0 {
 			last = &examples[len(examples)-1]
@@ -74,7 +83,11 @@ func docExamples(t *testing.T, path string) (examples []docExample) {
 		fail := func(msg string) { t.Errorf("%s:%d: %s", path, b.line, msg) }
 		switch b.info {
 		case "rust", "rust,error":
-			examples = append(examples, docExample{docBlock: b})
+			examples = append(examples, docExample{docBlock: b, files: maps.Clone(files)})
+		case "sh":
+			if args, ok := strings.CutPrefix(b.code, "aster run -- "); ok && last != nil {
+				last.args = strings.Fields(args)
+			}
 		case "text", "text,input", "rust,test":
 			if last == nil {
 				fail("needs a program before it")
@@ -123,6 +136,9 @@ var testTime = regexp.MustCompile(`\([0-9.]+[mu]?s\)`)
 func checkDocExample(t *testing.T, ex docExample) {
 	root := writeProject(t, map[string]string{"hello/aster.pkg": `name = "hello"`, "hello/main.aster": ex.code})
 	dir := filepath.Join(root, "hello")
+	for name, text := range ex.files {
+		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), text)
+	}
 	opts := packageOptions(t)
 	opts.Output = filepath.Join(root, "app")
 	_, err := driver.BuildProject(root, "hello", opts)
@@ -143,7 +159,8 @@ func checkDocExample(t *testing.T, ex docExample) {
 	}
 
 	if ex.output != nil {
-		cmd := exec.Command(opts.Output)
+		cmd := exec.Command(opts.Output, ex.args...)
+		cmd.Dir = dir
 		if ex.input != nil {
 			cmd.Stdin = strings.NewReader(*ex.input)
 		}
