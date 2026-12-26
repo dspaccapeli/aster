@@ -699,7 +699,11 @@ func newFnType(kind Kind, invoke ast.ParamMode, sendable bool, params []ParamInf
 	if invoke != ast.ModeLet {
 		prefix += invoke.String() + " "
 	}
-	name := prefix + "fn(" + strings.Join(parts, ", ") + ") -> " + ret.String()
+	retName := "_"
+	if ret != nil {
+		retName = ret.String()
+	}
+	name := prefix + "fn(" + strings.Join(parts, ", ") + ") -> " + retName
 	return &Type{Kind: kind, Name: name, IsCopy: kind != KindFnOwned, FnParams: ps, FnReturn: ret, Invoke: invoke, Sendable: sendable}
 }
 
