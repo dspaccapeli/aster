@@ -308,6 +308,26 @@ and `expect` in 300 functions, far more than most have.
   function's failures into one, since they said the same.
 - The dev loop of `unwrap` is faster because `unwrap` has its own `panic` now and does not go through `expect`.
 
+### Stack traces of dev builds (Apple M1 Pro, Apple clang 21, 2026-12-26)
+
+What a dev build pays for printing a stack trace when it panics ([D23](../docs/PRINCIPLES.md#decisions)), against the commit
+before. Linux is Debian on arm64 in a virtual machine with 2 cores, with gcc 12.
+
+| | Before | After |
+| :--- | ---: | ---: |
+| A program that panics, macOS | 3.5 ms | 9.8 ms |
+| A program that panics, Linux | 1.0 ms | 2.4 ms |
+| The same in a file of 4,500 lines, macOS | 3.7 ms | 26 ms |
+| The same in a file of 4,500 lines, Linux | 1.0 ms | 48 ms |
+| Rebuild after an edit, 4,500 lines with 3,000 calls that can panic | 312 ms | 316 ms |
+| Rebuild after an edit, a small program | 92 ms | 92 ms |
+| `std` from nothing | 352 ms | 357 ms |
+
+- In a large file, most of the time goes to parsing it for the names of the functions.
+- A dev program without a panic runs as fast as before.
+- A release program has the same code as before, with clang and with gcc, except for the line numbers in `runtime.h` of its
+  own checks, which moved.
+
 ### On the homepage (Linux, 2 cores at 2.3 GHz, clang 18.1, Go 1.27.5, Rust 1.100.1, 2026-12-25)
 
 The table on the website's homepage (`site/index.html`) comes from these. When you measure again, change both.

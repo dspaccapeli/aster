@@ -197,6 +197,9 @@ func (cfg CCConfig) optFlags(prebuilt bool) []string {
 func (cfg CCConfig) flags(prebuilt bool) []string {
 	args := []string{"-std=c11", "-fwrapv", "-fno-strict-aliasing"}
 	args = append(args, cfg.optFlags(prebuilt)...)
+	if !cfg.Release {
+		args = append(args, "-DASTER_TRACE") // panics print a stack trace: see runtime/trace.c
+	}
 	switch cfg.lto() {
 	case ltoThin:
 		args = append(args, "-flto=thin")

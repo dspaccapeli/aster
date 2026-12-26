@@ -372,7 +372,8 @@ fn never_panics() {
 }
 ```
 
-When one fails, `aster test` looks for smaller values that fail the same way, and shows them in the order they were made:
+When one fails, `aster test` looks for smaller values that fail the same way, and shows them in the order they were made
+(the stack trace that follows is left out here):
 
 ```
 FAIL  cart :: never_panics (20.2ms)

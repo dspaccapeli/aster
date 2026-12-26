@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -21,8 +22,7 @@ type Emitter struct {
 	drops   *borrow.DropPlan
 	file    *ast.File
 	fnState
-	tmpID    int
-	lastFile string
+	tmpID int
 	// sourceName returns what panics call a file, if not its path.
 	sourceName func(path string) string
 	loops      []*loopCtx      // enclosing loops, innermost last
@@ -65,7 +65,6 @@ type Emitter struct {
 type fnState struct {
 	sb        *strings.Builder
 	indent    int
-	lastLine  int
 	curFn     *types.FnSig
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
@@ -109,23 +108,24 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 	e := newEmitter(pkgName, fs, checked, drops)
 	e.emitFile()
 	e.emitCCalls(nil, nil)
-	return e.sb.String()
+	return markLines(e.sb.String())
 }
 
 // EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package, and notes in iface, the
 // package's interface, which packages the header mentions. If perType, the package makes a version of the generic
-// functions it calls per type, and lists its own in iface so that others can.
-func EmitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
-	return emitPackage(p, iface, perType, fs, checked, drops, isMainPkg, false)
+// functions it calls per type, and lists its own in iface so that others can. If tracer is not "", it is the compiler's
+// program, which the main function has panics start to print a stack trace.
+func EmitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
+	return emitPackage(p, iface, perType, tracer, fs, checked, drops, isMainPkg, false)
 }
 
 // EmitTestPackage generates a package header and implementation with a test-runner main() that
 // dispatches every @test function via --list, --run <name>, or sequentially when invoked with no args.
-func EmitTestPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
-	return emitPackage(p, iface, perType, fs, checked, drops, false, true)
+func EmitTestPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
+	return emitPackage(p, iface, perType, tracer, fs, checked, drops, false, true)
 }
 
-func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
+func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
@@ -264,6 +264,7 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.Fi
 		c.line("aster_argc = argc;")
 		c.line("aster_argv = argv;")
 		c.line("aster_hash_init();")
+		c.traceWith(tracer, p.SourceRoot)
 		c.line("if (argc == 2 && strcmp(argv[1], \"--list\") == 0) {")
 		c.indent++
 		for _, t := range tests {
@@ -298,6 +299,7 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.Fi
 			c.line("aster_argc = argc;")
 			c.line("aster_argv = argv;")
 			c.line("aster_hash_init();")
+			c.traceWith(tracer, p.SourceRoot)
 			if mainSig.Return == types.Unit {
 				c.line("%s();", mangled)
 				c.line("return 0;")
@@ -335,7 +337,13 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.Fi
 	h.sb.WriteString(decls)
 	h.sb.WriteString(c.bodyProtos.String())
 	h.line("#endif // %s", guard)
-	return h.sb.String(), c.sb.String()
+	return h.sb.String(), markLines(c.sb.String())
+}
+
+func (e *Emitter) traceWith(tracer, root string) {
+	if root, err := filepath.Abs(root); err == nil && tracer != "" {
+		e.line("aster_trace_with(%s, %s);", quoteCString(tracer), quoteCString(root))
+	}
 }
 
 // splitTypes divides the package's types into those that its header has to define, for the pub types and for the
@@ -795,6 +803,7 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 	if sig == nil || d.Body == ast.NoStmt {
 		return
 	}
+	e.emitLineDirective(d.Span)
 	e.curFn = sig
 	e.tparams = sig.TypeParams
 	e.ptrParams = make(map[string]bool)
@@ -1026,11 +1035,38 @@ func (e *Emitter) emitLineDirective(sp diag.Span) {
 		return
 	}
 	pos := e.fs.Position(sp)
-	if pos.Line <= 0 || pos.Line == e.lastLine && pos.File == e.lastFile {
+	if pos.Line <= 0 {
 		return
 	}
-	e.lastLine, e.lastFile = pos.Line, pos.File
 	fmt.Fprintf(e.sb, "#line %d %s\n", pos.Line, quoteCString(pos.File))
+}
+
+// markLines repeats the #line directive of a statement before every line of C that the statement became. The C compiler
+// counts on from a directive, which would lead debuggers and stack traces to the lines below the statement. What comes after
+// a function, up to the next directive, is in no file of Aster.
+func markLines(c string) string {
+	var sb strings.Builder
+	again, first := "", false
+	for line := range strings.Lines(c) {
+		if strings.HasPrefix(line, "#line ") {
+			n, file, _ := strings.Cut(strings.TrimPrefix(line, "#line "), " ")
+			again, first = "", true
+			if strings.HasSuffix(file, ".aster\"\n") {
+				again = "#line " + n + "\n"
+			}
+		} else {
+			if !first {
+				sb.WriteString(again)
+			}
+			first = false
+		}
+		sb.WriteString(line)
+		if line == "}\n" && again != "" {
+			sb.WriteString("#line 1 \"<generated>\"\n")
+			again = ""
+		}
+	}
+	return sb.String()
 }
 
 // beforeShadow evaluates rhs into a temporary first when it mentions the variable that its let is about to declare: in C

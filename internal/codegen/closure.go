@@ -130,6 +130,7 @@ func (e *Emitter) emitClosureBody(eid ast.ExprID, ex ast.Expr, ret *types.Type) 
 		e.emitDropOps(e.drops.LambdaDrops[eid])
 		return
 	}
+	e.emitLineDirective(e.file.Exprs[ex.RHS].Span) // a block has those of its statements
 	if vref, ok := e.returnsVariantInPlace(ex.RHS, ret); ok {
 		e.renderOpaqueVariantAt(ex.RHS, e.file.Exprs[ex.RHS], vref, "out_ret")
 		e.flushPreStmts()
