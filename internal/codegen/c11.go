@@ -1221,11 +1221,10 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		ct := e.cType(t, false)
 		bounds := []ast.ExprID{rng.LHS, rng.RHS}
 		ends := e.renderOrdered(bounds, func(i int) (string, string) { return e.renderExpr(bounds[i]), ct })
-		startStr, endStr := ends[0], ends[1]
 		e.flushPreStmts()
 		// The bounds are evaluated before the loop variable exists: in C it is already in scope in the rest of its own
 		// declaration, so `for i in 0..i` would read the new i.
-		startStr, endStr = e.freshTmp("from"), e.freshTmp("to")
+		startStr, endStr := e.freshTmp("from"), e.freshTmp("to")
 		e.line("%s %s = %s, %s = %s;", ct, startStr, ends[0], endStr, ends[1])
 		e.emitDropOps(e.drops.TempDrops[sid])
 		vName := mangleLocal(s.Name)
