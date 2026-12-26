@@ -56,8 +56,7 @@ func (c *Checker) walkLayout(t *Type, path []layoutStep) {
 }
 
 func (c *Checker) reportCycle(cycle []layoutStep) {
-	// Option and Result have no declaration to point at. A cycle always goes through a declared type,
-	// because a built-in one is named after its contents.
+	// Skip prelude Option/Result wrapper steps so the cycle diagnostic starts on a user-declared type.
 	first := 0
 	for cycle[first].owner.IsOption || cycle[first].owner.IsResult {
 		first++

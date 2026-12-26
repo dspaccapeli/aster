@@ -238,7 +238,7 @@ impl File {
             }
             b.push(chunk)
         }
-        return Result.Ok(b.to_str())
+        return Result.Ok(b.into_str())
     }
 
     // Writes all bytes of `data`.

@@ -39,15 +39,15 @@ func SanitizePkgName(pkgPath string) string {
 	return sb.String()
 }
 
-// MangleFn produces a deterministic, C-safe symbol name for an Aster function. The F keeps it apart from what C code calls
+// mangleFn produces a deterministic, C-safe symbol name for an Aster function. The F keeps it apart from what C code calls
 // aster_<package>_<function>, in the runtime or in the package's own .c file. It also shows where the package's name ends,
 // since SanitizePkgName never writes _F: a function sb_c of package a is not c of package a/b.
-func MangleFn(pkgName, fnName string) string {
+func mangleFn(pkgName, fnName string) string {
 	return fmt.Sprintf("aster_%s_F_%s", SanitizePkgName(pkgName), sanitizeIdent(fnName))
 }
 
-// MangleMethod produces a deterministic, C-safe symbol name for a method on a type.
-func MangleMethod(pkgName, typeName, traitName, methodName string) string {
+// mangleMethod produces a deterministic, C-safe symbol name for a method on a type.
+func mangleMethod(pkgName, typeName, traitName, methodName string) string {
 	if traitName != "" {
 		return fmt.Sprintf("aster_%s_M_%s_%s_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName), sanitizeIdent(traitName), sanitizeIdent(methodName))
 	}
@@ -63,55 +63,55 @@ func traitSym(pkg, traitPkg, trait string) string {
 	return SanitizePkgName(traitPkg) + "_" + sanitizeIdent(trait)
 }
 
-// MangleDrop produces the C helper name for dropping values of a type.
-func MangleDrop(pkgName, typeName string) string {
+// mangleDrop produces the C helper name for dropping values of a type.
+func mangleDrop(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_drop_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName))
 }
 
-func MangleTypeInfo(pkgName, typeName string) string {
+func mangleTypeInfo(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_TI_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName))
 }
 
-func MangleDropThunk(pkgName, typeName string) string {
+func mangleDropThunk(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_DT_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName))
 }
 
-func MangleWitnessType(pkgName, traitName string) string {
+func mangleWitnessType(pkgName, traitName string) string {
 	return fmt.Sprintf("aster_%s_W_%s", SanitizePkgName(pkgName), sanitizeIdent(traitName))
 }
 
-func MangleWitnessInst(pkgName, typeName, traitName string) string {
+func mangleWitnessInst(pkgName, typeName, traitName string) string {
 	return fmt.Sprintf("aster_%s_WI_%s_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName), sanitizeIdent(traitName))
 }
 
-func MangleThunk(pkgName, typeName, traitName, methodName string) string {
+func mangleThunk(pkgName, typeName, traitName, methodName string) string {
 	return fmt.Sprintf("aster_%s_TH_%s_%s_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName), sanitizeIdent(traitName), sanitizeIdent(methodName))
 }
 
-// MangleType produces a deterministic, C-safe typedef name for an Aster struct/enum/slice.
-func MangleType(pkgName, typeName string) string {
+// mangleType produces a deterministic, C-safe typedef name for an Aster struct/enum/slice.
+func mangleType(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_T_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName))
 }
 
-// MangleLocal prevents Aster local variable names from colliding with C keywords.
-func MangleLocal(name string) string {
+// mangleLocal prevents Aster local variable names from colliding with C keywords.
+func mangleLocal(name string) string {
 	return "v_" + name
 }
 
-// MangleField prevents Aster struct/enum field names from colliding with C keywords.
-func MangleField(name string) string {
+// mangleField prevents Aster struct/enum field names from colliding with C keywords.
+func mangleField(name string) string {
 	return "f_" + name
 }
 
-// MangleSliceType names the C struct for a slice by its element's C type alone, so every package
+// mangleSliceType names the C struct for a slice by its element's C type alone, so every package
 // that mentions Slice<T> agrees on one type.
-func MangleSliceType(elemC string) string {
+func mangleSliceType(elemC string) string {
 	return "aster_Slice_" + sanitizeIdent(elemC)
 }
 
-// MangleBuiltinGeneric names the C struct of an instance of a generic type, such as Option<i32>, by the C types of
+// mangleGenericInst names the C struct of an instance of a generic type by the C types of
 // its arguments, independent of the package that mentions it.
-func MangleBuiltinGeneric(base string, argsC ...string) string {
+func mangleGenericInst(base string, argsC ...string) string {
 	name := "aster_" + base
 	for _, a := range argsC {
 		name += "_" + sanitizeIdent(a)

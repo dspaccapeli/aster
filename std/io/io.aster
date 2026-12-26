@@ -37,7 +37,7 @@ pub fn read_line() -> Option<str> {
             line.push_byte(13)
         }
     }
-    return Option.Some(line.to_str())
+    return Option.Some(line.into_str())
 }
 
 // --- stdout ---

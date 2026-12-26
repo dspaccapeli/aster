@@ -406,20 +406,20 @@ func (p *Parser) parseFnAfterKeyword(start diag.Span, pub bool, attrs []ast.Attr
 // parseParamMode parses an optional `inout` or `sink` before a parameter or a parameter type in a
 // closure type. With neither, the mode is the default read-only borrow (ast.ModeLet), which has no
 // keyword: a written `let` is reported and skipped. Call arguments have their own rule, in parseExpr.
-func (p *Parser) parseParamMode() (ast.ParamMode, bool) {
+func (p *Parser) parseParamMode() ast.ParamMode {
 	switch p.cur().Kind {
 	case lexer.KwLet:
 		tok := p.advance()
 		p.diags.Add(tok.Span, "`let` is not a parameter mode: leave it out, a plain parameter is already a read-only borrow")
-		return ast.ModeLet, false
+		return ast.ModeLet
 	case lexer.KwInout:
 		p.advance()
-		return ast.ModeInout, true
+		return ast.ModeInout
 	case lexer.KwSink:
 		p.advance()
-		return ast.ModeSink, true
+		return ast.ModeSink
 	default:
-		return ast.ModeLet, false
+		return ast.ModeLet
 	}
 }
 
@@ -539,7 +539,7 @@ func (p *Parser) parseParamsAndReturn() ([]ast.Param, ast.TypeID, diag.Span, boo
 	var params []ast.Param
 	for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
 		pStart := p.cur().Span
-		mode, _ := p.parseParamMode()
+		mode := p.parseParamMode()
 		if p.cur().Kind == lexer.KwSelf {
 			sTok := p.advance()
 			params = append(params, ast.Param{

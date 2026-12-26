@@ -13,9 +13,10 @@ import (
 	"aster-lang/internal/lsp"
 	"aster-lang/internal/pkg"
 	"aster-lang/internal/trace"
+	"aster-lang/internal/version"
 )
 
-const version = "aster v0.0.9"
+const cliVersion = "aster v" + version.Number
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
@@ -203,7 +204,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		usage(stdout)
 		return 0
 	case "-v", "--version", "version":
-		fmt.Fprintln(stdout, version)
+		fmt.Fprintln(stdout, cliVersion)
 		return 0
 	case "check", "build", "run":
 	case "init":
@@ -468,7 +469,7 @@ func runEnvCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	env, err := driver.Env(driver.Options{})
-	fmt.Fprintf(stdout, "ASTER_VERSION=%s\n", strings.TrimPrefix(version, "aster "))
+	fmt.Fprintf(stdout, "ASTER_VERSION=v%s\n", version.Number)
 	fmt.Fprintf(stdout, "ASTER_STD=%s\n", env.StdDir)
 	fmt.Fprintf(stdout, "ASTER_RUNTIME=%s\n", env.RuntimeDir)
 	fmt.Fprintf(stdout, "ASTER_CACHE_DIR=%s\n", env.CacheDir)

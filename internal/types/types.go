@@ -356,7 +356,7 @@ type CheckedFile struct {
 	Fns              map[string]*FnSig
 	NamedTypes       map[string]*Type
 	Templates        []*Template // generic structs declared here, in source order
-	TypeOrder        []*Type     // user + instantiated Slice/Option/Result types in C emission order
+	TypeOrder        []*Type     // user and instantiated generic/slice types in C emission order
 	Traits           map[string]*TraitInfo
 	TraitOrder       []*TraitInfo
 	TraitImpls       map[TraitImplKey]*TraitImpl
@@ -512,8 +512,6 @@ func typeParamKey(ts ...*Type) string {
 	return sb.String()
 }
 
-// Substitute replaces type parameters by their bindings (indexed by TypeParamIndex). A parameter
-// with no binding is left alone.
 // SubstituteSelf replaces every occurrence of SelfType inside t with target.
 func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
 	if t == nil || target == nil {
@@ -569,6 +567,8 @@ func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
 	return t
 }
 
+// Substitute replaces type parameters by their bindings (indexed by TypeParamIndex). A parameter
+// with no binding is left alone.
 func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 	if t == nil || !ContainsTypeParam(t) {
 		return t

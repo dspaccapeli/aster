@@ -26,7 +26,7 @@ import (
 // capturedPlace renders a capture of the closure being emitted, as its body reaches it: through a pointer in the
 // environment, in the environment itself, or, for a sink fn, the local that the body moved it into.
 func (e *Emitter) capturedPlace(cp *types.Capture) string {
-	name := MangleLocal(cp.Name)
+	name := mangleLocal(cp.Name)
 	switch {
 	case cp.Sink && e.lamInvoke == ast.ModeSink:
 		return name
@@ -103,7 +103,7 @@ func closureParamType(p types.ParamInfo) string {
 func (e *Emitter) closureParams(ps []types.ParamInfo) (params, prologue []string) {
 	params = []string{"void* _envp", "void* out_ret"}
 	for i, p := range ps {
-		name := MangleLocal(p.Name)
+		name := mangleLocal(p.Name)
 		if opaque(p.Type) {
 			params = append(params, closureParamType(p)+" "+name)
 			continue
@@ -156,9 +156,9 @@ func (e *Emitter) captureSource(cp *types.Capture) string {
 	case cp.Outer != nil:
 		return e.capturedPlace(cp.Outer)
 	case e.ptrParams[cp.Name]:
-		return fmt.Sprintf("(*%s)", MangleLocal(cp.Name))
+		return fmt.Sprintf("(*%s)", mangleLocal(cp.Name))
 	}
-	return MangleLocal(cp.Name)
+	return mangleLocal(cp.Name)
 }
 
 // renderLambda lowers a closure expression: it emits the lifted function, with the environment struct and a function that
@@ -186,11 +186,11 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		for _, cp := range info.Captures {
 			switch {
 			case opaque(cp.Type):
-				e.line("void* %s;", MangleLocal(cp.Name))
+				e.line("void* %s;", mangleLocal(cp.Name))
 			case cp.Sink:
-				e.line("%s %s;", e.cType(cp.Type, false), MangleLocal(cp.Name))
+				e.line("%s %s;", e.cType(cp.Type, false), mangleLocal(cp.Name))
 			default:
-				e.line("%s* %s;", e.cType(cp.Type, false), MangleLocal(cp.Name))
+				e.line("%s* %s;", e.cType(cp.Type, false), mangleLocal(cp.Name))
 			}
 		}
 		for _, h := range e.hidden() {
@@ -206,7 +206,7 @@ func (e *Emitter) renderLambda(eid ast.ExprID, ex ast.Expr) string {
 		if info.Type.Invoke == ast.ModeSink && hasEnv {
 			// The body owns the captures from here on: move them out of the environment, which the caller frees.
 			for _, cp := range info.Captures {
-				name := MangleLocal(cp.Name)
+				name := mangleLocal(cp.Name)
 				if opaque(cp.Type) {
 					e.line("%s", e.copyOutOf(cp.Type, name, "_env->"+name))
 				} else {
@@ -256,7 +256,7 @@ func (e *Emitter) emitEnvDrop(fnName, envType string, info *types.LambdaInfo, on
 			if !cp.Sink || !cp.Type.NeedsDrop() {
 				continue
 			}
-			at := "_env->" + MangleLocal(cp.Name)
+			at := "_env->" + mangleLocal(cp.Name)
 			if !opaque(cp.Type) {
 				at = "&" + at
 			}
@@ -322,7 +322,7 @@ func (e *Emitter) fillHeapEnv(envType string, info *types.LambdaInfo) string {
 	e.preStmts = append(e.preStmts, fmt.Sprintf("%s* %s = (%s*)aster_alloc(%s);", envType, env, envType, size))
 	for i, cp := range info.Captures {
 		src := e.captureSource(cp)
-		dst := env + "->" + MangleLocal(cp.Name)
+		dst := env + "->" + mangleLocal(cp.Name)
 		if opaque(cp.Type) {
 			e.preStmts = append(e.preStmts,
 				fmt.Sprintf("%s = (char*)%s + %s;", dst, env, offs[i]),
@@ -419,7 +419,7 @@ func (e *Emitter) renderNamedFn(sig *types.FnSig, t *types.Type) string {
 	args := make([]string, len(sig.Params))
 	for i, p := range sig.Params {
 		ps[i] = types.ParamInfo{Mode: p.Mode, Name: fmt.Sprintf("a%d", i), Type: p.Type}
-		args[i] = MangleLocal(ps[i].Name)
+		args[i] = mangleLocal(ps[i].Name)
 	}
 	args = append(args, noCallLine(sig)...)
 	params, prologue := e.closureParams(ps)

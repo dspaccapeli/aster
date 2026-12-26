@@ -2,8 +2,6 @@
 
 #include "runtime.h"
 
-#include <stddef.h>
-
 /* -1, 0 or 1: the order of the first bytes that differ, or else of the lengths. */
 int32_t aster_str_cmp(AsterStr a, AsterStr b) {
     size_t a_len = aster_str_len(&a), b_len = aster_str_len(&b), n = a_len < b_len ? a_len : b_len;
@@ -83,23 +81,8 @@ void aster_builder_reserve(AsterStr* text, size_t* cap, size_t extra) {
 static inline void builder_copy(char* to, const char* from, size_t n) {
     if (n > 16) {
         memcpy(to, from, n);
-    } else if (n >= 8) {
-        uint64_t a, b;
-        memcpy(&a, from, 8);
-        memcpy(&b, from + n - 8, 8);
-        memcpy(to, &a, 8);
-        memcpy(to + n - 8, &b, 8);
-    } else if (n >= 4) {
-        uint32_t a, b;
-        memcpy(&a, from, 4);
-        memcpy(&b, from + n - 4, 4);
-        memcpy(to, &a, 4);
-        memcpy(to + n - 4, &b, 4);
-    } else if (n > 0) {
-        char a = from[0], b = from[n / 2], c = from[n - 1];
-        to[0] = a;
-        to[n / 2] = b;
-        to[n - 1] = c;
+    } else {
+        aster_copy_short(to, from, n);
     }
 }
 

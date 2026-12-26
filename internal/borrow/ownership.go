@@ -686,7 +686,7 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 		// The body was checked against the holds above; the rest of the statement sees its writes.
 		for _, u := range cp.Uses {
 			if sl, _ := c.lookup(cp.Name); sl != nil && u.Written {
-				c.writes = append(c.writes, write{slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}, owner: ast.NoExpr})
+				c.writes = append(c.writes, write{slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}})
 			}
 		}
 	}

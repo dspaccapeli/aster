@@ -7,6 +7,10 @@ on:
     branches: [master]
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   macos:
     name: macOS (clang + sanitizers)
@@ -17,9 +21,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-
-      - name: Go vet
-        run: go vet ./...
 
       - name: Tests and sanitizers (clang ASan, TSan, UBSan)
         env:

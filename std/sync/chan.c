@@ -56,11 +56,7 @@ static void aster_backoff(unsigned* step, bool heavy) {
     if (!heavy || *step <= 6) {
         unsigned n = 1u << (*step < 6 ? *step : 6);
         for (unsigned i = 0; i < n; i++) {
-#if defined(__aarch64__)
-            __asm__ volatile("yield");
-#elif defined(__x86_64__)
-            __asm__ volatile("pause");
-#endif
+            ASTER_CPU_RELAX();
         }
     } else {
         sched_yield();
@@ -290,11 +286,7 @@ void aster_chan_wait(void* raw, bool for_room) {
 uint64_t aster_select_seed(void) {
     static _Atomic(uint64_t) state = 0x9E3779B97F4A7C15ull;
     uint64_t x = atomic_fetch_add_explicit(&state, 0x9E3779B97F4A7C15ull, memory_order_relaxed);
-    x ^= x >> 30;
-    x *= 0xBF58476D1CE4E5B9ull;
-    x ^= x >> 27;
-    x *= 0x94D049BB133111EBull;
-    return x ^ (x >> 31);
+    return aster_hash_fin(x);
 }
 
 /* Sleeps until one of the n_recv channels has a value/ended, or one of the n_send channels has room/ended,

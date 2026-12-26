@@ -38,7 +38,7 @@ func (e *Emitter) typeInfoExpr(t *types.Type) string {
 	case opaque(t):
 		return e.localDescriptor(t)
 	default:
-		return e.needTI(t, true)
+		return e.needTI(t)
 	}
 }
 
@@ -175,7 +175,7 @@ func (e *Emitter) renderOpaqueTry(eid ast.ExprID, ex ast.Expr) string {
 		tag, payload = fmt.Sprintf("*(uint32_t*)%s", tmp), fmt.Sprintf("%s + %s", tmp, payloadOffset(ti))
 	} else {
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(opT, false), tmp, val))
-		tag, payload = tmp+".tag", fmt.Sprintf("(uint8_t*)&%s.%s", tmp, MangleField(opT.Variants[0].Name))
+		tag, payload = tmp+".tag", fmt.Sprintf("(uint8_t*)&%s.%s", tmp, mangleField(opT.Variants[0].Name))
 	}
 	var fail strings.Builder
 	for _, op := range e.drops.TryDrops[eid] {
@@ -184,7 +184,7 @@ func (e *Emitter) renderOpaqueTry(eid ast.ExprID, ex ast.Expr) string {
 	}
 	errAt := payload // Ok and Err share the payload's place
 	if !opaque(opT) {
-		errAt = fmt.Sprintf("(uint8_t*)&%s.%s", tmp, MangleField("Err"))
+		errAt = fmt.Sprintf("(uint8_t*)&%s.%s", tmp, mangleField("Err"))
 	}
 	if opaque(retT) {
 		rti := e.typeInfoExpr(retT)
@@ -197,9 +197,9 @@ func (e *Emitter) renderOpaqueTry(eid ast.ExprID, ex ast.Expr) string {
 		rct := e.cType(retT, false)
 		if opT.IsResult {
 			if e.lamRetOut {
-				fail.WriteString(fmt.Sprintf("%s _r = { .tag = 1 }; memcpy(&_r.%s, %s, sizeof(_r.%s)); memcpy(out_ret, &_r, sizeof(_r)); return;", rct, MangleField("Err"), errAt, MangleField("Err")))
+				fail.WriteString(fmt.Sprintf("%s _r = { .tag = 1 }; memcpy(&_r.%s, %s, sizeof(_r.%s)); memcpy(out_ret, &_r, sizeof(_r)); return;", rct, mangleField("Err"), errAt, mangleField("Err")))
 			} else {
-				fail.WriteString(fmt.Sprintf("%s _r = { .tag = 1 }; memcpy(&_r.%s, %s, sizeof(_r.%s)); return _r;", rct, MangleField("Err"), errAt, MangleField("Err")))
+				fail.WriteString(fmt.Sprintf("%s _r = { .tag = 1 }; memcpy(&_r.%s, %s, sizeof(_r.%s)); return _r;", rct, mangleField("Err"), errAt, mangleField("Err")))
 			}
 		} else {
 			if e.lamRetOut {
@@ -234,7 +234,7 @@ func (e *Emitter) structDescriptor(t *types.Type) string {
 		size = fmt.Sprintf("sizeof(%s), _Alignof(%s)", ct, ct)
 		var at []string
 		for _, f := range t.Fields {
-			at = append(at, fmt.Sprintf("offsetof(%s, %s)", ct, MangleField(f.Name)))
+			at = append(at, fmt.Sprintf("offsetof(%s, %s)", ct, mangleField(f.Name)))
 		}
 		if len(at) == 0 {
 			at = []string{"0"}

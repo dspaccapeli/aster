@@ -81,7 +81,7 @@ func (p *Parser) parseGroupedType() ast.TypeID {
 // no mode of its own: `fn((inout fn()))`.
 func (p *Parser) parseFnType() ast.TypeID {
 	start := p.cur()
-	invoke, _ := p.parseParamMode()
+	invoke := p.parseParamMode()
 	if p.cur().Kind != lexer.KwFn {
 		p.diags.Add(start.Span, "`%s` in a type says how a callable is called, as in `%s fn()`; the mode of a parameter goes before its name", start.Text, start.Text)
 		return p.parseType()
@@ -111,7 +111,7 @@ func (p *Parser) parseSignature(t ast.TypeExpr) ast.TypeID {
 		return ast.NoType
 	}
 	for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
-		mode, _ := p.parseParamMode()
+		mode := p.parseParamMode()
 		pt := p.parseType()
 		if pt == ast.NoType {
 			break

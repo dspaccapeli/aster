@@ -166,10 +166,10 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer stri
 	h.emitInferredGeneric(true)
 	for _, t := range h.checked.TypeOrder {
 		if t.Pub && t.PkgPath == pkgName && t.NeedsDrop() {
-			h.line("void %s(%s* self);", MangleDrop(pkgName, t.Name), h.cType(t, false))
+			h.line("void %s(%s* self);", mangleDrop(pkgName, t.Name), h.cType(t, false))
 		}
 		if t.Pub && t.PkgPath == pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) {
-			h.line("extern const AsterTypeInfo %s;", MangleTypeInfo(pkgName, t.Name))
+			h.line("extern const AsterTypeInfo %s;", mangleTypeInfo(pkgName, t.Name))
 		}
 	}
 	h.eachSynthesized(func(impl *types.TraitImpl, sig *types.FnSig) {
@@ -276,21 +276,21 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer stri
 		c.line("if (argc == 3 && strcmp(argv[1], \"--run\") == 0) {")
 		c.indent++
 		for _, t := range tests {
-			c.line("if (strcmp(argv[2], %q) == 0) { %s(); return 0; }", t.Name, MangleFn(pkgName, t.Name))
+			c.line("if (strcmp(argv[2], %q) == 0) { %s(); return 0; }", t.Name, mangleFn(pkgName, t.Name))
 		}
 		c.line("fprintf(stderr, \"unknown test: %%s\\n\", argv[2]);")
 		c.line("return 2;")
 		c.indent--
 		c.line("}")
 		for _, t := range tests {
-			c.line("%s();", MangleFn(pkgName, t.Name))
+			c.line("%s();", mangleFn(pkgName, t.Name))
 		}
 		c.line("return 0;")
 		c.indent--
 		c.line("}")
 	} else if isMainPkg {
 		if mainSig, ok := c.checked.Fns["main"]; ok && !mainSig.IsExtern {
-			mangled := MangleFn(pkgName, "main")
+			mangled := mangleFn(pkgName, "main")
 			c.line("uint64_t aster_hash_seed;")
 			c.line("int aster_argc;")
 			c.line("char** aster_argv;")
@@ -427,9 +427,9 @@ func (e *Emitter) flushPreStmts() {
 
 func (e *Emitter) dropCallStmt(op borrow.DropOp) string {
 	if e.ptrParams[op.Name] || opaque(op.Type) {
-		return e.dropPlaceStmt(op.Type, MangleLocal(op.Name))
+		return e.dropPlaceStmt(op.Type, mangleLocal(op.Name))
 	}
-	return e.dropPlaceStmt(op.Type, "&"+MangleLocal(op.Name))
+	return e.dropPlaceStmt(op.Type, "&"+mangleLocal(op.Name))
 }
 
 // dropPlaceStmt drops the value of type t that ptr points at. For the temporary of a slice literal that is
@@ -459,7 +459,7 @@ func (e *Emitter) dropFn(t *types.Type) string {
 	if t.Kind == types.KindFnOwned {
 		return "aster_owned_fn_drop"
 	}
-	return MangleDrop(e.pkgOf(t.PkgPath), t.Name)
+	return mangleDrop(e.pkgOf(t.PkgPath), t.Name)
 }
 
 func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
@@ -569,7 +569,7 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 	case types.KindFnOwned:
 		return "AsterOwnedClosure"
 	case types.KindSlice:
-		return MangleSliceType(e.cType(t.Elem, false))
+		return mangleSliceType(e.cType(t.Elem, false))
 	case types.KindPtr:
 		if t.Elem.Kind == types.KindUnit {
 			return "void*" // an opaque pointer, not one to an AsterUnit
@@ -586,9 +586,9 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 			for i, a := range t.InstArgs {
 				argsC[i] = e.cType(a, false)
 			}
-			return MangleBuiltinGeneric("Inst_"+SanitizePkgName(t.OriginPkg)+"_"+t.BaseName, argsC...)
+			return mangleGenericInst("Inst_"+SanitizePkgName(t.OriginPkg)+"_"+t.BaseName, argsC...)
 		}
-		return MangleType(e.pkgOf(t.PkgPath), t.Name)
+		return mangleType(e.pkgOf(t.PkgPath), t.Name)
 	default:
 		return "void"
 	}
@@ -644,11 +644,11 @@ func (e *Emitter) symbolOf(sig *types.FnSig) string {
 	pkg := e.pkgOf(sig.PkgPath)
 	switch {
 	case sig.OwnerType == nil:
-		return MangleFn(pkg, sig.Name)
+		return mangleFn(pkg, sig.Name)
 	case sig.OwnerType.InstArgs != nil: // compiled once, for every instance
-		return MangleMethod(pkg, sig.OwnerType.BaseName, traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
+		return mangleMethod(pkg, sig.OwnerType.BaseName, traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
 	}
-	return MangleMethod(pkg, targetSym(pkg, sig.OwnerType), traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
+	return mangleMethod(pkg, targetSym(pkg, sig.OwnerType), traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
 }
 
 func (e *Emitter) emitFile() {
@@ -688,7 +688,7 @@ func (e *Emitter) emitFile() {
 	})
 	for _, t := range e.checked.TypeOrder {
 		if t.NeedsDrop() && !types.ContainsTypeParam(t) {
-			e.line("static void %s(%s* self);", MangleDrop(e.pkgName, t.Name), e.cType(t, false))
+			e.line("static void %s(%s* self);", mangleDrop(e.pkgName, t.Name), e.cType(t, false))
 		}
 	}
 	e.emitTemplateDrops(true, false)
@@ -727,7 +727,7 @@ func (e *Emitter) emitFile() {
 
 	// 5. Emit C entry point if `main` exists.
 	if mainSig, ok := e.checked.Fns["main"]; ok && !mainSig.IsExtern {
-		mangled := MangleFn(e.pkgName, "main")
+		mangled := mangleFn(e.pkgName, "main")
 		e.line("uint64_t aster_hash_seed;")
 		e.line("int aster_argc;")
 		e.line("char** aster_argv;")
@@ -751,7 +751,7 @@ func (e *Emitter) emitFile() {
 func (e *Emitter) dropProtos(ts []*types.Type) {
 	for _, t := range ts {
 		if t.NeedsDrop() && !(t.Pub && t.PkgPath == e.pkgName) && !types.ContainsTypeParam(t) {
-			e.line("static void %s(%s* self);", MangleDrop(e.pkgName, t.Name), e.cType(t, false))
+			e.line("static void %s(%s* self);", mangleDrop(e.pkgName, t.Name), e.cType(t, false))
 		}
 	}
 }
@@ -765,7 +765,7 @@ func (e *Emitter) emitDropHelpers(ts []*types.Type, exportPub bool) {
 		if exportPub && t.Pub && t.PkgPath == e.pkgName {
 			linkage = ""
 		}
-		e.line("%svoid %s(%s* self) {", linkage, MangleDrop(e.pkgName, t.Name), e.cType(t, false))
+		e.line("%svoid %s(%s* self) {", linkage, mangleDrop(e.pkgName, t.Name), e.cType(t, false))
 		e.indent++
 		if t.HasDrop && t.DropFn != nil {
 			e.line("%s(self);", e.fnCSymbol(t.DropFn))
@@ -775,7 +775,7 @@ func (e *Emitter) emitDropHelpers(ts []*types.Type, exportPub bool) {
 			for i := len(t.Fields) - 1; i >= 0; i-- {
 				f := t.Fields[i]
 				if f.Type.NeedsDrop() {
-					e.line("%s", e.dropPlaceStmt(f.Type, "&self->"+MangleField(f.Name)))
+					e.line("%s", e.dropPlaceStmt(f.Type, "&self->"+mangleField(f.Name)))
 				}
 			}
 		case types.KindEnum:
@@ -784,7 +784,7 @@ func (e *Emitter) emitDropHelpers(ts []*types.Type, exportPub bool) {
 				e.indent++
 				for i, v := range t.Variants {
 					if v.Payload != nil && v.Payload.NeedsDrop() {
-						e.line("case %d: %s break;", i, e.dropPlaceStmt(v.Payload, "&self->"+MangleField(v.Name)))
+						e.line("case %d: %s break;", i, e.dropPlaceStmt(v.Payload, "&self->"+mangleField(v.Name)))
 					}
 				}
 				e.line("default: break;")
@@ -912,7 +912,7 @@ func (e *Emitter) emitTypesOf(ts []*types.Type, visited map[*types.Type]bool) {
 				e.line("uint8_t _empty;")
 			}
 			for _, f := range t.Fields {
-				e.line("%s %s;", e.cType(f.Type, false), MangleField(f.Name))
+				e.line("%s %s;", e.cType(f.Type, false), mangleField(f.Name))
 			}
 			e.indent--
 			e.line("};")
@@ -938,7 +938,7 @@ func (e *Emitter) emitTypesOf(ts []*types.Type, visited map[*types.Type]bool) {
 				e.indent++
 				for _, v := range t.Variants {
 					if v.Payload != nil {
-						e.line("%s %s;", e.cType(v.Payload, false), MangleField(v.Name))
+						e.line("%s %s;", e.cType(v.Payload, false), mangleField(v.Name))
 					}
 				}
 				e.indent--
@@ -1005,7 +1005,7 @@ func (e *Emitter) fnParts(sig *types.FnSig, isExtern bool) (ret string, params, 
 		if isExtern {
 			params = append(params, e.cParamType(p, cABI))
 		} else {
-			add(e.cParamType(p, false), MangleLocal(p.Name))
+			add(e.cParamType(p, false), mangleLocal(p.Name))
 		}
 	}
 	if sig.CallLine() {
@@ -1072,7 +1072,7 @@ func markLines(c string) string {
 // beforeShadow evaluates rhs into a temporary first when it mentions the variable that its let is about to declare: in C
 // the new variable is in scope in its own initializer, so `let x = x + 1` would read the new, uninitialized x.
 func (e *Emitter) beforeShadow(name, ct, rhs string) string {
-	if !mentionsIdent(rhs, MangleLocal(name)) {
+	if !mentionsIdent(rhs, mangleLocal(name)) {
 		return rhs
 	}
 	tmp := e.freshTmp("shadowed")
@@ -1128,11 +1128,11 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			e.line("(void)(%s);", rhs)
 		} else if opaque(t) {
 			rhs = e.beforeShadow(s.Name, "void*", rhs)
-			e.line("%s", e.opaqueStorage(t, MangleLocal(s.Name)))
-			e.line("memcpy(%s, %s, %s->size);", MangleLocal(s.Name), rhs, e.typeInfoExpr(t))
+			e.line("%s", e.opaqueStorage(t, mangleLocal(s.Name)))
+			e.line("memcpy(%s, %s, %s->size);", mangleLocal(s.Name), rhs, e.typeInfoExpr(t))
 		} else {
 			rhs = e.beforeShadow(s.Name, e.cType(t, false), rhs)
-			e.line("%s %s = %s;", e.cType(t, false), MangleLocal(s.Name), rhs)
+			e.line("%s %s = %s;", e.cType(t, false), mangleLocal(s.Name), rhs)
 		}
 		e.emitDropOps(e.drops.TempDrops[sid])
 
@@ -1221,14 +1221,13 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		ct := e.cType(t, false)
 		bounds := []ast.ExprID{rng.LHS, rng.RHS}
 		ends := e.renderOrdered(bounds, func(i int) (string, string) { return e.renderExpr(bounds[i]), ct })
-		startStr, endStr := ends[0], ends[1]
 		e.flushPreStmts()
 		// The bounds are evaluated before the loop variable exists: in C it is already in scope in the rest of its own
 		// declaration, so `for i in 0..i` would read the new i.
-		startStr, endStr = e.freshTmp("from"), e.freshTmp("to")
+		startStr, endStr := e.freshTmp("from"), e.freshTmp("to")
 		e.line("%s %s = %s, %s = %s;", ct, startStr, ends[0], endStr, ends[1])
 		e.emitDropOps(e.drops.TempDrops[sid])
-		vName := MangleLocal(s.Name)
+		vName := mangleLocal(s.Name)
 		defer e.local(s.Name)()
 		e.writeIndent()
 		fmt.Fprintf(e.sb, "for (%s %s = %s; %s < %s; %s++) ", ct, vName, startStr, vName, endStr, vName)
@@ -1506,13 +1505,13 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 			v := scrutT.Variants[patterns[i][0].Variant]
 			e.indent++
 			if inPlace && opaque(v.Payload) {
-				e.line("uint8_t* %s = %s + %s;", MangleLocal(binding), tmp, payloadOffset(e.typeInfoExpr(scrutT)))
+				e.line("uint8_t* %s = %s + %s;", mangleLocal(binding), tmp, payloadOffset(e.typeInfoExpr(scrutT)))
 			} else if generic {
-				e.line("%s", e.copyOutOf(v.Payload, MangleLocal(binding), fmt.Sprintf("%s + %s", tmp, payloadOffset(e.typeInfoExpr(scrutT)))))
+				e.line("%s", e.copyOutOf(v.Payload, mangleLocal(binding), fmt.Sprintf("%s + %s", tmp, payloadOffset(e.typeInfoExpr(scrutT)))))
 			} else if member == "->" && !v.Payload.IsCopy {
-				e.line("%s* %s = &%s->%s;", e.cType(v.Payload, false), MangleLocal(binding), tmp, MangleField(v.Name))
+				e.line("%s* %s = &%s->%s;", e.cType(v.Payload, false), mangleLocal(binding), tmp, mangleField(v.Name))
 			} else {
-				e.line("%s %s = %s%s%s;", e.cType(v.Payload, false), MangleLocal(binding), tmp, member, MangleField(v.Name))
+				e.line("%s %s = %s%s%s;", e.cType(v.Payload, false), mangleLocal(binding), tmp, member, mangleField(v.Name))
 			}
 			e.indent--
 			show = e.local(binding)
@@ -1529,9 +1528,9 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 		if e.drops.OwningMatch[sid] && binding == "" && !borrow.UnitArm(scrutT, patterns[i]) {
 			// The arm owns the whole value, to drop it.
 			if generic {
-				e.line("void* %s = %s;", MangleLocal(borrow.MatchValueName(sid)), tmp)
+				e.line("void* %s = %s;", mangleLocal(borrow.MatchValueName(sid)), tmp)
 			} else {
-				e.line("%s %s = %s;", e.cType(scrutT, false), MangleLocal(borrow.MatchValueName(sid)), tmp)
+				e.line("%s %s = %s;", e.cType(scrutT, false), mangleLocal(borrow.MatchValueName(sid)), tmp)
 			}
 		}
 		e.emitStmt(arm.Body)
@@ -1666,8 +1665,8 @@ func (e *Emitter) renderExpr(eid ast.ExprID) string {
 		if info := e.checked.Lambdas[eid]; info != nil && info.Type.Kind == types.KindFnLent {
 			ct, lent = "AsterOwnedClosure", true // a lent closure that owns some of its captures (see renderLambda)
 		}
-		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", ct, MangleLocal(name), val))
-		val = MangleLocal(name)
+		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", ct, mangleLocal(name), val))
+		val = mangleLocal(name)
 	}
 	if lent {
 		// Lent for the call: evaluate once before reading both .fn and .env.
@@ -1698,7 +1697,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return fmt.Sprintf("((%s){ .tag = %d })", ct, vref.VariantIdx)
 		}
 		payloadStr := e.renderExpr(ex.Args[0])
-		return fmt.Sprintf("((%s){ .tag = %d, .%s = %s })", ct, vref.VariantIdx, MangleField(v.Name), payloadStr)
+		return fmt.Sprintf("((%s){ .tag = %d, .%s = %s })", ct, vref.VariantIdx, mangleField(v.Name), payloadStr)
 	}
 
 	switch ex.Kind {
@@ -1725,9 +1724,9 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return e.cFnPointer(fnSig)
 		}
 		if e.ptrParams[ex.Text] {
-			return fmt.Sprintf("(*%s)", MangleLocal(ex.Text))
+			return fmt.Sprintf("(*%s)", mangleLocal(ex.Text))
 		}
-		return MangleLocal(ex.Text)
+		return mangleLocal(ex.Text)
 
 	case ast.ExprStructLit:
 		st := e.checked.ExprTypes[eid]
@@ -1746,10 +1745,10 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			if ft := e.checked.ExprTypes[fi.Expr]; opaque(ft) {
 				vals[i] = fmt.Sprintf("*(%s*)%s", e.cType(ft, false), vals[i]) // a fixed struct, as in Map<K, V>
 			}
-			parts = append(parts, fmt.Sprintf(".%s = %s", MangleField(fi.Name), vals[i]))
+			parts = append(parts, fmt.Sprintf(".%s = %s", mangleField(fi.Name), vals[i]))
 		}
 		for _, d := range e.checked.Defaulted[eid] {
-			parts = append(parts, fmt.Sprintf(".%s = %s", MangleField(d.Name), e.renderConst(d.Type, d.Value)))
+			parts = append(parts, fmt.Sprintf(".%s = %s", mangleField(d.Name), e.renderConst(d.Type, d.Value)))
 		}
 		if len(parts) == 0 {
 			return fmt.Sprintf("((%s){ 0 })", e.cType(st, false))
@@ -1786,7 +1785,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 		if bt := e.checked.ExprTypes[ex.LHS]; opaque(bt) {
 			return e.fieldPlace(bt, e.renderExpr(ex.LHS), ex.Text)
 		}
-		return fmt.Sprintf("(%s).%s", e.renderExpr(ex.LHS), MangleField(ex.Text))
+		return fmt.Sprintf("(%s).%s", e.renderExpr(ex.LHS), mangleField(ex.Text))
 
 	case ast.ExprIndex:
 		if sig := e.checked.BorrowIndex[eid]; sig != nil {
@@ -1875,14 +1874,14 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			} else {
 				e.preStmts = append(e.preStmts, fmt.Sprintf("if (%s.tag == 1) { %sreturn (%s){ .tag = 1 }; }", tmp, dropBuf.String(), retCT))
 			}
-			return fmt.Sprintf("%s.%s", tmp, MangleField("Some"))
+			return fmt.Sprintf("%s.%s", tmp, mangleField("Some"))
 		}
 		if e.lamRetOut {
-			e.preStmts = append(e.preStmts, fmt.Sprintf("if (%s.tag == 1) { %s%s _r = { .tag = 1, .%s = %s.%s }; memcpy(out_ret, &_r, sizeof(_r)); return; }", tmp, dropBuf.String(), retCT, MangleField("Err"), tmp, MangleField("Err")))
+			e.preStmts = append(e.preStmts, fmt.Sprintf("if (%s.tag == 1) { %s%s _r = { .tag = 1, .%s = %s.%s }; memcpy(out_ret, &_r, sizeof(_r)); return; }", tmp, dropBuf.String(), retCT, mangleField("Err"), tmp, mangleField("Err")))
 		} else {
-			e.preStmts = append(e.preStmts, fmt.Sprintf("if (%s.tag == 1) { %sreturn (%s){ .tag = 1, .%s = %s.%s }; }", tmp, dropBuf.String(), retCT, MangleField("Err"), tmp, MangleField("Err")))
+			e.preStmts = append(e.preStmts, fmt.Sprintf("if (%s.tag == 1) { %sreturn (%s){ .tag = 1, .%s = %s.%s }; }", tmp, dropBuf.String(), retCT, mangleField("Err"), tmp, mangleField("Err")))
 		}
-		return fmt.Sprintf("%s.%s", tmp, MangleField("Ok"))
+		return fmt.Sprintf("%s.%s", tmp, mangleField("Ok"))
 
 	case ast.ExprCast:
 		dstT := e.checked.ExprTypes[eid]
@@ -2036,7 +2035,7 @@ func (e *Emitter) renderIntMethod(eid, a, b ast.ExprID, method string) string {
 	x, y, r, bad, oct := e.freshTmp("x"), e.freshTmp("y"), e.freshTmp("r"), e.freshTmp("bad"), e.cType(e.checked.ExprTypes[eid], false)
 	e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s, %s = %s, %s; bool %s = ASTER_OVERFLOWS_%s(%s, %s, %s, &%s);",
 		ct, x, v[0], y, v[1], r, bad, op, ct, x, y, r))
-	return fmt.Sprintf("(%s ? (%s){ .tag = 1 } : (%s){ .tag = 0, .%s = %s })", bad, oct, oct, MangleField("Some"), r)
+	return fmt.Sprintf("(%s ? (%s){ .tag = 1 } : (%s){ .tag = 0, .%s = %s })", bad, oct, oct, mangleField("Some"), r)
 }
 
 func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
@@ -2169,8 +2168,6 @@ func quoteCString(s string) string {
 	return sb.String()
 }
 
-var _ = lexer.Plus
-
 // local declares name as a C local from here on: a parameter of the same name, passed as a pointer, is hidden.
 // The returned function shows the parameter again.
 func (e *Emitter) local(name string) func() {
@@ -2210,9 +2207,9 @@ func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
 		e.indent++
 		defer e.local(s.Name)()
 		if opaque(elem) {
-			e.line("void* %s = (char*)%s.ptr + %s * %s->size;", MangleLocal(s.Name), xs, i, e.typeInfoExpr(elem))
+			e.line("void* %s = (char*)%s.ptr + %s * %s->size;", mangleLocal(s.Name), xs, i, e.typeInfoExpr(elem))
 		} else {
-			e.line("%s %s = %s.ptr[%s];", e.cType(elem, false), MangleLocal(s.Name), xs, i)
+			e.line("%s %s = %s.ptr[%s];", e.cType(elem, false), mangleLocal(s.Name), xs, i)
 		}
 		e.writeIndent()
 		e.emitBlock(s.Body)

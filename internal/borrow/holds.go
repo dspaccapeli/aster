@@ -25,9 +25,8 @@ type hold struct {
 // write is a move, inout access or reborrow of a variable earlier in the statement being checked.
 // `?` copies its operand before the statement's calls run, so it conflicts with earlier writes too.
 type write struct {
-	slot  *varSlot
-	path  accessPath
-	owner ast.ExprID
+	slot *varSlot
+	path accessPath
 }
 
 // holdPath resolves an expression to the variable it reads from; slot is nil if there is none.
@@ -95,7 +94,7 @@ func (c *checker) noteWrite(slot *varSlot, path accessPath, owner ast.ExprID, ve
 		return
 	}
 	c.checkHolds(slot, path, owner, verb, span)
-	c.writes = append(c.writes, write{slot: slot, path: path, owner: owner})
+	c.writes = append(c.writes, write{slot: slot, path: path})
 }
 
 // checkTry checks `operand?`. Like naming a variable, it moves the operand when its payload is used as

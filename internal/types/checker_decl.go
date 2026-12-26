@@ -118,7 +118,7 @@ func (c *Checker) resolveStructFields(d ast.Decl) {
 		seen[f.Name] = true
 		ft := c.resolveType(f.Type)
 		if ft.Kind == KindSlice {
-			c.diags.Add(f.Span, "cannot store %s inside struct %q in v0.1 (slices are borrowed views)", ft, d.Name)
+			c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, d.Name)
 		}
 		t.Fields = append(t.Fields, FieldInfo{
 			Pub:  f.Pub,
@@ -402,9 +402,6 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				pt = target
 			} else {
 				pt = c.resolveParamType(p.Type, p.Mode)
-				if pt == SelfType {
-					pt = target
-				}
 			}
 			params = append(params, ParamInfo{
 				Mode:   p.Mode,
@@ -419,9 +416,6 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			ret = c.resolveType(md.ReturnType)
 			if !md.Borrow {
 				ret = c.noSlice(ret, c.file.Types[md.ReturnType].Span, "be returned")
-			}
-			if ret == SelfType {
-				ret = target
 			}
 		}
 		sig := &FnSig{

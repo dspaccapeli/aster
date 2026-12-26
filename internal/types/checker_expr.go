@@ -356,7 +356,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 		} else if recvT == Str {
 			t = U8
 		} else {
-			c.diags.Add(e.Span, "cannot index into type %s (only Slice<T> and str support indexing in v0.1)", recvT)
+			c.diags.Add(e.Span, "cannot index into type %s", recvT)
 			t = Invalid
 		}
 
