@@ -44,7 +44,7 @@ typedef struct {
 } Range;
 
 Range widen(Range range, int32_t n);
-int32_t count_wanted(int32_t from, int32_t to, bool (*wanted)(int32_t));
+int32_t count(int32_t from, int32_t to, bool (*wanted)(int32_t));
 ```
 
 And this is `scan.c`:
@@ -58,12 +58,12 @@ Range widen(Range range, int32_t n) {
     return range;
 }
 
-int32_t count_wanted(int32_t from, int32_t to, bool (*wanted)(int32_t)) {
-    int32_t count = 0;
+int32_t count(int32_t from, int32_t to, bool (*wanted)(int32_t)) {
+    int32_t found = 0;
     for (int32_t n = from; n < to; n++) {
-        if (wanted(n)) count++;
+        if (wanted(n)) found++;
     }
-    return count;
+    return found;
 }
 ```
 
@@ -77,7 +77,7 @@ struct Range {
 }
 
 extern "C" fn widen(range: Range, n: i32) -> Range
-extern "C" fn count_wanted(from: i32, to: i32, wanted: extern "C" fn(i32) -> bool) -> i32
+extern "C" fn count(from: i32, to: i32, wanted: extern "C" fn(i32) -> bool) -> i32
 
 fn is_even(n: i32) -> bool {
     return n % 2 == 0
@@ -86,7 +86,7 @@ fn is_even(n: i32) -> bool {
 fn main() {
     unsafe {
         io.println(widen(Range { lowest: 3, highest: 8 }, 12))
-        io.println(count_wanted(0, 9, is_even))
+        io.println(count(0, 9, is_even))
     }
 }
 ```

@@ -14,6 +14,8 @@ Make a folder `money` in your project, with the file `money/money.aster`:
       money/
         money.aster
 
+Put this in it:
+
 ```rust,file=money/money.aster
 import "std/core"
 import "std/text"

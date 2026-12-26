@@ -5,8 +5,6 @@
 # Learn
 
 - [Learn Aster](learn/index.md)
-- [Coming from Go](learn/coming-from-go.md)
-- [Coming from Rust](learn/coming-from-rust.md)
 
 # Primer
 
@@ -34,6 +32,11 @@
 - [Sharing between threads](learn/sharing-between-threads.md)
 - [Unsafe code](learn/unsafe.md)
 - [Calling C](learn/calling-c.md)
+
+# Coming from another language
+
+- [Coming from Go](learn/coming-from-go.md)
+- [Coming from Rust](learn/coming-from-rust.md)
 
 # Reference
 
