@@ -1,5 +1,6 @@
 // Multiplexing over channels and timeouts: sync.select.
 
+import "std/core"
 import "std/vec"
 
 extern "C" fn aster_chan_retain_block(raw: Ptr<unit>)
@@ -188,9 +189,8 @@ impl Select {
         let i = self.index
         self.index += 1
         if self.mode == 0 {
-            let max_i64: i64 = 9223372036854775807
-            let max_wait = (max_i64 - self.began) as u64
-            var d = max_i64
+            let max_wait = (core.I64_MAX - self.began) as u64
+            var d = core.I64_MAX
             if ms < max_wait {
                 d = self.began + (ms as i64)
             }

@@ -330,7 +330,8 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		// whichever arm runs, the value is gone afterwards and no drop flag is needed.
 		// A move-only value without a drop, such as Option<JoinHandle>, is owned the same way, with nothing to drop.
 		k := c.file.Exprs[s.Expr].Kind
-		owning := scrutT != nil && !scrutT.IsCopy && (s.Sink || k == ast.ExprCall && c.checked.PlaceCall(s.Expr) == nil || k == ast.ExprStructLit)
+		_, isVariant := c.checked.VariantExprs[s.Expr]
+		owning := scrutT != nil && !scrutT.IsCopy && (s.Sink || k == ast.ExprCall && c.checked.PlaceCall(s.Expr) == nil || k == ast.ExprStructLit || (k == ast.ExprField && isVariant))
 		c.holdsScope(func() {
 			switch {
 			case s.Sink:

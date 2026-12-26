@@ -9,6 +9,7 @@ import "std/core"
 extern "C" fn aster_io_write(fd: i32, s: str)
 extern "C" fn aster_io_flush()
 extern "C" fn aster_io_read_byte() -> i32
+extern "C" fn aster_errno_text(code: i32) -> str
 
 // --- stdin ---
 
@@ -86,6 +87,10 @@ pub struct Error {
 impl Error {
     pub fn new(code: i32, message: str) -> Error {
         return Error { code: code, message: message }
+    }
+
+    pub fn from_errno(code: i32) -> Error {
+        unsafe { return Error { code: code, message: aster_errno_text(code) } }
     }
 
     pub fn code(self) -> i32 {

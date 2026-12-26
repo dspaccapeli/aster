@@ -92,16 +92,16 @@ func (c *Checker) validateCopyAttr(d ast.Decl) {
 	if t.HasDrop {
 		c.diags.Add(d.Span, "type %q cannot be @copy because it implements Drop", d.Name)
 	}
-	for _, f := range t.Fields {
-		if f.Type != Invalid && !f.Type.IsCopy {
-			c.diags.Add(f.Span, "type %q cannot be @copy because field %q of type %s is not @copy", d.Name, f.Name, f.Type)
+	t.forEachMember(func(what, name string, span diag.Span, typ **Type) bool {
+		if *typ != Invalid && !(*typ).IsCopy {
+			if what == "field" {
+				c.diags.Add(span, "type %q cannot be @copy because field %q of type %s is not @copy", d.Name, name, *typ)
+			} else {
+				c.diags.Add(span, "type %q cannot be @copy because variant %q payload of type %s is not @copy", d.Name, name, *typ)
+			}
 		}
-	}
-	for _, v := range t.Variants {
-		if v.Payload != nil && v.Payload != Invalid && !v.Payload.IsCopy {
-			c.diags.Add(v.Span, "type %q cannot be @copy because variant %q payload of type %s is not @copy", d.Name, v.Name, v.Payload)
-		}
-	}
+		return true
+	})
 }
 
 func (c *Checker) resolveStructFields(d ast.Decl) {

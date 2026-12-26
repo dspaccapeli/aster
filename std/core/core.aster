@@ -1,3 +1,20 @@
+// Integer type bounds (on 64-bit targets, isize and usize are 64-bit).
+pub const I8_MIN: i8 = -128
+pub const I8_MAX: i8 = 127
+pub const I16_MIN: i16 = -32768
+pub const I16_MAX: i16 = 32767
+pub const I32_MIN: i32 = -2147483648
+pub const I32_MAX: i32 = 2147483647
+pub const I64_MIN: i64 = -9223372036854775807 - 1
+pub const I64_MAX: i64 = 9223372036854775807
+pub const U8_MAX: u8 = 255
+pub const U16_MAX: u16 = 65535
+pub const U32_MAX: u32 = 4294967295
+pub const U64_MAX: u64 = 18446744073709551615
+pub const ISIZE_MIN: isize = -9223372036854775807 - 1
+pub const ISIZE_MAX: isize = 9223372036854775807
+pub const USIZE_MAX: usize = 18446744073709551615
+
 // The order of a type's values. `a < b`, `a <= b`, `a > b` and `a >= b` call it for every type but the numbers, which the
 // language compares itself.
 //

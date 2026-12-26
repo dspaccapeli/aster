@@ -32,6 +32,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `trait Encode { fn encode(self, out: inout fn(sink Event)) }` | What a value is made of, for libraries that write it in a format of their own (SPEC §6.1). `impl core.Encode for T {}` has the compiler write the method. Implemented for the number types, `bool`, `str`, `Option`, `Result`, `vec.Vec`, `map.Map` with `str` keys and `json.Value` |
 | `enum Event { Begin(str), Field(str), End, List(usize), EndList, None, Bool(bool), Int(i64), Uint(u64), Float(f64), Text(str) }` | What `encode` tells, in order |
 | `to_str<T: Display>(v: T) -> str` | The text that `v` prints as |
+| `I8_MIN`, `I8_MAX`, …, `U64_MAX`, `ISIZE_MIN`, `ISIZE_MAX`, `USIZE_MAX` | Integer type bounds (`I8_MIN`/`MAX`, `I16_MIN`/`MAX`, `I32_MIN`/`MAX`, `I64_MIN`/`MAX`, `U8_MAX`, `U16_MAX`, `U32_MAX`, `U64_MAX`, `ISIZE_MIN`/`MAX`, `USIZE_MAX`) |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
 | `Own<T>` | Memory that one value owns, for types that manage their own storage (below) |
 
@@ -105,7 +106,7 @@ same number. `text.format` fills in a template.
 `read_line() -> Option<str>` reads one line of standard input without its line ending, and returns `None` at the end of the input.
 
 Streaming traits & helpers (zero-copy `Slice<u8>` buffers):
-- `Error` (`new(code, message)`, `code()`, `message()`, implements `Eq` and `core.Display`)
+- `Error` (`new(code, message)`, `from_errno(code)`, `code()`, `message()`, implements `Eq` and `core.Display`)
 - `trait Reader { fn read_buf(inout self, inout buf: Slice<u8>) -> Result<usize, Error> }` (implemented by `fs.File`)
 - `trait Writer { fn write_buf(inout self, buf: Slice<u8>) -> Result<usize, Error> }` (implemented by `core.Builder` and `fs.File`)
 - `write_all<W: Writer>(inout w: W, buf: Slice<u8>) -> Result<usize, Error>`

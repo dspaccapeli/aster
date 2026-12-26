@@ -205,3 +205,28 @@ func TestCoreErgonomicsRejections(t *testing.T) {
 		})
 	}
 }
+
+func TestCoreIntegerLimitsAndIOFromErrno(t *testing.T) {
+	src := `
+import "std/core"
+import "std/io"
+
+fn main() -> i32 {
+    if core.I8_MIN != -128 || core.I8_MAX != 127 { return 1 }
+    if core.I16_MIN != -32768 || core.I16_MAX != 32767 { return 2 }
+    if core.I32_MIN != -2147483648 || core.I32_MAX != 2147483647 { return 3 }
+    if core.I64_MAX != 9223372036854775807 || core.I64_MIN.wrapping_sub(1) != core.I64_MAX { return 4 }
+    if core.U8_MAX != 255 || core.U16_MAX != 65535 || core.U32_MAX != 4294967295 { return 5 }
+    if core.U64_MAX != 18446744073709551615 { return 6 }
+    if core.ISIZE_MAX != 9223372036854775807 || core.ISIZE_MIN.wrapping_sub(1) != core.ISIZE_MAX { return 7 }
+    if core.USIZE_MAX != 18446744073709551615 { return 8 }
+    let err = io.Error.from_errno(2)
+    if err.code() != 2 || err.message().len() == 0 { return 9 }
+    return 0
+}
+`
+	code, out := buildAndRun(t, src)
+	if code != 0 {
+		t.Fatalf("exit %d:\n%s", code, out)
+	}
+}

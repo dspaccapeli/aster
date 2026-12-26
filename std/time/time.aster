@@ -8,14 +8,11 @@ extern "C" fn aster_time_sleep_ns(ns: u64)
 const NS_PER_US: u64 = 1000
 const NS_PER_MS: u64 = 1000000
 const NS_PER_SEC: u64 = 1000000000
-const U64_MAX: u64 = 0xFFFFFFFFFFFFFFFF
-const I64_MAX: i64 = 9223372036854775807
-const I64_MIN: i64 = -9223372036854775807 - 1
 
 // n units of `unit` nanoseconds each, or the longest Duration if that is too long.
 fn span(n: u64, unit: u64) -> Duration {
-    if n > U64_MAX / unit {
-        return Duration { ns: U64_MAX }
+    if n > core.U64_MAX / unit {
+        return Duration { ns: core.U64_MAX }
     }
     return Duration { ns: n * unit }
 }
@@ -92,7 +89,7 @@ impl Duration {
     }
 
     pub fn checked_add(self, other: Duration) -> Option<Duration> {
-        if other.ns > U64_MAX - self.ns {
+        if other.ns > core.U64_MAX - self.ns {
             return Option.None
         }
         return Option.Some(Duration { ns: self.ns + other.ns })
@@ -106,7 +103,7 @@ impl Duration {
     }
 
     pub fn saturating_add(self, other: Duration) -> Duration {
-        return self.checked_add(other).unwrap_or(Duration { ns: U64_MAX })
+        return self.checked_add(other).unwrap_or(Duration { ns: core.U64_MAX })
     }
 
     pub fn saturating_sub(self, other: Duration) -> Duration {
@@ -180,7 +177,7 @@ impl Instant {
     }
 
     pub fn checked_add(self, d: Duration) -> Option<Instant> {
-        if d.ns > U64_MAX - self.ns {
+        if d.ns > core.U64_MAX - self.ns {
             return Option.None
         }
         return Option.Some(Instant { ns: self.ns + d.ns })
@@ -269,7 +266,7 @@ impl SystemTime {
         } else {
             secs -= 1
         }
-        if secs > U64_MAX / NS_PER_SEC {
+        if secs > core.U64_MAX / NS_PER_SEC {
             return Option.None
         }
         return Duration.from_secs(secs).checked_add(Duration { ns: nanos })
@@ -282,7 +279,7 @@ impl SystemTime {
             new_nanos -= 1000000000
             add_secs += 1
         }
-        let headroom: u64 = (I64_MAX as u64).wrapping_sub(self.secs as u64)
+        let headroom: u64 = (core.I64_MAX as u64).wrapping_sub(self.secs as u64)
         if add_secs > headroom {
             return Option.None
         }
@@ -300,7 +297,7 @@ impl SystemTime {
             new_nanos = 1000000000 + self.nanos - d_nanos
             sub_secs += 1
         }
-        let headroom: u64 = (self.secs as u64).wrapping_sub(I64_MIN as u64)
+        let headroom: u64 = (self.secs as u64).wrapping_sub(core.I64_MIN as u64)
         if sub_secs > headroom {
             return Option.None
         }

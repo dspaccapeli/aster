@@ -152,7 +152,7 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 			continue
 		}
 		if iface, ok := ifaces[impPath]; ok {
-			importsMap[importAlias(impPath)] = iface
+			importsMap[pkg.ImportAlias(impPath)] = iface
 			continue
 		}
 		depPkgs, dErr := pkg.DiscoverWithOptions(pkg.DiscoverOptions{
@@ -183,7 +183,7 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 					continue
 				}
 			}
-			depSrc, rErr := readPackageWithOverlays(dp, readFile)
+			depSrc, rErr := readPackageWith(dp, readFile, false)
 			if rErr != nil {
 				sp := importSpans[impPath]
 				diags.Add(sp, "cannot read imported package %q: %v", dp.ImportPath, rErr)
@@ -204,7 +204,7 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 		}
 		if !failed {
 			if iface, ok := ifaces[impPath]; ok {
-				importsMap[importAlias(impPath)] = iface
+				importsMap[pkg.ImportAlias(impPath)] = iface
 			}
 		}
 	}
@@ -222,10 +222,6 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 		Packages: discoveredPkgs,
 		PkgPath:  entryPkg,
 	}
-}
-
-func importAlias(impPath string) string {
-	return impPath[strings.LastIndex(impPath, "/")+1:]
 }
 
 func lookupStdIface(stdDir, impPath string) (*pkg.Interface, bool) {
@@ -298,20 +294,4 @@ func hasFnMain(filename string, src []byte) bool {
 		}
 	}
 	return false
-}
-
-func readPackageWithOverlays(p *pkg.Package, readFile func(string) ([]byte, error)) (*packageSource, error) {
-	var srcs [][]byte
-	for i, fpath := range p.Files {
-		data, err := readFile(fpath)
-		if err != nil {
-			return nil, err
-		}
-		if i > 0 {
-			data = blankLeadingImports(fpath, data)
-		}
-		srcs = append(srcs, data)
-	}
-	fs := diag.NewFileSet()
-	return &packageSource{fs: fs, file: fs.AddFiles(p.Files, srcs)}, nil
 }

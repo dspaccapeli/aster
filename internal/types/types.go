@@ -117,21 +117,35 @@ func (t *Type) partsNeedDrop() bool {
 	if t.DropsParts {
 		return true
 	}
-	switch t.Kind {
-	case KindStruct:
-		for _, f := range t.Fields {
-			if f.Type.NeedsDrop() {
-				return true
-			}
+	found := false
+	t.forEachMember(func(_, _ string, _ diag.Span, typ **Type) bool {
+		if (*typ).NeedsDrop() {
+			found = true
+			return false
 		}
-	case KindEnum:
-		for _, v := range t.Variants {
-			if v.Payload != nil && v.Payload.NeedsDrop() {
-				return true
-			}
+		return true
+	})
+	return found
+}
+
+// forEachMember calls fn for every struct field and every non-nil enum variant payload of t,
+// stopping early if fn returns false.
+func (t *Type) forEachMember(fn func(what, name string, span diag.Span, typ **Type) bool) {
+	for i := range t.Fields {
+		f := &t.Fields[i]
+		if !fn("field", f.Name, f.Span, &f.Type) {
+			return
 		}
 	}
-	return false
+	for i := range t.Variants {
+		v := &t.Variants[i]
+		if v.Payload == nil {
+			continue
+		}
+		if !fn("variant", v.Name, v.Span, &v.Payload) {
+			return
+		}
+	}
 }
 
 // String is the type's name as seen from the package being checked. Imported types are qualified by
@@ -454,80 +468,90 @@ func (cf *CheckedFile) InternPtr(elem *Type) *Type {
 	return t
 }
 
-// ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, fn(T) -> R).
-func ContainsTypeParam(t *Type) bool {
+// walkType calls visit on t and every type nested inside it.
+func walkType(t *Type, visit func(*Type)) {
+	if t == nil {
+		return
+	}
+	visit(t)
+	switch t.Kind {
+	case KindSlice, KindPtr:
+		walkType(t.Elem, visit)
+	case KindEnum, KindStruct:
+		for _, a := range t.InstArgs {
+			walkType(a, visit)
+		}
+	case KindFnLent, KindFnOwned, KindCFn:
+		for _, p := range t.FnParams {
+			walkType(p.Type, visit)
+		}
+		walkType(t.FnReturn, visit)
+	}
+}
+
+// anyType reports whether pred holds for t or any type nested inside it.
+func anyType(t *Type, pred func(*Type) bool) bool {
 	if t == nil {
 		return false
 	}
-	switch t.Kind {
-	case KindTypeParam:
+	if pred(t) {
 		return true
+	}
+	switch t.Kind {
 	case KindSlice, KindPtr:
-		return ContainsTypeParam(t.Elem)
+		return anyType(t.Elem, pred)
 	case KindEnum, KindStruct:
 		for _, a := range t.InstArgs {
-			if ContainsTypeParam(a) {
+			if anyType(a, pred) {
 				return true
 			}
 		}
 	case KindFnLent, KindFnOwned, KindCFn:
 		for _, p := range t.FnParams {
-			if ContainsTypeParam(p.Type) {
+			if anyType(p.Type, pred) {
 				return true
 			}
 		}
-		return ContainsTypeParam(t.FnReturn)
+		return anyType(t.FnReturn, pred)
 	}
 	return false
+}
+
+// ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, fn(T) -> R).
+func ContainsTypeParam(t *Type) bool {
+	return anyType(t, func(x *Type) bool { return x.Kind == KindTypeParam })
 }
 
 // typeParamKey distinguishes interned types that mention different functions' type parameters, which
 // all have the same display name ("T"). It is empty for types without type parameters.
 func typeParamKey(ts ...*Type) string {
 	var sb strings.Builder
-	var walk func(t *Type)
-	walk = func(t *Type) {
-		if t == nil {
-			return
-		}
-		switch t.Kind {
-		case KindTypeParam:
-			fmt.Fprintf(&sb, "@%p", t)
-		case KindSlice, KindPtr:
-			walk(t.Elem)
-		case KindEnum, KindStruct:
-			for _, a := range t.InstArgs {
-				walk(a)
-			}
-		case KindFnLent, KindFnOwned, KindCFn:
-			for _, p := range t.FnParams {
-				walk(p.Type)
-			}
-			walk(t.FnReturn)
-		}
-	}
 	for _, t := range ts {
-		walk(t)
+		walkType(t, func(x *Type) {
+			if x.Kind == KindTypeParam {
+				fmt.Fprintf(&sb, "@%p", x)
+			}
+		})
 	}
 	return sb.String()
 }
 
-// SubstituteSelf replaces every occurrence of SelfType inside t with target.
-func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
-	if t == nil || target == nil {
-		return t
+// mapType transforms t bottom-up by applying fn at each node, re-interning compound types only when a child changes.
+func (cf *CheckedFile) mapType(t *Type, fn func(*Type) *Type) *Type {
+	if t == nil {
+		return nil
 	}
-	if t == SelfType {
-		return target
+	if mapped := fn(t); mapped != t {
+		return mapped
 	}
 	switch t.Kind {
 	case KindSlice:
-		elem := cf.SubstituteSelf(t.Elem, target)
+		elem := cf.mapType(t.Elem, fn)
 		if elem != t.Elem {
 			return cf.InternSlice(elem)
 		}
 	case KindPtr:
-		elem := cf.SubstituteSelf(t.Elem, target)
+		elem := cf.mapType(t.Elem, fn)
 		if elem != t.Elem {
 			return cf.InternPtr(elem)
 		}
@@ -536,7 +560,7 @@ func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
 			changed := false
 			args := make([]*Type, len(t.InstArgs))
 			for i, a := range t.InstArgs {
-				args[i] = cf.SubstituteSelf(a, target)
+				args[i] = cf.mapType(a, fn)
 				if args[i] != a {
 					changed = true
 				}
@@ -549,13 +573,13 @@ func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
 		changed := false
 		ps := make([]ParamInfo, len(t.FnParams))
 		for i, p := range t.FnParams {
-			pt := cf.SubstituteSelf(p.Type, target)
+			pt := cf.mapType(p.Type, fn)
 			if pt != p.Type {
 				changed = true
 			}
 			ps[i] = ParamInfo{Mode: p.Mode, Type: pt}
 		}
-		ret := cf.SubstituteSelf(t.FnReturn, target)
+		ret := cf.mapType(t.FnReturn, fn)
 		if ret != t.FnReturn {
 			changed = true
 		}
@@ -567,38 +591,31 @@ func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
 	return t
 }
 
+// SubstituteSelf replaces every occurrence of SelfType inside t with target.
+func (cf *CheckedFile) SubstituteSelf(t, target *Type) *Type {
+	if t == nil || target == nil {
+		return t
+	}
+	return cf.mapType(t, func(x *Type) *Type {
+		if x == SelfType {
+			return target
+		}
+		return x
+	})
+}
+
 // Substitute replaces type parameters by their bindings (indexed by TypeParamIndex). A parameter
 // with no binding is left alone.
 func (cf *CheckedFile) Substitute(t *Type, bindings []*Type) *Type {
 	if t == nil || !ContainsTypeParam(t) {
 		return t
 	}
-	switch t.Kind {
-	case KindTypeParam:
-		if t.TypeParamIndex < len(bindings) && bindings[t.TypeParamIndex] != nil {
-			return bindings[t.TypeParamIndex]
+	return cf.mapType(t, func(x *Type) *Type {
+		if x.Kind == KindTypeParam && x.TypeParamIndex < len(bindings) && bindings[x.TypeParamIndex] != nil {
+			return bindings[x.TypeParamIndex]
 		}
-		return t
-	case KindSlice:
-		return cf.InternSlice(cf.Substitute(t.Elem, bindings))
-	case KindPtr:
-		return cf.InternPtr(cf.Substitute(t.Elem, bindings))
-	case KindStruct, KindEnum:
-		if t.InstArgs != nil && cf.instantiate != nil {
-			args := make([]*Type, len(t.InstArgs))
-			for i, a := range t.InstArgs {
-				args[i] = cf.Substitute(a, bindings)
-			}
-			return cf.instantiate(t, args)
-		}
-	case KindFnLent, KindFnOwned, KindCFn:
-		ps := make([]ParamInfo, len(t.FnParams))
-		for i, p := range t.FnParams {
-			ps[i] = ParamInfo{Mode: p.Mode, Type: cf.Substitute(p.Type, bindings)}
-		}
-		return cf.internLike(t, ps, cf.Substitute(t.FnReturn, bindings))
-	}
-	return t
+		return x
+	})
 }
 
 // Capture is an entry of a closure's capture list. `x` borrows the variable for the enclosing call: the environment

@@ -539,30 +539,9 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 
 // hasUnbound reports whether declared type t mentions a type parameter that has no binding yet.
 func hasUnbound(t *Type, bindings []*Type) bool {
-	if t == nil {
-		return false
-	}
-	switch t.Kind {
-	case KindTypeParam:
-		return t.TypeParamIndex >= len(bindings) || bindings[t.TypeParamIndex] == nil
-	case KindSlice, KindPtr:
-		return hasUnbound(t.Elem, bindings)
-	case KindEnum, KindStruct:
-		for _, a := range append([]*Type{t.Elem, t.ErrType}, t.InstArgs...) {
-			if hasUnbound(a, bindings) {
-				return true
-			}
-		}
-		return false
-	case KindFnLent, KindFnOwned, KindCFn:
-		for _, p := range t.FnParams {
-			if hasUnbound(p.Type, bindings) {
-				return true
-			}
-		}
-		return hasUnbound(t.FnReturn, bindings)
-	}
-	return false
+	return anyType(t, func(x *Type) bool {
+		return x.Kind == KindTypeParam && (x.TypeParamIndex >= len(bindings) || bindings[x.TypeParamIndex] == nil)
+	})
 }
 
 // unify matches the declared parameter type pt (which may mention the callee's type parameters)

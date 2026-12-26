@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -307,24 +306,8 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 	gi := &GenericImpl{Span: d.Span}
 	bindings := map[string]*Type{}
 	ok := true
-	c.inTemplate(tm, nil, func() {
-		for i, tp := range d.TypeParams {
-			var bounds []*TraitInfo
-			for _, b := range tp.Bounds() {
-				if tr := c.lookupTrait(b); tr != nil {
-					bounds = append(bounds, tr)
-				} else {
-					c.diags.Add(tp.Span, "unknown trait bound %q", b)
-				}
-			}
-			if bindings[tp.Name] != nil {
-				c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
-			}
-			bounds, send := splitSendable(bounds)
-			t := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send}
-			bindings[tp.Name] = t
-			gi.Params = append(gi.Params, t)
-		}
+	c.inTemplate(tm, bindings, func() {
+		gi.Params = c.addTypeParams(d.TypeParams, 0)
 	})
 	if len(d.TargetArgs) != len(tm.params) {
 		c.diags.Add(d.Span, "impl for %s %s must name its %d type argument(s)", tm.what(), tm.Name, len(tm.params))
@@ -365,7 +348,7 @@ func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl 
 // mentions reports whether any of ts mentions the type parameter p.
 func mentions(ts []*Type, p *Type) bool {
 	for _, t := range ts {
-		if strings.Contains(typeParamKey(t), fmt.Sprintf("@%p", p)) {
+		if anyType(t, func(x *Type) bool { return x == p }) {
 			return true
 		}
 	}
@@ -621,7 +604,7 @@ func (c *Checker) lookupTrait(name string) *TraitInfo {
 		return tr
 	}
 	// A bare name is also how traits of imported packages are written.
-	for _, alias := range sortedKeys(c.home.imports) {
+	for _, alias := range slices.Sorted(maps.Keys(c.home.imports)) {
 		if tr := c.home.imports[alias].traits[name]; tr != nil {
 			return tr
 		}
@@ -664,15 +647,6 @@ func (c *Checker) sourcePkg() string {
 		return c.home.path
 	}
 	return c.pkgPath
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 // genericInstanceFor picks the instance a struct literal of a generic struct builds: the one named by

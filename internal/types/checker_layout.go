@@ -41,17 +41,10 @@ func (c *Checker) walkLayout(t *Type, path []layoutStep) {
 			return
 		}
 	}
-	step := func(member string, span diag.Span, typ **Type) {
+	t.forEachMember(func(_, member string, span diag.Span, typ **Type) bool {
 		c.walkLayout(*typ, append(path[:len(path):len(path)], layoutStep{t, member, span, typ}))
-	}
-	for i := range t.Fields {
-		f := &t.Fields[i]
-		step(f.Name, f.Span, &f.Type)
-	}
-	for i := range t.Variants {
-		v := &t.Variants[i]
-		step(v.Name, v.Span, &v.Payload)
-	}
+		return true
+	})
 	c.layoutDone[t] = true
 }
 
