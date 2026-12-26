@@ -16,8 +16,14 @@ import (
 
 // renderOrdered renders n operands evaluated left to right. render returns an operand's C expression and type.
 func (e *Emitter) renderOrdered(ids []ast.ExprID, render func(i int) (expr, ctype string)) []string {
+	out, _ := e.renderOrderedWith(ids, render)
+	return out
+}
+
+// renderOrderedWith behaves like renderOrdered and also reports which operands were hoisted into fresh temporaries.
+func (e *Emitter) renderOrderedWith(ids []ast.ExprID, render func(i int) (expr, ctype string)) ([]string, []bool) {
 	n := len(ids)
-	out, ctypes, marks := make([]string, n), make([]string, n), make([]int, n+1)
+	out, ctypes, hoistedFlags, marks := make([]string, n), make([]string, n), make([]bool, n), make([]int, n+1)
 	for i := range ids {
 		marks[i] = len(e.preStmts)
 		out[i], ctypes[i] = render(i)
@@ -33,6 +39,7 @@ func (e *Emitter) renderOrdered(ids []ast.ExprID, render func(i int) (expr, ctyp
 			rest := append([]string{fmt.Sprintf("%s %s = %s;", ctypes[i], tmp, out[i])}, e.preStmts[marks[i+1]:]...)
 			e.preStmts = append(e.preStmts[:marks[i+1]:marks[i+1]], rest...)
 			out[i] = tmp
+			hoistedFlags[i] = true
 		}
 		runs = runs || e.calls(ids[i])
 		writes = writes || e.mayWrite(ids[i], nil)
@@ -43,7 +50,7 @@ func (e *Emitter) renderOrdered(ids []ast.ExprID, render func(i int) (expr, ctyp
 			return false
 		})
 	}
-	return out
+	return out, hoistedFlags
 }
 
 // calls reports whether evaluating an expression runs other code or can panic or return.

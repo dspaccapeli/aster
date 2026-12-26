@@ -22,6 +22,7 @@ type Server struct {
 	transport   *Transport
 	opts        driver.Options
 	docs        map[string]*document // uri -> open document
+	depCache    depASTCache          // parsed ASTs of unchanged dependency files
 	initialized bool
 	shutdown    bool
 	exitCode    int
@@ -34,6 +35,7 @@ func NewServer(in io.Reader, out io.Writer, opts driver.Options) *Server {
 		transport: NewTransport(in, out),
 		opts:      opts,
 		docs:      make(map[string]*document),
+		depCache:  make(depASTCache),
 		exitCode:  1,
 	}
 }
@@ -252,7 +254,7 @@ func (s *Server) handleHover(msg rpcMessage) {
 
 func (s *Server) handleDefinition(msg rpcMessage) {
 	s.answerAtPosition(msg, "definition", func(doc *document, pos Position) any {
-		return computeDefinition(doc.analysis, doc.path, pos, s.overlays())
+		return computeDefinition(doc.analysis, doc.path, pos, s.overlays(), s.depCache)
 	})
 }
 

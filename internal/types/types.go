@@ -98,6 +98,18 @@ type Type struct {
 	Lacks          map[string]string // for a declared type: the structural traits it does not have, by trait key, and why
 }
 
+// CopyOnUse reports whether reading a value of this type copies it without moving ownership:
+// `@copy` types copy their bits, and `str` retains its reference count.
+func (t *Type) CopyOnUse() bool {
+	return t != nil && (t.IsCopy || t.Kind == KindStr)
+}
+
+// NonEscaping reports whether values of this type are borrowed views that cannot escape the
+// call or statement they belong to (slices and lent callables).
+func (t *Type) NonEscaping() bool {
+	return t != nil && (t.Kind == KindSlice || t.Kind == KindFnLent)
+}
+
 // NeedsDrop reports whether values of this type require running Drop (directly or recursively).
 func (t *Type) NeedsDrop() bool {
 	if t == nil {
@@ -327,9 +339,10 @@ type FnSig struct {
 	// for its type parameters.
 	Generic  *FnSig
 	TypeArgs []*Type
-	Params   []ParamInfo
-	Return   *Type
-	Span     diag.Span
+	Params      []ParamInfo
+	Return      *Type
+	InferReturn bool // true for a closure whose return type is inferred from its body
+	Span        diag.Span
 }
 
 // CallLine reports whether a call of the function in C passes the file and line that it is at, for the messages of panics.

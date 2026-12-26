@@ -23,10 +23,6 @@ type lambdaCtx struct {
 	returned *Type      // with an inferred return type: what the first `return` gave
 }
 
-// inferReturn stands for the return type of a closure that a call infers from the closure's body, as in
-// `m.lock(|c| c.len())` for `lock<R>(self, f: inout fn(inout T) -> R) -> R`.
-var inferReturn = &Type{Kind: KindInvalid, Name: "_"}
-
 func (c *Checker) resolveLocal(name string) (localVar, int, bool) {
 	for i := len(c.scopes) - 1; i >= 0; i-- {
 		if v, ok := c.scopes[i][name]; ok {
@@ -201,9 +197,10 @@ func (c *Checker) missingCaptures(e ast.Expr, expected *Type, ctx *lambdaCtx) {
 // reports whether its type could be told.
 func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bool {
 	info, ret := ctx.info, expected.FnReturn
+	inferRet := ret == nil
 	c.lambdas = append(c.lambdas, ctx)
 	savedFn, savedLoop, savedUnsafe := c.curFn, c.loopDepth, c.unsafeDepth
-	c.curFn = &FnSig{Name: "<closure>", Params: expected.FnParams, Return: ret}
+	c.curFn = &FnSig{Name: "<closure>", Params: expected.FnParams, Return: ret, InferReturn: inferRet}
 	if savedFn != nil {
 		c.curFn.TypeParams = savedFn.TypeParams
 	}
@@ -243,17 +240,18 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 
 	if e.IsBlock {
 		c.checkStmt(e.Body)
-		if ret == inferReturn {
+		if inferRet {
 			ret = ctx.returned
 			if ret == nil {
 				ret = Unit
 			}
 			c.curFn.Return = ret
+			c.curFn.InferReturn = false
 		}
 		if ret != Unit && ret != Invalid && !c.cannotFallThrough(e.Body) {
 			c.diags.Add(e.Span, "closure returns %s, but it can reach its end without returning: add a `return` or `panic`", ret)
 		}
-	} else if ret == inferReturn {
+	} else if inferRet {
 		ret = c.checkExpr(e.RHS, nil)
 	} else {
 		bt := c.checkExpr(e.RHS, ret)
@@ -261,7 +259,7 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 			c.diags.Add(c.file.Exprs[e.RHS].Span, "closure body has type %s, but the expected type %s returns %s", bt, expected, ret)
 		}
 	}
-	if expected.FnReturn == inferReturn {
+	if inferRet {
 		if ret == Invalid {
 			return false
 		}
