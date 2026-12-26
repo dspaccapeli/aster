@@ -65,11 +65,10 @@ exec "$ASTER_TEST_REAL_CC" "$@"
 func TestCacheNoticesToolchainChanges(t *testing.T) {
 	root := t.TempDir()
 	rt := t.TempDir()
-	header, err := os.ReadFile("../../runtime/runtime.h")
-	if err != nil {
+	if err := os.CopyFS(rt, os.DirFS("../../runtime")); err != nil {
 		t.Fatal(err)
 	}
-	core, err := os.ReadFile("../../runtime/core.c")
+	header, err := os.ReadFile("../../runtime/runtime.h")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +79,6 @@ func TestCacheNoticesToolchainChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(filepath.Join(rt, "runtime.h"), string(header), 0644)
-	write(filepath.Join(rt, "core.c"), string(core), 0644)
 	main := filepath.Join(root, "app", "main.aster")
 	write(main, "fn main() -> i32 { return 3 }", 0644)
 

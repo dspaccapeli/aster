@@ -188,7 +188,7 @@ func (e *Emitter) instanceFn(s *types.FnSig) string {
 		}
 		args = append(args, v)
 	}
-	if s.Borrow {
+	if s.CallLine() {
 		args = append(args, "_file", "_line")
 	}
 	var sb strings.Builder

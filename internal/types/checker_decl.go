@@ -235,6 +235,7 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		DeclID:     did,
 		IsExtern:   d.Kind == ast.DeclExternFn,
 		IsTest:     isTest,
+		Panics:     d.Panics && !isTest && d.Name != "main", // nothing in Aster calls those
 		Unsafe:     d.Unsafe,
 		ABI:        d.ABI,
 		TypeParams: tparams,
@@ -427,6 +428,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			PkgPath:    c.sourcePkg(),
 			Pub:        md.Pub,
 			Unsafe:     md.Unsafe,
+			Panics:     md.Panics && d.TraitName == "", // a trait's method is also called through its witness table
 			Name:       md.Name,
 			OwnerType:  target,
 			TraitName:  traitName,

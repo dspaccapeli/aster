@@ -9,7 +9,7 @@ Some names you might expect to find here are built into the compiler instead:
 | Name | Where it lives |
 | :--- | :--- |
 | `Slice<T>`, `str`, `Ptr<T>`, primitives | Built-in types. `Slice<T>` has `.len()`, `.get(i) -> Option<T>` (for `T: Clone`), and unsafe `.as_ptr()`. `Ptr<T>` is an unchecked pointer: `Ptr<T>.alloc(n)`, `ptr_mut(inout x)`, `.add`, `.take` and the like need `unsafe`; `Ptr<T>.null()` and `.is_null()` do not. `Ptr<unit>` is an opaque one, C's `void*`. See SPEC §3.6 |
-| `panic(msg)` | Compiler intrinsic, lowers to `aster_panic` |
+| `panic(msg)` | Compiler intrinsic. Prints `msg` with the line that called the function it is in, and its own line, and aborts (SPEC §5.3) |
 | `Drop` | Special-cased trait; `impl Drop for T` schedules `drop` at scope exit |
 | `Sendable` | Built-in trait that the compiler works out: whether a value may be used from another thread (SPEC §6.3) |
 | `Eq`, `Clone`, `Hash` | Built-in traits. A struct or enum has them, and `core.Display`, when everything it holds does, or implements them itself. `Hash` is seeded per run (SPEC §6.1) |
@@ -372,7 +372,8 @@ fn never_panics() {
 }
 ```
 
-When one fails, `aster test` looks for smaller values that fail the same way, and shows them in the order they were made:
+When one fails, `aster test` looks for smaller values that fail the same way, and shows them in the order they were made
+(the stack trace that follows is left out here):
 
 ```
 FAIL  cart :: never_panics (20.2ms)

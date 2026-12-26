@@ -12,6 +12,7 @@ import (
 	"aster-lang/internal/driver"
 	"aster-lang/internal/lsp"
 	"aster-lang/internal/pkg"
+	"aster-lang/internal/trace"
 )
 
 const version = "aster v0.0.9"
@@ -215,6 +216,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runLSPCmd(args[1:], os.Stdin, stdout, stderr)
 	case "env":
 		return runEnvCmd(args[1:], stdout, stderr)
+	case "trace": // not in the usage text: only programs that panic start it
+		if err := trace.Print(stderr, args[1:]); err != nil {
+			return 1 // the panic's message is what counts
+		}
+		return 0
 	default:
 		fmt.Fprintf(stderr, "error: unknown command %q\n", cmd)
 		usage(stderr)
@@ -235,6 +241,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 2
 	}
+	opts.Tracer = self
 
 	info, statErr := os.Stat(target)
 	isDir := statErr == nil && info.IsDir()
@@ -380,6 +387,7 @@ func runTestCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	topts.Stdout = stdout
+	topts.Build.Tracer = self
 	summary, err := driver.RunTests(target, topts)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
@@ -472,6 +480,11 @@ func runEnvCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// self is this program, which the programs it builds start to print a stack trace. Only main sets it: in a test of this
+// package, the program is the test.
+var self string
+
 func main() {
+	self, _ = os.Executable()
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }

@@ -19,8 +19,8 @@ import (
 const beAster = "ASTER_TEST_BE_ASTER"
 
 func TestMain(m *testing.M) {
-	if os.Getenv(beAster) == "1" {
-		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	if os.Getenv(beAster) == "1" || len(os.Args) > 1 && os.Args[1] == "trace" { // which a program that panics starts
+		main()
 	}
 	os.Exit(m.Run())
 }
@@ -141,6 +141,45 @@ func TestStandaloneBinaryRunsStdProgram(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(env["ASTER_STD"], "vec", "vec.aster")); err != nil {
 		t.Errorf("std was not unpacked: %v", err)
+	}
+}
+
+// A program that panics starts the compiler that built it, to print a stack trace.
+func TestStackTraceFromCommandLine(t *testing.T) {
+	needCC(t)
+	aster, dir, cache := standaloneAster(t), filepath.Join(t.TempDir(), "a directory"), t.TempDir()
+	const src = `fn half(n: i32) -> i32 {
+    if n % 2 != 0 { panic("odd") }
+    return n / 2
+}
+
+fn quarter(n: i32) -> i32 {
+    return half(half(n))
+}
+`
+	writeFile(t, filepath.Join(dir, "code", "main.aster"), src+"\nfn main() {\n    let n = quarter(6)\n}\n")
+	writeFile(t, filepath.Join(dir, "code", "main_test.aster"), src+"\n@test\nfn quarters() {\n    let n = quarter(6)\n}\n")
+	for _, tt := range []struct{ args, want string }{
+		{"run code/main.aster", `panic at main.aster:7: odd
+  in main.aster:2
+called from:
+  main.aster:7   quarter
+  main.aster:11  main
+`},
+		{"run --release code/main.aster", "panic at main.aster:7: odd\n  in main.aster:2\n"},
+		{"test code/main_test.aster", `panic at main_test.aster:7: odd
+  in main_test.aster:2
+called from:
+  main_test.aster:7   quarter
+  main_test.aster:12  quarters
+`},
+	} {
+		out, _ := asterCmd(aster, dir, cache, strings.Fields(tt.args)...).CombinedOutput()
+		_, got, _ := strings.Cut(string(out), "panic at ")
+		got = "panic at " + strings.ReplaceAll(got, "\n    ", "\n") // `aster test` indents what a test printed
+		if !strings.HasPrefix(got, tt.want) || strings.Contains(got, "called from") != strings.Contains(tt.want, "called from") {
+			t.Errorf("aster %s: got\n%swant\n%s", tt.args, out, tt.want)
+		}
 	}
 }
 

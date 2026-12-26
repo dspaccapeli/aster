@@ -137,10 +137,20 @@ static inline AsterStr aster_str_lit(const char* ptr, size_t len) {
 /* What a panic in this header calls it. __FILE__ would say where the runtime was when the object was compiled. */
 #define ASTER_RUNTIME_FILE "runtime/runtime.h"
 
+/* Ends the program after the message of a panic at line of file. */
+#ifdef ASTER_TRACE
+/* A dev build prints the calls that led there. Its main function says first which compiler finds them, and where the
+   project is. */
+_Noreturn void aster_abort(const char* file, int line);
+void aster_trace_with(const char* aster, const char* root);
+#else
+#define aster_abort(file, line) abort()
+#endif
+
 _Noreturn static inline void aster_panic(const char* msg, const char* file, int line) {
     fflush(stdout);
     fprintf(stderr, "panic at %s:%d: %s\n", file, line, msg);
-    abort();
+    aster_abort(file, line);
 }
 
 /* Returns idx once checked, so generated code evaluates an index expression exactly once. */
@@ -148,7 +158,7 @@ static inline size_t aster_bounds_check(size_t idx, size_t len, const char* file
     if (idx >= len) {
         fflush(stdout);
         fprintf(stderr, "panic at %s:%d: index %zu out of bounds (len %zu)\n", file, line, idx, len);
-        abort();
+        aster_abort(file, line);
     }
     return idx;
 }
@@ -165,12 +175,15 @@ _Noreturn static inline void aster_panic_str(AsterStr msg, const char* file, int
     aster_panic(aster_str_ptr(&msg), file, line);
 }
 
+/* panic(msg) at line in_line of a function that was called from line, or from C if file is NULL. */
+_Noreturn void aster_panic_in(AsterStr msg, const char* file, int line, const char* in_file, int in_line);
+
 /* Checks slice sub-range lo..hi against len, returning hi - lo. */
 static inline size_t aster_slice_range_check(size_t lo, size_t hi, size_t len, const char* file, int line) {
     if (lo > hi || hi > len) {
         fflush(stdout);
         fprintf(stderr, "panic at %s:%d: slice bounds %zu..%zu out of range for length %zu\n", file, line, lo, hi, len);
-        abort();
+        aster_abort(file, line);
     }
     return hi - lo;
 }

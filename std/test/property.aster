@@ -37,6 +37,8 @@ const I64_MIN: i64 = -9223372036854775807 - 1
 const I64_MAX: i64 = 9223372036854775807
 const U64_MAX: u64 = 18446744073709551615
 
+const IS_FALSE = "the property is false" // `aster test` knows a false property by this, wherever it says so
+
 // Runs prop on generated values, `runs` times, and fails the test if it returns false or panics. The values are the same each
 // time the test runs. Later runs make longer texts and lists than earlier ones.
 //
@@ -62,7 +64,8 @@ pub fn check(runs: usize, prop: fn(inout Gen) -> bool) {
                 record.add(RUN_NUMBER).write(run as u64 + 1)
                 var size: u64 = 0 // the first run makes the simplest values
                 if run > 0 { size = 1 + run as u64 * 20 / runs as u64 }
-                try(record, Gen.new(record, mode, vec.Vec.new(), size, (run as u64).wrapping_mul(GOLDEN).wrapping_add(nth)), prop)
+                let g = Gen.new(record, mode, vec.Vec.new(), size, (run as u64).wrapping_mul(GOLDEN).wrapping_add(nth))
+                if !holds(record, sink g, prop) { panic(IS_FALSE) }
             }
         } else if record.add(CHECK).read() == nth {
             var start = vec.Vec<u64>.new()
@@ -71,8 +74,8 @@ pub fn check(runs: usize, prop: fn(inout Gen) -> bool) {
             }
             if mode == SHRINK {
                 shrink(record, sink start, prop)
-            } else {
-                try(record, Gen.new(record, mode, sink start, 0, 0), prop)
+            } else if !holds(record, Gen.new(record, mode, sink start, 0, 0), prop) {
+                panic(IS_FALSE)
             }
             aster_test_done()
         }
@@ -80,14 +83,13 @@ pub fn check(runs: usize, prop: fn(inout Gen) -> bool) {
     }
 }
 
-unsafe fn try(record: Ptr<u64>, sink made: Gen, prop: fn(inout Gen) -> bool) {
+unsafe fn holds(record: Ptr<u64>, sink made: Gen, prop: fn(inout Gen) -> bool) -> bool {
     var g = made
     record.add(LEN).write(0)
     record.add(ACTIVE).write(1)
-    if !prop(inout g) {
-        panic("the property is false")
-    }
+    if !prop(inout g) { return false } // ACTIVE stays 1, as when prop panics
     record.add(ACTIVE).write(0)
+    return true
 }
 
 // --- Shrinking ---
@@ -109,7 +111,7 @@ impl Shrinker {
             list.extend(start[0..from])
             list.extend(middle)
             list.extend(start[to..start.len()])
-            try(self.record, Gen.new(self.record, SHRINK, sink list, 0, 0), prop)
+            if !holds(self.record, Gen.new(self.record, SHRINK, sink list, 0, 0), prop) { panic(IS_FALSE) }
         }
         self.next += 1
     }
@@ -233,6 +235,9 @@ impl Gen {
 
     // An index of something with this length.
     pub fn index(inout self, len: usize) -> usize {
+        if len == 0 {
+            panic("Gen.index: there is nothing to choose from")
+        }
         let v = self.place(len)
         self.show("index", v)
         return v
@@ -248,6 +253,9 @@ impl Gen {
     pub fn text(inout self, letters: str) -> str {
         var b = core.Builder.new()
         while self.more() {
+            if letters.len() == 0 {
+                panic("Gen.text: there is nothing to choose from")
+            }
             var from = self.place(letters.len())
             while from > 0 && is_inside(letters[from]) { from -= 1 }
             var to = from + 1
@@ -260,9 +268,6 @@ impl Gen {
     }
 
     fn place(inout self, len: usize) -> usize {
-        if len == 0 {
-            panic("Gen: there is nothing to choose from")
-        }
         let random = self.below(len as u64)
         return self.choose(len as u64 - 1, random) as usize
     }

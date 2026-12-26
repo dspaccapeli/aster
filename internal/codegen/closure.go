@@ -130,6 +130,7 @@ func (e *Emitter) emitClosureBody(eid ast.ExprID, ex ast.Expr, ret *types.Type) 
 		e.emitDropOps(e.drops.LambdaDrops[eid])
 		return
 	}
+	e.emitLineDirective(e.file.Exprs[ex.RHS].Span) // a block has those of its statements
 	if vref, ok := e.returnsVariantInPlace(ex.RHS, ret); ok {
 		e.renderOpaqueVariantAt(ex.RHS, e.file.Exprs[ex.RHS], vref, "out_ret")
 		e.flushPreStmts()
@@ -420,6 +421,7 @@ func (e *Emitter) renderNamedFn(sig *types.FnSig, t *types.Type) string {
 		ps[i] = types.ParamInfo{Mode: p.Mode, Name: fmt.Sprintf("a%d", i), Type: p.Type}
 		args[i] = MangleLocal(ps[i].Name)
 	}
+	args = append(args, noCallLine(sig)...)
 	params, prologue := e.closureParams(ps)
 	call := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
 	if sig.Return == types.Unit {
@@ -432,6 +434,32 @@ func (e *Emitter) renderNamedFn(sig *types.FnSig, t *types.Type) string {
 		return fmt.Sprintf("((AsterOwnedClosure){ (void (*)(void))%s, NULL, NULL })", name)
 	}
 	return fmt.Sprintf("((AsterClosure){ (void (*)(void))%s, NULL })", name)
+}
+
+// cFnPointer is a function used by its name as a C function pointer. One whose panics name the line of the call has
+// parameters that the pointer's type does not have, so C calls it through a wrapper. Every package that needs it has one, of
+// which the linker keeps the first: a function has one address.
+func (e *Emitter) cFnPointer(sig *types.FnSig) string {
+	sym := e.fnCSymbol(sig)
+	if !sig.CallLine() {
+		return sym
+	}
+	name := "aster_CP_" + strings.TrimPrefix(sym, "aster_")
+	if e.wrappers[name] {
+		return name
+	}
+	e.wrappers[name] = true
+	plain := *sig
+	plain.Panics = false
+	ret, params, names := e.fnParts(&plain, false)
+	list := strings.Join(params, ", ")
+	if list == "" {
+		list = "void"
+	}
+	proto := fmt.Sprintf("__attribute__((weak)) %s %s(%s)", ret, name, list)
+	fmt.Fprintf(&e.wrapProtos, "%s;\n", proto)
+	fmt.Fprintf(&e.wrapDefs, "%s {\n    %s%s(%s);\n}\n\n", proto, returning(ret), sym, strings.Join(append(names, noCallLine(sig)...), ", "))
+	return name
 }
 
 // unpackHidden gives a closure's function the descriptors and witness tables of the generic function it is written in,

@@ -2,6 +2,7 @@ package codegen
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -116,4 +117,53 @@ func MangleBuiltinGeneric(base string, argsC ...string) string {
 		name += "_" + sanitizeIdent(a)
 	}
 	return name
+}
+
+// ParseSymbol returns the path of the package that a function's symbol names, and whether it is that of a closure's body,
+// aster_lam_<package>_<number>. The path is "" if the symbol is not of a function or closure of Aster.
+func ParseSymbol(symbol string) (pkgPath string, closure bool) {
+	s, ok := strings.CutPrefix(symbol, "aster_")
+	if !ok {
+		return "", false
+	}
+	if pkgPath, rest := cutPkgName(s); strings.HasPrefix(rest, "_F_") || strings.HasPrefix(rest, "_M_") {
+		return pkgPath, false
+	}
+	if s, ok = strings.CutPrefix(s, "lam_"); ok {
+		pkgPath, rest := cutPkgName(s)
+		if _, err := strconv.ParseUint(strings.TrimPrefix(rest, "_"), 10, 64); err == nil {
+			return pkgPath, true
+		}
+	}
+	return "", false
+}
+
+// cutPkgName undoes SanitizePkgName at the start of s, and returns what follows.
+func cutPkgName(s string) (pkgPath, rest string) {
+	var sb strings.Builder
+	for s != "" {
+		n := 2
+		switch {
+		case s[0] != '_':
+			sb.WriteByte(s[0])
+			n = 1
+		case strings.HasPrefix(s, "_s"):
+			sb.WriteByte('/')
+		case strings.HasPrefix(s, "__"):
+			sb.WriteByte('_')
+		case strings.HasPrefix(s, "_x") && len(s) >= 4:
+			ch, _ := strconv.ParseUint(s[2:4], 16, 8)
+			sb.WriteByte(byte(ch))
+			n = 4
+		default:
+			return sb.String(), s
+		}
+		s = s[n:]
+	}
+	return sb.String(), ""
+}
+
+// IsSymbolOf reports whether symbol, that of a function or method of Aster, is of one with this name.
+func IsSymbolOf(symbol, name string) bool {
+	return strings.HasSuffix(symbol, "_"+sanitizeIdent(name))
 }

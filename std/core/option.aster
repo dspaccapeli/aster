@@ -28,7 +28,10 @@ impl<T> Option<T> {
     }
 
     pub fn unwrap(sink self) -> T {
-        return self.expect("Option.unwrap: called on None")
+        match sink self {
+            Option.Some(v) => { return v }
+            Option.None => { panic("Option.unwrap: called on None") }
+        }
     }
 
     pub fn unwrap_or(sink self, sink fallback: T) -> T {
@@ -87,7 +90,10 @@ impl<T, E> Result<T, E> {
     }
 
     pub fn unwrap(sink self) -> T {
-        return self.expect("Result.unwrap: called on Err")
+        match sink self {
+            Result.Ok(v) => { return v }
+            Result.Err(_) => { panic("Result.unwrap: called on Err") }
+        }
     }
 
     pub fn unwrap_or(sink self, sink fallback: T) -> T {

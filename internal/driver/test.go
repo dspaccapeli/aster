@@ -20,6 +20,7 @@ type TestOptions struct {
 	Filter  string        // optional substring filter on test name or "<pkg>/<name>"
 	Verbose bool          // print stdout/stderr for passing tests too
 	Timeout time.Duration // per-test timeout (defaults to 30s)
+	Shrink  time.Duration // how long to look for smaller values that make a test fail (defaults to shrinkTime)
 	Jobs    int           // parallel test workers (defaults to runtime.NumCPU())
 	Stdout  io.Writer     // output sink (defaults to os.Stdout)
 }
@@ -58,6 +59,9 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 30 * time.Second
+	}
+	if opts.Shrink <= 0 {
+		opts.Shrink = shrinkTime(opts.Build.Sanitizer)
 	}
 	if opts.Jobs <= 0 {
 		opts.Jobs = runtime.NumCPU()
@@ -111,7 +115,7 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 			}
 		}
 
-		results := runTestBinaryParallel(binPath, tgt.label, selected, opts.Timeout, shrinkTime(opts.Build.Sanitizer), opts.Jobs)
+		results := runTestBinaryParallel(binPath, tgt.label, selected, opts.Timeout, opts.Shrink, opts.Jobs)
 		_ = os.RemoveAll(tmpDir)
 
 		for _, r := range results {

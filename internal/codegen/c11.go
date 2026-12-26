@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -21,8 +22,7 @@ type Emitter struct {
 	drops   *borrow.DropPlan
 	file    *ast.File
 	fnState
-	tmpID    int
-	lastFile string
+	tmpID int
 	// sourceName returns what panics call a file, if not its path.
 	sourceName func(path string) string
 	loops      []*loopCtx      // enclosing loops, innermost last
@@ -65,7 +65,6 @@ type Emitter struct {
 type fnState struct {
 	sb        *strings.Builder
 	indent    int
-	lastLine  int
 	curFn     *types.FnSig
 	ptrParams map[string]bool // params passed as pointer (inout or non-Copy let)
 	preStmts  []string        // statements hoisted before the current statement
@@ -109,23 +108,24 @@ func EmitC11(pkgName string, fs *diag.FileSet, checked *types.CheckedFile, drops
 	e := newEmitter(pkgName, fs, checked, drops)
 	e.emitFile()
 	e.emitCCalls(nil, nil)
-	return e.sb.String()
+	return markLines(e.sb.String())
 }
 
 // EmitPackage generates a separate C11 header (pkg.h) and implementation (pkg.c) for a package, and notes in iface, the
 // package's interface, which packages the header mentions. If perType, the package makes a version of the generic
-// functions it calls per type, and lists its own in iface so that others can.
-func EmitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
-	return emitPackage(p, iface, perType, fs, checked, drops, isMainPkg, false)
+// functions it calls per type, and lists its own in iface so that others can. If tracer is not "", it is the compiler's
+// program, which the main function has panics start to print a stack trace.
+func EmitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg bool) (string, string) {
+	return emitPackage(p, iface, perType, tracer, fs, checked, drops, isMainPkg, false)
 }
 
 // EmitTestPackage generates a package header and implementation with a test-runner main() that
 // dispatches every @test function via --list, --run <name>, or sequentially when invoked with no args.
-func EmitTestPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
-	return emitPackage(p, iface, perType, fs, checked, drops, false, true)
+func EmitTestPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan) (string, string) {
+	return emitPackage(p, iface, perType, tracer, fs, checked, drops, false, true)
 }
 
-func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
+func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer string, fs *diag.FileSet, checked *types.CheckedFile, drops *borrow.DropPlan, isMainPkg, isTestPkg bool) (string, string) {
 	if drops == nil {
 		drops = borrow.NewDropPlan()
 	}
@@ -264,6 +264,7 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.Fi
 		c.line("aster_argc = argc;")
 		c.line("aster_argv = argv;")
 		c.line("aster_hash_init();")
+		c.traceWith(tracer, p.SourceRoot)
 		c.line("if (argc == 2 && strcmp(argv[1], \"--list\") == 0) {")
 		c.indent++
 		for _, t := range tests {
@@ -298,6 +299,7 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.Fi
 			c.line("aster_argc = argc;")
 			c.line("aster_argv = argv;")
 			c.line("aster_hash_init();")
+			c.traceWith(tracer, p.SourceRoot)
 			if mainSig.Return == types.Unit {
 				c.line("%s();", mangled)
 				c.line("return 0;")
@@ -335,7 +337,13 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, fs *diag.Fi
 	h.sb.WriteString(decls)
 	h.sb.WriteString(c.bodyProtos.String())
 	h.line("#endif // %s", guard)
-	return h.sb.String(), c.sb.String()
+	return h.sb.String(), markLines(c.sb.String())
+}
+
+func (e *Emitter) traceWith(tracer, root string) {
+	if root, err := filepath.Abs(root); err == nil && tracer != "" {
+		e.line("aster_trace_with(%s, %s);", quoteCString(tracer), quoteCString(root))
+	}
 }
 
 // splitTypes divides the package's types into those that its header has to define, for the pub types and for the
@@ -795,6 +803,7 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 	if sig == nil || d.Body == ast.NoStmt {
 		return
 	}
+	e.emitLineDirective(d.Span)
 	e.curFn = sig
 	e.tparams = sig.TypeParams
 	e.ptrParams = make(map[string]bool)
@@ -999,7 +1008,7 @@ func (e *Emitter) fnParts(sig *types.FnSig, isExtern bool) (ret string, params, 
 			add(e.cParamType(p, false), MangleLocal(p.Name))
 		}
 	}
-	if sig.Borrow {
+	if sig.CallLine() {
 		add("const char*", "_file")
 		add("int", "_line")
 	}
@@ -1026,11 +1035,38 @@ func (e *Emitter) emitLineDirective(sp diag.Span) {
 		return
 	}
 	pos := e.fs.Position(sp)
-	if pos.Line <= 0 || pos.Line == e.lastLine && pos.File == e.lastFile {
+	if pos.Line <= 0 {
 		return
 	}
-	e.lastLine, e.lastFile = pos.Line, pos.File
 	fmt.Fprintf(e.sb, "#line %d %s\n", pos.Line, quoteCString(pos.File))
+}
+
+// markLines repeats the #line directive of a statement before every line of C that the statement became. The C compiler
+// counts on from a directive, which would lead debuggers and stack traces to the lines below the statement. What comes after
+// a function, up to the next directive, is in no file of Aster.
+func markLines(c string) string {
+	var sb strings.Builder
+	again, first := "", false
+	for line := range strings.Lines(c) {
+		if strings.HasPrefix(line, "#line ") {
+			n, file, _ := strings.Cut(strings.TrimPrefix(line, "#line "), " ")
+			again, first = "", true
+			if strings.HasSuffix(file, ".aster\"\n") {
+				again = "#line " + n + "\n"
+			}
+		} else {
+			if !first {
+				sb.WriteString(again)
+			}
+			first = false
+		}
+		sb.WriteString(line)
+		if line == "}\n" && again != "" {
+			sb.WriteString("#line 1 \"<generated>\"\n")
+			again = ""
+		}
+	}
+	return sb.String()
 }
 
 // beforeShadow evaluates rhs into a temporary first when it mentions the variable that its let is about to declare: in C
@@ -1250,6 +1286,27 @@ func (e *Emitter) panicLoc(eid ast.ExprID) string {
 	if e.curFn != nil && e.curFn.Borrow {
 		return "_file, _line"
 	}
+	return e.lineOf(eid)
+}
+
+// callLine is what a call at eid of sig passes after its arguments: the line it is at, if sig's panics name it.
+func (e *Emitter) callLine(sig *types.FnSig, eid ast.ExprID) []string {
+	if sig == nil || !sig.CallLine() {
+		return nil
+	}
+	return []string{e.panicLoc(eid)}
+}
+
+// noCallLine is what a call that is not at a line of Aster passes instead, such as that of a function used as a value.
+func noCallLine(sig *types.FnSig) []string {
+	if !sig.CallLine() {
+		return nil
+	}
+	return []string{"NULL, 0"}
+}
+
+// lineOf renders the file and line that expression eid is at, as panicLoc says.
+func (e *Emitter) lineOf(eid ast.ExprID) string {
 	if e.fs != nil {
 		if pos := e.fs.Position(e.file.Exprs[eid].Span); pos.Line > 0 {
 			name := pos.File
@@ -1665,7 +1722,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return e.renderNamedFn(fnSig, e.checked.ExprTypes[eid])
 		}
 		if fnSig, ok := e.checked.CFnPointers[eid]; ok {
-			return e.fnCSymbol(fnSig)
+			return e.cFnPointer(fnSig)
 		}
 		if e.ptrParams[ex.Text] {
 			return fmt.Sprintf("(*%s)", MangleLocal(ex.Text))
@@ -1724,7 +1781,7 @@ func (e *Emitter) renderValue(eid ast.ExprID) string {
 			return e.renderNamedFn(fnSig, e.checked.ExprTypes[eid]) // pkg.name used as a value
 		}
 		if fnSig, ok := e.checked.CFnPointers[eid]; ok {
-			return e.fnCSymbol(fnSig)
+			return e.cFnPointer(fnSig)
 		}
 		if bt := e.checked.ExprTypes[ex.LHS]; opaque(bt) {
 			return e.fieldPlace(bt, e.renderExpr(ex.LHS), ex.Text)
@@ -2002,6 +2059,9 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 	}
 	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 		argStr := e.renderExpr(ex.Args[0])
+		if e.curFn != nil && e.curFn.Panics && !e.curFn.Borrow {
+			return fmt.Sprintf("aster_panic_in(%s, _file, _line, %s)", argStr, e.lineOf(eid))
+		}
 		return fmt.Sprintf("aster_panic_str(%s, %s)", argStr, e.panicLoc(eid))
 	}
 	if method, ok := strings.CutPrefix(e.checked.BuiltinMethods[eid], "int."); ok {
@@ -2046,10 +2106,10 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 		if mSig.Generic != nil {
 			g = mSig.Generic
 		}
-		return e.genericCall(g, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...))
+		return e.genericCall(g, e.checked.GenericCalls[eid], append([]ast.ExprID{callee.LHS}, ex.Args...), e.callLine(g, eid)...)
 	}
 	if mSig, ok := e.checked.MethodCalls[eid]; ok && e.callsGeneric(mSig) {
-		return e.genericCall(mSig.Generic, mSig.TypeArgs, append([]ast.ExprID{callee.LHS}, ex.Args...))
+		return e.genericCall(mSig.Generic, mSig.TypeArgs, append([]ast.ExprID{callee.LHS}, ex.Args...), e.callLine(mSig, eid)...)
 	}
 	if mSig, ok := e.checked.MethodCalls[eid]; ok {
 		ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
@@ -2057,23 +2117,23 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr) string {
 			p := sigParam(mSig, i)
 			return e.renderCallArg(ids[i], p, false), e.cParamType(p, false)
 		})
-		return fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(args, ", "))
+		return fmt.Sprintf("%s(%s)", e.fnCSymbol(mSig), strings.Join(append(args, e.callLine(mSig, eid)...), ", "))
 	}
 	sig := e.checked.PkgFnCalls[eid]
 	if sig == nil {
 		sig = e.checked.Fns[callee.Text]
 	}
 	if targs, isGen := e.checked.GenericCalls[eid]; isGen {
-		return e.genericCall(sig, targs, ex.Args)
+		return e.genericCall(sig, targs, ex.Args, e.callLine(sig, eid)...)
 	}
 	if e.callsGeneric(sig) {
-		return e.genericCall(sig.Generic, sig.TypeArgs, ex.Args) // a static method, such as Vec<T>.new()
+		return e.genericCall(sig.Generic, sig.TypeArgs, ex.Args, e.callLine(sig, eid)...) // a static method, such as Vec<T>.new()
 	}
 	ext := isForeign(sig)
 	args := e.renderOrdered(ex.Args, func(i int) (string, string) {
 		return e.renderCallArg(ex.Args[i], sig.Params[i], ext), e.cParamType(sig.Params[i], ext)
 	})
-	return fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(args, ", "))
+	return fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(append(args, e.callLine(sig, eid)...), ", "))
 }
 
 func quoteCString(s string) string {
@@ -2131,10 +2191,11 @@ func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
 		val = e.renderExpr(s.Expr)
 	} else if e.callsGeneric(acc) {
 		sliceT = acc.Return
-		val = e.genericCall(acc.Generic, acc.TypeArgs, []ast.ExprID{s.Expr})
+		val = e.genericCall(acc.Generic, acc.TypeArgs, []ast.ExprID{s.Expr}, e.callLine(acc, s.Expr)...)
 	} else {
 		sliceT = acc.Return
-		val = fmt.Sprintf("%s(%s)", e.fnCSymbol(acc), e.renderCallArg(s.Expr, acc.Params[0], false))
+		args := append([]string{e.renderCallArg(s.Expr, acc.Params[0], false)}, e.callLine(acc, s.Expr)...)
+		val = fmt.Sprintf("%s(%s)", e.fnCSymbol(acc), strings.Join(args, ", "))
 	}
 	elem := e.checked.StmtTypes[sid]
 	e.flushPreStmts()

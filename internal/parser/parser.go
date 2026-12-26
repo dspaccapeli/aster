@@ -14,6 +14,7 @@ type Parser struct {
 	pos            int
 	diags          *diag.Bag
 	allowStructLit bool
+	panics         bool // the function or closure being parsed has called `panic` so far
 }
 
 func Parse(fileID int, toks []lexer.Token, diags *diag.Bag) *ast.File {

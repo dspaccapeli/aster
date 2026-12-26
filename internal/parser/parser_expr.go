@@ -85,6 +85,9 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 			}
 			p.allowStructLit = prev
 			rp, _ := p.expect(lexer.RParen)
+			if fn := p.file.Exprs[lhs]; fn.Kind == ast.ExprIdent && fn.Text == "panic" {
+				p.panics = true
+			}
 			lhs = p.file.AddExpr(ast.Expr{
 				Kind:     ast.ExprCall,
 				Span:     p.file.Exprs[lhs].Span.To(rp.Span),
@@ -388,6 +391,7 @@ func (p *Parser) parseCapturingLambda() ast.ExprID {
 // Parameter types and modes are optional here; the checker takes them from the callable type expected where the
 // closure is written.
 func (p *Parser) parseLambda() ast.ExprID {
+	defer func(outer bool) { p.panics = outer }(p.panics)
 	tok := p.cur()
 	var params []ast.LambdaParam
 	if tok.Kind == lexer.OrOr {

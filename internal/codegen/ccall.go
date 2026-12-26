@@ -33,7 +33,6 @@ func (e *Emitter) emitCCalls(libs []pkg.CLibrary, localHeaders []string) {
 		return
 	}
 	e.sb.WriteString("\n#line 1 \"<C headers>\"\n")
-	e.lastLine, e.lastFile = 0, ""
 	// Diagnose old-style declarations in regular headers, including those used by macros.
 	e.line(`#pragma GCC diagnostic error "-Wstrict-prototypes"`)
 	for _, h := range []string{"ctype", "errno", "fenv", "inttypes", "locale", "math", "signal", "wchar", "wctype"} {
@@ -136,7 +135,6 @@ func (e *Emitter) emitCCall(sig *types.FnSig) {
 	default:
 		body = "return " + call + ";"
 	}
-	e.lastLine = 0
 	e.emitLineDirective(sig.Span)
 	e.line("%s %s(%s) {", ret, e.fnCSymbol(sig), strings.Join(params, ", "))
 	// In C11 an unprototyped function type is compatible with both R(void) and R(int).
@@ -144,11 +142,9 @@ func (e *Emitter) emitCCall(sig *types.FnSig) {
 	// A call may drop return qualifiers, so the assertion also checks qualified result types.
 	// Macros may have no function type to test, but the C compiler still checks their expansion.
 	e.line("#ifndef %s", sig.Name)
-	e.lastLine = 0
 	e.emitLineDirective(sig.Span)
 	e.line("typedef __typeof__(%s) AsterCResult; ASTER_C_REQUIRE_PROTOTYPE(%s, AsterCResult);", call, sig.Name)
 	e.line("#endif")
-	e.lastLine = 0
 	e.emitLineDirective(sig.Span)
 	e.line("%s }", body)
 }

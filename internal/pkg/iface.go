@@ -147,6 +147,7 @@ type FnIface struct {
 	Return     string           `json:"return"`
 	Unsafe     bool             `json:"unsafe,omitempty"`
 	Extern     bool             `json:"extern,omitempty"`
+	Panics     bool             `json:"panics,omitempty"` // calls `panic` itself
 	Borrow     bool             `json:"borrow,omitempty"` // a `borrow [i]` accessor
 	View       bool             `json:"view,omitempty"`   // a `borrow name` accessor
 }

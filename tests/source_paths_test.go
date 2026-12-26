@@ -149,7 +149,8 @@ func TestSharedCodeAcrossCheckouts(t *testing.T) {
 			wantPanics := func(program string, coreLine int) {
 				t.Helper()
 				for arg, want := range map[string]string{
-					"std":            fmt.Sprintf("std/vec/vec.aster:%d: Vec.remove", lineOf(t, readFile(t, "../std/vec/vec.aster"), `"Vec.remove: index`)),
+					"std": fmt.Sprintf("app/main.aster:%d: Vec.remove: index out of bounds\n  in std/vec/vec.aster:%d\n",
+						lineOf(t, panicProgram, "v.remove(7)"), lineOf(t, readFile(t, "../std/vec/vec.aster"), `"Vec.remove: index`)),
 					"std C":          fmt.Sprintf("std/core/core.c:%d: Builder is too large", coreLine),
 					"runtime header": fmt.Sprintf("runtime/runtime.h:%d: out of memory", lineOf(t, readFile(t, "../runtime/runtime.h"), `"out of memory"`)),
 					"locked":         "@acme/lib/lib.aster:5: index 7 out of bounds",
@@ -491,7 +492,7 @@ func TestLockedCodeWithOldCCompiler(t *testing.T) {
 	opts.GlobalCacheDir, opts.CC = cache, old
 	rep := fromCheckout(t, panicProject(t, cache), "", opts)
 	for arg, want := range map[string]string{
-		"std":            "std/vec/vec.aster:",
+		"std":            fmt.Sprintf("app/main.aster:%d: Vec.remove: index out of bounds\n  in std/vec/vec.aster:", lineOf(t, panicProgram, "v.remove(7)")),
 		"std C":          filepath.Join(cache, "toolchain") + "/",
 		"runtime header": "runtime/runtime.h:",
 		"locked":         "@acme/lib/lib.aster:5: index 7 out of bounds",

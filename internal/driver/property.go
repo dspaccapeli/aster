@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -58,11 +59,11 @@ func runTest(binPath, name, record string, timeout, shrink time.Duration) TestCa
 	}
 }
 
-func runTestProcess(binPath, name, record string, timeout time.Duration) (out string, err error, timedOut bool) {
+func runTestProcess(binPath, name, record string, timeout time.Duration, env ...string) (out string, err error, timedOut bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binPath, "--run", name)
-	cmd.Env = append(os.Environ(), "ASTER_TEST_RECORD="+record)
+	cmd.Env = append(append(os.Environ(), "ASTER_TEST_RECORD="+record), env...)
 	b, err := cmd.CombinedOutput()
 	return string(b), err, errors.Is(ctx.Err(), context.DeadlineExceeded)
 }
@@ -75,6 +76,9 @@ func shrinkFailure(binPath, name, record string, rec []uint64, out string, err e
 	again := func(mode, attempt uint64, timeout time.Duration) (string, error, bool) {
 		if err := writeRecord(record, mode, check, attempt, best); err != nil {
 			return "", nil, false
+		}
+		if mode == modeShrink {
+			return runTestProcess(binPath, name, record, timeout, "ASTER_TRACE=0") // its output is not shown
 		}
 		return runTestProcess(binPath, name, record, timeout)
 	}
@@ -112,14 +116,29 @@ func shrinkFailure(binPath, name, record string, rec []uint64, out string, err e
 
 var (
 	panicPlace = regexp.MustCompile(`(?m)^panic at (.*?:\d+): `)
+	panicIn    = regexp.MustCompile(`(?m)^  in (.*:\d+)$`) // the line after the message, if the first one names a call
 	sanSummary = regexp.MustCompile(`(?m)^SUMMARY: \S+ \S+`)
 )
 
-// failureKind tells apart the ways a test can fail, without the values that a message has: by where it panicked, or else by
-// what the sanitizer or the system says.
+// failureKind tells apart the ways a test can fail, without the values that a message has: by the line of the program where it
+// panicked, or else by what the sanitizer or the system says.
 func failureKind(out string, err error) string {
-	if all := panicPlace.FindAllStringSubmatch(out, -1); all != nil {
-		return all[len(all)-1][1]
+	if all := panicPlace.FindAllStringSubmatchIndex(out, -1); all != nil {
+		last := all[len(all)-1]
+		msg := out[last[1]:]
+		if strings.HasPrefix(msg, "the property is false\n") { // std/test/property.aster says so at several lines
+			return "false"
+		}
+		place := out[last[2]:last[3]]
+		ins := panicIn.FindAllStringSubmatch(msg, -1)
+		if ins == nil {
+			return place
+		}
+		in := ins[len(ins)-1][1]
+		if strings.HasPrefix(in, "std/") || strings.HasPrefix(in, "@") {
+			return place + " in " + in // each call of a library's function, such as unwrap, can be a mistake of its own
+		}
+		return in // the same mistake, whichever call led there
 	}
 	if s := sanSummary.FindString(out); s != "" {
 		return s
