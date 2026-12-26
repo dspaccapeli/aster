@@ -28,7 +28,7 @@ func TestCLIHelpAndVersion(t *testing.T) {
 }
 
 func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
-	target, opts, err := parseArgs("build", []string{"--release", "--sanitizer=undefined", "-o", "outbin", "examples/hello.aster"})
+	target, opts, _, err := parseArgs("build", []string{"--release", "--sanitizer=undefined", "-o", "outbin", "examples/hello.aster"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -36,7 +36,7 @@ func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
 		t.Fatalf("unexpected parse result: target=%q opts=%+v", target, opts)
 	}
 
-	rTarget, rOpts, err := parseArgs("run", []string{"examples/hello.aster", "--", "--flag", "arg1"})
+	rTarget, rOpts, _, err := parseArgs("run", []string{"examples/hello.aster", "--", "--flag", "arg1"})
 	if err != nil {
 		t.Fatalf("run -- args error: %v", err)
 	}
@@ -44,14 +44,14 @@ func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
 		t.Fatalf("unexpected run args: target=%q args=%v", rTarget, rOpts.Args)
 	}
 	for _, cmd := range []string{"build", "run", "check"} {
-		if target, _, err := parseArgs(cmd, nil); err != nil || target != "." {
+		if target, _, _, err := parseArgs(cmd, nil); err != nil || target != "." {
 			t.Fatalf("%s: target=%q, err=%v", cmd, target, err)
 		}
 	}
-	if target, opts, err := parseArgs("build", []string{"--release"}); err != nil || target != "." || !opts.Release {
+	if target, opts, _, err := parseArgs("build", []string{"--release"}); err != nil || target != "." || !opts.Release {
 		t.Fatalf("build --release: target=%q opts=%+v err=%v", target, opts, err)
 	}
-	if target, opts, err := parseArgs("run", []string{"--", "--flag", "arg1"}); err != nil || target != "." || strings.Join(opts.Args, " ") != "--flag arg1" {
+	if target, opts, _, err := parseArgs("run", []string{"--", "--flag", "arg1"}); err != nil || target != "." || strings.Join(opts.Args, " ") != "--flag arg1" {
 		t.Fatalf("run -- args: target=%q args=%v err=%v", target, opts.Args, err)
 	}
 
@@ -68,7 +68,7 @@ func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
 		{"build", []string{"a", "b"}, "unexpected extra argument"},
 	}
 	for _, tc := range rejects {
-		if _, _, err := parseArgs(tc.cmd, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, _, _, err := parseArgs(tc.cmd, tc.args); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s %v: got %v, want error containing %q", tc.cmd, tc.args, err, tc.want)
 		}
 	}
@@ -113,15 +113,15 @@ func TestCLITestHelpAndFlags(t *testing.T) {
 }
 
 // --timings belongs to build and run, and is left alone after "--", where it is the program's argument.
-func TestExtractTimings(t *testing.T) {
-	rest, on, err := extractTimings("run", []string{"--timings", "a.aster", "--", "--timings"})
-	if err != nil || !on || strings.Join(rest, " ") != "a.aster -- --timings" {
-		t.Fatalf("run: rest %q, timings %v, err %v", rest, on, err)
+func TestParseArgsTimings(t *testing.T) {
+	target, opts, on, err := parseArgs("run", []string{"--timings", "a.aster", "--", "--timings"})
+	if err != nil || !on || target != "a.aster" || strings.Join(opts.Args, " ") != "--timings" {
+		t.Fatalf("run: target %q, args %v, timings %v, err %v", target, opts.Args, on, err)
 	}
-	if _, on, _ := extractTimings("build", []string{"a.aster"}); on {
+	if _, _, on, _ := parseArgs("build", []string{"a.aster"}); on {
 		t.Fatal("timings on without the flag")
 	}
-	if _, _, err := extractTimings("check", []string{"--timings", "a.aster"}); err == nil {
+	if _, _, _, err := parseArgs("check", []string{"--timings", "a.aster"}); err == nil {
 		t.Fatal("check accepted --timings")
 	}
 }

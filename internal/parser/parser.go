@@ -1,11 +1,10 @@
 package parser
 
 import (
-	"strings"
-
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
+	"aster-lang/internal/pkg"
 )
 
 type Parser struct {
@@ -80,13 +79,9 @@ func (p *Parser) parseFile() {
 		impTok := p.advance()
 		pathTok, ok := p.expect(lexer.StrLit)
 		if ok {
-			alias := pathTok.Text
-			if idx := strings.LastIndex(alias, "/"); idx >= 0 {
-				alias = alias[idx+1:]
-			}
 			p.file.Imports = append(p.file.Imports, ast.ImportDecl{
 				Path:  pathTok.Text,
-				Alias: alias,
+				Alias: pkg.ImportAlias(pathTok.Text),
 				Span:  impTok.Span.To(pathTok.Span),
 			})
 		}

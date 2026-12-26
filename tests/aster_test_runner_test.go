@@ -11,10 +11,11 @@ import (
 	"aster-lang/internal/driver"
 )
 
-func testBuildOpts(san string) driver.Options {
-	rt, _ := filepath.Abs(filepath.Join("..", "runtime"))
-	std, _ := filepath.Abs(filepath.Join("..", "std"))
-	return driver.Options{RuntimeDir: rt, StdDir: std, Sanitizer: san}
+func testBuildOpts(t *testing.T, san string) driver.Options {
+	t.Helper()
+	opts := packageOptions(t)
+	opts.Sanitizer = san
+	return opts
 }
 
 func writeFiles(t *testing.T, root string, files map[string]string) {
@@ -66,10 +67,10 @@ fn struct_and_vec_drop() {
 	appDir := filepath.Join(tmp, "app")
 
 	// Normal build & check must ignore *_test.aster and compile fn main cleanly.
-	if err := driver.CheckProject(tmp, "app", testBuildOpts("")); err != nil {
+	if err := driver.CheckProject(tmp, "app", testBuildOpts(t, "")); err != nil {
 		t.Fatalf("CheckProject failed: %v", err)
 	}
-	bopts := testBuildOpts("")
+	bopts := testBuildOpts(t, "")
 	bopts.Output = filepath.Join(tmp, "app_bin")
 	if _, err := driver.BuildProject(tmp, "app", bopts); err != nil {
 		t.Fatalf("BuildProject failed: %v", err)
@@ -79,7 +80,7 @@ fn struct_and_vec_drop() {
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		var out bytes.Buffer
 		sum, err := driver.RunTests(appDir, driver.TestOptions{
-			Build:  testBuildOpts(san),
+			Build:  testBuildOpts(t, san),
 			Stdout: &out,
 		})
 		if err != nil {
@@ -129,7 +130,7 @@ fn b_only() {
 
 	// Recursive ./... discovers both pkg_a and pkg_b; panics do not abort other tests.
 	var out bytes.Buffer
-	sum, err := driver.RunTests(filepath.Join(tmp, "..."), driver.TestOptions{Build: testBuildOpts(""), Stdout: &out})
+	sum, err := driver.RunTests(filepath.Join(tmp, "..."), driver.TestOptions{Build: testBuildOpts(t, ""), Stdout: &out})
 	if err != nil {
 		t.Fatalf("RunTests ./... error: %v", err)
 	}
@@ -146,7 +147,7 @@ fn b_only() {
 	// --filter runs only matching tests.
 	out.Reset()
 	sum, err = driver.RunTests(filepath.Join(tmp, "..."), driver.TestOptions{
-		Build:  testBuildOpts(""),
+		Build:  testBuildOpts(t, ""),
 		Filter: "passes_",
 		Stdout: &out,
 	})
@@ -159,7 +160,7 @@ fn b_only() {
 
 	// Single-file *_test.aster target works too.
 	out.Reset()
-	sum, err = driver.RunTests(filepath.Join(tmp, "pkg_b", "b_test.aster"), driver.TestOptions{Build: testBuildOpts(""), Stdout: &out})
+	sum, err = driver.RunTests(filepath.Join(tmp, "pkg_b", "b_test.aster"), driver.TestOptions{Build: testBuildOpts(t, ""), Stdout: &out})
 	if err != nil {
 		t.Fatalf("RunTests single file error: %v", err)
 	}
@@ -182,7 +183,7 @@ fn hangs() {
 	})
 	var out bytes.Buffer
 	sum, err := driver.RunTests(filepath.Join(tmp, "slow_test.aster"), driver.TestOptions{
-		Build:   testBuildOpts(""),
+		Build:   testBuildOpts(t, ""),
 		Timeout: 150 * time.Millisecond,
 		Stdout:  &out,
 	})

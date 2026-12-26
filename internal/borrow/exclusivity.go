@@ -68,11 +68,8 @@ func pathsOverlap(a, b accessPath) bool {
 	if a.root == "" || b.root == "" || a.root != b.root {
 		return false
 	}
-	minLen := len(a.fields)
-	if len(b.fields) < minLen {
-		minLen = len(b.fields)
-	}
-	for i := 0; i < minLen; i++ {
+	n := min(len(a.fields), len(b.fields))
+	for i := 0; i < n; i++ {
 		if a.fields[i] != b.fields[i] {
 			return false
 		}

@@ -91,17 +91,15 @@ func (n notSendable) why(t *Type, path []string) string {
 
 func (n notSendable) whyParts(t *Type, path []string) string {
 	path = path[:len(path):len(path)]
-	for _, f := range t.Fields {
-		if why := n.why(f.Type, append(path, f.Name)); why != "" {
-			return why
+	var res string
+	t.forEachMember(func(_, name string, _ diag.Span, typ **Type) bool {
+		if why := n.why(*typ, append(path, name)); why != "" {
+			res = why
+			return false
 		}
-	}
-	for _, v := range t.Variants {
-		if why := n.why(v.Payload, append(path, v.Name)); why != "" {
-			return why
-		}
-	}
-	return ""
+		return true
+	})
+	return res
 }
 
 // requireSendable returns whether t is Sendable, and reports it at span if not. need says what needs it.
@@ -235,17 +233,15 @@ func callableForC(t *Type, seen map[*Type]bool) *Type {
 	case KindPtr, KindSlice:
 		return callableForC(t.Elem, seen)
 	}
-	for _, f := range t.Fields {
-		if bad := callableForC(f.Type, seen); bad != nil {
-			return bad
+	var bad *Type
+	t.forEachMember(func(_, _ string, _ diag.Span, typ **Type) bool {
+		if b := callableForC(*typ, seen); b != nil {
+			bad = b
+			return false
 		}
-	}
-	for _, v := range t.Variants {
-		if bad := callableForC(v.Payload, seen); bad != nil {
-			return bad
-		}
-	}
-	return nil
+		return true
+	})
+	return bad
 }
 
 // checkAttrs reports attributes and `unsafe impl` where they mean nothing. The other attributes of functions are checked

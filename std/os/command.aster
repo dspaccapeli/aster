@@ -353,8 +353,7 @@ impl Pipe {
 
 fn io_result(n: i64) -> Result<usize, io.Error> {
     if n < 0 {
-        let code = (0 - n) as i32
-        unsafe { return Result.Err(io.Error.new(code, aster_errno_text(code))) }
+        return Result.Err(io.Error.from_errno((0 - n) as i32))
     }
     return Result.Ok(n as usize)
 }

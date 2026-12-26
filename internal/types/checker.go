@@ -1,6 +1,9 @@
 package types
 
 import (
+	"maps"
+	"slices"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/pkg"
@@ -161,7 +164,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	// Pass 1c: register all top-level function signatures and impl blocks. The impl blocks of a generic struct are
 	// registered once, as generic code.
 	c.flushPendingImpls()
-	for _, name := range sortedKeys(c.templates) {
+	for _, name := range slices.Sorted(maps.Keys(c.templates)) {
 		c.registerGeneric(c.templates[name])
 	}
 	for _, did := range file.Top {
@@ -204,7 +207,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	c.checkAsked()
 	c.flushIfSettled()
 	c.checkVouches()
-	for _, name := range sortedKeys(c.templates) {
+	for _, name := range slices.Sorted(maps.Keys(c.templates)) {
 		c.checkExportable(c.templates[name])
 	}
 

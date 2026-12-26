@@ -13,6 +13,11 @@ import (
 	"aster-lang/internal/lexer"
 )
 
+// ImportAlias returns the default local name of an import path (its last "/"-separated segment).
+func ImportAlias(impPath string) string {
+	return impPath[strings.LastIndex(impPath, "/")+1:]
+}
+
 // Package represents a directory of .aster source files (and optional companion .c/.h files) forming one compilation unit.
 type Package struct {
 	ImportPath string

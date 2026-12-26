@@ -252,7 +252,7 @@ fn no_runs() { test.check(0, |g| true) }
 	}
 	run := regexp.MustCompile(`^test\.check failed on run \d+\. (The smallest values found:\n  )?`)
 	options := func(san string) driver.TestOptions {
-		return driver.TestOptions{Build: testBuildOpts(san), Shrink: 2 * time.Minute} // the smallest values, on a slow machine too
+		return driver.TestOptions{Build: testBuildOpts(t, san), Shrink: 2 * time.Minute} // the smallest values, on a slow machine too
 	}
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		got := runProperties(t, src, options(san))
@@ -287,7 +287,7 @@ fn hangs() {
     })
 }
 `
-	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(""), Timeout: 300 * time.Millisecond})
+	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Timeout: 300 * time.Millisecond})
 	if !regexp.MustCompile(`^test\.check failed on run \d+\. The values:\n  between \d+\n$`).MatchString(got["hangs"]) {
 		t.Errorf("got:\n%s", got["hangs"])
 	}
@@ -308,7 +308,7 @@ fn fails_once() {
 }
 `
 	src = strings.ReplaceAll(src, "MARK", filepath.ToSlash(filepath.Join(t.TempDir(), "mark")))
-	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts("")})["fails_once"]
+	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(t, "")})["fails_once"]
 	if !strings.Contains(got, "only once") || !strings.Contains(got, "but not when it ran again with the same values") {
 		t.Errorf("got:\n%s", got)
 	}
@@ -334,7 +334,7 @@ fn writes_too_far() {
     })
 }
 `
-	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts("address")})["writes_too_far"]
+	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(t, "address")})["writes_too_far"]
 	if !strings.Contains(got, "The smallest values found:\n  between 10\n") || !strings.Contains(got, "heap-buffer-overflow") {
 		t.Errorf("got:\n%s", got)
 	}
@@ -354,7 +354,7 @@ func hasSanitizer(t *testing.T, name string) bool {
 func TestStdProperties(t *testing.T) {
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		var out bytes.Buffer
-		sum, err := driver.RunTests("testdata/std_properties", driver.TestOptions{Build: testBuildOpts(san), Stdout: &out})
+		sum, err := driver.RunTests("testdata/std_properties", driver.TestOptions{Build: testBuildOpts(t, san), Stdout: &out})
 		if err != nil {
 			t.Fatalf("sanitizer %q: %v", san, err)
 		}

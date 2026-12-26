@@ -268,7 +268,7 @@ pub fn parse_i64(s: str) -> Option<i64> {
     if starts_with(s, "+") {
         start = 1
     }
-    return Option.Some(parse_digits(s, start, 9223372036854775807)? as i64)
+    return Option.Some(parse_digits(s, start, core.I64_MAX as u64)? as i64)
 }
 
 // Parses a base-10 unsigned 64-bit integer (optional leading '+'). Returns None on invalid input or overflow.
@@ -277,7 +277,7 @@ pub fn parse_u64(s: str) -> Option<u64> {
     if starts_with(s, "+") {
         start = 1
     }
-    return parse_digits(s, start, 18446744073709551615)
+    return parse_digits(s, start, core.U64_MAX)
 }
 
 // Parses a decimal floating-point number. Rejects leading/trailing whitespace, hex floats, NaN, and Inf.

@@ -144,8 +144,7 @@ func BuildFile(srcPath string, opts Options) (string, error) {
 // BuildFileReport is BuildFile, reporting what the build did.
 func BuildFileReport(srcPath string, opts Options) (*BuildReport, error) {
 	start := time.Now()
-	src, err := os.ReadFile(srcPath)
-	if err != nil {
+	if _, err := os.Stat(srcPath); err != nil {
 		return nil, fmt.Errorf("read %s: %w", srcPath, err)
 	}
 
@@ -156,75 +155,23 @@ func BuildFileReport(srcPath string, opts Options) (*BuildReport, error) {
 	}
 
 	// Every file depends on the prelude, std/core, so it is built as a package even when it imports nothing.
-	stdDir, err := stdDirFor(opts, srcPath)
+	pkgs, manifest, entryPkg, err := discoverFile(srcPath, opts)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(filepath.Join(stdDir, "core")); err == nil || len(pkg.ScanImports(srcPath, src)) > 0 {
-		pkgs, manifest, entryPkg, err := discoverFile(srcPath, opts)
-		if err != nil {
-			return nil, err
-		}
-		// The cache sits next to the file; its own artifacts live under a per-file subdirectory so sibling
-		// standalone files share std/library objects without colliding with each other.
-		opts.Output = outBin
-		rep, err := buildPackages(pkgs, manifest, filepath.Dir(srcPath), entryPkg, filepath.Base(srcPath), opts, start)
-		if err != nil {
-			return nil, withSiblingHint(srcPath, err)
-		}
-		return rep, nil
-	}
-
-	cSrc, diagText, err := CheckSource(srcPath, src)
+	// The cache sits next to the file; its own artifacts live under a per-file subdirectory so sibling
+	// standalone files share std/library objects without colliding with each other.
+	opts.Output = outBin
+	rep, err := buildPackages(pkgs, manifest, filepath.Dir(srcPath), entryPkg, filepath.Base(srcPath), opts, start)
 	if err != nil {
-		return nil, withSiblingHint(srcPath, errors.New(diagText))
+		return nil, withSiblingHint(srcPath, err)
 	}
-
-	runtimeDir, err := runtimeDirFor(opts, srcPath)
-	if err != nil {
-		return nil, err
-	}
-
-	frontEnd := time.Since(start)
-	tmpDir, err := os.MkdirTemp("", "aster-build-*")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmpDir)
-
-	cFile := filepath.Join(tmpDir, "main.c")
-	if err := os.WriteFile(cFile, []byte(cSrc), 0644); err != nil {
-		return nil, err
-	}
-
-	ccCfg := ResolveCC(opts.CC)
-	ccCfg.Release = opts.Release
-	ccCfg.Sanitizer = opts.Sanitizer
-	sources, err := runtimeSources(runtimeDir)
-	if err != nil {
-		return nil, err
-	}
-	// One compiler run compiles and links, so its time counts as compiling.
-	ccStart := time.Now()
-	if err := CompileC(ccCfg, append([]string{cFile}, sources...), runtimeDir, outBin); err != nil {
-		return nil, err
-	}
-	cc := time.Since(ccStart)
-	return &BuildReport{Recompiled: []string{"main"}, OutputBin: outBin, Profile: ccCfg.Describe(), FrontEnd: frontEnd,
-		CCompile: cc, CCompileSum: cc, CJobs: 1, Linked: true, Total: time.Since(start)}, nil
+	return rep, nil
 }
 
-// RunFile builds a single .aster file to a temp binary, executes it, and returns its exit code.
+// RunFile builds a single .aster file to the build cache, executes it, and returns its exit code.
 func RunFile(srcPath string, opts Options) (int, error) {
-	tmpDir, err := os.MkdirTemp("", "aster-run-*")
-	if err != nil {
-		return 1, err
-	}
-	defer os.RemoveAll(tmpDir)
-
-	// The program goes in the build cache, so running it again unchanged does not link it again. The temporary
-	// directory is for a file that imports nothing and has no std to build against.
-	opts.Output = filepath.Join(tmpDir, "app")
+	// The program goes in the build cache, so running it again unchanged does not link it again.
 	opts.CacheOutput = true
 	binPath, err := BuildFile(srcPath, opts)
 	if err != nil {

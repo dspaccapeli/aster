@@ -3,7 +3,6 @@ package types
 import (
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -44,11 +43,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 	}
 
 	// Sort aliases for deterministic loading.
-	aliases := make([]string, 0, len(imports))
-	for a := range imports {
-		aliases = append(aliases, a)
-	}
-	sort.Strings(aliases)
+	aliases := slices.Sorted(maps.Keys(imports))
 
 	// An imported signature may mention types of packages this one does not import itself, so the interfaces that the
 	// imported ones mention are loaded too; only direct imports can be named in source. The driver rebuilds this package
@@ -263,22 +258,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 		}
 
 		decodeFn := func(fi pkg.FnIface, owner *Type, trait *TraitInfo) *FnSig {
-			var tps []*Type
-			tpMap := make(map[string]*Type)
-			for i, tp := range fi.TypeParams {
-				var bounds []*TraitInfo
-				for _, b := range append([]string{tp.Bound}, tp.More...) {
-					if b != "" {
-						if tr := resolveTrait(b); tr != nil {
-							bounds = append(bounds, tr)
-						}
-					}
-				}
-				bounds, send := splitSendable(bounds)
-				tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send}
-				tps = append(tps, tpt)
-				tpMap[tp.Name] = tpt
-			}
+			tps, tpMap := decodeTypeParams(fi.TypeParams, resolveTrait, false)
 			params := make([]ParamInfo, 0, len(fi.Params))
 			for _, p := range fi.Params {
 				pt := resolveIfaceParam(p.Mode, p.Type, tpMap)
@@ -368,7 +348,7 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 			}
 			if imp.Synthesized {
 				for _, m := range tr.Methods {
-					methods[m.Name] = synthesizedSig(tr, m, tgt, diag.Span{})
+					methods[m.Name] = c.synthesizedSig(tr, m, tgt, diag.Span{})
 					methods[m.Name].PkgPath = iface.PkgPath
 				}
 			}
@@ -442,24 +422,37 @@ type ImportedGeneric struct {
 	resolveTrait func(name string) *TraitInfo
 }
 
-// TypeParams are its type parameters, or nil if this package cannot name the traits that bound them.
-func (g *ImportedGeneric) TypeParams() []*Type {
+// decodeTypeParams converts interface type parameters into Type nodes. If strict is true, an unresolvable
+// bound aborts and returns (nil, nil).
+func decodeTypeParams(in []pkg.TypeParamIface, resolveTrait func(string) *TraitInfo, strict bool) ([]*Type, map[string]*Type) {
 	var tps []*Type
-	for i, p := range g.Params {
-		tp := &Type{Kind: KindTypeParam, Name: p.Name, TypeParamIndex: i}
+	tpMap := make(map[string]*Type, len(in))
+	for i, p := range in {
+		var bounds []*TraitInfo
 		for _, b := range append([]string{p.Bound}, p.More...) {
 			if b == "" {
 				continue
 			}
-			tr := g.resolveTrait(b)
+			tr := resolveTrait(b)
 			if tr == nil {
-				return nil
+				if strict {
+					return nil, nil
+				}
+				continue
 			}
-			tp.Bounds = append(tp.Bounds, tr)
+			bounds = append(bounds, tr)
 		}
-		tp.Bounds, tp.Sendable = splitSendable(tp.Bounds)
+		bounds, send := splitSendable(bounds)
+		tp := &Type{Kind: KindTypeParam, Name: p.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send}
 		tps = append(tps, tp)
+		tpMap[p.Name] = tp
 	}
+	return tps, tpMap
+}
+
+// TypeParams are its type parameters, or nil if this package cannot name the traits that bound them.
+func (g *ImportedGeneric) TypeParams() []*Type {
+	tps, _ := decodeTypeParams(g.Params, g.resolveTrait, true)
 	return tps
 }
 
@@ -480,18 +473,7 @@ func (g *ImportedGeneric) Resolve(names []string, targs []*Type) []*Type {
 }
 
 func mentionsInvalid(t *Type) bool {
-	switch t.Kind {
-	case KindSlice, KindPtr:
-		return mentionsInvalid(t.Elem)
-	case KindFnLent, KindFnOwned, KindCFn:
-		for _, p := range t.FnParams {
-			if mentionsInvalid(p.Type) {
-				return true
-			}
-		}
-		return mentionsInvalid(t.FnReturn)
-	}
-	return t == Invalid // an instance with an invalid argument is Invalid itself
+	return anyType(t, func(x *Type) bool { return x == Invalid })
 }
 
 // encodeTrait names trait tr in the interface of package pkgPath.
@@ -524,22 +506,13 @@ func EncodeTypeParam(pkgPath string, tp *Type) pkg.TypeParamIface {
 
 // MentionType notes in iface the packages that the name of t, or the bounds of a type parameter, names something of.
 func MentionType(iface *pkg.Interface, t *Type) {
-	if t == nil {
-		return
-	}
-	iface.Mention(t.PkgPath)
-	iface.Mention(t.OriginPkg)
-	for _, a := range t.InstArgs {
-		MentionType(iface, a)
-	}
-	for _, b := range t.Bounds {
-		iface.Mention(b.PkgPath)
-	}
-	MentionType(iface, t.Elem)
-	for _, p := range t.FnParams {
-		MentionType(iface, p.Type)
-	}
-	MentionType(iface, t.FnReturn)
+	walkType(t, func(x *Type) {
+		iface.Mention(x.PkgPath)
+		iface.Mention(x.OriginPkg)
+		for _, b := range x.Bounds {
+			iface.Mention(b.PkgPath)
+		}
+	})
 }
 
 // mentionSource notes in iface the packages that x, the source of an exported generic type, may name something of: those

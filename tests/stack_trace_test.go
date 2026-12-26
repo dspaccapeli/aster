@@ -341,7 +341,7 @@ fn grades() {
     })
 }
 `
-	build := testBuildOpts("")
+	build := testBuildOpts(t, "")
 	build.Tracer = tracer(t)
 	got := runProperties(t, src, driver.TestOptions{Build: build, Shrink: 2 * time.Minute})["grades"]
 	msg, calls := splitTrace(got)

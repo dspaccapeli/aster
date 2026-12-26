@@ -1,6 +1,7 @@
 package types
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -347,17 +348,9 @@ func (cp *Capture) noteWrite(span diag.Span) {
 func (cp *Capture) noteUse(fields []string, write bool) {
 	for i := range cp.Uses {
 		u := &cp.Uses[i]
-		if len(u.Fields) == len(fields) {
-			same := true
-			for j := range fields {
-				if u.Fields[j] != fields[j] {
-					same = false
-				}
-			}
-			if same {
-				u.Written = u.Written || write
-				return
-			}
+		if slices.Equal(u.Fields, fields) {
+			u.Written = u.Written || write
+			return
 		}
 	}
 	cp.Uses = append(cp.Uses, CaptureUse{Fields: append([]string(nil), fields...), Written: write})

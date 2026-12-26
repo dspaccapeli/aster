@@ -108,7 +108,7 @@ func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays ma
 				return spanToLSPLocation(res.FileSet, findIdentSpanIn(res.FileSet, v.Span, v.Name))
 			}
 			if vr.Enum.PkgPath != "" && vr.Enum.PkgPath != res.PkgPath {
-				return findCrossPkgSymbol(res, vr.Enum.PkgPath, vr.Enum.BaseName, overlays)
+				return findCrossPkgSymbol(res, vr.Enum.PkgPath, "", vr.Enum.BaseName, overlays)
 			}
 		}
 		// Struct field access.
@@ -118,14 +118,14 @@ func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays ma
 					return spanToLSPLocation(res.FileSet, findIdentSpanIn(res.FileSet, fi.Span, fi.Name))
 				}
 				if lhsType.PkgPath != "" && lhsType.PkgPath != res.PkgPath {
-					return findCrossPkgSymbol(res, lhsType.PkgPath, lhsType.BaseName, overlays)
+					return findCrossPkgSymbol(res, lhsType.PkgPath, "", lhsType.BaseName, overlays)
 				}
 			}
 		}
 		// Cross-package symbol (pkgAlias.symbol).
 		if lhs := file.Exprs[e.LHS]; lhs.Kind == ast.ExprIdent {
 			if impPath := resolveImportAlias(file, lhs.Text); impPath != "" {
-				return findCrossPkgSymbol(res, impPath, e.Text, overlays)
+				return findCrossPkgSymbol(res, impPath, "", e.Text, overlays)
 			}
 		}
 
@@ -167,7 +167,7 @@ func defForTypeOrTraitName(res *driver.AnalysisResult, pkgAlias, name string, ov
 	file := res.Checked.File
 	if pkgAlias != "" {
 		if impPath := resolveImportAlias(file, pkgAlias); impPath != "" {
-			return findCrossPkgSymbol(res, impPath, name, overlays)
+			return findCrossPkgSymbol(res, impPath, "", name, overlays)
 		}
 		return nil
 	}
@@ -179,7 +179,7 @@ func defForTypeOrTraitName(res *driver.AnalysisResult, pkgAlias, name string, ov
 	// Check prelude (e.g. Option, Result) if available.
 	if res.Packages != nil {
 		if _, ok := res.Packages[pkg.Prelude]; ok {
-			if loc := findCrossPkgSymbol(res, pkg.Prelude, name, overlays); loc != nil {
+			if loc := findCrossPkgSymbol(res, pkg.Prelude, "", name, overlays); loc != nil {
 				return loc
 			}
 		}
@@ -198,7 +198,14 @@ func locationForFnSig(res *driver.AnalysisResult, sig *types.FnSig, overlays map
 		return spanToLSPLocation(res.FileSet, findIdentSpanIn(res.FileSet, sig.Span, sig.Name))
 	}
 	if sig.PkgPath != "" {
-		return findCrossPkgSymbol(res, sig.PkgPath, sig.Name, overlays)
+		owner := ""
+		if sig.OwnerType != nil {
+			owner = sig.OwnerType.BaseName
+			if owner == "" {
+				owner = sig.OwnerType.Name
+			}
+		}
+		return findCrossPkgSymbol(res, sig.PkgPath, owner, sig.Name, overlays)
 	}
 	return nil
 }
@@ -350,8 +357,8 @@ func resolveImportAlias(file *ast.File, alias string) string {
 }
 
 // findCrossPkgSymbol parses the .aster files of an imported package to locate a top-level declaration
-// or impl method named `symbol`.
-func findCrossPkgSymbol(res *driver.AnalysisResult, impPath, symbol string, overlays map[string][]byte) *Location {
+// (when ownerType == "") or an impl method on ownerType named `symbol`.
+func findCrossPkgSymbol(res *driver.AnalysisResult, impPath, ownerType, symbol string, overlays map[string][]byte) *Location {
 	if res.Packages == nil {
 		return nil
 	}
@@ -379,13 +386,15 @@ func findCrossPkgSymbol(res *driver.AnalysisResult, impPath, symbol string, over
 		astFile := parser.Parse(f.ID, toks, &diag.Bag{})
 		for _, did := range astFile.Top {
 			d := astFile.Decls[did]
-			switch d.Kind {
-			case ast.DeclFn, ast.DeclExternFn, ast.DeclStruct, ast.DeclEnum, ast.DeclTrait, ast.DeclConst:
-				if d.Name == symbol {
-					sp := findIdentSpanIn(fs, d.Span, d.Name)
-					return spanToLSPLocation(fs, sp)
+			if ownerType == "" {
+				switch d.Kind {
+				case ast.DeclFn, ast.DeclExternFn, ast.DeclStruct, ast.DeclEnum, ast.DeclTrait, ast.DeclConst:
+					if d.Name == symbol {
+						sp := findIdentSpanIn(fs, d.Span, d.Name)
+						return spanToLSPLocation(fs, sp)
+					}
 				}
-			case ast.DeclImpl:
+			} else if d.Kind == ast.DeclImpl && d.Name == ownerType {
 				for _, mid := range d.Methods {
 					m := astFile.Decls[mid]
 					if m.Name == symbol {

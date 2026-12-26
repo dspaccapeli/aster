@@ -30,19 +30,8 @@ func CheckProject(rootDir, entryPkg string, opts Options) error {
 // CheckFile checks a single file and everything it imports. Other files in its directory are not read,
 // even if they belong to the same package.
 func CheckFile(srcPath string, opts Options) error {
-	src, err := os.ReadFile(srcPath)
-	if err != nil {
+	if _, err := os.Stat(srcPath); err != nil {
 		return err
-	}
-	stdDir, err := stdDirFor(opts, srcPath)
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(stdDir, "core")); err != nil && len(pkg.ScanImports(srcPath, src)) == 0 {
-		if _, diagText, err := CheckSource(srcPath, src); err != nil {
-			return withSiblingHint(srcPath, errors.New(diagText))
-		}
-		return nil
 	}
 	pkgs, manifest, _, err := discoverFile(srcPath, opts)
 	if err != nil {
@@ -156,13 +145,19 @@ type packageSource struct {
 
 // readPackage joins a package's files into one compilation unit that remembers where each file starts.
 func readPackage(p *pkg.Package) (*packageSource, error) {
+	return readPackageWith(p, os.ReadFile, true)
+}
+
+func readPackageWith(p *pkg.Package, readFile func(string) ([]byte, error), withHash bool) (*packageSource, error) {
 	var hashInput strings.Builder
 	read := func(fpath string) ([]byte, error) {
-		data, err := os.ReadFile(fpath)
+		data, err := readFile(fpath)
 		if err != nil {
 			return nil, err
 		}
-		fmt.Fprintf(&hashInput, "%s\x00%s\x00", filepath.Base(fpath), data)
+		if withHash {
+			fmt.Fprintf(&hashInput, "%s\x00%s\x00", filepath.Base(fpath), data)
+		}
 		return data, nil
 	}
 	var srcs [][]byte
@@ -178,13 +173,19 @@ func readPackage(p *pkg.Package) (*packageSource, error) {
 		}
 		srcs = append(srcs, data)
 	}
-	for _, fpath := range append(append([]string(nil), p.CFiles...), p.HFiles...) {
-		if _, err := read(fpath); err != nil {
-			return nil, err
+	if withHash {
+		for _, fpath := range append(append([]string(nil), p.CFiles...), p.HFiles...) {
+			if _, err := read(fpath); err != nil {
+				return nil, err
+			}
 		}
 	}
 	fs := diag.NewFileSet()
-	return &packageSource{fs: fs, file: fs.AddFiles(p.Files, srcs), hash: pkg.HashBytes([]byte(hashInput.String()))}, nil
+	src := &packageSource{fs: fs, file: fs.AddFiles(p.Files, srcs)}
+	if withHash {
+		src.hash = pkg.HashBytes([]byte(hashInput.String()))
+	}
+	return src, nil
 }
 
 // blankLeadingImports replaces leading `import "..."` tokens with spaces (preserving newlines) so
@@ -241,7 +242,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 				continue
 			}
 		}
-		imports[dep[strings.LastIndex(dep, "/")+1:]] = ifaces[dep]
+		imports[pkg.ImportAlias(dep)] = ifaces[dep]
 	}
 	checked := types.CheckWithImports(p.ImportPath, astFile, imports, src.fs, diags)
 	if diags.HasErrors() {

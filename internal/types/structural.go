@@ -78,7 +78,7 @@ func (c *Checker) preludeTrait(name string) *TraitInfo {
 func (c *Checker) registerSynthesizedImpl(tr *TraitInfo, target *Type, span diag.Span) *TraitImpl {
 	methods := make(map[string]*FnSig)
 	for _, tm := range tr.Methods {
-		methods[tm.Name] = synthesizedSig(tr, tm, target, span)
+		methods[tm.Name] = c.synthesizedSig(tr, tm, target, span)
 	}
 	impl := &TraitImpl{PkgPath: c.pkgPath, Trait: tr, Target: target, Methods: methods, Synthesized: true, Span: span}
 	c.checked.addImpl(implKey(tr, target), impl)
@@ -86,7 +86,7 @@ func (c *Checker) registerSynthesizedImpl(tr *TraitInfo, target *Type, span diag
 }
 
 // synthesizedSig is method m of trait tr as a method of target that has no declaration.
-func synthesizedSig(tr *TraitInfo, m *FnSig, target *Type, span diag.Span) *FnSig {
+func (c *Checker) synthesizedSig(tr *TraitInfo, m *FnSig, target *Type, span diag.Span) *FnSig {
 	sig := &FnSig{
 		Pub:       true,
 		Name:      m.Name,
@@ -94,16 +94,11 @@ func synthesizedSig(tr *TraitInfo, m *FnSig, target *Type, span diag.Span) *FnSi
 		TraitName: tr.Name,
 		TraitPkg:  tr.PkgPath,
 		DeclID:    ast.NoDecl,
-		Return:    m.Return,
+		Return:    c.checked.SubstituteSelf(m.Return, target),
 		Span:      span,
 	}
-	if sig.Return == SelfType {
-		sig.Return = target
-	}
 	for _, p := range m.Params {
-		if p.Type == SelfType {
-			p.Type = target
-		}
+		p.Type = c.checked.SubstituteSelf(p.Type, target)
 		p.Span = span
 		sig.Params = append(sig.Params, p)
 	}
@@ -248,12 +243,10 @@ func (c *Checker) decide(d *decision, key structuralKey) {
 			}
 		}
 	}
-	for _, f := range t.Fields {
-		part("field", f.Name, f.Type)
-	}
-	for _, vr := range t.Variants {
-		part("variant", vr.Name, vr.Payload)
-	}
+	t.forEachMember(func(what, name string, _ diag.Span, typ **Type) bool {
+		part(what, name, *typ)
+		return true
+	})
 	switch {
 	case missing != "":
 		v.why = missing
@@ -294,7 +287,7 @@ func (c *Checker) inferredImpl(tm *Template, tr *TraitInfo, bounds []*TraitInfo)
 		return nil
 	}
 	for _, m := range tr.Methods {
-		sig := synthesizedSig(tr, m, gi.Target, span)
+		sig := c.synthesizedSig(tr, m, gi.Target, span)
 		sig.PkgPath, sig.TypeParams = tm.pkgPath, gi.Params
 		gi.Methods = append(gi.Methods, sig)
 	}
@@ -449,7 +442,7 @@ func (c *Checker) askForImpl(span diag.Span, tr *TraitInfo, target *Type, gi *Ge
 	}
 	gi.Trait, gi.Asked = tr, true
 	for _, m := range tr.Methods {
-		sig := synthesizedSig(tr, m, target, span)
+		sig := c.synthesizedSig(tr, m, target, span)
 		sig.PkgPath, sig.TypeParams = c.sourcePkg(), gi.Params
 		gi.Methods = append(gi.Methods, sig)
 	}
@@ -466,11 +459,9 @@ func (c *Checker) checkAsked() {
 				c.diags.Add(a.span, "cannot write %s for %s: its %s %q of type %s does not implement %s%s", a.trait.Name, a.target, what, name, t, a.trait.Name, because(why))
 			}
 		}
-		for _, f := range a.target.Fields {
-			part("field", f.Name, f.Type)
-		}
-		for _, v := range a.target.Variants {
-			part("variant", v.Name, v.Payload)
-		}
+		a.target.forEachMember(func(what, name string, _ diag.Span, typ **Type) bool {
+			part(what, name, *typ)
+			return true
+		})
 	}
 }

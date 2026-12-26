@@ -33,9 +33,6 @@ const SHRINK: u64 = 1
 const SHOW: u64 = 2
 
 const MAX_SHOWN: usize = 50
-const I64_MIN: i64 = -9223372036854775807 - 1
-const I64_MAX: i64 = 9223372036854775807
-const U64_MAX: u64 = 18446744073709551615
 
 const IS_FALSE = "the property is false" // `aster test` knows a false property by this, wherever it says so
 
@@ -202,7 +199,7 @@ impl Gen {
 
     // Any i64. The largest, the smallest and small ones are more likely than others.
     pub fn any_i64(inout self) -> i64 {
-        let v = self.number(I64_MIN, I64_MAX)
+        let v = self.number(core.I64_MIN, core.I64_MAX)
         self.show("any_i64", v)
         return v
     }
@@ -211,7 +208,7 @@ impl Gen {
     pub fn any_u64(inout self) -> u64 {
         let random = self.bits() >> self.below(64)
         let edge = self.below(8) == 0
-        let v = self.choose(U64_MAX, if_else(edge, U64_MAX - random % 2, random))
+        let v = self.choose(core.U64_MAX, if_else(edge, core.U64_MAX - random % 2, random))
         self.show("any_u64", v)
         return v
     }
@@ -287,7 +284,7 @@ impl Gen {
             random = 2 * turns - core.min(turns, random % 2) // the other end, or the last turn before it
         } else {
             if kind < 5 { random = random >> self.below(64) }
-            if most < U64_MAX { random = random % (most + 1) }
+            if most < core.U64_MAX { random = random % (most + 1) }
         }
         let c = self.choose(most, random)
         if c > 2 * turns {

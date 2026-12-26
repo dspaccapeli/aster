@@ -144,7 +144,7 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 	if len(elements) > 0 {
 		kept := c.holds[:0:0]
 		for _, h := range c.holds {
-			if !h.element || !containsHold(elements, h.owner) {
+			if !h.element || !slices.ContainsFunc(elements, func(e hold) bool { return e.owner == h.owner }) {
 				kept = append(kept, h)
 			}
 		}
@@ -172,15 +172,6 @@ func (c *checker) holdCaptures(eid ast.ExprID, info *types.LambdaInfo) []hold {
 		}
 	}
 	return c.holds[start:]
-}
-
-func containsHold(hs []hold, owner ast.ExprID) bool {
-	for _, h := range hs {
-		if h.owner == owner {
-			return true
-		}
-	}
-	return false
 }
 
 // isElementPlace reports whether an expression names a place that a user type's `borrow` accessor gave, or one inside it.

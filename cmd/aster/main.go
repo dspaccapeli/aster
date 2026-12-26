@@ -43,27 +43,6 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  --timings      print where the build's time went: Aster to C, C to objects, and linking.")
 }
 
-// extractTimings takes --timings out of the arguments of build and run, up to any "--".
-func extractTimings(cmd string, args []string) ([]string, bool, error) {
-	var rest []string
-	timings := false
-	for i, arg := range args {
-		if arg == "--" {
-			rest = append(rest, args[i:]...)
-			break
-		}
-		if arg == "--timings" {
-			if cmd != "build" && cmd != "run" {
-				return nil, false, fmt.Errorf("flag \"--timings\" is only valid for \"build\" and \"run\"")
-			}
-			timings = true
-			continue
-		}
-		rest = append(rest, arg)
-	}
-	return rest, timings, nil
-}
-
 // reportBuild prints the line that says what a build made and how, and with timings where its time went.
 func reportBuild(w io.Writer, rep *driver.BuildReport, timings bool) {
 	ms := func(d time.Duration) string { return fmt.Sprintf("%7.1f ms", float64(d.Microseconds())/1000) }
@@ -137,49 +116,57 @@ func parseBuildFlag(args []string, i *int, opts *driver.Options) (ok bool, err e
 	return false, nil
 }
 
-func parseArgs(cmd string, args []string) (string, driver.Options, error) {
+func parseArgs(cmd string, args []string) (string, driver.Options, bool, error) {
 	var target string
 	var opts driver.Options
+	var timings bool
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
 			if cmd != "run" {
-				return "", opts, fmt.Errorf("\"--\" argument passthrough is only valid for \"run\"")
+				return "", opts, false, fmt.Errorf("\"--\" argument passthrough is only valid for \"run\"")
 			}
 			opts.Args = append([]string(nil), args[i+1:]...)
 			break
 		}
 		if arg == "-h" || arg == "--help" {
-			return "", opts, errShowHelp
+			return "", opts, false, errShowHelp
+		}
+		if arg == "--timings" {
+			if cmd != "build" && cmd != "run" {
+				return "", opts, false, fmt.Errorf("flag \"--timings\" is only valid for \"build\" and \"run\"")
+			}
+			timings = true
+			continue
 		}
 		if ok, err := parseBuildFlag(args, &i, &opts); ok {
 			if cmd == "check" {
-				return "", opts, fmt.Errorf("flag %q is not valid for %q", arg, cmd)
+				return "", opts, false, fmt.Errorf("flag %q is not valid for %q", arg, cmd)
 			}
 			if err != nil {
-				return "", opts, err
+				return "", opts, false, err
 			}
 			continue
 		}
 		if out, ok, err := flagValue(args, &i, "-o"); ok {
 			if cmd != "build" {
-				return "", opts, fmt.Errorf("flag \"-o\" is only valid for \"build\"")
+				return "", opts, false, fmt.Errorf("flag \"-o\" is only valid for \"build\"")
 			}
 			if err == nil && out == "" {
 				err = fmt.Errorf("-o requires a value")
 			}
 			if err != nil {
-				return "", opts, err
+				return "", opts, false, err
 			}
 			opts.Output = out
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
-			return "", opts, fmt.Errorf("unknown flag %q", arg)
+			return "", opts, false, fmt.Errorf("unknown flag %q", arg)
 		}
 		if target != "" {
-			return "", opts, fmt.Errorf("unexpected extra argument %q", arg)
+			return "", opts, false, fmt.Errorf("unexpected extra argument %q", arg)
 		}
 		target = arg
 	}
@@ -187,7 +174,7 @@ func parseArgs(cmd string, args []string) (string, driver.Options, error) {
 	if target == "" {
 		target = "."
 	}
-	return target, opts, nil
+	return target, opts, timings, nil
 }
 
 var errShowHelp = fmt.Errorf("help")
@@ -228,12 +215,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	cmdArgs, timings, err := extractTimings(cmd, args[1:])
-	if err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return 2
-	}
-	target, opts, err := parseArgs(cmd, cmdArgs)
+	target, opts, timings, err := parseArgs(cmd, args[1:])
 	if err == errShowHelp {
 		usage(stdout)
 		return 0
@@ -286,21 +268,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 // runFile builds a file to the build cache and runs it, printing where the build's time went first if timings is set.
 func runFile(target string, opts driver.Options, timings bool, stderr io.Writer) (int, error) {
-	if !timings {
-		return driver.RunFile(target, opts)
-	}
-	tmpDir, err := os.MkdirTemp("", "aster-run-*")
-	if err != nil {
-		return 1, err
-	}
-	defer os.RemoveAll(tmpDir)
-	opts.Output = filepath.Join(tmpDir, "app")
 	opts.CacheOutput = true
 	rep, err := driver.BuildFileReport(target, opts)
 	if err != nil {
 		return 1, err
 	}
-	reportBuild(stderr, rep, true)
+	if timings {
+		reportBuild(stderr, rep, true)
+	}
 	return runBinary(rep.OutputBin, opts.Args, stderr), nil
 }
 
