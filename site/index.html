@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aster: memory-safe systems programming without a garbage collector or lifetimes</title>
+<meta name="description" content="Aster is a memory-safe systems language with no garbage collector, no lifetimes, and builds that stay fast.">
+<link rel="icon" href="aster-mascot.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header>
+  <p class="name"><img src="aster-mascot.png" width="696" height="666" alt="Aster's mascot, a blue star that holds a wrench">Aster</p>
+  <h1>A memory-safe systems language with no garbage collector, no lifetimes, and builds that stay fast.</h1>
+  <p>It is pre-alpha: it works, but the language still changes between releases.</p>
+  <div class="install">
+    <code id="install">curl -fsSL https://dspaccapeli.github.io/<wbr>aster/install.sh | sh</code>
+    <button type="button" id="copy" hidden>Copy</button>
+  </div>
+  <p class="small">For macOS and Linux, with clang or gcc.</p>
+</header>
+
+<main>
+<!-- go test ./tests compiles the code on this page. -->
+<pre id="example"><code><i>fn</i> <span class="f">check_in</span>(<b>sink</b> ticket: <span class="t">Ticket</span>) {
+    io.<span class="f">println</span>(<span class="s">"checked in"</span>)
+}
+
+<i>fn</i> <span class="f">main</span>() {
+    <i>var</i> ticket = <span class="t">Ticket</span> { seat: <span class="n">12</span> }
+    <span class="f">move_back</span>(<b>inout</b> ticket)  <span class="c">// changes it</span>
+    <span class="f">show</span>(ticket)             <span class="c">// reads it</span>
+    <span class="f">check_in</span>(<b>sink</b> ticket)    <span class="c">// keeps it</span>
+}
+</code></pre>
+  <p>A call says what happens to a value. After <code>check_in</code> has kept the ticket, using it again doesn't compile.</p>
+
+  <h2>Next to Go and Rust</h2>
+  <p><code>longest</code> returns the longer of two texts. Something has to know when that text can be freed. Aster reads like Go here, without the garbage collector.</p>
+
+  <div class="language">
+    <div>
+      <h3>Go: a garbage collector knows</h3>
+      <p>It looks for unused text while the program runs.</p>
+    </div>
+<pre id="longest-go"><code><i>func</i> <span class="f">longest</span>(a, b <span class="t">string</span>) <span class="t">string</span> {
+    <i>if</i> <span class="f">len</span>(a) &gt; <span class="f">len</span>(b) {
+        <i>return</i> a
+    }
+    <i>return</i> b
+}
+</code></pre>
+  </div>
+  <div class="language">
+    <div>
+      <h3>Rust: you write it down</h3>
+      <p>Each <code>'a</code> says that the result lives no longer than the two texts.</p>
+    </div>
+<pre id="longest-rust"><code><i>fn</i> <span class="f">longest</span>&lt;<b class="lifetime">'a</b>&gt;(a: &amp;<b class="lifetime">'a</b> <span class="t">str</span>,
+               b: &amp;<b class="lifetime">'a</b> <span class="t">str</span>) -&gt; &amp;<b class="lifetime">'a</b> <span class="t">str</span> {
+    <i>if</i> a.<span class="f">len</span>() &gt; b.<span class="f">len</span>() {
+        <i>return</i> a;
+    }
+    b
+}
+</code></pre>
+  </div>
+  <div class="language">
+    <div>
+      <h3>Aster: the text itself knows</h3>
+      <p>It counts its users and is freed with the last one. Nothing runs in the background.</p>
+    </div>
+<pre id="longest-aster"><code><i>fn</i> <span class="f">longest</span>(a: <span class="t">str</span>, b: <span class="t">str</span>) -&gt; <span class="t">str</span> {
+    <i>if</i> a.<span class="f">len</span>() &gt; b.<span class="f">len</span>() {
+        <i>return</i> a
+    }
+    <i>return</i> b
+}
+</code></pre>
+  </div>
+
+  <h2>How fast it is today</h2>
+  <p>Each project and program is written the same way in all three. The fastest is in bold.</p>
+  <table>
+    <thead>
+      <tr><th scope="col">Less is better</th><th scope="col">Aster</th><th scope="col">Go</th><th scope="col">Rust</th></tr>
+    </thead>
+    <tbody>
+      <tr><th scope="row">Build 57,000 lines</th><td>3.0&nbsp;s</td><td><strong>2.8&nbsp;s</strong></td><td>4.8&nbsp;s</td></tr>
+      <tr><th scope="row">Build again after changing one function</th><td><strong>0.31&nbsp;s</strong></td><td>0.43&nbsp;s</td><td>1.09&nbsp;s</td></tr>
+      <tr><th scope="row">Optimized build, from scratch</th><td>20.4&nbsp;s</td><td><strong>2.8&nbsp;s</strong></td><td>14.2&nbsp;s</td></tr>
+      <tr><th scope="row">Sort lists of a million items</th><td>302&nbsp;ms</td><td>419&nbsp;ms</td><td><strong>263&nbsp;ms</strong></td></tr>
+      <tr><th scope="row">6 million map operations</th><td><strong>264&nbsp;ms</strong></td><td>523&nbsp;ms</td><td>381&nbsp;ms</td></tr>
+      <tr><th scope="row">Recursive calls, <code>fib(40)</code></th><td>397&nbsp;ms</td><td>393&nbsp;ms</td><td><strong>268&nbsp;ms</strong></td></tr>
+    </tbody>
+  </table>
+  <p class="small">Measured on one Linux machine with 2 cores on 25 December 2026, with clang 18, Go 1.27 and Rust 1.100. Go has one kind of build. <a href="https://github.com/dspaccapeli/aster/blob/master/bench/README.md">Run the benchmarks yourself</a>.</p>
+
+  <h2>Read on</h2>
+  <ul>
+    <li><a href="book/learn/index.html">Learn Aster in 30 minutes</a></li>
+    <li><a href="book/learn/coming-from-go.html">Coming from Go</a> or <a href="book/learn/coming-from-rust.html">coming from Rust</a></li>
+    <li><a href="book/install.html">Install, upgrade and set up your editor</a></li>
+    <li><a href="book/reference/std.html">Standard library</a>, <a href="book/reference/spec.html">specification</a> and <a href="book/reference/principles.html">principles</a></li>
+    <li><a href="https://github.com/dspaccapeli/aster">Source</a> and <a href="https://github.com/dspaccapeli/aster/issues">issues</a> on GitHub</li>
+  </ul>
+</main>
+
+<footer>
+  <p><a href="https://github.com/dspaccapeli/aster/blob/master/LICENSE-MIT">MIT</a> or <a href="https://github.com/dspaccapeli/aster/blob/master/LICENSE-APACHE">Apache 2.0</a>, as you prefer.</p>
+</footer>
+
+<script>
+  const copy = document.getElementById("copy");
+  if (navigator.clipboard) {
+    copy.hidden = false;
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(document.getElementById("install").textContent);
+        copy.textContent = "Copied";
+      } catch {
+        copy.textContent = "Select it";
+      }
+      setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+    });
+  }
+</script>
+</body>
+</html>

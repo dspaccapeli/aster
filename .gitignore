@@ -10,6 +10,7 @@ docs/slices/
 *.o
 *.out
 /aster
+/_site/
 /hello
 /examples/parallel_workers/app/app
 editors/tree-sitter/src/*

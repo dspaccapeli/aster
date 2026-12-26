@@ -1,0 +1,40 @@
+/* What makes the book go with the homepage (site/style.css), on top of mdBook's own themes. */
+
+.light, .rust {
+    --links: #4350d6;
+    --sidebar-active: #4350d6;
+}
+
+.navy, .coal, .ayu {
+    --links: #a3adff;
+    --sidebar-active: #a3adff;
+}
+
+/* A strip above the menu bar. mdBook pulls the page up by the height of an empty element before the menu bar, so the strip
+   covers what this leaves of that element. */
+.page {
+    position: relative;
+    margin-block-start: calc(40px - var(--menu-bar-height));
+}
+
+.aster-home {
+    position: absolute;
+    inset: calc(var(--menu-bar-height) - 40px) 0 auto;
+    z-index: 102;
+    height: 40px;
+    padding-inline: var(--page-padding);
+    border-bottom: 1px solid var(--table-border-color);
+    background: var(--bg);
+    line-height: 40px;
+}
+
+.aster-home a, .aster-home a:visited {
+    color: var(--links);
+    font-weight: 600;
+}
+
+@media (max-width: 40rem) {
+    table td, table thead th {
+        padding: 3px 8px;
+    }
+}

@@ -1,0 +1,103 @@
+/* The homepage: one quiet column. The colors are those of the mascot: its outline, its blue in a few shades, and its wrench. */
+
+:root {
+  color-scheme: light dark;
+  --page: #ffffff;
+  --panel: #f3f4ff;
+  --text: #1b1c3f;
+  --link: #4350d6;
+  --rule: #d9dcf7;
+  --edge: #b9bef0;
+  --button: #e8eaff;
+  --keyword: #3f4bd0;
+  --type: #0b6b7c;
+  --string: #1f6f31;
+  --number: #a8371f;
+  --comment: #575987;
+  --mode: #f5be5b;
+  --mode-text: #1b1c3f;
+  --lifetime: #ffd3cb;
+  --lifetime-text: #8f2413;
+  --rounded: ui-rounded, "SF Pro Rounded", "Hiragino Maru Gothic ProN", Quicksand, Comfortaa, "Arial Rounded MT Bold", Calibri, "Trebuchet MS", sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #15162f;
+    --panel: #1f2042;
+    --text: #dfe1fb;
+    --link: #a9b2ff;
+    --rule: #34365f;
+    --edge: #4c4f86;
+    --button: #2e3062;
+    --keyword: #a9b2ff;
+    --type: #7fdbe6;
+    --string: #a8e6a1;
+    --number: #ffab9e;
+    --comment: #a9acd8;
+    --lifetime: #6b2a22;
+    --lifetime-text: #ffd3cb;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  max-width: 48.75rem;
+  margin: 0 auto;
+  padding: clamp(1.75rem, 6vw, 4.5rem) clamp(1.25rem, 4vw, 3rem) 3rem;
+  background: var(--page);
+  color: var(--text);
+  font: 1.0625rem/1.6 system-ui, sans-serif;
+}
+
+h1, h2, h3, p { margin: 0; }
+h1 { margin-top: 1.75rem; font-size: clamp(1.375rem, 1.1rem + 1.1vw, 1.75rem); font-weight: 500; line-height: 1.4; text-wrap: pretty; }
+h1 + p, pre + p { margin-top: 0.875rem; }
+h2 { margin: 3rem 0 0.5rem; font-size: 1.25rem; font-weight: 700; line-height: 1.3; }
+h3 { font-size: 1.0625rem; font-weight: 700; line-height: 1.4; }
+a { color: var(--link); text-underline-offset: 0.15em; }
+a:hover { color: var(--text); }
+:focus-visible { outline: 3px solid var(--link); outline-offset: 3px; border-radius: 2px; }
+.small { margin-top: 0.75rem; font-size: 0.9375rem; }
+
+.name { display: flex; align-items: center; gap: 1.125rem; font: 800 2.125rem/1.1 var(--rounded); }
+.name img { width: 4.75rem; height: auto; }
+
+.install { display: flex; flex-wrap: wrap; margin-top: 1.875rem; border: 1px solid var(--edge); border-radius: 0.5rem; overflow: hidden; }
+.install code { flex: 999 1 17.5rem; min-width: 0; padding: 0.875rem 1.125rem; font-size: 0.875rem; line-height: 1.55; }
+.install button { flex: 1 1 5.5rem; min-height: 2.875rem; border: 0; background: var(--button); color: var(--text); font: 600 1rem system-ui, sans-serif; cursor: pointer; }
+.install button:hover { background: var(--edge); }
+.install button:focus-visible { outline-offset: -3px; }
+
+/* Code. The words with a background are those that say what happens to a value: Aster's modes and Rust's lifetimes. */
+
+code, pre { font-family: var(--mono); }
+p code, th code { font-size: 0.92em; }
+pre { margin: 0; padding: 0.875rem; overflow-x: auto; background: var(--panel); border-radius: 0.5rem; font-size: 0.78125rem; line-height: 1.6; }
+#example { margin-top: 2.25rem; padding: 1.125rem 1rem; font-size: clamp(0.78125rem, 0.7rem + 0.4vw, 0.875rem); }
+pre i { color: var(--keyword); font-style: normal; }
+pre .f { font-weight: 600; }
+pre .t { color: var(--type); }
+pre .s { color: var(--string); }
+pre .n { color: var(--number); }
+pre .c { color: var(--comment); }
+pre b { border-radius: 3px; background: var(--mode); color: var(--mode-text); }
+pre b.lifetime { background: var(--lifetime); color: var(--lifetime-text); }
+
+.language { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem 1.5rem; padding-block: 1rem; border-top: 1px solid var(--rule); }
+.language > div { flex: 1 1 16.25rem; min-width: 0; }
+.language > pre { flex: 1 1 20.625rem; min-width: 0; }
+.language p { font-size: 1rem; }
+h2 + p + .language { margin-top: 1.125rem; }
+
+table { width: 100%; margin-top: 0.875rem; border-collapse: collapse; table-layout: fixed; font-size: 0.96875rem; line-height: 1.4; }
+th, td { padding: 0.5625rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+th:first-child { width: 40%; padding-right: 0.75rem; text-align: left; font-weight: 400; white-space: normal; }
+thead th, thead th:first-child { padding-block: 0 0.5rem; border-bottom: 2px solid var(--text); font-size: 0.9375rem; font-weight: 700; }
+tbody tr:last-child > * { border-bottom: 0; }
+
+ul { margin: 0; padding-left: 1.25rem; }
+li + li { margin-top: 0.5rem; }
+footer { margin-top: 2.75rem; font-size: 0.9375rem; }
