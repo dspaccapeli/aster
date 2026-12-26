@@ -102,15 +102,18 @@ func build(root, out, mdbook string) error {
 	return nil
 }
 
-// clearSite empties the folder out. It refuses one that holds something other than a site, such as a mistyped -o.
+// clearSite empties the folder out. It refuses one that holds something other than a site, such as a mistyped -o. The files
+// it looks for are ones that only a build makes: site/ itself has a book folder too.
 func clearSite(out string) error {
 	entries, err := os.ReadDir(out)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	if len(entries) > 0 {
-		if _, err := os.Stat(filepath.Join(out, "book")); err != nil {
-			return fmt.Errorf("%s is not empty and holds no earlier build of the site", out)
+		for _, built := range []string{"install.sh", "book/index.html"} {
+			if _, err := os.Stat(filepath.Join(out, filepath.FromSlash(built))); err != nil {
+				return fmt.Errorf("%s is not empty and holds no earlier build of the site", out)
+			}
 		}
 	}
 	for _, e := range entries {

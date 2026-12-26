@@ -174,4 +174,6 @@ Assignment follows the same rules: `let b = a` moves `a`, unless its type is one
 
 While a function changes a value, nothing else in that call can use it. If `give` takes points from one player and adds them to another, `give(inout ada, inout ada)` is an error, because both names would mean the same player.
 
-There is one more rule. A function that only borrowed a value, with no word or with `inout`, can't store it or return it. It has to give the value back when it ends. That is why nothing can point at a value that is gone, and why you never have to write down how long a reference lives. Only code marked `unsafe`, which some libraries need inside, can step outside these rules.
+There is one more rule. If a value is of a type that moves, a function that only borrowed it, with no word or with `inout`, can't store it or return it. It has to give the value back when it ends. That is why nothing can point at a value that is gone, and why you never have to write down how long a reference lives. Only code marked `unsafe`, which some libraries need inside, can step outside these rules.
+
+Numbers, texts and `@copy` types don't move, so a function can store or return one that it borrowed: that makes a copy, or shares the text.

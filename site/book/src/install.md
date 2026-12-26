@@ -83,7 +83,11 @@ Aster keeps everything in two folders. One has the program, and the other is a c
 | Linux | `~/.aster` | `~/.cache/aster` |
 | macOS | `~/.aster` | `~/Library/Caches/aster` |
 
-Delete both, and remove the lines that you added to your shell profile. If you set `ASTER_HOME` or `ASTER_CACHE_DIR`, the folders are there instead. A project you built also has an `.aster-cache` folder of its own, which you can delete at any time.
+Delete both, and remove the lines that you added to your shell profile.
+
+If you set `ASTER_HOME` or `ASTER_CACHE_DIR`, the files are in that folder instead. Other programs may use it too, so delete only what is Aster's: `bin/aster`, `LICENSE-APACHE` and `LICENSE-MIT` in `ASTER_HOME`, and the folders `build`, `src` and `toolchain` in `ASTER_CACHE_DIR`.
+
+A project you built also has an `.aster-cache` folder of its own, which you can delete at any time.
 
 ## Editor setup
 

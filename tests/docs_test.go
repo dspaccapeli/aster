@@ -137,7 +137,7 @@ func TestTutorial(t *testing.T) {
 	}
 }
 
-var testTime = regexp.MustCompile(`\([0-9.]+m?s\)`)
+var testTime = regexp.MustCompile(`\([0-9.]+[mu]?s\)`)
 
 func checkDocExample(t *testing.T, ex docExample) {
 	root := writeProject(t, map[string]string{"hello/aster.pkg": `name = "hello"`, "hello/main.aster": ex.code})

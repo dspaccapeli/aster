@@ -50,6 +50,41 @@ func TestStageBook(t *testing.T) {
 	}
 }
 
+// Only an earlier build is deleted, and not the source of the site, which has a book folder as well.
+func TestClearSite(t *testing.T) {
+	source := t.TempDir()
+	if err := os.CopyFS(source, os.DirFS(filepath.Join(repoRoot, "site"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := clearSite(source); err == nil {
+		t.Error("the source of the site is accepted as an earlier build")
+	}
+	for _, file := range []string{"index.html", "book/book.toml", "build/main.go"} {
+		if _, err := os.Stat(filepath.Join(source, filepath.FromSlash(file))); err != nil {
+			t.Errorf("the source of the site lost a file: %v", err)
+		}
+	}
+
+	built := filepath.Join(t.TempDir(), "_site")
+	if err := clearSite(built); err != nil {
+		t.Fatalf("a folder that does not exist yet: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(built, "book"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"install.sh", "book/index.html"} {
+		if err := os.WriteFile(filepath.Join(built, filepath.FromSlash(file)), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := clearSite(built); err != nil {
+		t.Fatalf("an earlier build: %v", err)
+	}
+	if left, err := os.ReadDir(built); err != nil || len(left) > 0 {
+		t.Errorf("an earlier build is not emptied: %v, %v", left, err)
+	}
+}
+
 func TestCheckSite(t *testing.T) {
 	site := t.TempDir()
 	for name, text := range map[string]string{
