@@ -770,11 +770,26 @@ panic at main.aster:3: no players
   in std/core/option.aster:26
 ```
 - This holds for every function and method, with nothing to write, in dev and release builds. `a.expect("no players")` at line 3 is such a call.
-- Only the direct call is named, not the calls that led to it.
+- Only the direct call is named. In a dev build, a stack trace has the calls before it.
 - There is no such line, and only the panic's own is printed, in `main`, a `@test` function, a closure and a method of a trait, and when the
   function was used as a value (`run(fail)`).
 - A failed check, such as an index out of bounds or an overflow, is reported at its own line only.
 - In an accessor that gives a place, a panic of either kind is reported only at the line that says `value[i]` (§4.6).
+
+**Stack traces.** In a dev build, the calls that led to a panic of either kind follow its message, unless there is only one:
+```
+panic at main.aster:11: no players
+  in std/core/option.aster:26
+called from:
+  main.aster:11  best_player
+  main.aster:15  report
+  main.aster:22  main
+```
+- The first line is the place that the message names. A function that called itself is there once, with how many times.
+- The program starts the `aster` that built it to find the functions and lines. Without that, or on macOS without the build's
+  cache, which has the debug information there, it prints only the message.
+- A release build prints no trace and has nothing for it. Setting `ASTER_TRACE=0` turns it off.
+- The trace is for people to read. Its format may change.
 
 ---
 
@@ -1201,16 +1216,20 @@ builds, which generic functions each one calls and with which types, so that a p
 reaches through others. The shared version is called where there can be none: for a type or trait that is private to another package, and for a
 function that calls itself with an ever larger type, after the first few.
 
-### 8.3 Minimal Runtime (`runtime.h` and `core.c`)
+### 8.3 Minimal Runtime (`runtime.h`, `core.c` and `trace.c`)
 `runtime/` holds only the language ABI, safety checks and a few shared helpers (D13). `runtime.h` is included by every
-generated `.c` file, and `core.c` is compiled once per toolchain (cached like a package) and linked in. A library's C code
+generated `.c` file, and the C files are compiled once per toolchain (cached like a package) and linked in. A library's C code
 lives as `*.c`/`*.h` files inside its own package directory, and is compiled and linked only when the package is imported.
 So `std/sync/chan.c` is part of a program that imports `std/sync`, and external packages work the same way.
 `runtime.h` has:
-- `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `abort()`
+- `aster_panic(const char* msg, const char* file, int line)` → `fprintf` + `aster_abort(file, line)`
 - `aster_panic_in(msg, file, line, in_file, in_line)`, for a `panic(msg)` that names the call as well (§5.3). The function
   it is in has two more parameters in C, the file and line of the call, as an accessor that gives a place has. Where no
   line of Aster calls it, they are `NULL` and 0.
+- `aster_abort(file, line)`, for the end of every panic. It is `abort()`, and a dev build, which defines `ASTER_TRACE`, prints
+  the stack trace before that (§5.3). There, C's `main` first calls `aster_trace_with(aster, root)`, with the compiler's
+  program and the project's directory. `trace.c` passes the addresses of the calls to `aster trace`, which is not for people
+  to run.
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
 - `aster_add_i32(a, b, file, line)` and the like for every integer type, which panic on overflow (§3.1). They are C99 inline
   functions with one compiled copy in `core.c`: optimized code inlines them, and `-O0` code calls that copy, which makes a dev
@@ -1241,7 +1260,7 @@ what the generated C computes besides them defined.
 - **Dev build (default): fast to build.** The project's own packages are not optimized; std, locked dependencies and
   the runtime are compiled once per machine, cached, and optimized, so dev binaries do not run unoptimized std code.
   ```sh
-  clang ... -O0 -g -c pkg.c -o pkg.o                       # the project's packages
+  clang ... -O0 -g -DASTER_TRACE -c pkg.c -o pkg.o         # the project's packages
   clang ... -O2 -gline-tables-only -c std_core.c -o ...   # std, dependencies, runtime (gcc: -O2 -g1)
   clang *.o -lpthread -o app                              # skipped when nothing changed
   ```

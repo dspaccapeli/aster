@@ -40,6 +40,9 @@ type Options struct {
 	// CacheOutput puts the program in the build cache (bin/ in the toolchain's cache directory) in place of Output, so
 	// that running an unchanged program again does not link it again. `aster run` sets it.
 	CacheOutput bool
+	// Tracer is the compiler's own program. A dev build starts it as `aster trace` to print a stack trace when it panics, and
+	// prints none if this is "".
+	Tracer string
 }
 
 // BuildReport says what a build did and where its time went.
@@ -410,6 +413,10 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	if err != nil {
 		return nil, err
 	}
+	tracer := opts.Tracer
+	if opts.Release {
+		tracer = ""
+	}
 	allowedUnsafe := manifest.AllowUnsafeSet()
 	libs := make(cLibs)
 	ifaces := make(map[string]*pkg.Interface)
@@ -468,6 +475,10 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 				return nil, err
 			}
 			src.hash = pkg.HashBytes([]byte(fmt.Sprintf("%s %q %q", src.hash, dir, p.SourceName(dir))))
+		}
+
+		if isMain && tracer != "" {
+			src.hash = pkg.HashBytes([]byte(src.hash + " " + tracer)) // its main function names it
 		}
 
 		libCflags, err := libs.cflags(p)
@@ -551,9 +562,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		perType := ccCfg.lto() != ltoNone // only link-time optimization can make use of versions per type
 		var headerC, sourceC string
 		if isMain && opts.TestMode {
-			headerC, sourceC = codegen.EmitTestPackage(p, cp.iface, perType, src.fs, cp.checked, cp.drops)
+			headerC, sourceC = codegen.EmitTestPackage(p, cp.iface, perType, tracer, src.fs, cp.checked, cp.drops)
 		} else {
-			headerC, sourceC = codegen.EmitPackage(p, cp.iface, perType, src.fs, cp.checked, cp.drops, isMain)
+			headerC, sourceC = codegen.EmitPackage(p, cp.iface, perType, tracer, src.fs, cp.checked, cp.drops, isMain)
 		}
 		setDeps(cp.iface, ifaces)
 		ifaceBytes, err := pkg.EncodeInterface(cp.iface)

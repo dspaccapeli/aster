@@ -59,11 +59,11 @@ func runTest(binPath, name, record string, timeout, shrink time.Duration) TestCa
 	}
 }
 
-func runTestProcess(binPath, name, record string, timeout time.Duration) (out string, err error, timedOut bool) {
+func runTestProcess(binPath, name, record string, timeout time.Duration, env ...string) (out string, err error, timedOut bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binPath, "--run", name)
-	cmd.Env = append(os.Environ(), "ASTER_TEST_RECORD="+record)
+	cmd.Env = append(append(os.Environ(), "ASTER_TEST_RECORD="+record), env...)
 	b, err := cmd.CombinedOutput()
 	return string(b), err, errors.Is(ctx.Err(), context.DeadlineExceeded)
 }
@@ -76,6 +76,9 @@ func shrinkFailure(binPath, name, record string, rec []uint64, out string, err e
 	again := func(mode, attempt uint64, timeout time.Duration) (string, error, bool) {
 		if err := writeRecord(record, mode, check, attempt, best); err != nil {
 			return "", nil, false
+		}
+		if mode == modeShrink {
+			return runTestProcess(binPath, name, record, timeout, "ASTER_TRACE=0") // its output is not shown
 		}
 		return runTestProcess(binPath, name, record, timeout)
 	}

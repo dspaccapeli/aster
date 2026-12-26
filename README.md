@@ -183,7 +183,7 @@ These are intentional trade-offs that keep Aster lifetime-free, GC-free, and fas
 | :--- | :--- |
 | `cmd/aster` | CLI (`build`, `run`, `check`, `test`, `fetch`, `vendor`, `lsp`) |
 | `internal/` | Compiler passes & tooling (`lexer`, `parser`, `ast`, `types`, `borrow`, `pkg`, `codegen`, `driver`, `lsp`) |
-| `runtime/` | Minimal C core (`runtime.h` + `core.c`: ABI types, safety checks, Parker hook, clock/errno helpers) |
+| `runtime/` | Minimal C core (`runtime.h` + `core.c`: ABI types, safety checks, Parker hook, clock/errno helpers; `trace.c`: stack traces of dev builds) |
 | `std/` | Minimal portable core (`core`, `text`, `time`, `io`, `mem`, `vec`, `map`, `sync`, `thread`, `os`, `fs`, `test`) |
 | `site/` | The [website](https://dspaccapeli.github.io/aster/) and the tutorial. `go run ./site/build -serve :8000` builds it with [mdBook](https://rust-lang.github.io/mdBook/) and serves it |
 | `editors/` | Tree-sitter grammar and highlight queries (`editors/tree-sitter/`) |

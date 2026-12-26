@@ -12,7 +12,7 @@ _Noreturn void aster_panic_in(AsterStr msg, const char* file, int line, const ch
     if (!file) aster_panic_str(msg, in_file, in_line);
     fflush(stdout);
     fprintf(stderr, "panic at %s:%d: %s\n  in %s:%d\n", file, line, aster_str_ptr(&msg), in_file, in_line);
-    abort();
+    aster_abort(file, line);
 }
 
 /* --- Integer overflow --- */
@@ -20,7 +20,7 @@ _Noreturn void aster_panic_in(AsterStr msg, const char* file, int line, const ch
 _Noreturn void aster_overflow(const char* op, const char* file, int line) {
     fflush(stdout);
     fprintf(stderr, "panic at %s:%d: integer overflow in %s\n", file, line, op);
-    abort();
+    aster_abort(file, line);
 }
 
 /* The compiled copies of the checked operators, for code that does not inline them. */
