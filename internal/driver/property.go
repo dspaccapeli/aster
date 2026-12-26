@@ -117,8 +117,8 @@ var (
 	sanSummary = regexp.MustCompile(`(?m)^SUMMARY: \S+ \S+`)
 )
 
-// failureKind tells apart the ways a test can fail, without the values that a message has: by where it panicked and the call
-// that led there, or else by what the sanitizer or the system says.
+// failureKind tells apart the ways a test can fail, without the values that a message has: by the line of the program where it
+// panicked, or else by what the sanitizer or the system says.
 func failureKind(out string, err error) string {
 	if all := panicPlace.FindAllStringSubmatchIndex(out, -1); all != nil {
 		last := all[len(all)-1]
@@ -126,7 +126,16 @@ func failureKind(out string, err error) string {
 		if strings.HasPrefix(msg, "the property is false\n") { // std/test/property.aster says so at several lines
 			return "false"
 		}
-		return out[last[2]:last[3]] + strings.Join(panicIn.FindAllString(msg, -1), "")
+		place := out[last[2]:last[3]]
+		ins := panicIn.FindAllStringSubmatch(msg, -1)
+		if ins == nil {
+			return place
+		}
+		in := ins[len(ins)-1][1]
+		if strings.HasPrefix(in, "std/") || strings.HasPrefix(in, "@") {
+			return place + " in " + in // each call of a library's function, such as unwrap, can be a mistake of its own
+		}
+		return in // the same mistake, whichever call led there
 	}
 	if s := sanSummary.FindString(out); s != "" {
 		return s

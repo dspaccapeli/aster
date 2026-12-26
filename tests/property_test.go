@@ -158,6 +158,46 @@ fn two_mistakes_in_a_call() {
     })
 }
 
+// Two mistakes that the same function of std finds.
+@test
+fn two_mistakes_in_std() {
+    test.check(1000, |g| {
+        let n = g.between(0, 1000000)
+        test.assert(n <= 500000, "large")
+        test.assert(n != 1, "small")
+        return true
+    })
+}
+
+fn limit(n: i64) {
+    if n > 1000 { panic("over the limit") }
+}
+
+// One mistake, although the smallest values reach it through another call than the first ones found.
+@test
+fn one_mistake_from_two_calls() {
+    test.check(1000, |g| {
+        let n = g.between(0, 1000000)
+        if n > 3000 { limit(n) }
+        limit(n)
+        return true
+    })
+}
+
+fn count_down(n: i64) {
+    if n < 1000 { return }
+    if n % 7 == 0 { panic("a multiple of 7") }
+    count_down(n - 1)
+}
+
+@test
+fn one_mistake_in_a_recursion() {
+    test.check(1000, |g| {
+        count_down(g.between(0, 1000000))
+        return true
+    })
+}
+
 @test
 fn the_second_check() {
     test.check(100, |g| g.any_bool() || true)
@@ -201,6 +241,9 @@ fn no_runs() { test.check(0, |g| true) }
 		"a_panic":                    "any_i64 0\n  any_i64 0\n  any_i64 0\n  index 2\npanic at p_test.aster: index out of bounds",
 		"two_mistakes":               "between 500001\npanic at p_test.aster: large",
 		"two_mistakes_in_a_call":     "between 500001\npanic at p_test.aster: large\n  in p_test.aster",
+		"two_mistakes_in_std":        "between 500001\npanic at p_test.aster: large\n  in test.aster",
+		"one_mistake_from_two_calls": "between 1001\npanic at p_test.aster: over the limit\n  in p_test.aster",
+		"one_mistake_in_a_recursion": "between 1001\npanic at p_test.aster: a multiple of 7\n  in p_test.aster",
 		"the_second_check":           "any_bool false\n" + isFalse,
 		"nothing_made":               "It made no values.\n" + isFalse,
 		"after_a_check":              "assertion failed: got 1, want 2\npanic at p_test.aster: test.eq failed\n  in test.aster",
