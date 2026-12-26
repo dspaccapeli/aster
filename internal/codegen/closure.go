@@ -36,10 +36,21 @@ func (e *Emitter) capturedPlace(cp *types.Capture) string {
 	return "(*_env->" + name + ")"
 }
 
+// closureCallExpr renders a direct invocation of a closure value fnVar with no return value (out_ret = NULL).
+func closureCallExpr(fnVar string, paramTypes, paramArgs []string) string {
+	return closureCallWithRet(fnVar, "NULL", paramTypes, paramArgs)
+}
+
+func closureCallWithRet(fnVar, outRet string, paramTypes, paramArgs []string) string {
+	ptypes := append([]string{"void*", "void*"}, paramTypes...)
+	args := append([]string{fmt.Sprintf("(%s).env", fnVar), outRet}, paramArgs...)
+	return fmt.Sprintf("((void (*)(%s))(%s).fn)(%s)", strings.Join(ptypes, ", "), fnVar, strings.Join(args, ", "))
+}
+
 func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 	ret := ct.FnReturn
 	all := append([]ast.ExprID{ex.LHS}, ex.Args...)
-	rendered := e.renderOrdered(all, func(i int) (string, string) {
+	rendered, hoisted := e.renderOrderedWith(all, func(i int) (string, string) {
 		if i == 0 {
 			return e.renderExpr(ex.LHS), e.cType(ct, false)
 		}
@@ -51,13 +62,12 @@ func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 	})
 	fnVar := rendered[0]
 	// Avoid evaluating a non-variable callee twice when reading both .env and .fn.
-	if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent && e.drops.Temps[ex.LHS] == "" && !strings.HasPrefix(fnVar, "_op") {
+	if e.file.Exprs[ex.LHS].Kind != ast.ExprIdent && e.drops.Temps[ex.LHS] == "" && !hoisted[0] {
 		tmp := e.freshTmp("cl")
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(ct, false), tmp, fnVar))
 		fnVar = tmp
 	}
-	ptypes := []string{"void*", "void*"}
-	args := []string{fmt.Sprintf("(%s).env", fnVar), "NULL"}
+	var ptypes, args []string
 	for i, p := range ct.FnParams {
 		arg := rendered[i+1]
 		if !opaque(p.Type) && !e.paramIsPtr(p, false) {
@@ -68,23 +78,23 @@ func (e *Emitter) renderClosureCall(ex ast.Expr, ct *types.Type) string {
 		ptypes = append(ptypes, closureParamType(p))
 		args = append(args, arg)
 	}
-	fn := fmt.Sprintf("((void (*)(%s))(%s).fn)", strings.Join(ptypes, ", "), fnVar)
 	usesUp := ct.Invoke == ast.ModeSink // the body took the captures, so only the environment is left to free
 	if ret == types.Unit {
+		call := closureCallExpr(fnVar, ptypes, args)
 		if usesUp {
-			return fmt.Sprintf("(%s(%s), aster_owned_fn_called(&%s))", fn, strings.Join(args, ", "), fnVar)
+			return fmt.Sprintf("(%s, aster_owned_fn_called(&%s))", call, fnVar)
 		}
-		return fmt.Sprintf("%s(%s)", fn, strings.Join(args, ", "))
+		return call
 	}
 	out := e.freshTmp("cret")
+	outRet := "&" + out
 	if opaque(ret) {
 		e.preStmts = append(e.preStmts, e.opaqueStorage(ret, out))
-		args[1] = out
+		outRet = out
 	} else {
 		e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s;", e.cType(ret, false), out))
-		args[1] = "&" + out
 	}
-	e.preStmts = append(e.preStmts, fmt.Sprintf("%s(%s);", fn, strings.Join(args, ", ")))
+	e.preStmts = append(e.preStmts, closureCallWithRet(fnVar, outRet, ptypes, args)+";")
 	if usesUp {
 		e.preStmts = append(e.preStmts, fmt.Sprintf("aster_owned_fn_called(&%s);", fnVar))
 	}

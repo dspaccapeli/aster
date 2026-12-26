@@ -7,19 +7,29 @@ import (
 	"aster-lang/internal/diag"
 )
 
+type holdKind uint8
+
+const (
+	holdTry holdKind = iota
+	holdMatch
+	holdView
+	holdLoop
+	holdCallElement // an element of a container passed by pointer earlier in the same call
+	holdCallPlace   // a direct variable/field passed by pointer earlier in the same call
+)
+
 // A hold records that some code is using a value through a copy of its bits rather than through its
-// variable. Four constructs do that: a `match` payload binding, for the whole arm; `expr?`, for the rest of
-// the statement; a view such as `name.as_str()`, likewise; and an element of a container passed to a call, for the rest of its arguments. Moving, assigning or passing the variable as inout meanwhile could free what
-// the copy still points at.
+// variable. Moving, assigning or passing the variable as inout meanwhile could free what the copy still points at.
 type hold struct {
-	slot    *varSlot
-	path    accessPath
-	owner   ast.ExprID // the `?` expression, or NoExpr for a match binding
-	binding string     // the match binding; empty for the others
-	view    string     // the accessor that made a view; empty for the others
-	element bool       // an operand or element passed by pointer earlier in the same call
-	place   bool       // true when element holds a direct variable/field rather than a borrow[i] element
-	loop    string     // the variable of a for loop over the container; empty for the others
+	kind  holdKind
+	slot  *varSlot
+	path  accessPath
+	owner ast.ExprID // the `?`, view, or call operand expression, or NoExpr
+	label string     // match binding, view accessor name, or loop variable name
+}
+
+func (h hold) isCallHold() bool {
+	return h.kind == holdCallElement || h.kind == holdCallPlace
 }
 
 // write is a move, inout access or reborrow of a variable earlier in the statement being checked.
@@ -71,17 +81,18 @@ func (c *checker) checkHolds(slot *varSlot, path accessPath, owner ast.ExprID, v
 		if h.slot != slot || (owner != ast.NoExpr && h.owner == owner) || !pathsOverlap(h.path, path) {
 			continue
 		}
-		if h.element && h.place {
+		switch h.kind {
+		case holdCallPlace:
 			c.diags.Add(span, "cannot %s %q here: it is already in use in the same call", verb, path.root)
-		} else if h.element {
+		case holdCallElement:
 			c.diags.Add(span, "cannot %s %q here: an element of it is already in use in the same call", verb, path.root)
-		} else if h.view != "" {
-			c.diags.Add(span, "cannot %s %q in the same statement as %s() on it, which refers to its contents; split the statement in two", verb, path.root, h.view)
-		} else if h.loop != "" {
-			c.diags.Add(span, "cannot %s %q inside a loop over it: %q refers to its elements. Loop over the indexes (for i in 0..n) to change it", verb, path.root, h.loop)
-		} else if h.binding != "" {
-			c.diags.Add(span, "cannot %s %q inside this match arm: %q still refers to its contents", verb, path.root, h.binding)
-		} else {
+		case holdView:
+			c.diags.Add(span, "cannot %s %q in the same statement as %s() on it, which refers to its contents; split the statement in two", verb, path.root, h.label)
+		case holdLoop:
+			c.diags.Add(span, "cannot %s %q inside a loop over it: %q refers to its elements. Loop over the indexes (for i in 0..n) to change it", verb, path.root, h.label)
+		case holdMatch:
+			c.diags.Add(span, "cannot %s %q inside this match arm: %q still refers to its contents", verb, path.root, h.label)
+		default:
 			c.diags.Add(span, "cannot %s %q in the same statement as a `?` on it; split the statement in two", verb, path.root)
 		}
 		return
@@ -129,7 +140,7 @@ func (c *checker) checkTry(eid ast.ExprID, e ast.Expr, asValue bool) {
 		c.plan.TryDrops[eid] = c.tryExitDrops(e, slot)
 	}
 	if slot != nil && payload != nil && !payload.IsCopy {
-		c.holds = append(c.holds, hold{slot: slot, path: path, owner: eid})
+		c.holds = append(c.holds, hold{kind: holdTry, slot: slot, path: path, owner: eid})
 	}
 }
 

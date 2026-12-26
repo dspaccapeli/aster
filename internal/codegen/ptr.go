@@ -11,9 +11,7 @@ import (
 // element type they are ordinary C pointer operations. Inside a generic function the element type is
 // only known through its AsterTypeInfo, so offsets use ->size and a T value is, as everywhere in
 // generic code, a pointer to its storage.
-func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, method string) string {
-	consumed := e.consumedNow
-	e.consumedNow = false
+func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, method string, consumed bool) string {
 	switch method {
 	case "Ptr.alloc", "Ptr.null":
 		pt := e.checked.ExprTypes[eid]
@@ -55,8 +53,7 @@ func (e *Emitter) renderPtrOp(eid ast.ExprID, ex ast.Expr, callee ast.Expr, meth
 func (e *Emitter) renderConsumed(eid ast.ExprID) string {
 	switch e.checked.BuiltinMethods[eid] {
 	case "ptr.read", "ptr.take":
-		e.consumedNow = true
-		defer func() { e.consumedNow = false }()
+		return e.renderExprWith(eid, true)
 	}
 	return e.renderExpr(eid)
 }

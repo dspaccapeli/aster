@@ -35,6 +35,14 @@ func newImportedPkg(path string) *importedPkg {
 	}
 }
 
+type ifaceLoader struct {
+	c      *Checker
+	fs     *diag.FileSet
+	byPath map[string]*importedPkg
+	direct map[string]bool
+	ifaces []*pkg.Interface
+}
+
 func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSet) {
 	c.imported = make(map[string]*importedPkg)
 	c.checked.imported = c.imported
@@ -48,321 +56,339 @@ func (c *Checker) loadImports(imports map[string]*pkg.Interface, fs *diag.FileSe
 	// An imported signature may mention types of packages this one does not import itself, so the interfaces that the
 	// imported ones mention are loaded too; only direct imports can be named in source. The driver rebuilds this package
 	// when one of the interfaces loaded here changes.
-	byPath := make(map[string]*importedPkg)
-	c.byPath = byPath
-	var ifaces []*pkg.Interface
-	var collect func(iface *pkg.Interface)
-	collect = func(iface *pkg.Interface) {
-		if iface == nil || byPath[iface.PkgPath] != nil {
-			return
-		}
-		byPath[iface.PkgPath] = newImportedPkg(iface.PkgPath)
-		ifaces = append(ifaces, iface)
-		for _, dep := range iface.Deps {
-			collect(dep)
-		}
+	loader := &ifaceLoader{
+		c:      c,
+		fs:     fs,
+		byPath: make(map[string]*importedPkg),
+		direct: make(map[string]bool),
 	}
-	direct := make(map[string]bool)
+	c.byPath = loader.byPath
 	for _, alias := range aliases {
 		if alias != PreludeAlias {
-			direct[imports[alias].PkgPath] = true
+			loader.direct[imports[alias].PkgPath] = true
 		}
-		collect(imports[alias])
+		loader.collect(imports[alias])
 	}
 
 	// Pass 1: register exported types and traits.
-	for _, iface := range ifaces {
-		ip := byPath[iface.PkgPath]
-		for _, path := range iface.Imports {
-			ip.imports[path[strings.LastIndex(path, "/")+1:]] = byPath[path]
-		}
-		for _, t := range iface.Templates {
-			ip.templates[t.Name] = c.loadTemplate(t, ip, fs)
-		}
-
-		for _, s := range iface.Structs {
-			ip.types[s.Name] = &Type{
-				Kind:        KindStruct,
-				PkgPath:     iface.PkgPath,
-				Pub:         true,
-				Imported:    true,
-				Name:        s.Name,
-				BaseName:    s.Name,
-				IsCopy:      s.IsCopy,
-				HasDrop:     s.HasDrop,
-				DropsParts:  s.DropsParts,
-				Lacks:       s.Lacks,
-				NotSendable: s.NotSendable,
-				Methods:     make(map[string]*FnSig),
-			}
-		}
-		for _, en := range iface.Enums {
-			ip.types[en.Name] = &Type{
-				Kind:        KindEnum,
-				PkgPath:     iface.PkgPath,
-				Pub:         true,
-				Imported:    true,
-				Name:        en.Name,
-				BaseName:    en.Name,
-				IsCopy:      en.IsCopy,
-				HasDrop:     en.HasDrop,
-				DropsParts:  en.DropsParts,
-				Lacks:       en.Lacks,
-				NotSendable: en.NotSendable,
-				Methods:     make(map[string]*FnSig),
-			}
-		}
-		for _, tr := range iface.Traits {
-			ti := &TraitInfo{
-				PkgPath: iface.PkgPath,
-				Pub:     true,
-				Name:    tr.Name,
-			}
-			ip.traits[tr.Name] = ti
-			if _, exists := c.checked.Traits[tr.Name]; !exists && direct[iface.PkgPath] {
-				c.checked.Traits[tr.Name] = ti
-			}
-		}
+	for _, iface := range loader.ifaces {
+		loader.registerExports(iface)
 	}
 
 	for _, alias := range aliases {
 		if alias == PreludeAlias {
-			c.prelude = byPath[imports[alias].PkgPath]
+			c.prelude = loader.byPath[imports[alias].PkgPath]
 			continue
 		}
-		c.imported[alias] = byPath[imports[alias].PkgPath]
+		c.imported[alias] = loader.byPath[imports[alias].PkgPath]
 	}
 
 	// Pass 2: resolve fields, variants, trait methods, fns, and trait impls.
-	for _, iface := range ifaces {
-		ip := byPath[iface.PkgPath]
+	for _, iface := range loader.ifaces {
+		loader.resolvePackage(iface)
+	}
+}
 
-		// A qualified name belongs to another package, a bare one to iface's own or to no package.
-		resolveTrait := func(name string) *TraitInfo {
-			if path, base := splitQualified(name); path != "" {
-				if dep := byPath[path]; dep != nil {
-					return dep.traits[base]
-				}
-				return nil
-			}
-			if tr := ip.traits[name]; tr != nil {
-				return tr
-			}
-			if tr := c.checked.Traits[name]; tr != nil && tr.PkgPath == "" {
-				return tr
-			}
-			return nil
-		}
+func (l *ifaceLoader) collect(iface *pkg.Interface) {
+	if iface == nil || l.byPath[iface.PkgPath] != nil {
+		return
+	}
+	l.byPath[iface.PkgPath] = newImportedPkg(iface.PkgPath)
+	l.ifaces = append(l.ifaces, iface)
+	for _, dep := range iface.Deps {
+		l.collect(dep)
+	}
+}
 
-		var resolveIfaceType func(name string, tparams map[string]*Type) *Type
-		// resolveIfaceParam resolves the type of a parameter, as Checker.resolveParamType does for source.
-		resolveIfaceParam := func(mode ast.ParamMode, name string, tparams map[string]*Type) *Type {
-			return c.checked.asParam(mode, resolveIfaceType(name, tparams))
+func (l *ifaceLoader) registerExports(iface *pkg.Interface) {
+	ip := l.byPath[iface.PkgPath]
+	for _, path := range iface.Imports {
+		ip.imports[path[strings.LastIndex(path, "/")+1:]] = l.byPath[path]
+	}
+	for _, t := range iface.Templates {
+		ip.templates[t.Name] = l.c.loadTemplate(t, ip, l.fs)
+	}
+
+	for _, s := range iface.Structs {
+		ip.types[s.Name] = &Type{
+			Kind:        KindStruct,
+			PkgPath:     iface.PkgPath,
+			Pub:         true,
+			Imported:    true,
+			Name:        s.Name,
+			BaseName:    s.Name,
+			IsCopy:      s.IsCopy,
+			HasDrop:     s.HasDrop,
+			DropsParts:  s.DropsParts,
+			Lacks:       s.Lacks,
+			NotSendable: s.NotSendable,
+			Methods:     make(map[string]*FnSig),
 		}
-		resolveIfaceType = func(name string, tparams map[string]*Type) *Type {
-			if inner, ok := strings.CutPrefix(name, "("); ok {
-				return resolveIfaceType(strings.TrimSuffix(inner, ")"), tparams)
+	}
+	for _, en := range iface.Enums {
+		ip.types[en.Name] = &Type{
+			Kind:        KindEnum,
+			PkgPath:     iface.PkgPath,
+			Pub:         true,
+			Imported:    true,
+			Name:        en.Name,
+			BaseName:    en.Name,
+			IsCopy:      en.IsCopy,
+			HasDrop:     en.HasDrop,
+			DropsParts:  en.DropsParts,
+			Lacks:       en.Lacks,
+			NotSendable: en.NotSendable,
+			Methods:     make(map[string]*FnSig),
+		}
+	}
+	for _, tr := range iface.Traits {
+		ti := &TraitInfo{
+			PkgPath: iface.PkgPath,
+			Pub:     true,
+			Name:    tr.Name,
+		}
+		ip.traits[tr.Name] = ti
+		if _, exists := l.c.checked.Traits[tr.Name]; !exists && l.direct[iface.PkgPath] {
+			l.c.checked.Traits[tr.Name] = ti
+		}
+	}
+}
+
+// resolveTrait resolves a trait name in the context of ip: a qualified name belongs to another package,
+// a bare one to ip's own or to a built-in trait.
+func (l *ifaceLoader) resolveTrait(ip *importedPkg, name string) *TraitInfo {
+	if path, base := splitQualified(name); path != "" {
+		if dep := l.byPath[path]; dep != nil {
+			return dep.traits[base]
+		}
+		return nil
+	}
+	if tr := ip.traits[name]; tr != nil {
+		return tr
+	}
+	if tr := l.c.checked.Traits[name]; tr != nil && tr.PkgPath == "" {
+		return tr
+	}
+	return nil
+}
+
+// resolveParam resolves the type of a parameter, as Checker.resolveParamType does for source.
+func (l *ifaceLoader) resolveParam(ip *importedPkg, mode ast.ParamMode, name string, tparams map[string]*Type) *Type {
+	return l.c.checked.asParam(mode, l.resolveType(ip, name, tparams))
+}
+
+func (l *ifaceLoader) resolveType(ip *importedPkg, name string, tparams map[string]*Type) *Type {
+	if inner, ok := strings.CutPrefix(name, "("); ok {
+		return l.resolveType(ip, strings.TrimSuffix(inner, ")"), tparams)
+	}
+	fnName, isC := strings.CutPrefix(name, `extern "C" `)
+	fnName, sendable := strings.CutPrefix(fnName, "@sendable ")
+	invoke, fnName := cutMode(fnName)
+	if inner, retName, ok := splitFnName(fnName); ok {
+		var params []ParamInfo
+		if strings.TrimSpace(inner) != "" {
+			for _, part := range splitTypeArgs(inner) {
+				mode, part := cutMode(part)
+				params = append(params, ParamInfo{Mode: mode, Type: l.resolveParam(ip, mode, part, tparams)})
 			}
-			fnName, isC := strings.CutPrefix(name, `extern "C" `)
-			fnName, sendable := strings.CutPrefix(fnName, "@sendable ")
-			invoke, fnName := cutMode(fnName)
-			if inner, retName, ok := splitFnName(fnName); ok {
-				var params []ParamInfo
-				if strings.TrimSpace(inner) != "" {
-					for _, part := range splitTypeArgs(inner) {
-						mode, part := cutMode(part)
-						params = append(params, ParamInfo{Mode: mode, Type: resolveIfaceParam(mode, part, tparams)})
+		}
+		kind := KindFnOwned
+		if isC {
+			kind = KindCFn
+		}
+		return l.c.checked.InternFn(kind, invoke, sendable, params, l.resolveType(ip, retName, tparams))
+	}
+	if name == "Self" {
+		return SelfType
+	}
+	if strings.HasSuffix(name, ">") {
+		if lt := strings.Index(name, "<"); lt > 0 {
+			base := name[:lt]
+			args := splitTypeArgs(name[lt+1 : len(name)-1])
+			owner, tmName := ip, base
+			if path, bare := splitQualified(base); path != "" {
+				owner, tmName = l.byPath[path], bare
+			}
+			if owner != nil && owner.templates[tmName] == nil && preludeNames[tmName] && l.c.prelude != nil {
+				owner = l.c.prelude
+			}
+			if owner != nil && owner.templates[tmName] != nil {
+				targs := make([]*Type, len(args))
+				for i, a := range args {
+					if targs[i] = l.resolveType(ip, a, tparams); targs[i] == Invalid {
+						return Invalid
 					}
 				}
-				kind := KindFnOwned
-				if isC {
-					kind = KindCFn
-				}
-				return c.checked.InternFn(kind, invoke, sendable, params, resolveIfaceType(retName, tparams))
+				return l.c.instantiate(owner.templates[tmName], targs, diag.Span{})
 			}
-			if name == "Self" {
-				return SelfType
+			switch {
+			case base == "Ptr" && len(args) == 1:
+				return l.c.checked.InternPtr(l.resolveType(ip, args[0], tparams))
+			case base == "Slice" && len(args) == 1:
+				return l.c.checked.InternSlice(l.resolveType(ip, args[0], tparams))
 			}
-			if strings.HasSuffix(name, ">") {
-				if lt := strings.Index(name, "<"); lt > 0 {
-					base := name[:lt]
-					args := splitTypeArgs(name[lt+1 : len(name)-1])
-					owner, tmName := ip, base
-					if path, bare := splitQualified(base); path != "" {
-						owner, tmName = byPath[path], bare
-					}
-					if owner != nil && owner.templates[tmName] == nil && preludeNames[tmName] && c.prelude != nil {
-						owner = c.prelude
-					}
-					if owner != nil && owner.templates[tmName] != nil {
-						targs := make([]*Type, len(args))
-						for i, a := range args {
-							if targs[i] = resolveIfaceType(a, tparams); targs[i] == Invalid {
-								return Invalid
-							}
-						}
-						return c.instantiate(owner.templates[tmName], targs, diag.Span{})
-					}
-					switch {
-					case base == "Ptr" && len(args) == 1:
-						return c.checked.InternPtr(resolveIfaceType(args[0], tparams))
-					case base == "Slice" && len(args) == 1:
-						return c.checked.InternSlice(resolveIfaceType(args[0], tparams))
-					}
-				}
-			}
-			if tparams != nil {
-				if tp, ok := tparams[name]; ok {
-					return tp
-				}
-			}
-			if pt := LookupPrimitive(name); pt != nil {
-				return pt
-			}
-			if path, base := splitQualified(name); path != "" {
-				if dep := byPath[path]; dep != nil {
-					if t, ok := dep.types[base]; ok {
-						return t
-					}
-				}
-				return Invalid
-			}
-			if t, ok := ip.types[name]; ok {
+		}
+	}
+	if tparams != nil {
+		if tp, ok := tparams[name]; ok {
+			return tp
+		}
+	}
+	if pt := LookupPrimitive(name); pt != nil {
+		return pt
+	}
+	if path, base := splitQualified(name); path != "" {
+		if dep := l.byPath[path]; dep != nil {
+			if t, ok := dep.types[base]; ok {
 				return t
 			}
-			return Invalid
 		}
+		return Invalid
+	}
+	if t, ok := ip.types[name]; ok {
+		return t
+	}
+	return Invalid
+}
 
-		for _, g := range iface.Generics {
-			c.checked.ImportedGenerics[g.Sym] = &ImportedGeneric{GenericIface: g, resolveType: resolveIfaceType, resolveTrait: resolveTrait}
+func (l *ifaceLoader) decodeFn(iface *pkg.Interface, ip *importedPkg, fi pkg.FnIface, owner *Type, trait *TraitInfo) *FnSig {
+	tps, tpMap := decodeTypeParams(fi.TypeParams, func(name string) *TraitInfo { return l.resolveTrait(ip, name) }, false)
+	params := make([]ParamInfo, 0, len(fi.Params))
+	for _, p := range fi.Params {
+		pt := l.resolveParam(ip, p.Mode, p.Type, tpMap)
+		if p.IsSelf && owner != nil {
+			pt = owner
 		}
+		params = append(params, ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt})
+	}
+	ret := l.resolveType(ip, fi.Return, tpMap)
+	var place *Type
+	if fi.Borrow && ret.Kind == KindPtr {
+		place = ret.Elem
+	}
+	traitName, traitPkg := "", ""
+	if trait != nil {
+		traitName, traitPkg = trait.Name, trait.PkgPath
+	}
+	return &FnSig{
+		Borrow:     fi.Borrow,
+		View:       fi.View,
+		PlaceType:  place,
+		PkgPath:    iface.PkgPath,
+		Pub:        true,
+		Unsafe:     fi.Unsafe,
+		Panics:     fi.Panics,
+		IsExtern:   fi.Extern,
+		Name:       fi.Name,
+		OwnerType:  owner,
+		TraitName:  traitName,
+		TraitPkg:   traitPkg,
+		DeclID:     ast.NoDecl,
+		TypeParams: tps,
+		Params:     params,
+		Return:     ret,
+	}
+}
 
-		for _, t := range iface.Templates {
-			tm := ip.templates[t.Name]
-			tm.inferred, tm.Lacks = make(map[string][]*TraitInfo), t.Lacks
-			tm.defaults = make(map[string]*pkg.ConstValue, len(t.Defaults))
-			for _, d := range t.Defaults {
-				tm.defaults[d.Name] = d.Decode()
-			}
-			for _, inf := range t.Inferred {
-				tr := resolveTrait(inf.Trait)
-				if tr == nil {
-					continue
-				}
-				var bounds []*TraitInfo
-				for _, b := range inf.Bounds {
-					bounds = append(bounds, resolveTrait(b))
-				}
-				tm.inferred[tr.Key()] = bounds
-			}
-		}
+func (l *ifaceLoader) resolvePackage(iface *pkg.Interface) {
+	ip := l.byPath[iface.PkgPath]
+	resolveType := func(name string, tparams map[string]*Type) *Type {
+		return l.resolveType(ip, name, tparams)
+	}
+	resolveTrait := func(name string) *TraitInfo {
+		return l.resolveTrait(ip, name)
+	}
 
-		decodeFn := func(fi pkg.FnIface, owner *Type, trait *TraitInfo) *FnSig {
-			tps, tpMap := decodeTypeParams(fi.TypeParams, resolveTrait, false)
-			params := make([]ParamInfo, 0, len(fi.Params))
-			for _, p := range fi.Params {
-				pt := resolveIfaceParam(p.Mode, p.Type, tpMap)
-				if p.IsSelf && owner != nil {
-					pt = owner
-				}
-				params = append(params, ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt})
-			}
-			ret := resolveIfaceType(fi.Return, tpMap)
-			var place *Type
-			if fi.Borrow && ret.Kind == KindPtr {
-				place = ret.Elem
-			}
-			traitName, traitPkg := "", ""
-			if trait != nil {
-				traitName, traitPkg = trait.Name, trait.PkgPath
-			}
-			return &FnSig{
-				Borrow:     fi.Borrow,
-				View:       fi.View,
-				PlaceType:  place,
-				PkgPath:    iface.PkgPath,
-				Pub:        true,
-				Unsafe:     fi.Unsafe,
-				Panics:     fi.Panics,
-				IsExtern:   fi.Extern,
-				Name:       fi.Name,
-				OwnerType:  owner,
-				TraitName:  traitName,
-				TraitPkg:   traitPkg,
-				DeclID:     ast.NoDecl,
-				TypeParams: tps,
-				Params:     params,
-				Return:     ret,
-			}
-		}
+	for _, g := range iface.Generics {
+		l.c.checked.ImportedGenerics[g.Sym] = &ImportedGeneric{GenericIface: g, resolveType: resolveType, resolveTrait: resolveTrait}
+	}
 
-		for _, s := range iface.Structs {
-			st := ip.types[s.Name]
-			for _, f := range s.Fields {
-				fi := FieldInfo{Pub: f.Pub, Name: f.Name, Type: resolveIfaceType(f.Type, nil)}
-				if f.Default != nil {
-					fi.Default = f.Default.Decode()
-				}
-				st.Fields = append(st.Fields, fi)
-			}
-			for _, m := range s.Methods {
-				st.Methods[m.Name] = decodeFn(m, st, nil)
-			}
+	for _, t := range iface.Templates {
+		tm := ip.templates[t.Name]
+		tm.inferred, tm.Lacks = make(map[string][]*TraitInfo), t.Lacks
+		tm.defaults = make(map[string]*pkg.ConstValue, len(t.Defaults))
+		for _, d := range t.Defaults {
+			tm.defaults[d.Name] = d.Decode()
 		}
-		for _, en := range iface.Enums {
-			et := ip.types[en.Name]
-			for _, v := range en.Variants {
-				var payload *Type
-				if v.Payload != "" {
-					payload = resolveIfaceType(v.Payload, nil)
-				}
-				et.Variants = append(et.Variants, VariantInfo{Name: v.Name, Payload: payload})
-			}
-			for _, m := range en.Methods {
-				et.Methods[m.Name] = decodeFn(m, et, nil)
-			}
-		}
-		for _, tr := range iface.Traits {
-			ti := ip.traits[tr.Name]
-			for _, m := range tr.Methods {
-				ti.Methods = append(ti.Methods, decodeFn(m, nil, ti))
-			}
-		}
-		for _, f := range iface.Fns {
-			ip.fns[f.Name] = decodeFn(f, nil, nil)
-		}
-		for _, k := range iface.Consts {
-			if t, v := LookupPrimitive(k.Type), k.Decode(); t != nil && v != nil {
-				ip.consts[k.Name] = &Constant{Type: t, Value: v}
-			}
-		}
-		for _, imp := range iface.Impls {
-			tr := resolveTrait(imp.Trait)
-			tgt := resolveIfaceType(imp.Target, nil)
-			if tr == nil || tgt == Invalid {
+		for _, inf := range t.Inferred {
+			tr := l.resolveTrait(ip, inf.Trait)
+			if tr == nil {
 				continue
 			}
-			methods := make(map[string]*FnSig)
-			for _, m := range imp.Methods {
-				methods[m.Name] = decodeFn(m, tgt, tr)
+			var bounds []*TraitInfo
+			for _, b := range inf.Bounds {
+				bounds = append(bounds, l.resolveTrait(ip, b))
 			}
-			if imp.Synthesized {
-				for _, m := range tr.Methods {
-					methods[m.Name] = c.synthesizedSig(tr, m, tgt, diag.Span{})
-					methods[m.Name].PkgPath = iface.PkgPath
-				}
+			tm.inferred[tr.Key()] = bounds
+		}
+	}
+
+	for _, s := range iface.Structs {
+		st := ip.types[s.Name]
+		for _, f := range s.Fields {
+			fi := FieldInfo{Pub: f.Pub, Name: f.Name, Type: l.resolveType(ip, f.Type, nil)}
+			if f.Default != nil {
+				fi.Default = f.Default.Decode()
 			}
-			key := TraitImplKey{Trait: tr.Key(), Target: tgt.String()}
-			if _, exists := c.checked.TraitImpls[key]; !exists {
-				c.checked.addImpl(key, &TraitImpl{
-					PkgPath:     iface.PkgPath,
-					Trait:       tr,
-					Target:      tgt,
-					Methods:     methods,
-					Synthesized: imp.Synthesized,
-					Imported:    true,
-				})
+			st.Fields = append(st.Fields, fi)
+		}
+		for _, m := range s.Methods {
+			st.Methods[m.Name] = l.decodeFn(iface, ip, m, st, nil)
+		}
+	}
+	for _, en := range iface.Enums {
+		et := ip.types[en.Name]
+		for _, v := range en.Variants {
+			var payload *Type
+			if v.Payload != "" {
+				payload = l.resolveType(ip, v.Payload, nil)
 			}
+			et.Variants = append(et.Variants, VariantInfo{Name: v.Name, Payload: payload})
+		}
+		for _, m := range en.Methods {
+			et.Methods[m.Name] = l.decodeFn(iface, ip, m, et, nil)
+		}
+	}
+	for _, tr := range iface.Traits {
+		ti := ip.traits[tr.Name]
+		for _, m := range tr.Methods {
+			ti.Methods = append(ti.Methods, l.decodeFn(iface, ip, m, nil, ti))
+		}
+	}
+	for _, f := range iface.Fns {
+		ip.fns[f.Name] = l.decodeFn(iface, ip, f, nil, nil)
+	}
+	for _, k := range iface.Consts {
+		if t, v := LookupPrimitive(k.Type), k.Decode(); t != nil && v != nil {
+			ip.consts[k.Name] = &Constant{Type: t, Value: v}
+		}
+	}
+	for _, imp := range iface.Impls {
+		tr := l.resolveTrait(ip, imp.Trait)
+		tgt := l.resolveType(ip, imp.Target, nil)
+		if tr == nil || tgt == Invalid {
+			continue
+		}
+		methods := make(map[string]*FnSig)
+		for _, m := range imp.Methods {
+			methods[m.Name] = l.decodeFn(iface, ip, m, tgt, tr)
+		}
+		if imp.Synthesized {
+			for _, m := range tr.Methods {
+				methods[m.Name] = l.c.synthesizedSig(tr, m, tgt, diag.Span{})
+				methods[m.Name].PkgPath = iface.PkgPath
+			}
+		}
+		key := TraitImplKey{Trait: tr.Key(), Target: tgt.String()}
+		if _, exists := l.c.checked.TraitImpls[key]; !exists {
+			l.c.checked.addImpl(key, &TraitImpl{
+				PkgPath:     iface.PkgPath,
+				Trait:       tr,
+				Target:      tgt,
+				Methods:     methods,
+				Synthesized: imp.Synthesized,
+				Imported:    true,
+			})
 		}
 	}
 }

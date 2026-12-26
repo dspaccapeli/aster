@@ -45,16 +45,14 @@ type Checker struct {
 	implsReady    bool
 	boundsReady   bool                // every explicit impl is known
 	vouches       []vouch             // the `unsafe impl Sendable`s of this package
-	curSameThread bool                // in the body of a @same_thread function
-	exactType     map[ast.ExprID]bool // an inout argument: what the callee stores in it must fit its own type
-	asked         []*asked            // impls with no methods, which the compiler writes: see structural.go
-	structural    []*TraitInfo        // Eq, Hash, Clone and core.Display: see structural.go
+	curSameThread bool // in the body of a @same_thread function
+	asked         []*asked
+	structural    []*TraitInfo // Eq, Hash, Clone and core.Display: see structural.go
 	verdicts      map[structuralKey]*verdict
 	deciding      []*decision // the verdicts being worked out, outermost first
 	consts        map[string]*constDecl
-	argOK         map[ast.ExprID]bool // call arguments and callees: the places a lent callable may appear
-	layoutDone    map[*Type]bool      // types known not to contain themselves
-	fieldsReady   bool                // the fields of all declared types are resolved
+	layoutDone    map[*Type]bool // types known not to contain themselves
+	fieldsReady   bool           // the fields of all declared types are resolved
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
@@ -106,13 +104,11 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		diags:      diags,
 		checked:    cf,
 		consts:     make(map[string]*constDecl),
-		argOK:      make(map[ast.ExprID]bool),
 		layoutDone: make(map[*Type]bool),
 
 		templates:     make(map[string]*Template),
 		builtinTraits: make(map[string]*TraitInfo),
 		verdicts:      make(map[structuralKey]*verdict),
-		exactType:     make(map[ast.ExprID]bool),
 	}
 
 	c.registerBuiltinTraits()

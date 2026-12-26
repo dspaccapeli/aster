@@ -273,30 +273,37 @@ func (e *Emitter) hiddenCount(sig *types.FnSig) int {
 	return n
 }
 
+// eachGenericSig calls f for every generic function, method, or inferred template method defined in this file.
+func (e *Emitter) eachGenericSig(f func(sig *types.FnSig)) {
+	visit := func(sig *types.FnSig) {
+		if sig != nil && len(sig.TypeParams) > 0 {
+			f(sig)
+		}
+	}
+	for _, did := range e.file.Top {
+		visit(e.checked.DeclSigs[did])
+		for _, mid := range e.file.Decls[did].Methods {
+			visit(e.checked.DeclSigs[mid])
+		}
+	}
+	for _, tm := range e.checked.Templates {
+		for _, gi := range tm.Written() {
+			for _, g := range gi.Methods {
+				visit(g)
+			}
+		}
+	}
+}
+
 // genericDecls declares the generic functions of the source that this package's header is for. Private ones are there as
 // well, since what other packages may call calls them.
 func (e *Emitter) genericDecls() {
 	if !e.perType {
 		return
 	}
-	each := func(sig *types.FnSig) {
-		if sig != nil && len(sig.TypeParams) > 0 {
-			e.sb.WriteString(e.genericDecl(sig))
-		}
-	}
-	for _, did := range e.file.Top {
-		each(e.checked.DeclSigs[did])
-		for _, mid := range e.file.Decls[did].Methods {
-			each(e.checked.DeclSigs[mid])
-		}
-	}
-	for _, tm := range e.checked.Templates {
-		for _, gi := range tm.Written() {
-			for _, g := range gi.Methods {
-				each(g)
-			}
-		}
-	}
+	e.eachGenericSig(func(sig *types.FnSig) {
+		e.sb.WriteString(e.genericDecl(sig))
+	})
 }
 
 // genericDef defines generic function sig, whose statements body writes.
@@ -344,27 +351,12 @@ func (e *Emitter) registerGenerics() {
 	if !e.perType {
 		return
 	}
-	add := func(sig *types.FnSig) {
-		if sig != nil && len(sig.TypeParams) > 0 {
-			sym := e.symbolOf(sig)
-			g := &genericFn{sym: sym, sig: sig, at: map[string]int{}}
-			e.generics[sym] = g
-			e.genericOrder = append(e.genericOrder, g)
-		}
-	}
-	for _, did := range e.file.Top {
-		add(e.checked.DeclSigs[did])
-		for _, mid := range e.file.Decls[did].Methods {
-			add(e.checked.DeclSigs[mid])
-		}
-	}
-	for _, tm := range e.checked.Templates {
-		for _, gi := range tm.Written() {
-			for _, g := range gi.Methods {
-				add(g)
-			}
-		}
-	}
+	e.eachGenericSig(func(sig *types.FnSig) {
+		sym := e.symbolOf(sig)
+		g := &genericFn{sym: sym, sig: sig, at: map[string]int{}}
+		e.generics[sym] = g
+		e.genericOrder = append(e.genericOrder, g)
+	})
 }
 
 // listGenerics lists the generic functions emitted here in iface.

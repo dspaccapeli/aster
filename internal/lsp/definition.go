@@ -3,6 +3,7 @@ package lsp
 import (
 	"os"
 	"path/filepath"
+	"time"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
@@ -13,12 +14,59 @@ import (
 	"aster-lang/internal/types"
 )
 
-func computeDefinition(res *driver.AnalysisResult, targetPath string, pos Position, overlays map[string][]byte) *Location {
+type cachedDepAST struct {
+	modTime time.Time
+	size    int64
+	fs      *diag.FileSet
+	file    *ast.File
+}
+
+// depASTCache caches parsed ASTs of dependency files keyed by clean path, invalidated by mtime/size.
+type depASTCache map[string]cachedDepAST
+
+func (c depASTCache) parseFile(fpath string, overlays map[string][]byte) (*diag.FileSet, *ast.File) {
+	clean := filepath.Clean(fpath)
+	if overlays != nil {
+		if data, ok := overlays[clean]; ok {
+			fs := diag.NewFileSet()
+			f := fs.AddFile(fpath, data)
+			return fs, parser.Parse(f.ID, lexer.Scan(f, &diag.Bag{}), &diag.Bag{})
+		}
+	}
+	info, err := os.Stat(fpath)
+	if err != nil {
+		return nil, nil
+	}
+	if c != nil {
+		if hit, ok := c[clean]; ok && hit.modTime.Equal(info.ModTime()) && hit.size == info.Size() {
+			return hit.fs, hit.file
+		}
+	}
+	src, err := os.ReadFile(fpath)
+	if err != nil {
+		return nil, nil
+	}
+	fs := diag.NewFileSet()
+	f := fs.AddFile(fpath, src)
+	astFile := parser.Parse(f.ID, lexer.Scan(f, &diag.Bag{}), &diag.Bag{})
+	if c != nil {
+		c[clean] = cachedDepAST{modTime: info.ModTime(), size: info.Size(), fs: fs, file: astFile}
+	}
+	return fs, astFile
+}
+
+type defResolver struct {
+	res      *driver.AnalysisResult
+	overlays map[string][]byte
+	cache    depASTCache
+}
+
+func computeDefinition(res *driver.AnalysisResult, targetPath string, pos Position, overlays map[string][]byte, cache depASTCache) *Location {
 	if res == nil || res.Checked == nil || res.Checked.File == nil || res.FileSet == nil {
 		return nil
 	}
-	cf := res.Checked
-	file := cf.File
+	r := &defResolver{res: res, overlays: overlays, cache: cache}
+	file := res.Checked.File
 	off, ok := positionToOffset(res.FileSet, file.FileID, targetPath, pos)
 	if !ok {
 		return nil
@@ -26,14 +74,14 @@ func computeDefinition(res *driver.AnalysisResult, targetPath string, pos Positi
 
 	// 1. Expression under cursor.
 	if eid := innermostExpr(file, off); eid != ast.NoExpr {
-		if loc := defForExpr(res, eid, off, overlays); loc != nil {
+		if loc := r.defForExpr(eid, off); loc != nil {
 			return loc
 		}
 	}
 
 	// 2. Type expression under cursor.
 	if tid := innermostType(file, off); tid != ast.NoType {
-		if loc := defForTypeExpr(res, tid, overlays); loc != nil {
+		if loc := r.defForTypeExpr(tid); loc != nil {
 			return loc
 		}
 	}
@@ -46,13 +94,13 @@ func computeDefinition(res *driver.AnalysisResult, targetPath string, pos Positi
 		}
 		if d.TraitName != "" {
 			if sp := findIdentSpanIn(res.FileSet, d.Span, d.TraitName); spanContains(sp, off) {
-				if loc := defForTypeOrTraitName(res, "", d.TraitName, overlays); loc != nil {
+				if loc := r.defForTypeOrTraitName("", d.TraitName); loc != nil {
 					return loc
 				}
 			}
 		}
 		if sp := findIdentSpanIn(res.FileSet, d.Span, d.Name); spanContains(sp, off) {
-			if loc := defForTypeOrTraitName(res, "", d.Name, overlays); loc != nil {
+			if loc := r.defForTypeOrTraitName("", d.Name); loc != nil {
 				return loc
 			}
 		}
@@ -61,7 +109,8 @@ func computeDefinition(res *driver.AnalysisResult, targetPath string, pos Positi
 	return nil
 }
 
-func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays map[string][]byte) *Location {
+func (r *defResolver) defForExpr(eid ast.ExprID, off int) *Location {
+	res := r.res
 	cf := res.Checked
 	file := cf.File
 	e := file.Exprs[eid]
@@ -69,13 +118,13 @@ func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays ma
 	// Check if this expression is a call callee.
 	if callID := findParentCall(file, eid); callID != ast.NoExpr {
 		if sig := cf.MethodCalls[callID]; sig != nil {
-			return locationForFnSig(res, sig, overlays)
+			return r.locationForFnSig(sig)
 		}
 		if sig := cf.PkgFnCalls[callID]; sig != nil {
-			return locationForFnSig(res, sig, overlays)
+			return r.locationForFnSig(sig)
 		}
 		if tm, ok := cf.TraitMethodCalls[callID]; ok && tm.Method != nil {
-			if loc := locationForFnSig(res, tm.Method, overlays); loc != nil {
+			if loc := r.locationForFnSig(tm.Method); loc != nil {
 				return loc
 			}
 		}
@@ -89,14 +138,14 @@ func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays ma
 		}
 		// 2. Top-level function in current package.
 		if sig := cf.Fns[e.Text]; sig != nil {
-			return locationForFnSig(res, sig, overlays)
+			return r.locationForFnSig(sig)
 		}
 		// 3. Top-level constant in current package.
 		if sp, found := findLocalDecl(res.FileSet, file, ast.DeclConst, e.Text); found {
 			return spanToLSPLocation(res.FileSet, sp)
 		}
 		// 4. Local struct/enum/trait (e.g., enum qualifier `Color.Red`).
-		if loc := defForTypeOrTraitName(res, "", e.Text, overlays); loc != nil {
+		if loc := r.defForTypeOrTraitName("", e.Text); loc != nil {
 			return loc
 		}
 
@@ -108,7 +157,7 @@ func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays ma
 				return spanToLSPLocation(res.FileSet, findIdentSpanIn(res.FileSet, v.Span, v.Name))
 			}
 			if vr.Enum.PkgPath != "" && vr.Enum.PkgPath != res.PkgPath {
-				return findCrossPkgSymbol(res, vr.Enum.PkgPath, "", vr.Enum.BaseName, overlays)
+				return r.findCrossPkgSymbol(vr.Enum.PkgPath, "", vr.Enum.BaseName)
 			}
 		}
 		// Struct field access.
@@ -118,14 +167,14 @@ func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays ma
 					return spanToLSPLocation(res.FileSet, findIdentSpanIn(res.FileSet, fi.Span, fi.Name))
 				}
 				if lhsType.PkgPath != "" && lhsType.PkgPath != res.PkgPath {
-					return findCrossPkgSymbol(res, lhsType.PkgPath, "", lhsType.BaseName, overlays)
+					return r.findCrossPkgSymbol(lhsType.PkgPath, "", lhsType.BaseName)
 				}
 			}
 		}
 		// Cross-package symbol (pkgAlias.symbol).
 		if lhs := file.Exprs[e.LHS]; lhs.Kind == ast.ExprIdent {
 			if impPath := resolveImportAlias(file, lhs.Text); impPath != "" {
-				return findCrossPkgSymbol(res, impPath, "", e.Text, overlays)
+				return r.findCrossPkgSymbol(impPath, "", e.Text)
 			}
 		}
 
@@ -140,7 +189,7 @@ func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays ma
 				}
 			}
 		}
-		return defForTypeOrTraitName(res, e.Pkg, e.Text, overlays)
+		return r.defForTypeOrTraitName(e.Pkg, e.Text)
 
 	case ast.ExprLambda:
 		for _, lc := range e.Captures {
@@ -155,19 +204,20 @@ func defForExpr(res *driver.AnalysisResult, eid ast.ExprID, off int, overlays ma
 	return nil
 }
 
-func defForTypeExpr(res *driver.AnalysisResult, tid ast.TypeID, overlays map[string][]byte) *Location {
-	te := res.Checked.File.Types[tid]
+func (r *defResolver) defForTypeExpr(tid ast.TypeID) *Location {
+	te := r.res.Checked.File.Types[tid]
 	if te.Kind != ast.TypeNamed {
 		return nil
 	}
-	return defForTypeOrTraitName(res, te.Pkg, te.Name, overlays)
+	return r.defForTypeOrTraitName(te.Pkg, te.Name)
 }
 
-func defForTypeOrTraitName(res *driver.AnalysisResult, pkgAlias, name string, overlays map[string][]byte) *Location {
+func (r *defResolver) defForTypeOrTraitName(pkgAlias, name string) *Location {
+	res := r.res
 	file := res.Checked.File
 	if pkgAlias != "" {
 		if impPath := resolveImportAlias(file, pkgAlias); impPath != "" {
-			return findCrossPkgSymbol(res, impPath, "", name, overlays)
+			return r.findCrossPkgSymbol(impPath, "", name)
 		}
 		return nil
 	}
@@ -179,7 +229,7 @@ func defForTypeOrTraitName(res *driver.AnalysisResult, pkgAlias, name string, ov
 	// Check prelude (e.g. Option, Result) if available.
 	if res.Packages != nil {
 		if _, ok := res.Packages[pkg.Prelude]; ok {
-			if loc := findCrossPkgSymbol(res, pkg.Prelude, "", name, overlays); loc != nil {
+			if loc := r.findCrossPkgSymbol(pkg.Prelude, "", name); loc != nil {
 				return loc
 			}
 		}
@@ -187,7 +237,8 @@ func defForTypeOrTraitName(res *driver.AnalysisResult, pkgAlias, name string, ov
 	return nil
 }
 
-func locationForFnSig(res *driver.AnalysisResult, sig *types.FnSig, overlays map[string][]byte) *Location {
+func (r *defResolver) locationForFnSig(sig *types.FnSig) *Location {
+	res := r.res
 	if sig == nil {
 		return nil
 	}
@@ -205,7 +256,7 @@ func locationForFnSig(res *driver.AnalysisResult, sig *types.FnSig, overlays map
 				owner = sig.OwnerType.Name
 			}
 		}
-		return findCrossPkgSymbol(res, sig.PkgPath, owner, sig.Name, overlays)
+		return r.findCrossPkgSymbol(sig.PkgPath, owner, sig.Name)
 	}
 	return nil
 }
@@ -358,32 +409,19 @@ func resolveImportAlias(file *ast.File, alias string) string {
 
 // findCrossPkgSymbol parses the .aster files of an imported package to locate a top-level declaration
 // (when ownerType == "") or an impl method on ownerType named `symbol`.
-func findCrossPkgSymbol(res *driver.AnalysisResult, impPath, ownerType, symbol string, overlays map[string][]byte) *Location {
-	if res.Packages == nil {
+func (r *defResolver) findCrossPkgSymbol(impPath, ownerType, symbol string) *Location {
+	if r.res.Packages == nil {
 		return nil
 	}
-	p, ok := res.Packages[impPath]
+	p, ok := r.res.Packages[impPath]
 	if !ok {
 		return nil
 	}
 	for _, fpath := range p.Files {
-		var src []byte
-		var err error
-		if overlays != nil {
-			if data, ok := overlays[filepath.Clean(fpath)]; ok {
-				src = data
-			}
+		fs, astFile := r.cache.parseFile(fpath, r.overlays)
+		if astFile == nil {
+			continue
 		}
-		if src == nil {
-			src, err = os.ReadFile(fpath)
-			if err != nil {
-				continue
-			}
-		}
-		fs := diag.NewFileSet()
-		f := fs.AddFile(fpath, src)
-		toks := lexer.Scan(f, &diag.Bag{})
-		astFile := parser.Parse(f.ID, toks, &diag.Bag{})
 		for _, did := range astFile.Top {
 			d := astFile.Decls[did]
 			if ownerType == "" {

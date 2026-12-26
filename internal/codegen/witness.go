@@ -2,7 +2,6 @@ package codegen
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -39,6 +38,35 @@ func (e *Emitter) hiddenParams(tp *types.Type) []hidden {
 		hs = append(hs, hidden{fmt.Sprintf("const %s* %s", e.witnessType(b), w), w, "aster_witness_keep"})
 	}
 	return hs
+}
+
+// hiddenArgs are the descriptors and witness tables that a call of a generic function passes for its type parameters tps,
+// bound to targs.
+func (e *Emitter) hiddenArgs(tps, targs []*types.Type) []string {
+	var args []string
+	for i, tp := range tps {
+		t := targs[i]
+		args = append(args, e.typeInfoExpr(t))
+		for _, b := range tp.Bounds {
+			args = append(args, e.witnessExpr(t, b))
+		}
+	}
+	return args
+}
+
+// witnessExpr is a pointer to the witness table of t's impl of tr.
+func (e *Emitter) witnessExpr(t *types.Type, tr *types.TraitInfo) string {
+	if t.Kind == types.KindTypeParam {
+		return witnessName(t, tr)
+	}
+	impl := e.checked.LookupTraitImpl(tr.Key(), t)
+	if impl == nil {
+		panic(fmt.Sprintf("codegen: no impl of %s for %s", tr.Name, t))
+	}
+	if types.ContainsTypeParam(t) {
+		return e.localWitness(impl)
+	}
+	return e.concreteWitness(impl)
 }
 
 // witnessType names the C struct of tr's witness tables. A built-in trait's belongs to no package, so that every
@@ -78,399 +106,46 @@ func (e *Emitter) emitWitnessDecls(onlyLocal bool) {
 	}
 }
 
-func (e *Emitter) witnessMethodField(m *types.FnSig) string {
-	retC := e.cReturnType(m.Return, false)
-	params := []string{"const void*"} // the table itself, for one built at run time
-
+// witnessSig builds the C return type and parameter list of a witness table entry for trait method m.
+// When named is true, parameters are named _w, [out_ret,] a0, a1, ... for function definitions.
+func (e *Emitter) witnessSig(m *types.FnSig, named bool) (retC string, params []string) {
+	retC = e.cReturnType(m.Return, false)
+	if named {
+		params = []string{"const void* _w"}
+	} else {
+		params = []string{"const void*"}
+	}
 	if m.Return == types.SelfType {
 		retC = "void"
 		params = append(params, "void* out_ret")
 	}
-	for _, p := range m.Params {
-		if p.Type == types.SelfType {
-			if p.Mode == ast.ModeLet {
-				params = append(params, "const void*")
-			} else {
-				params = append(params, "void*")
-			}
-		} else {
-			params = append(params, e.cParamType(p, false))
+	for i, p := range m.Params {
+		var pt string
+		switch {
+		case p.Type == types.SelfType && p.Mode == ast.ModeLet:
+			pt = "const void*"
+		case p.Type == types.SelfType:
+			pt = "void*"
+		default:
+			pt = e.cParamType(p, false)
 		}
+		if named {
+			pt += fmt.Sprintf(" a%d", i)
+		}
+		params = append(params, pt)
 	}
+	return retC, params
+}
+
+func (e *Emitter) witnessMethodField(m *types.FnSig) string {
+	retC, params := e.witnessSig(m, false)
 	return fmt.Sprintf("%s (*m_%s)(%s)", retC, m.Name, strings.Join(params, ", "))
 }
 
-// emitSynthesizedImpls emits concrete C functions for the inferred impls of pub types. Those of the others, and the impls
-// of primitive types, are emitted on first use.
-func (e *Emitter) emitSynthesizedImpls() {
-	e.eachSynthesized(func(impl *types.TraitImpl, sig *types.FnSig) {
-		if !private(impl) {
-			e.emitSynthesizedMethod(impl, sig, "")
-		}
-	})
-}
-
-// eachSynthesized calls f for each method of the inferred impls of this package's types and of primitive types.
-func (e *Emitter) eachSynthesized(f func(impl *types.TraitImpl, sig *types.FnSig)) {
-	for _, impl := range e.checked.TraitImplOrder {
-		if impl.Synthesized && !impl.Imported {
-			for _, tm := range impl.Trait.Methods {
-				f(impl, impl.Methods[tm.Name])
-			}
-		}
-	}
-}
-
-// private reports whether only this package calls the methods of impl, which is not written in the source: those of a
-// primitive type are in every package that uses them.
-func private(impl *types.TraitImpl) bool {
-	return impl.IsBuiltin || !impl.Target.Pub
-}
-
-func (e *Emitter) emitSynthesizedMethod(impl *types.TraitImpl, sig *types.FnSig, linkage string) {
-	e.sb.WriteString(linkage)
-	e.emitFnProto(sig, false)
-	e.sb.WriteString(" {\n")
-	e.indent++
-	switch impl.Trait.Name {
-	case "Eq":
-		e.emitSynthEq(impl.Target)
-	case "Clone":
-		e.emitSynthClone(impl.Target)
-	case "Display":
-		e.emitSynthDisplay(impl, sig)
-	case "Hash":
-		e.emitSynthHash(impl.Target)
-	case "Encode":
-		e.emitSynthEncode(impl, sig)
-	}
-	e.indent--
-	e.line("}")
-	e.sb.WriteByte('\n')
-}
-
-// deferPrivate notes how to emit what only this package can use, and may not: the methods of the inferred impls of types
-// that are not pub, and those of primitive types. use has them emitted.
-func (e *Emitter) deferPrivate() {
-	add := func(name, decl string, emit func()) { e.unused[name] = deferred{decl, emit} }
-	e.eachSynthesized(func(impl *types.TraitImpl, sig *types.FnSig) {
-		if private(impl) {
-			name := e.fnCSymbol(sig)
-			add(name, "static "+e.fnProtoString(sig, name, false)+";\n", func() { e.emitSynthesizedMethod(impl, sig, "static ") })
-		}
-	})
-	for _, tm := range e.checked.Templates {
-		if tm.Pub {
-			continue
-		}
-		for _, gi := range tm.Written() {
-			for _, g := range gi.Methods {
-				name := e.fnCSymbol(g)
-				linkage := "static "
-				decl := linkage + e.fnProtoString(g, name, false) + ";\n"
-				if e.perType {
-					linkage, decl = "", "" // the header declares it, for the versions that other packages make of what calls it
-				}
-				add(name, decl, func() { e.emitInferredMethod(tm, gi, g, linkage) })
-			}
-		}
-	}
-}
-
-// deferred is a C function that is emitted once something uses it.
-type deferred struct {
-	decl string
-	emit func()
-}
-
-// use returns name, a C function's, and has it emitted if deferPrivate put that off.
-func (e *Emitter) use(name string) string {
-	if d, ok := e.unused[name]; ok {
-		delete(e.unused, name)
-		e.wrapProtos.WriteString(d.decl)
-		e.used = append(e.used, d.emit)
-	}
-	return name
-}
-
-// emitUsed emits the functions that use asked for, and those that they use in turn.
-func (e *Emitter) emitUsed() {
-	for len(e.used) > 0 {
-		emit := e.used[0]
-		e.used = e.used[1:]
-		e.wrapDefs.WriteString(e.aside(emit))
-	}
-}
-
-func (e *Emitter) synthValAccess(name string, t *types.Type) string {
-	if !passByValue(t) {
-		return fmt.Sprintf("(*%s)", mangleLocal(name))
-	}
-	return mangleLocal(name)
-}
-
-func (e *Emitter) emitSynthEq(t *types.Type) {
-	a := e.synthValAccess("self", t)
-	b := e.synthValAccess("other", t)
-	switch t.Kind {
-	case types.KindStr:
-		e.line("return aster_str_eq(%s, %s);", a, b)
-	case types.KindStruct:
-		if len(t.Fields) == 0 {
-			e.line("return true;")
-			return
-		}
-		var conds []string
-		for _, f := range t.Fields {
-			impl := e.checked.LookupTraitImpl("Eq", f.Type)
-			eqSig := impl.Methods["eq"]
-			fa := fmt.Sprintf("(%s).%s", a, mangleField(f.Name))
-			fb := fmt.Sprintf("(%s).%s", b, mangleField(f.Name))
-			if !passByValue(f.Type) {
-				fa = "&" + fa
-				fb = "&" + fb
-			}
-			conds = append(conds, fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(eqSig), fa, fb))
-		}
-		e.line("return %s;", strings.Join(conds, " && "))
-	case types.KindEnum:
-		e.line("if ((%s).tag != (%s).tag) return false;", a, b)
-		if !t.HasPayloads() {
-			e.line("return true;")
-			return
-		}
-		e.line("switch ((%s).tag) {", a)
-		e.indent++
-		for i, v := range t.Variants {
-			if v.Payload == nil || v.Payload == types.Unit {
-				e.line("case %d: return true;", i)
-				continue
-			}
-			impl := e.checked.LookupTraitImpl("Eq", v.Payload)
-			eqSig := impl.Methods["eq"]
-			fa := fmt.Sprintf("(%s).%s", a, mangleField(v.Name))
-			fb := fmt.Sprintf("(%s).%s", b, mangleField(v.Name))
-			if !passByValue(v.Payload) {
-				fa = "&" + fa
-				fb = "&" + fb
-			}
-			e.line("case %d: return %s(%s, %s);", i, e.fnCSymbol(eqSig), fa, fb)
-		}
-		e.line("default: return false;")
-		e.indent--
-		e.line("}")
-	default:
-		e.line("return (%s) == (%s);", a, b)
-	}
-}
-
-func (e *Emitter) emitSynthClone(t *types.Type) {
-	a := e.synthValAccess("self", t)
-	switch t.Kind {
-	case types.KindStruct:
-		var parts []string
-		for _, f := range t.Fields {
-			impl := e.checked.LookupTraitImpl("Clone", f.Type)
-			clSig := impl.Methods["clone"]
-			fa := fmt.Sprintf("(%s).%s", a, mangleField(f.Name))
-			if !passByValue(f.Type) {
-				fa = "&" + fa
-			}
-			parts = append(parts, fmt.Sprintf(".%s = %s(%s)", mangleField(f.Name), e.fnCSymbol(clSig), fa))
-		}
-		if len(parts) == 0 {
-			e.line("return (%s){ 0 };", e.cType(t, false))
-		} else {
-			e.line("return (%s){ %s };", e.cType(t, false), strings.Join(parts, ", "))
-		}
-	case types.KindEnum:
-		if !t.HasPayloads() {
-			e.line("return %s;", a)
-			return
-		}
-		e.line("switch ((%s).tag) {", a)
-		e.indent++
-		for i, v := range t.Variants {
-			if v.Payload == nil || v.Payload == types.Unit {
-				e.line("case %d: return (%s){ .tag = %d };", i, e.cType(t, false), i)
-				continue
-			}
-			impl := e.checked.LookupTraitImpl("Clone", v.Payload)
-			clSig := impl.Methods["clone"]
-			fa := fmt.Sprintf("(%s).%s", a, mangleField(v.Name))
-			if !passByValue(v.Payload) {
-				fa = "&" + fa
-			}
-			e.line("case %d: return (%s){ .tag = %d, .%s = %s(%s) };", i, e.cType(t, false), i, mangleField(v.Name), e.fnCSymbol(clSig), fa)
-		}
-		e.line("default: return %s;", a)
-		e.indent--
-		e.line("}")
-	case types.KindStr:
-		e.line("return aster_str_retain(%s);", a)
-	default:
-		e.line("return %s;", a)
-	}
-}
-
-// displayWriter puts together the C statements of an inferred core.Display, which writes text and parts into the
-// core.Builder that its method takes.
-type displayWriter struct {
-	e       *Emitter
-	pushStr string // the C function that writes a str
-	builder string
-	text    string // not written yet: what is next to each other is written at once
-}
-
-func (e *Emitter) newDisplayWriter(tr *types.TraitInfo, sig *types.FnSig) *displayWriter {
-	name := tr.Methods[0].Name
-	return &displayWriter{
-		e:       e,
-		pushStr: e.fnCSymbol(e.checked.LookupTraitImpl(tr.Key(), types.Str).Methods[name]),
-		builder: mangleLocal(sig.Params[1].Name),
-	}
-}
-
-// part writes a part of the value: call is the C call that does.
-func (w *displayWriter) part(call string) {
-	w.flush()
-	w.e.line("%s;", call)
-}
-
-func (w *displayWriter) flush() {
-	if w.text != "" {
-		w.e.line("%s(aster_str_lit(%s, %d), %s);", w.pushStr, quoteCString(w.text), len(w.text), w.builder)
-		w.text = ""
-	}
-}
-
-// value writes a value of type t, called name where it is declared, as in `Point { x: 1, y: 2 }`, `Shape.Dot` or
-// `Shape.Circle(3)`. tag is the C expression for an enum's variant, and part gives the C call that writes the field or
-// payload with index i.
-func (w *displayWriter) value(t *types.Type, name, tag string, part func(i int) string) {
-	if t.Kind == types.KindStruct {
-		w.text = name + " {"
-		for i, f := range t.Fields {
-			sep := ", "
-			if i == 0 {
-				sep = " "
-			}
-			w.text += sep + f.Name + ": "
-			w.part(part(i))
-		}
-		if len(t.Fields) > 0 {
-			w.text += " "
-		}
-		w.text += "}"
-		w.flush()
-		return
-	}
-	w.e.line("switch (%s) {", tag)
-	for i, v := range t.Variants {
-		w.e.line("case %d:", i)
-		w.e.indent++
-		w.text = name + "." + v.Name
-		if v.Payload != nil {
-			w.text += "("
-			w.part(part(i))
-			w.text += ")"
-		}
-		w.flush()
-		w.e.line("break;")
-		w.e.indent--
-	}
-	w.e.line("default: break;")
-	w.e.line("}")
-}
-
-func (e *Emitter) emitSynthDisplay(impl *types.TraitImpl, sig *types.FnSig) {
-	t := impl.Target
-	a := e.synthValAccess("self", t)
-	w := e.newDisplayWriter(impl.Trait, sig)
-	w.value(t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int) string {
-		pt, member := partOf(t, i)
-		val := fmt.Sprintf("(%s).%s", a, mangleField(member))
-		if !passByValue(pt) {
-			val = "&" + val
-		}
-		write := e.checked.LookupTraitImpl(impl.Trait.Key(), pt).Methods[sig.Name]
-		return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(write), val, w.builder)
-	})
-}
-
-func (e *Emitter) emitSynthEncode(impl *types.TraitImpl, sig *types.FnSig) {
-	t := impl.Target
-	a := e.synthValAccess("self", t)
-	e.encodeValue(sig, t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int, out string) string {
-		pt, member := partOf(t, i)
-		val := fmt.Sprintf("(%s).%s", a, mangleField(member))
-		if !passByValue(pt) {
-			val = "&" + val
-		}
-		encode := e.checked.LookupTraitImpl(impl.Trait.Key(), pt).Methods[sig.Name]
-		return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(encode), val, out)
-	})
-}
-
-// encodeValue writes the body of sig, a core.Encode.encode that the compiler writes, for a value of type t that is called
-// name where it is declared. tag is the C expression for an enum's variant, and part gives the C call that encodes the
-// field or payload with index i to out.
-func (e *Emitter) encodeValue(sig *types.FnSig, t *types.Type, name, tag string, part func(i int, out string) string) {
-	out := mangleLocal(sig.Params[1].Name)
-	event := sig.Params[1].Type.FnParams[0].Type
-	ct := e.cType(event, false)
-	say := func(variant, text string) {
-		i := slices.IndexFunc(event.Variants, func(v types.VariantInfo) bool { return v.Name == variant })
-		payload := ""
-		if event.Variants[i].Payload != nil {
-			payload = fmt.Sprintf(", .%s = aster_str_lit(%s, %d)", mangleField(variant), quoteCString(text), len(text))
-		}
-		e.line("((void (*)(void*, void*, void*))%s.fn)(%s.env, NULL, &(%s){ .tag = %d%s });", out, out, ct, i, payload)
-	}
-	if t.Kind == types.KindStruct {
-		say("Begin", name)
-		for i, f := range t.Fields {
-			say("Field", f.Name)
-			e.line("%s;", part(i, out))
-		}
-		say("End", "")
-		return
-	}
-	e.line("switch (%s) {", tag)
-	for i, v := range t.Variants {
-		e.line("case %d:", i)
-		e.indent++
-		if v.Payload == nil {
-			say("Text", v.Name)
-		} else {
-			say("Begin", name)
-			say("Field", v.Name)
-			e.line("%s;", part(i, out))
-			say("End", "")
-		}
-		e.line("break;")
-		e.indent--
-	}
-	e.line("default: break;")
-	e.line("}")
-}
-
-// partOf is the type and name of field or variant i of t.
-func partOf(t *types.Type, i int) (*types.Type, string) {
-	if t.Kind == types.KindStruct {
-		return t.Fields[i].Type, t.Fields[i].Name
-	}
-	return t.Variants[i].Payload, t.Variants[i].Name
-}
-
-// emitExportedTIs emits the descriptors of the pub types declared here: the header declares them, for other packages to
-// pass to generic code. The others are emitted on first use.
-func (e *Emitter) emitExportedTIs() {
-	for _, t := range e.checked.TypeOrder {
-		if t.Pub && t.PkgPath == e.pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !types.ContainsTypeParam(t) {
-			e.needTI(t)
-		}
-	}
+// witnessFnProto is the prototype of a function stored in a witness table for trait method m.
+func (e *Emitter) witnessFnProto(m *types.FnSig, name string) string {
+	retC, params := e.witnessSig(m, true)
+	return fmt.Sprintf("%s %s(%s)", retC, name, strings.Join(params, ", "))
 }
 
 // witnessInst names the witness table of impl.
@@ -499,37 +174,26 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 	for _, tm := range impl.Trait.Methods {
 		sig := impl.Methods[tm.Name]
 		thunkName := mangleThunk(e.pkgName, tsym, trsym, tm.Name)
-		retC := e.cReturnType(tm.Return, false)
-		thunkParams := []string{"const void* _w"}
 		var callArgs []string
-		if tm.Return == types.SelfType {
-			retC = "void"
-			thunkParams = append(thunkParams, "void* out_ret")
-		}
 		for i, p := range tm.Params {
 			pName := fmt.Sprintf("a%d", i)
 			if p.Type == types.SelfType {
-				if p.Mode == ast.ModeLet {
-					thunkParams = append(thunkParams, "const void* "+pName)
-					if passByValue(t) {
-						callArgs = append(callArgs, fmt.Sprintf("*(const %s*)%s", ct, pName))
-					} else {
-						callArgs = append(callArgs, fmt.Sprintf("(const %s*)%s", ct, pName))
-					}
-				} else if p.Mode == ast.ModeInout {
-					thunkParams = append(thunkParams, "void* "+pName)
+				switch {
+				case p.Mode == ast.ModeLet && passByValue(t):
+					callArgs = append(callArgs, fmt.Sprintf("*(const %s*)%s", ct, pName))
+				case p.Mode == ast.ModeLet:
+					callArgs = append(callArgs, fmt.Sprintf("(const %s*)%s", ct, pName))
+				case p.Mode == ast.ModeInout:
 					callArgs = append(callArgs, fmt.Sprintf("(%s*)%s", ct, pName))
-				} else { // ModeSink
-					thunkParams = append(thunkParams, "void* "+pName)
+				default: // ModeSink
 					callArgs = append(callArgs, fmt.Sprintf("*(%s*)%s", ct, pName))
 				}
 			} else {
-				thunkParams = append(thunkParams, e.cParamType(p, false)+" "+pName)
 				callArgs = append(callArgs, pName)
 			}
 		}
 
-		e.line("static %s %s(%s) {", retC, thunkName, strings.Join(thunkParams, ", "))
+		e.line("static %s {", e.witnessFnProto(tm, thunkName))
 		e.indent++
 		callStr := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(callArgs, ", "))
 		if tm.Return == types.SelfType {
@@ -558,75 +222,82 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 	e.sb.WriteByte('\n')
 }
 
-// emitSynthHash emits a built-in or inferred Hash: numbers and text through the runtime, structs and enums by
-// mixing the hashes of their parts (and an enum's tag).
-func (e *Emitter) emitSynthHash(t *types.Type) {
-	a := e.synthValAccess("self", t)
-	part := func(pt *types.Type, val string) string {
-		impl := e.checked.LookupTraitImpl("Hash", pt)
-		if !passByValue(pt) {
-			val = "&" + val
-		}
-		return fmt.Sprintf("%s(%s)", e.fnCSymbol(impl.Methods["hash"]), val)
+// localWitness builds, on entry to the function being emitted, the witness table of impl for an instance whose
+// arguments mention type parameters, such as Clone for Entry<K, V> inside a generic function. The table is followed by
+// what the generic impl's methods need besides their arguments: the descriptors and witness tables of its type
+// parameters, which the impl's adapter functions read back.
+func (e *Emitter) localWitness(impl *types.TraitImpl) string {
+	key := "w:" + impl.Trait.Key() + ":" + impl.Target.String()
+	if name, ok := e.descs.names[key]; ok {
+		return name
 	}
-	switch t.Kind {
-	case types.KindStr:
-		e.line("return aster_str_hash(%s);", a)
-	case types.KindStruct:
-		e.line("uint64_t h = aster_hash_u64(%d);", len(t.Fields))
-		for _, f := range t.Fields {
-			e.line("h = aster_hash_mix(h, %s);", part(f.Type, fmt.Sprintf("(%s).%s", a, mangleField(f.Name))))
+	var ctx []string
+	kinds := "" // a 't' for each descriptor in ctx, a 'w' for each witness table
+	for _, m := range impl.Methods {
+		ctx = e.hiddenArgs(m.Generic.TypeParams, m.TypeArgs)
+		for _, tp := range m.Generic.TypeParams {
+			kinds += "t" + strings.Repeat("w", len(tp.Bounds))
 		}
-		e.line("return h;")
-	case types.KindEnum:
-		e.line("uint64_t h = aster_hash_u64((uint64_t)(%s).tag);", a)
-		if t.HasPayloads() {
-			e.line("switch ((%s).tag) {", a)
-			for i, v := range t.Variants {
-				if v.Payload != nil && v.Payload != types.Unit {
-					e.line("case %d: h = aster_hash_mix(h, %s); break;", i, part(v.Payload, fmt.Sprintf("(%s).%s", a, mangleField(v.Name))))
-				}
-			}
-			e.line("default: break;")
-			e.line("}")
-		}
-		e.line("return h;")
-	default:
-		e.line("return aster_hash_u64((uint64_t)(%s));", a)
+		break
 	}
+	if len(ctx) == 0 {
+		ctx = []string{"NULL"}
+	}
+	n := len(e.descs.names)
+	fields := []string{fmt.Sprintf(".ctx = &_gi%d", n)}
+	for _, m := range impl.Trait.Methods {
+		g := impl.Methods[m.Name].Generic
+		fields = append(fields, fmt.Sprintf(".m_%s = %s", m.Name, e.adapter(impl.Trait, m, g)))
+	}
+	wt := e.witnessType(impl.Trait)
+	c := &e.descs.code
+	fmt.Fprintf(c, "static const AsterWitnessCtx _gi%d = { %d, \"%s\", sizeof(%s), sizeof(%s) + %d * sizeof(void*) };\n", n, len(kinds), kinds, wt, wt, len(ctx))
+	fmt.Fprintf(c, "struct { %s w; const void* ctx[%d]; } _gw%d = { { %s }, { %s } };\n", wt, len(ctx), n, strings.Join(fields, ", "), strings.Join(ctx, ", "))
+	name := fmt.Sprintf("(&_gw%d.w)", n)
+	e.descs.names[key] = name
+	return name
 }
 
-// needTI emits the descriptor of concrete type t on first use and names it. The descriptor of an exported type of this
-// package is exported; that of an imported type is declared by its package's header.
-func (e *Emitter) needTI(t *types.Type) string {
-	switch t.Kind {
-	case types.KindPtr, types.KindCFn:
-		return "(&aster_ti_ptr)"
-	case types.KindSlice:
-		return "(&aster_ti_slice)"
-	case types.KindFnLent:
-		return "(&aster_ti_closure)"
-	case types.KindFnOwned:
-		return "(&aster_ti_owned_fn)"
-	case types.KindUnit:
-		return "(&aster_ti_unit)"
+// adapter names the function through which a witness table built at run time calls generic trait method g, which its
+// trait declares as decl, emitting it on first use. It takes the table and reads back the descriptors and witnesses that
+// g needs. Every package that uses it has its own.
+func (e *Emitter) adapter(tr *types.TraitInfo, decl, g *types.FnSig) string {
+	name := "aster_" + SanitizePkgName(g.PkgPath) + "_WA_" + sanitizeIdent(g.OwnerType.BaseName) + "_" + traitSym(g.PkgPath, g.TraitPkg, g.TraitName) + "_" + sanitizeIdent(g.Name)
+	if e.wrappers[name] {
+		return name
 	}
-	name := mangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)
-	if t.PkgPath != "" && t.PkgPath != e.pkgName || e.tiDone[name] {
-		return "(&" + name + ")"
-	}
-	e.tiDone[name] = true
-	ct := e.cType(t, false)
-	dropRef := "NULL"
-	if t.NeedsDrop() {
-		dt := mangleDropThunk(e.pkgName, t.Name)
-		fmt.Fprintf(&e.tiDefs, "static void %s(const AsterTypeInfo* ti, void* p) { (void)ti; %s((%s*)p); }\n", dt, e.dropFn(t), ct)
-		dropRef = dt
-	}
-	linkage := "static "
-	if t.Pub && t.PkgPath == e.pkgName {
-		linkage = ""
-	}
-	fmt.Fprintf(&e.tiDefs, "%sconst AsterTypeInfo %s = { sizeof(%s), _Alignof(%s), %s, NULL };\n", linkage, name, ct, ct, dropRef)
-	return "(&" + name + ")"
+	e.wrappers[name] = true
+	proto := "static " + e.witnessFnProto(decl, name)
+	fmt.Fprintf(&e.wrapProtos, "%s;\n", proto)
+	e.wrapDefs.WriteString(e.aside(func() {
+		e.line("%s {", proto)
+		e.indent++
+		e.line("const void* const* ctx = (const void* const*)((const char*)_w + sizeof(%s));", e.witnessType(tr))
+		var args []string
+		k := 0
+		for _, tp := range g.TypeParams {
+			args = append(args, fmt.Sprintf("(const AsterTypeInfo*)ctx[%d]", k))
+			k++
+			for _, b := range tp.Bounds {
+				args = append(args, fmt.Sprintf("(const %s*)ctx[%d]", e.witnessType(b), k))
+				k++
+			}
+		}
+		if decl.Return == types.SelfType {
+			args = append(args, "out_ret")
+		}
+		for i := range decl.Params {
+			args = append(args, fmt.Sprintf("a%d", i))
+		}
+		call := fmt.Sprintf("%s(%s)", e.fnCSymbol(g), strings.Join(args, ", "))
+		if decl.Return == types.Unit || decl.Return == types.SelfType {
+			e.line("%s;", call)
+		} else {
+			e.line("return %s;", call)
+		}
+		e.indent--
+		e.line("}")
+		e.sb.WriteByte('\n')
+	}))
+	return name
 }

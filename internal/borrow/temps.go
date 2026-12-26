@@ -116,7 +116,11 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 			c.checkRead(op.expr)
 			if op.ref && !op.aliased && i < len(ops)-1 {
 				if sl, path := c.holdPath(op.expr); sl != nil {
-					c.holds = append(c.holds, hold{slot: sl, path: path, owner: op.expr, element: true, place: !c.isElementPlace(op.expr)})
+					kind := holdCallPlace
+					if c.isElementPlace(op.expr) {
+						kind = holdCallElement
+					}
+					c.holds = append(c.holds, hold{kind: kind, slot: sl, path: path, owner: op.expr})
 					elements = append(elements, c.holds[len(c.holds)-1])
 				}
 			}
@@ -144,7 +148,7 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 	if len(elements) > 0 {
 		kept := c.holds[:0:0]
 		for _, h := range c.holds {
-			if !h.element || !slices.ContainsFunc(elements, func(e hold) bool { return e.owner == h.owner }) {
+			if !h.isCallHold() || !slices.ContainsFunc(elements, func(e hold) bool { return e.owner == h.owner }) {
 				kept = append(kept, h)
 			}
 		}
@@ -168,7 +172,7 @@ func (c *checker) holdCaptures(eid ast.ExprID, info *types.LambdaInfo) []hold {
 			continue
 		}
 		for _, u := range cp.Uses {
-			c.holds = append(c.holds, hold{slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}, owner: eid, element: true, place: true})
+			c.holds = append(c.holds, hold{kind: holdCallPlace, slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}, owner: eid})
 		}
 	}
 	return c.holds[start:]

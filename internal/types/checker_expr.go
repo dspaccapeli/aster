@@ -1,17 +1,19 @@
 package types
 
 import (
+	"fmt"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 )
 
-func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) *Type {
+func (c *Checker) resolveEnumQualifier(e ast.Expr, expected *Type) (*Type, bool) {
 	tm, t := c.enumNamed(e)
 	if tm != nil {
 		return c.enumInstanceFor(tm, e, expected)
 	}
-	return t
+	return t, false
 }
 
 // enumNamed resolves e, a qualifier such as `Tree` or `lib.Tree`, to the generic enum or the enum it names. Neither,
@@ -48,25 +50,22 @@ func (c *Checker) enumNamed(e ast.Expr) (*Template, *Type) {
 	return nil, nil
 }
 
-// inferEnum is what enumInstanceFor returns when the arguments of a generic enum are to be found from a payload.
-var inferEnum = &Type{Kind: KindInvalid, Name: "<infer>"}
-
 // enumInstanceFor picks the instance of generic enum tm that a variant expression builds: the one its arguments name
-// (`Tree<i32>.Leaf`), the one expected, or inferEnum, for the payload to decide.
-func (c *Checker) enumInstanceFor(tm *Template, e ast.Expr, expected *Type) *Type {
+// (`Tree<i32>.Leaf`), the one expected, or (nil, true) when the payload must decide.
+func (c *Checker) enumInstanceFor(tm *Template, e ast.Expr, expected *Type) (*Type, bool) {
 	if len(e.TypeArgs) > 0 {
 		args := make([]*Type, len(e.TypeArgs))
 		for i, a := range e.TypeArgs {
 			if args[i] = c.resolveType(a); args[i] == Invalid {
-				return Invalid
+				return Invalid, false
 			}
 		}
-		return c.instantiate(tm, args, e.Span)
+		return c.instantiate(tm, args, e.Span), false
 	}
 	if expected != nil && expected.Kind == KindEnum && expected.InstArgs != nil && c.templateOf(expected) == tm {
-		return expected
+		return expected, false
 	}
-	return inferEnum
+	return nil, true
 }
 
 // inferVariant checks payload arg of variant name of generic enum tm, whose arguments are not known otherwise, and
@@ -100,7 +99,16 @@ func (c *Checker) inferVariant(tm *Template, name string, arg ast.ExprID, span d
 	return c.instantiate(tm, bindings, span)
 }
 
+type exprOpts struct {
+	lentOK bool // call arguments and callees: the places a lent callable may appear
+	exact  bool // an inout argument: what the callee stores in it must fit its own type
+}
+
 func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
+	return c.checkExprWith(eid, expected, exprOpts{})
+}
+
+func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *Type {
 	if eid == ast.NoExpr {
 		return Invalid
 	}
@@ -126,7 +134,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 			if cp := c.noteCapture(e.Text, v, idx, &CaptureUse{Fields: c.identFields[eid]}, e.Span); cp != nil {
 				c.checked.CaptureIdents[eid] = cp
 			}
-			if t.Kind == KindFnLent && !c.argOK[eid] {
+			if t.Kind == KindFnLent && !opts.lentOK {
 				c.diags.Add(e.Span, "%q is only lent to this function for the call: it can be called or passed on as an argument, but not stored, returned, copied or replaced; to keep a callable, take it with `sink %s: %s`", e.Text, e.Text, t)
 				t = Invalid
 			}
@@ -246,8 +254,8 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 	case ast.ExprField:
 		c.noteFieldChain(eid)
 		// Check if LHS is an enum type qualifier (unit variant: Enum.Variant).
-		if enumT := c.resolveEnumQualifier(c.file.Exprs[e.LHS], expected); enumT != nil {
-			if enumT == inferEnum {
+		if enumT, infer := c.resolveEnumQualifier(c.file.Exprs[e.LHS], expected); enumT != nil || infer {
+			if infer {
 				tm, _ := c.enumNamed(c.file.Exprs[e.LHS])
 				enumT = c.inferVariant(tm, e.Text, ast.NoExpr, e.Span)
 			}
@@ -462,7 +470,7 @@ func (c *Checker) checkExpr(eid ast.ExprID, expected *Type) *Type {
 	case ast.ExprLambda:
 		t = c.checkLambda(eid, e, expected)
 	}
-	if !c.exactType[eid] {
+	if !opts.exact {
 		t = c.weakened(t, expected)
 	}
 
@@ -486,4 +494,46 @@ func (c *Checker) useConst(eid ast.ExprID, k *Constant) *Type {
 	}
 	c.checked.ConstExprs[eid] = k.Value
 	return k.Type
+}
+
+// A slice is a borrowed view of elements that something else owns, so it follows the same rule as a lent closure: it can
+// be used or passed to a call, but not kept, that is, not put in a variable, stored, returned or taken with `sink`. A
+// literal is no exception: its elements belong to the statement it is in, which lends them and drops them at its end. So
+// a name for a slice is always a parameter, two names never refer to the same elements unless both are read-only
+// parameters, and no slice can outlive its elements.
+
+// noSlice reports a slice type in a position that would let a view escape, returning Invalid for it.
+func (c *Checker) noSlice(t *Type, span diag.Span, where string) *Type {
+	if t == nil || t.Kind != KindSlice {
+		return t
+	}
+	c.diags.Add(span, "%s cannot %s: a slice is a borrowed view, which can only be used or passed to a call", t, where)
+	return Invalid
+}
+
+// sliceLitType is the type of the slice literal e with elements of type elem.
+func (c *Checker) sliceLitType(e ast.Expr, elem *Type) *Type {
+	if elem = c.noSlice(elem, e.Span, "be a slice element"); elem == Invalid {
+		return Invalid
+	}
+	return c.checked.InternSlice(elem)
+}
+
+// checkNotKept reports a variable that is initialized with value, a slice of type t.
+func (c *Checker) checkNotKept(value ast.ExprID, t *Type) {
+	if t == nil || t.Kind != KindSlice {
+		return
+	}
+	e := c.file.Exprs[value]
+	if e.Kind != ast.ExprSliceLit {
+		c.diags.Add(e.Span, "a slice cannot be kept in a variable: it is a borrowed view, which can only be used or passed to a call; use the original, or copy the elements with `vec.from(...)`")
+		return
+	}
+	keep := "write `vec.from([...])`"
+	if len(e.Args) == 0 {
+		keep = fmt.Sprintf("write `vec.Vec<%s>.new()`", t.Elem)
+	} else if ok, _ := c.has(t.Elem, c.builtinTraits["Clone"]); !ok {
+		keep = fmt.Sprintf("start with `vec.Vec<%s>.new()` and add each with `.with(x)`", t.Elem)
+	}
+	c.diags.Add(e.Span, "a slice literal cannot be kept in a variable: it only lends its elements, to the call it is written in; to keep them, %s (std/vec)", keep)
 }
