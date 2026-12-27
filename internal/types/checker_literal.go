@@ -235,11 +235,14 @@ func (c *Checker) checkComparison(eid ast.ExprID, e ast.Expr, t *Type, tr *Trait
 		c.diags.Add(e.Span, "operator %s does not work on %s: type parameter does not implement %s", e.Op, t, c.traitLabel(tr))
 		return Invalid
 	}
+	if t.Kind == KindArray {
+		c.has(t, tr)
+	}
 	if impl := c.checked.LookupTraitImpl(tr.Key(), t); impl != nil {
 		c.checked.MethodCalls[eid] = impl.Methods[tr.Methods[0].Name]
 		return Bool
 	}
-	if t.Kind != KindStruct && t.Kind != KindEnum {
+	if t.Kind != KindStruct && t.Kind != KindEnum && t.Kind != KindArray {
 		c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, t)
 		return Invalid
 	}

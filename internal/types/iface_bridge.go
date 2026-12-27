@@ -3,6 +3,7 @@ package types
 import (
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -200,6 +201,17 @@ func (l *ifaceLoader) resolveType(ip *importedPkg, name string, tparams map[stri
 	}
 	if name == "Self" {
 		return SelfType
+	}
+	if strings.HasPrefix(name, "[") && strings.HasSuffix(name, "]") {
+		inner := name[1 : len(name)-1]
+		if semi := lastTopLevelSemi(inner); semi >= 0 {
+			elem := l.resolveType(ip, strings.TrimSpace(inner[:semi]), tparams)
+			n, err := strconv.ParseInt(strings.TrimSpace(inner[semi+1:]), 10, 64)
+			if elem == Invalid || err != nil || n < 0 {
+				return Invalid
+			}
+			return l.c.checked.InternArray(elem, n)
+		}
 	}
 	if strings.HasSuffix(name, ">") {
 		if lt := strings.Index(name, "<"); lt > 0 {
@@ -742,9 +754,9 @@ func splitTypeArgs(s string) []string {
 	depth, start := 0, 0
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
-		case '<', '(':
+		case '<', '(', '[':
 			depth++
-		case '>', ')':
+		case '>', ')', ']':
 			if s[i] == '>' && i > 0 && s[i-1] == '-' {
 				continue // the arrow of a fn type
 			}
@@ -781,9 +793,32 @@ func splitFnName(name string) (params, ret string, ok bool) {
 	return "", "", false
 }
 
-// splitQualified splits "pkg/path.Name" into its package path and name. The path is empty for a bare
+// lastTopLevelSemi returns the byte offset of the last ';' in s at bracket/paren/angle depth 0, or -1.
+func lastTopLevelSemi(s string) int {
+	depth, pos := 0, -1
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '<', '(', '[':
+			depth++
+		case '>', ')', ']':
+			if s[i] == '>' && i > 0 && s[i-1] == '-' {
+				continue
+			}
+			depth--
+		case ';':
+			if depth == 0 {
+				pos = i
+			}
+		}
+	}
+	return pos
+}
+
 // name. Type arguments may contain further qualified names, so only the part before them counts.
 func splitQualified(name string) (path, base string) {
+	if strings.HasPrefix(name, "[") {
+		return "", name
+	}
 	head := name
 	if lt := strings.IndexByte(name, '<'); lt >= 0 {
 		head = name[:lt]

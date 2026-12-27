@@ -31,7 +31,11 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 			}
 		case ast.ExprIndex:
 			if c.file.Exprs[e.RHS].Kind != ast.ExprRange {
-				c.diags.Add(e.Span, "cannot move non-@copy value out of slice index")
+				what := "slice"
+				if rt := c.checked.ExprTypes[e.LHS]; rt != nil && rt.Kind == types.KindArray {
+					what = "array"
+				}
+				c.diags.Add(e.Span, "cannot move non-@copy value out of %s index", what)
 				return
 			}
 		case ast.ExprCall:
@@ -118,6 +122,13 @@ func (c *checker) visit(eid ast.ExprID) {
 		}
 		c.checkOperands(ops)
 
+	case ast.ExprArrayRepeat:
+		if t := c.checked.ExprTypes[eid]; t != nil && t.Kind == types.KindArray && t.ArrayLen == 0 {
+			c.checkRead(e.LHS)
+		} else {
+			c.checkValueUse(e.LHS)
+		}
+
 	case ast.ExprField:
 		if _, isVariant := c.checked.VariantExprs[eid]; !isVariant {
 			c.checkRead(e.LHS)
@@ -155,6 +166,10 @@ func (c *checker) visit(eid ast.ExprID) {
 		if sig := c.checked.MethodCalls[eid]; sig != nil && sig.View && !sig.Borrow {
 			if sl, path := c.holdPath(eid); sl != nil {
 				c.holds = append(c.holds, hold{kind: holdView, slot: sl, path: path, owner: eid, label: sig.Name})
+			}
+		} else if c.checked.BuiltinMethods[eid] == "array.as_slice" {
+			if sl, path := c.holdPath(eid); sl != nil {
+				c.holds = append(c.holds, hold{kind: holdView, slot: sl, path: path, owner: eid, label: "as_slice"})
 			}
 		}
 
@@ -527,6 +542,10 @@ func (c *checker) isInSelf(eid ast.ExprID) bool {
 		}
 	case ast.ExprIndex:
 	case ast.ExprCall:
+		if c.checked.BuiltinMethods[eid] == "array.as_slice" {
+			base = c.file.Exprs[e.LHS].LHS
+			break
+		}
 		if sig := c.checked.MethodCalls[eid]; sig == nil || !sig.View {
 			return false
 		}
@@ -540,6 +559,10 @@ func (c *checker) isInSelf(eid ast.ExprID) bool {
 // checkViewResult checks what a view accessor returns: something that lives as long as self does.
 func (c *checker) checkViewResult(eid ast.ExprID) {
 	if c.checked.BuiltinMethods[eid] == "ptr.as_slice" {
+		c.checkRead(eid)
+		return
+	}
+	if c.checked.BuiltinMethods[eid] == "array.as_slice" && extractPath(c.checked, eid, ast.ModeLet).root == "self" {
 		c.checkRead(eid)
 		return
 	}

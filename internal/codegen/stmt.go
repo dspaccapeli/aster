@@ -480,6 +480,10 @@ func (e *Emitter) findText(name string, patterns [][]types.MatchedPattern) strin
 // emitForEach emits `for x in v`: v's slice once, then x bound to each element in turn. x is a bitwise copy
 // that is never dropped, as for a match binding; for an element of generic type it points at the element.
 func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
+	if acc == nil && e.checked.ExprTypes[s.Expr].Kind == types.KindArray {
+		e.emitForEachArray(sid, s, e.checked.ExprTypes[s.Expr])
+		return
+	}
 	var sliceT *types.Type
 	var val string
 	if acc == nil {
@@ -509,6 +513,50 @@ func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
 			e.line("void* %s = (char*)%s.ptr + %s * %s->size;", mangleLocal(s.Name), xs, i, e.typeInfoExpr(elem))
 		} else {
 			e.line("%s %s = %s.ptr[%s];", e.cType(elem, false), mangleLocal(s.Name), xs, i)
+		}
+		e.writeIndent()
+		e.emitBlock(s.Body)
+		e.sb.WriteByte('\n')
+		e.indent--
+		e.line("}")
+	}()
+	e.emitDropOps(e.drops.TempDrops[sid])
+	e.indent--
+	e.line("}")
+}
+
+func (e *Emitter) emitForEachArray(sid ast.StmtID, s ast.Stmt, arrT *types.Type) {
+	val := e.renderExpr(s.Expr)
+	elem := e.checked.StmtTypes[sid]
+	e.flushPreStmts()
+	e.line("{")
+	e.indent++
+	if arrT.ArrayLen == 0 {
+		e.line("(void)(%s);", val)
+		e.emitDropOps(e.drops.TempDrops[sid])
+		e.indent--
+		e.line("}")
+		return
+	}
+	xs, i := e.freshTmp("each"), e.freshTmp("i")
+	if opaque(arrT) {
+		e.line("const void* %s = %s;", xs, val)
+	} else if e.isPlace(s.Expr) {
+		e.line("const %s* %s = &(%s);", e.cType(arrT, false), xs, val)
+	} else {
+		e.line("%s %s = %s;", e.cType(arrT, false), xs, val)
+	}
+	func() {
+		defer e.pushLoop()()
+		e.line("for (size_t %s = 0; %s < %dULL; %s++) {", i, i, arrT.ArrayLen, i)
+		e.indent++
+		defer e.local(s.Name)()
+		if opaque(elem) {
+			e.line("void* %s = (char*)%s + %s * %s->size;", mangleLocal(s.Name), xs, i, e.typeInfoExpr(elem))
+		} else if e.isPlace(s.Expr) {
+			e.line("%s %s = %s->data[%s];", e.cType(elem, false), mangleLocal(s.Name), xs, i)
+		} else {
+			e.line("%s %s = %s.data[%s];", e.cType(elem, false), mangleLocal(s.Name), xs, i)
 		}
 		e.writeIndent()
 		e.emitBlock(s.Body)

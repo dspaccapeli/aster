@@ -349,6 +349,16 @@ func (c *Checker) has(t *Type, tr *TraitInfo) (ok bool, why string) {
 		return t.HasBound(tr), ""
 	case c.checked.LookupTraitImpl(tr.Key(), t) != nil:
 		return true, ""
+	case t.Kind == KindArray:
+		if slices.Contains(c.structural, tr) || tr == c.preludeTrait("Encode") {
+			ok, why := c.has(t.Elem, tr)
+			if ok {
+				c.ensureArrayImpl(t, tr)
+				return true, ""
+			}
+			return false, fmt.Sprintf("its element type %s does not implement %s%s", t.Elem, tr.Name, because(why))
+		}
+		return false, ""
 	case t.Kind != KindStruct && t.Kind != KindEnum:
 		return false, ""
 	case t.InstArgs != nil:
@@ -358,6 +368,13 @@ func (c *Checker) has(t *Type, tr *TraitInfo) (ok bool, why string) {
 	}
 	v := c.structuralVerdict(t, nil, tr)
 	return v.ok, v.why
+}
+
+func (c *Checker) ensureArrayImpl(t *Type, tr *TraitInfo) {
+	if ContainsTypeParam(t) || c.checked.LookupTraitImpl(tr.Key(), t) != nil {
+		return
+	}
+	c.registerSynthesizedImpl(tr, t, diag.Span{}).IsBuiltin = true
 }
 
 func (c *Checker) instanceHas(t *Type, tr *TraitInfo) (ok bool, why string) {

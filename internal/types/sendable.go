@@ -66,7 +66,7 @@ func (n notSendable) why(t *Type, path []string) string {
 		if !t.Sendable {
 			return fmt.Sprintf("%sa callable whose type does not say @sendable, %s", part, t)
 		}
-	case KindSlice:
+	case KindSlice, KindArray:
 		return n.why(t.Elem, path)
 	case KindStruct, KindEnum:
 		if t.Imported && t.InstArgs == nil {
@@ -230,7 +230,7 @@ func callableForC(t *Type, seen map[*Type]bool) *Type {
 			return t
 		}
 		return nil
-	case KindPtr, KindSlice:
+	case KindPtr, KindSlice, KindArray:
 		return callableForC(t.Elem, seen)
 	}
 	var bad *Type

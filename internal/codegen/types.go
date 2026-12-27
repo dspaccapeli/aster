@@ -55,6 +55,11 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 		return "AsterOwnedClosure"
 	case types.KindSlice:
 		return mangleSliceType(e.cType(t.Elem, false))
+	case types.KindArray:
+		if opaque(t) {
+			return "void"
+		}
+		return mangleArrayType(e.cType(t.Elem, false), t.ArrayLen)
 	case types.KindPtr:
 		if t.Elem.Kind == types.KindUnit {
 			return "void*" // an opaque pointer, not one to an AsterUnit
@@ -90,7 +95,7 @@ func (e *Emitter) emitTypesOf(ts []*types.Type, visited map[*types.Type]bool) {
 		if t != nil && t.Kind == types.KindPtr {
 			// Structs and enums are already forward-declared, which is all a pointer to one needs. Defining
 			// the element here could come too early: it may contain the type being defined.
-			if k := t.Elem.Kind; k == types.KindSlice || k == types.KindCFn || k == types.KindPtr {
+			if k := t.Elem.Kind; k == types.KindSlice || k == types.KindArray || k == types.KindCFn || k == types.KindPtr {
 				emitOne(t.Elem)
 			}
 			return
@@ -101,12 +106,12 @@ func (e *Emitter) emitTypesOf(ts []*types.Type, visited map[*types.Type]bool) {
 			// forward-declared, which is all a function pointer type needs.
 			var params []string
 			for _, p := range t.FnParams {
-				if p.Type.Kind == types.KindSlice || p.Type.Kind == types.KindCFn || p.Type.Kind == types.KindPtr {
+				if p.Type.Kind == types.KindSlice || p.Type.Kind == types.KindArray || p.Type.Kind == types.KindCFn || p.Type.Kind == types.KindPtr {
 					emitOne(p.Type)
 				}
 				params = append(params, e.cParamType(p, false))
 			}
-			if t.FnReturn.Kind == types.KindSlice || t.FnReturn.Kind == types.KindCFn || t.FnReturn.Kind == types.KindPtr {
+			if t.FnReturn.Kind == types.KindSlice || t.FnReturn.Kind == types.KindArray || t.FnReturn.Kind == types.KindCFn || t.FnReturn.Kind == types.KindPtr {
 				emitOne(t.FnReturn)
 			}
 			if len(params) == 0 {
@@ -123,7 +128,7 @@ func (e *Emitter) emitTypesOf(ts []*types.Type, visited map[*types.Type]bool) {
 		if t == nil || visited[t] || types.ContainsSelf(t) || types.ContainsTypeParam(t) && !fixed(t) {
 			return
 		}
-		if t.Kind != types.KindStruct && t.Kind != types.KindEnum && t.Kind != types.KindSlice {
+		if t.Kind != types.KindStruct && t.Kind != types.KindEnum && t.Kind != types.KindSlice && t.Kind != types.KindArray {
 			return
 		}
 		if (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && t.PkgPath != "" && t.PkgPath != e.pkgName {
@@ -138,6 +143,17 @@ func (e *Emitter) emitTypesOf(ts []*types.Type, visited map[*types.Type]bool) {
 			e.line("#ifndef %s_DEFINED", name)
 			e.line("#define %s_DEFINED", name)
 			e.line("typedef struct { %s* ptr; size_t len; } %s;", e.cType(t.Elem, false), name)
+			e.line("#endif")
+		case types.KindArray:
+			emitOne(t.Elem)
+			name := e.cType(t, false)
+			e.line("#ifndef %s_DEFINED", name)
+			e.line("#define %s_DEFINED", name)
+			if t.ArrayLen == 0 {
+				e.line("typedef struct { uint8_t _empty; } %s;", name)
+			} else {
+				e.line("typedef struct { %s data[%d]; } %s;", e.cType(t.Elem, false), t.ArrayLen, name)
+			}
 			e.line("#endif")
 		case types.KindStruct:
 			for _, f := range t.Fields {

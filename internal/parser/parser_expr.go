@@ -249,17 +249,30 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		if p.captureListAhead() {
 			return p.parseCapturingLambda()
 		}
-		// Slice literal: [e1, e2, ...]
+		// Slice/array literal: [e1, e2, ...] or repeat literal: [val; N]
 		p.advance()
 		var elems []ast.ExprID
-		for p.cur().Kind != lexer.RBracket && p.cur().Kind != lexer.EOF {
-			el := p.parseExpr(0)
-			if el == ast.NoExpr {
-				break
-			}
-			elems = append(elems, el)
-			if !p.accept(lexer.Comma) {
-				break
+		if p.cur().Kind != lexer.RBracket && p.cur().Kind != lexer.EOF {
+			first := p.parseExpr(0)
+			if first != ast.NoExpr {
+				if p.accept(lexer.Semi) {
+					count := p.parseExpr(0)
+					rb, _ := p.expect(lexer.RBracket)
+					return p.file.AddExpr(ast.Expr{
+						Kind: ast.ExprArrayRepeat,
+						Span: tok.Span.To(rb.Span),
+						LHS:  first,
+						RHS:  count,
+					})
+				}
+				elems = append(elems, first)
+				for p.accept(lexer.Comma) && p.cur().Kind != lexer.RBracket && p.cur().Kind != lexer.EOF {
+					el := p.parseExpr(0)
+					if el == ast.NoExpr {
+						break
+					}
+					elems = append(elems, el)
+				}
 			}
 		}
 		rb, _ := p.expect(lexer.RBracket)
@@ -339,6 +352,10 @@ func (p *Parser) captureListAhead() bool {
 		switch p.toks[i].Kind {
 		case lexer.LBracket:
 			depth++
+		case lexer.Semi:
+			if depth == 1 {
+				return false
+			}
 		case lexer.RBracket:
 			depth--
 			if depth == 0 {
@@ -446,20 +463,36 @@ func (p *Parser) parseLambda() ast.ExprID {
 // arguments followed by `.member` or a struct literal body: `<i32>.new`, `<Ptr<u8>, i32> {`.
 // It only scans tokens, so a comparison such as `a < b` is left alone.
 func (p *Parser) genericTypeExprAhead() bool {
-	depth := 0
+	depth, brackets := 0, 0
 	for i := 0; ; i++ {
-		switch p.peek(i).Kind {
+		k := p.peek(i).Kind
+		switch k {
+		case lexer.EOF:
+			return false
+		case lexer.LBracket:
+			brackets++
+		case lexer.RBracket:
+			if brackets == 0 {
+				return false
+			}
+			brackets--
 		case lexer.Lt:
-			depth++
+			if brackets == 0 {
+				depth++
+			}
 		case lexer.Gt:
-			depth--
-			if depth == 0 {
-				next := p.peek(i + 1).Kind
-				return next == lexer.Dot || (next == lexer.LBrace && p.allowStructLit)
+			if brackets == 0 {
+				depth--
+				if depth == 0 {
+					next := p.peek(i + 1).Kind
+					return next == lexer.Dot || (next == lexer.LBrace && p.allowStructLit)
+				}
 			}
 		case lexer.Ident, lexer.KwSelfType, lexer.Comma, lexer.Dot, lexer.At, lexer.KwFn, lexer.KwExtern, lexer.StrLit, lexer.KwInout, lexer.KwSink, lexer.LParen, lexer.RParen, lexer.Arrow:
 		default:
-			return false
+			if brackets == 0 {
+				return false
+			}
 		}
 	}
 }

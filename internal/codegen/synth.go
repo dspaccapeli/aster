@@ -248,12 +248,32 @@ func (e *Emitter) concretePartArg(base string, pt *types.Type, member string) st
 	return val
 }
 
+func (e *Emitter) concreteElemArg(base string, elemT *types.Type, idx string) string {
+	val := fmt.Sprintf("(%s).data[%s]", base, idx)
+	if !passByValue(elemT) {
+		return "&" + val
+	}
+	return val
+}
+
 func (e *Emitter) emitSynthEq(t *types.Type) {
 	a := e.synthValAccess("self", t)
 	b := e.synthValAccess("other", t)
 	switch t.Kind {
 	case types.KindStr:
 		e.line("return aster_str_eq(%s, %s);", a, b)
+	case types.KindArray:
+		if t.ArrayLen == 0 {
+			e.line("return true;")
+			return
+		}
+		eqSig := e.checked.LookupTraitImpl("Eq", t.Elem).Methods["eq"]
+		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+		e.indent++
+		e.line("if (!%s(%s, %s)) return false;", e.fnCSymbol(eqSig), e.concreteElemArg(a, t.Elem, "_i"), e.concreteElemArg(b, t.Elem, "_i"))
+		e.indent--
+		e.line("}")
+		e.line("return true;")
 	case types.KindStruct, types.KindEnum:
 		e.emitEqBody(t, fmt.Sprintf("(%s).tag", a), fmt.Sprintf("(%s).tag", b), func(i int) string {
 			pt, member := partOf(t, i)
@@ -268,6 +288,20 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 func (e *Emitter) emitSynthClone(t *types.Type) {
 	a := e.synthValAccess("self", t)
 	switch t.Kind {
+	case types.KindArray:
+		ct := e.cType(t, false)
+		if t.ArrayLen == 0 {
+			e.line("return (%s){ 0 };", ct)
+			return
+		}
+		clSig := e.checked.LookupTraitImpl("Clone", t.Elem).Methods["clone"]
+		e.line("%s _out;", ct)
+		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+		e.indent++
+		e.line("_out.data[_i] = %s(%s);", e.fnCSymbol(clSig), e.concreteElemArg(a, t.Elem, "_i"))
+		e.indent--
+		e.line("}")
+		e.line("return _out;")
 	case types.KindStruct, types.KindEnum:
 		e.emitCloneBody(t, a, fmt.Sprintf("(%s).tag", a), false, func(i int) string {
 			pt, member := partOf(t, i)
@@ -286,6 +320,17 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 	switch t.Kind {
 	case types.KindStr:
 		e.line("return aster_str_hash(%s);", a)
+	case types.KindArray:
+		e.line("uint64_t h = aster_hash_u64(%d);", t.ArrayLen)
+		if t.ArrayLen > 0 {
+			hSig := e.checked.LookupTraitImpl("Hash", t.Elem).Methods["hash"]
+			e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+			e.indent++
+			e.line("h = aster_hash_mix(h, %s(%s));", e.fnCSymbol(hSig), e.concreteElemArg(a, t.Elem, "_i"))
+			e.indent--
+			e.line("}")
+		}
+		e.line("return h;")
 	case types.KindStruct, types.KindEnum:
 		e.emitHashBody(t, fmt.Sprintf("(%s).tag", a), func(i int) string {
 			pt, member := partOf(t, i)
@@ -371,6 +416,22 @@ func (e *Emitter) emitSynthDisplay(impl *types.TraitImpl, sig *types.FnSig) {
 	t := impl.Target
 	a := e.synthValAccess("self", t)
 	w := e.newDisplayWriter(impl.Trait, sig)
+	if t.Kind == types.KindArray {
+		w.text = "["
+		w.flush()
+		if t.ArrayLen > 0 {
+			write := e.checked.LookupTraitImpl(impl.Trait.Key(), t.Elem).Methods[sig.Name]
+			e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+			e.indent++
+			e.line("if (_i > 0) { %s(aster_str_lit(\", \", 2), %s); }", w.pushStr, w.builder)
+			e.line("%s(%s, %s);", e.fnCSymbol(write), e.concreteElemArg(a, t.Elem, "_i"), w.builder)
+			e.indent--
+			e.line("}")
+		}
+		w.text = "]"
+		w.flush()
+		return
+	}
 	w.value(t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int) string {
 		pt, member := partOf(t, i)
 		write := e.checked.LookupTraitImpl(impl.Trait.Key(), pt).Methods[sig.Name]
@@ -381,6 +442,26 @@ func (e *Emitter) emitSynthDisplay(impl *types.TraitImpl, sig *types.FnSig) {
 func (e *Emitter) emitSynthEncode(impl *types.TraitImpl, sig *types.FnSig) {
 	t := impl.Target
 	a := e.synthValAccess("self", t)
+	if t.Kind == types.KindArray {
+		out := mangleLocal(sig.Params[1].Name)
+		event := sig.Params[1].Type.FnParams[0].Type
+		ct := e.cType(event, false)
+		listIdx := slices.IndexFunc(event.Variants, func(v types.VariantInfo) bool { return v.Name == "List" })
+		endIdx := slices.IndexFunc(event.Variants, func(v types.VariantInfo) bool { return v.Name == "EndList" })
+		evList := fmt.Sprintf("&(%s){ .tag = %d, .%s = (size_t)%dULL }", ct, listIdx, mangleField("List"), t.ArrayLen)
+		e.line("%s;", closureCallExpr(out, []string{"void*"}, []string{evList}))
+		if t.ArrayLen > 0 {
+			enc := e.checked.LookupTraitImpl(impl.Trait.Key(), t.Elem).Methods[sig.Name]
+			e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+			e.indent++
+			e.line("%s(%s, %s);", e.fnCSymbol(enc), e.concreteElemArg(a, t.Elem, "_i"), out)
+			e.indent--
+			e.line("}")
+		}
+		evEnd := fmt.Sprintf("&(%s){ .tag = %d }", ct, endIdx)
+		e.line("%s;", closureCallExpr(out, []string{"void*"}, []string{evEnd}))
+		return
+	}
 	e.encodeValue(sig, t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int, out string) string {
 		pt, member := partOf(t, i)
 		encode := e.checked.LookupTraitImpl(impl.Trait.Key(), pt).Methods[sig.Name]

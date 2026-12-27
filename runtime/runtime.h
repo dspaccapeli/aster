@@ -648,6 +648,16 @@ static inline void aster_drop_enum(const AsterTypeInfo* ti, void* value) {
     }
 }
 
+/* Drops a fixed-size array value known through its descriptor: elements in reverse order. */
+static inline void aster_drop_array(const AsterTypeInfo* ti, void* value) {
+    const AsterTypeInfo* elem = ti->layout->args[0];
+    if (elem && elem->drop) {
+        for (size_t i = ti->layout->n; i > 0; i--) {
+            elem->drop(elem, (char*)value + (i - 1) * elem->size);
+        }
+    }
+}
+
 static inline void aster_drop_any(const AsterTypeInfo* ti, void* ptr) {
     if (ti && ti->drop) {
         ti->drop(ti, ptr);

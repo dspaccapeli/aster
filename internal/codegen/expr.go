@@ -256,6 +256,30 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 
 	case ast.ExprSliceLit:
 		slT := e.checked.ExprTypes[eid]
+		if slT.Kind == types.KindArray {
+			if slT.ArrayLen == 0 {
+				if opaque(slT) {
+					buf := e.freshTmp("arr")
+					e.preStmts = append(e.preStmts, e.opaqueStorage(slT, buf))
+					return buf
+				}
+				return fmt.Sprintf("((%s){ 0 })", e.cType(slT, false))
+			}
+			if opaque(slT) {
+				ti := e.typeInfoExpr(slT.Elem)
+				elems := e.renderOrdered(ex.Args, func(i int) (string, string) { return e.renderExpr(ex.Args[i]), "void*" })
+				buf := e.freshTmp("arr")
+				e.preStmts = append(e.preStmts, e.opaqueStorage(slT, buf))
+				for i, el := range elems {
+					e.preStmts = append(e.preStmts, fmt.Sprintf("memcpy(%s + %d * %s->size, %s, %s->size);", buf, i, ti, el, ti))
+				}
+				return buf
+			}
+			ct := e.cType(slT, false)
+			elemCT := e.cType(slT.Elem, false)
+			elems := e.renderOrdered(ex.Args, func(i int) (string, string) { return e.renderExpr(ex.Args[i]), elemCT })
+			return fmt.Sprintf("((%s){ .data = { %s } })", ct, strings.Join(elems, ", "))
+		}
 		ct := e.cType(slT, false)
 		if len(ex.Args) == 0 {
 			return fmt.Sprintf("((%s){ .ptr = NULL, .len = 0 })", ct)
@@ -273,6 +297,49 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 		elemCT := e.cType(slT.Elem, false)
 		elems := e.renderOrdered(ex.Args, func(i int) (string, string) { return e.renderExpr(ex.Args[i]), elemCT })
 		return fmt.Sprintf("((%s){ .ptr = (%s[]){ %s }, .len = %d })", ct, elemCT, strings.Join(elems, ", "), len(elems))
+
+	case ast.ExprArrayRepeat:
+		arrT := e.checked.ExprTypes[eid]
+		if arrT.ArrayLen == 0 {
+			val := e.renderExpr(ex.LHS)
+			e.preStmts = append(e.preStmts, fmt.Sprintf("(void)(%s);", val))
+			if opaque(arrT) {
+				buf := e.freshTmp("arr")
+				e.preStmts = append(e.preStmts, e.opaqueStorage(arrT, buf))
+				return buf
+			}
+			return fmt.Sprintf("((%s){ 0 })", e.cType(arrT, false))
+		}
+		if opaque(arrT) {
+			val := e.renderExpr(ex.LHS)
+			buf := e.freshTmp("arr")
+			e.preStmts = append(e.preStmts, e.opaqueStorage(arrT, buf), fmt.Sprintf("memcpy(%s, %s, %s->size);", buf, val, e.typeInfoExpr(arrT.Elem)))
+			return buf
+		}
+		ct := e.cType(arrT, false)
+		elemCT := e.cType(arrT.Elem, false)
+		val := e.renderExpr(ex.LHS)
+		if arrT.ArrayLen == 1 {
+			return fmt.Sprintf("((%s){ .data = { %s } })", ct, val)
+		}
+		rep := e.freshTmp("rep")
+		tmp := e.freshTmp("arr")
+		idx := e.freshTmp("i")
+		e.preStmts = append(e.preStmts,
+			fmt.Sprintf("%s %s = %s;", elemCT, rep, val),
+			fmt.Sprintf("%s %s;", ct, tmp),
+		)
+		if arrT.Elem == types.Str {
+			e.preStmts = append(e.preStmts,
+				fmt.Sprintf("%s.data[0] = %s;", tmp, rep),
+				fmt.Sprintf("for (size_t %s = 1; %s < %d; %s++) { %s.data[%s] = aster_str_retain(%s); }", idx, idx, arrT.ArrayLen, idx, tmp, idx, rep),
+			)
+		} else {
+			e.preStmts = append(e.preStmts,
+				fmt.Sprintf("for (size_t %s = 0; %s < %d; %s++) { %s.data[%s] = %s; }", idx, idx, arrT.ArrayLen, idx, tmp, idx, rep),
+			)
+		}
+		return tmp
 
 	case ast.ExprField:
 		if fnSig, ok := e.checked.NamedCallables[eid]; ok {
@@ -328,7 +395,67 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 			}
 			return fmt.Sprintf("((%s){ .ptr = %s, .len = %s })", sliceCT, ptrExpr, lenTmp)
 		}
+		if recvT.Kind == types.KindArray && e.file.Exprs[ex.RHS].Kind == ast.ExprRange {
+			rng := e.file.Exprs[ex.RHS]
+			sliceCT := e.cType(e.checked.ExprTypes[eid], false)
+			recvStr := e.renderExpr(ex.LHS)
+			loStr := e.renderExpr(rng.LHS)
+			hiStr := e.renderExpr(rng.RHS)
+			loTmp := e.freshTmp("lo")
+			hiTmp := e.freshTmp("hi")
+			lenTmp := e.freshTmp("len")
+			if recvT.ArrayLen == 0 {
+				e.preStmts = append(e.preStmts,
+					fmt.Sprintf("(void)(%s);", recvStr),
+					fmt.Sprintf("size_t %s = (size_t)(%s);", loTmp, loStr),
+					fmt.Sprintf("size_t %s = (size_t)(%s);", hiTmp, hiStr),
+					fmt.Sprintf("size_t %s = aster_slice_range_check(%s, %s, 0, %s);", lenTmp, loTmp, hiTmp, e.panicLoc(eid)),
+				)
+				return fmt.Sprintf("((%s){ .ptr = NULL, .len = %s })", sliceCT, lenTmp)
+			}
+			if opaque(recvT) {
+				arrTmp := e.freshTmp("arr")
+				e.preStmts = append(e.preStmts,
+					fmt.Sprintf("void* %s = %s;", arrTmp, recvStr),
+					fmt.Sprintf("size_t %s = (size_t)(%s);", loTmp, loStr),
+					fmt.Sprintf("size_t %s = (size_t)(%s);", hiTmp, hiStr),
+					fmt.Sprintf("size_t %s = aster_slice_range_check(%s, %s, %dULL, %s);", lenTmp, loTmp, hiTmp, recvT.ArrayLen, e.panicLoc(eid)),
+				)
+				ptrExpr := fmt.Sprintf("(%s == 0 ? %s : (void*)((char*)%s + %s * %s->size))", loTmp, arrTmp, arrTmp, loTmp, e.typeInfoExpr(recvT.Elem))
+				return fmt.Sprintf("((%s){ .ptr = %s, .len = %s })", sliceCT, ptrExpr, lenTmp)
+			}
+			arrPtr := e.addressOf(ex.LHS, recvT, recvStr)
+			arrTmp := e.freshTmp("arr")
+			e.preStmts = append(e.preStmts,
+				fmt.Sprintf("%s* %s = (%s*)(%s);", e.cType(recvT, false), arrTmp, e.cType(recvT, false), arrPtr),
+				fmt.Sprintf("size_t %s = (size_t)(%s);", loTmp, loStr),
+				fmt.Sprintf("size_t %s = (size_t)(%s);", hiTmp, hiStr),
+				fmt.Sprintf("size_t %s = aster_slice_range_check(%s, %s, %dULL, %s);", lenTmp, loTmp, hiTmp, recvT.ArrayLen, e.panicLoc(eid)),
+			)
+			ptrExpr := fmt.Sprintf("(%s == 0 ? %s->data : %s->data + %s)", loTmp, arrTmp, arrTmp, loTmp)
+			return fmt.Sprintf("((%s){ .ptr = %s, .len = %s })", sliceCT, ptrExpr, lenTmp)
+		}
 		recvStr := e.renderExpr(ex.LHS)
+		if recvT.Kind == types.KindArray {
+			idxStr := e.renderExpr(ex.RHS)
+			if recvT.ArrayLen == 0 {
+				checked := fmt.Sprintf("aster_bounds_check((size_t)(%s), 0, %s)", idxStr, e.panicLoc(eid))
+				if opaque(recvT.Elem) {
+					return fmt.Sprintf("((void)(%s), (void)%s, (void*)NULL)", recvStr, checked)
+				}
+				return fmt.Sprintf("((void)(%s), (void)%s, *(%s*)NULL)", recvStr, checked, e.cType(recvT.Elem, false))
+			}
+			checked := fmt.Sprintf("aster_bounds_check((size_t)(%s), %dULL, %s)", idxStr, recvT.ArrayLen, e.panicLoc(eid))
+			if opaque(recvT) {
+				return fmt.Sprintf("((void*)((char*)(%s) + %s * %s->size))", recvStr, checked, e.typeInfoExpr(recvT.Elem))
+			}
+			if !e.isPlace(ex.LHS) {
+				tmp := e.freshTmp("recv")
+				e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(recvT, false), tmp, recvStr))
+				recvStr = tmp
+			}
+			return fmt.Sprintf("((%s).data[%s])", recvStr, checked)
+		}
 		if recvT == types.Str {
 			// The text can be in the str itself, so this reads it where it is.
 			ptr := e.addressOf(ex.LHS, recvT, recvStr)
@@ -544,10 +671,24 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr, consumed bool) string 
 		return e.renderIntMethod(eid, callee.LHS, ex.Args[0], method)
 	}
 	if method, ok := e.checked.BuiltinMethods[eid]; ok && method == "len" {
-		if e.checked.ExprTypes[callee.LHS] == types.Str {
+		if rt := e.checked.ExprTypes[callee.LHS]; rt == types.Str {
 			return fmt.Sprintf("ASTER_STR_LEN(%s)", e.renderExpr(callee.LHS))
+		} else if rt.Kind == types.KindArray {
+			return fmt.Sprintf("((void)(%s), (size_t)%dULL)", e.renderExpr(callee.LHS), rt.ArrayLen)
 		}
 		return fmt.Sprintf("(%s).len", e.renderExpr(callee.LHS))
+	} else if ok && method == "array.as_slice" {
+		arrT := e.checked.ExprTypes[callee.LHS]
+		slCT := e.cType(e.checked.ExprTypes[eid], false)
+		recvStr := e.renderExpr(callee.LHS)
+		if arrT.ArrayLen == 0 {
+			return fmt.Sprintf("((void)(%s), (%s){ .ptr = NULL, .len = 0 })", recvStr, slCT)
+		}
+		if opaque(arrT) {
+			return fmt.Sprintf("((%s){ .ptr = %s, .len = %dULL })", slCT, recvStr, arrT.ArrayLen)
+		}
+		ptr := e.addressOf(callee.LHS, arrT, recvStr)
+		return fmt.Sprintf("((%s){ .ptr = ((%s*)(%s))->data, .len = %dULL })", slCT, e.cType(arrT, false), ptr, arrT.ArrayLen)
 	} else if ok && method == "slice.as_ptr" {
 		return fmt.Sprintf("(%s).ptr", e.renderExpr(callee.LHS))
 	} else if ok {
