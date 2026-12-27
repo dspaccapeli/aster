@@ -253,12 +253,19 @@ fn move_back(inout ticket: Ticket) {
 	}
 }
 
-// The function that the homepage compares works in each of the three languages.
+// The code that the homepage compares works in each of the three languages.
 func TestHomepageLongest(t *testing.T) {
 	t.Parallel()
-	const want = "Grace\n"
+	const want = "Ada\n"
 	t.Run("aster", func(t *testing.T) {
-		code := "import \"std/io\"\n\n" + homeCode(t, "longest-aster") + "\nfn main() {\n    io.println(longest(\"Ada\", \"Grace\"))\n}\n"
+		code := "import \"std/io\"\n\n" + homeCode(t, "longest-aster") + `
+fn main() {
+    var ada = Player { name: "Ada" }
+    award(inout ada, 42)
+    let grace = Player { name: "Grace", points: 30 }
+    io.println(leader(sink ada, sink grace))
+}
+`
 		output := want
 		checkDocExample(t, docExample{docBlock: docBlock{info: "rust", code: code}, output: &output})
 	})
@@ -274,7 +281,14 @@ func TestHomepageLongest(t *testing.T) {
 	}
 	t.Run("go", func(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "main.go")
-		writeFile(t, file, "package main\n\nimport \"fmt\"\n\n"+homeCode(t, "longest-go")+"\nfunc main() { fmt.Println(longest(\"Ada\", \"Grace\")) }\n")
+		writeFile(t, file, "package main\n\nimport \"fmt\"\n\n"+homeCode(t, "longest-go")+`
+func main() {
+	ada := &Player{name: "Ada"}
+	award(ada, 42)
+	grace := &Player{name: "Grace", points: 30}
+	fmt.Println(leader(ada, grace))
+}
+`)
 		run(t, "go", "run", file)
 	})
 	t.Run("rust", func(t *testing.T) {
@@ -283,7 +297,14 @@ func TestHomepageLongest(t *testing.T) {
 		}
 		dir := t.TempDir()
 		file, program := filepath.Join(dir, "main.rs"), filepath.Join(dir, "main")
-		writeFile(t, file, homeCode(t, "longest-rust")+"\nfn main() { println!(\"{}\", longest(\"Ada\", \"Grace\")); }\n")
+		writeFile(t, file, homeCode(t, "longest-rust")+`
+fn main() {
+    let mut ada = Player { name: "Ada", points: 0 };
+    award(&mut ada, 42);
+    let grace = Player { name: "Grace", points: 30 };
+    println!("{}", leader(ada, grace));
+}
+`)
 		run(t, "rustc", "-o", program, file)
 		run(t, program)
 	})
