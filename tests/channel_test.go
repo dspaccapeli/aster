@@ -177,7 +177,7 @@ const channelWant = "24000\n287988000\n31996000\n5\n3\n37492500\n"
 
 func TestChannels(t *testing.T) {
 	t.Parallel()
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": channelProgram}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": channelProgram}))
 	if code != 0 || out != channelWant {
 		t.Fatalf("exit %d, output %q, want %q", code, out, channelWant)
 	}

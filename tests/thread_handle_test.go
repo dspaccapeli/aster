@@ -36,7 +36,7 @@ const threadHandleWant = "4950\n100\n"
 
 func TestThreadHandles(t *testing.T) {
 	t.Parallel()
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": threadHandleProgram}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": threadHandleProgram}))
 	if code != 0 || out != threadHandleWant {
 		t.Fatalf("exit %d, output %q, want %q", code, out, threadHandleWant)
 	}

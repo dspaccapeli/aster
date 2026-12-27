@@ -81,7 +81,7 @@ fn main() -> i32 {
 func TestIOReaderWriterAndCopy(t *testing.T) {
 	t.Parallel()
 	src := strings.ReplaceAll(ioStreamingProgram, "%DIR%", t.TempDir())
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": src}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": src}))
 	if code != 0 || strings.TrimSpace(out) != "io-stream-ok" {
 		t.Fatalf("exit %d, output %q", code, out)
 	}

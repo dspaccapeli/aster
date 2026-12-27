@@ -416,12 +416,12 @@ func runPkgCmd(cmd string, args []string, stdout, stderr io.Writer) int {
 }
 
 func runLSPCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	for _, arg := range args {
-		if arg == "-h" || arg == "--help" {
+	if len(args) > 0 {
+		if args[0] == "-h" || args[0] == "--help" {
 			usage(stdout)
 			return 0
 		}
-		fmt.Fprintf(stderr, "error: unexpected argument %q for \"lsp\"\n", arg)
+		fmt.Fprintf(stderr, "error: unexpected argument %q for \"lsp\"\n", args[0])
 		return 2
 	}
 	srv := lsp.NewServer(stdin, stdout, driver.Options{})
@@ -435,12 +435,12 @@ func runLSPCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // runEnvCmd prints the version and the toolchain's paths, one NAME=value per line. Finding std may unpack the copy
 // embedded in the binary.
 func runEnvCmd(args []string, stdout, stderr io.Writer) int {
-	for _, arg := range args {
-		if arg == "-h" || arg == "--help" {
+	if len(args) > 0 {
+		if args[0] == "-h" || args[0] == "--help" {
 			usage(stdout)
 			return 0
 		}
-		fmt.Fprintf(stderr, "error: unexpected argument %q for \"env\"\n", arg)
+		fmt.Fprintf(stderr, "error: unexpected argument %q for \"env\"\n", args[0])
 		return 2
 	}
 	env, err := driver.Env(driver.Options{})

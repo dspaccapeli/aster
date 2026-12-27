@@ -85,7 +85,7 @@ fn t(sink r: Result<i32, R>) -> Result<i32, R> {
 			t.Fatalf("? drops = %q, want only other", got)
 		}
 	}
-	rets := a.stmts(t, "t", ast.StmtReturn)
+	rets := a.stmts(t, ast.StmtReturn)
 	if got := names(a.plan.EarlyExits[rets[0]]); got != "other,r" {
 		t.Fatalf("return drops = %q, want other,r", got)
 	}

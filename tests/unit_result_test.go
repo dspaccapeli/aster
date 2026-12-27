@@ -301,7 +301,7 @@ func TestUnitResults(t *testing.T) {
 	t.Parallel()
 	for _, p := range unitResultPrograms {
 		t.Run(p.name+"/dev", func(t *testing.T) {
-			code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": p.src}), "app")
+			code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": p.src}))
 			if code != 0 || out != p.want {
 				t.Fatalf("exit %d, output %q, want %q", code, out, p.want)
 			}

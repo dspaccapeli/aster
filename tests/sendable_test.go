@@ -456,7 +456,7 @@ pub fn keep<T: Eq + Sendable>(sink v: T) -> i64 { return 6 }
     return 0
 }
 `
-	if code, out := buildAndRunProject(t, writeProject(t, files), "app"); code != 0 || out != "15\n5\n" {
+	if code, out := buildAndRunProject(t, writeProject(t, files)); code != 0 || out != "15\n5\n" {
 		t.Fatalf("exit %d, got %q", code, out)
 	}
 }
@@ -506,7 +506,7 @@ void apply_twice(AsterClosure f) {
 void keep_handler(void* f) { (void)f; }
 `,
 	}
-	if code, out := buildAndRunProject(t, writeProject(t, files), "app"); code != 0 || out != "2\n" {
+	if code, out := buildAndRunProject(t, writeProject(t, files)); code != 0 || out != "2\n" {
 		t.Fatalf("exit %d, got %q", code, out)
 	}
 }

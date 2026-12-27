@@ -381,7 +381,7 @@ fn main() -> i32 { var t = lib.Table.new()
  return 0 }
 `,
 	}
-	code, out := buildAndRunProject(t, writeProject(t, files), "app")
+	code, out := buildAndRunProject(t, writeProject(t, files))
 	if code != 0 || out != "5b8" {
 		t.Fatalf("exit %d, output %q", code, out)
 	}

@@ -1,5 +1,5 @@
 // Package aster holds the files that ship inside the aster binary. It sits at the root of the repository because
-// go:embed cannot reach parent folders.
+// the go:embed directive cannot reach parent folders.
 package aster
 
 import "embed"

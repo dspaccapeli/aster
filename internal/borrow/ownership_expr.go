@@ -253,17 +253,18 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		}
 		for _, a := range e.Args {
 			// Ptr<T>.write(v) moves v into the pointed-to slot; ptr_mut(inout x) writes x; others read.
-			if method == "ptr.write" {
+			switch method {
+			case "ptr.write":
 				c.checkValueUse(a)
 				c.checkSinkMark(e, 0, "write")
-			} else if method == "ptr_mut" {
+			case "ptr_mut":
 				p := extractPath(c.checked, a, ast.ModeInout)
 				if p.root != "" {
 					sl, _ := c.lookup(p.root)
 					c.noteWrite(sl, p, ast.NoExpr, "change", p.span)
 				}
 				c.checkRead(a)
-			} else {
+			default:
 				c.checkRead(a)
 			}
 		}

@@ -95,10 +95,8 @@ func (c *checker) pushScope() {
 	c.scopes = append(c.scopes, &scope{})
 }
 
-func (c *checker) popScope() *scope {
-	top := c.scopes[len(c.scopes)-1]
+func (c *checker) popScope() {
 	c.scopes = c.scopes[:len(c.scopes)-1]
-	return top
 }
 
 func (c *checker) define(name string, typ *types.Type, owned bool, isInout bool) {
