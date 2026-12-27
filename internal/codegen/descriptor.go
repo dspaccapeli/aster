@@ -27,7 +27,7 @@ func layoutDepends(t *types.Type) bool {
 	switch {
 	case t == nil:
 		return false
-	case t.Kind == types.KindTypeParam:
+	case t.Kind == types.KindTypeParam || t.Kind == types.KindSelf:
 		return true
 	case t.Kind == types.KindEnum:
 		return types.ContainsTypeParam(t) // generic code knows an enum of T through its descriptor only
@@ -204,7 +204,7 @@ func (e *Emitter) opaqueStorage(t *types.Type, name string) string {
 // pass to generic code. The others are emitted on first use.
 func (e *Emitter) emitExportedTIs() {
 	for _, t := range e.checked.TypeOrder {
-		if t.Pub && t.PkgPath == e.pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !types.ContainsTypeParam(t) {
+		if t.Pub && t.PkgPath == e.pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !types.ContainsTypeParam(t) && !types.ContainsSelf(t) {
 			e.needTI(t)
 		}
 	}

@@ -106,6 +106,18 @@ func (e *Emitter) emitWitnessDecls(onlyLocal bool) {
 	}
 }
 
+// witnessOpaque reports whether a trait method's parameter or return type t is passed or returned
+// via void* in the trait's witness table: Self, or a struct/enum mentioning Self (such as Option<Self>).
+func witnessOpaque(t *types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if t.Kind == types.KindSelf {
+		return true
+	}
+	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct) && types.ContainsSelf(t)
+}
+
 // witnessSig builds the C return type and parameter list of a witness table entry for trait method m.
 // When named is true, parameters are named _w, [out_ret,] a0, a1, ... for function definitions.
 func (e *Emitter) witnessSig(m *types.FnSig, named bool) (retC string, params []string) {
@@ -115,16 +127,20 @@ func (e *Emitter) witnessSig(m *types.FnSig, named bool) (retC string, params []
 	} else {
 		params = []string{"const void*"}
 	}
-	if m.Return == types.SelfType {
+	if witnessOpaque(m.Return) {
 		retC = "void"
-		params = append(params, "void* out_ret")
+		if named {
+			params = append(params, "void* out_ret")
+		} else {
+			params = append(params, "void*")
+		}
 	}
 	for i, p := range m.Params {
 		var pt string
 		switch {
-		case p.Type == types.SelfType && p.Mode == ast.ModeLet:
+		case witnessOpaque(p.Type) && p.Mode == ast.ModeLet:
 			pt = "const void*"
-		case p.Type == types.SelfType:
+		case witnessOpaque(p.Type):
 			pt = "void*"
 		default:
 			pt = e.cParamType(p, false)
@@ -168,7 +184,6 @@ func (e *Emitter) concreteWitness(impl *types.TraitImpl) string {
 // emitWitnessTable emits the thunks and the witness table of impl.
 func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 	t := impl.Target
-	ct := e.cType(t, false)
 	tsym := targetSym(e.pkgName, t)
 	trsym := traitSym(e.pkgName, impl.Trait.PkgPath, impl.Trait.Name)
 	for _, tm := range impl.Trait.Methods {
@@ -177,18 +192,29 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 		var callArgs []string
 		for i, p := range tm.Params {
 			pName := fmt.Sprintf("a%d", i)
-			if p.Type == types.SelfType {
+			pt := sig.Params[i].Type
+			pct := e.cType(pt, false)
+			switch {
+			case witnessOpaque(p.Type):
 				switch {
-				case p.Mode == ast.ModeLet && passByValue(t):
-					callArgs = append(callArgs, fmt.Sprintf("*(const %s*)%s", ct, pName))
+				case p.Mode == ast.ModeLet && passByValue(pt):
+					callArgs = append(callArgs, fmt.Sprintf("*(const %s*)%s", pct, pName))
 				case p.Mode == ast.ModeLet:
-					callArgs = append(callArgs, fmt.Sprintf("(const %s*)%s", ct, pName))
+					callArgs = append(callArgs, fmt.Sprintf("(const %s*)%s", pct, pName))
 				case p.Mode == ast.ModeInout:
-					callArgs = append(callArgs, fmt.Sprintf("(%s*)%s", ct, pName))
+					callArgs = append(callArgs, fmt.Sprintf("(%s*)%s", pct, pName))
 				default: // ModeSink
-					callArgs = append(callArgs, fmt.Sprintf("*(%s*)%s", ct, pName))
+					callArgs = append(callArgs, fmt.Sprintf("*(%s*)%s", pct, pName))
 				}
-			} else {
+			case p.Type.Kind == types.KindSlice && e.cType(p.Type, false) != pct:
+				if p.Mode == ast.ModeInout {
+					callArgs = append(callArgs, fmt.Sprintf("(%s*)%s", pct, pName))
+				} else {
+					callArgs = append(callArgs, retypeSlice(pct, pName))
+				}
+			case p.Type.Kind == types.KindPtr && types.ContainsSelf(p.Type):
+				callArgs = append(callArgs, fmt.Sprintf("(%s)%s", e.cParamType(sig.Params[i], false), pName))
+			default:
 				callArgs = append(callArgs, pName)
 			}
 		}
@@ -197,12 +223,15 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 		e.indent++
 		e.line("(void)_w;")
 		callStr := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(callArgs, ", "))
-		switch tm.Return {
-		case types.SelfType:
-			e.line("%s _r = %s;", ct, callStr)
-			e.line("memcpy(out_ret, &_r, sizeof(%s));", ct)
-		case types.Unit:
+		switch {
+		case witnessOpaque(tm.Return):
+			rct := e.cType(sig.Return, false)
+			e.line("%s _r = %s;", rct, callStr)
+			e.line("memcpy(out_ret, &_r, sizeof(%s));", rct)
+		case tm.Return == types.Unit:
 			e.line("%s;", callStr)
+		case tm.Return.Kind == types.KindPtr && types.ContainsSelf(tm.Return):
+			e.line("return (void*)(%s);", callStr)
 		default:
 			e.line("return %s;", callStr)
 		}
@@ -285,14 +314,14 @@ func (e *Emitter) adapter(tr *types.TraitInfo, decl, g *types.FnSig) string {
 				k++
 			}
 		}
-		if decl.Return == types.SelfType {
+		if witnessOpaque(decl.Return) {
 			args = append(args, "out_ret")
 		}
 		for i := range decl.Params {
 			args = append(args, fmt.Sprintf("a%d", i))
 		}
 		call := fmt.Sprintf("%s(%s)", e.fnCSymbol(g), strings.Join(args, ", "))
-		if decl.Return == types.Unit || decl.Return == types.SelfType {
+		if decl.Return == types.Unit || witnessOpaque(decl.Return) {
 			e.line("%s;", call)
 		} else {
 			e.line("return %s;", call)

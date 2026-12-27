@@ -285,9 +285,11 @@ func (c *checker) checkCall(eid ast.ExprID, e ast.Expr) {
 		sig = pSig
 	} else if tmRef, ok := c.checked.TraitMethodCalls[eid]; ok {
 		sig = tmRef.Method
-		paramOffset = 1
-		recvMode := sig.Params[0].Mode
-		paths = append(paths, extractPath(c.checked, callee.LHS, recvMode))
+		if sig.HasSelf() {
+			paramOffset = 1
+			recvMode := sig.Params[0].Mode
+			paths = append(paths, extractPath(c.checked, callee.LHS, recvMode))
+		}
 	} else if mSig, ok := c.checked.MethodCalls[eid]; ok {
 		sig = mSig
 		paramOffset = 1

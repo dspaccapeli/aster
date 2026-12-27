@@ -324,13 +324,25 @@ func findLocalBinding(fs *diag.FileSet, file *ast.File, name string, off int) (d
 			}
 			return
 		}
-		walkExpr(e.LHS)
-		walkExpr(e.RHS)
-		for _, a := range e.Args {
-			walkExpr(a)
-		}
-		for _, fi := range e.Fields {
-			walkExpr(fi.Expr)
+		switch e.Kind {
+		case ast.ExprBinary, ast.ExprRange, ast.ExprIndex:
+			walkExpr(e.LHS)
+			walkExpr(e.RHS)
+		case ast.ExprUnary, ast.ExprTry, ast.ExprCast, ast.ExprField:
+			walkExpr(e.LHS)
+		case ast.ExprCall:
+			walkExpr(e.LHS)
+			for _, a := range e.Args {
+				walkExpr(a)
+			}
+		case ast.ExprSliceLit:
+			for _, a := range e.Args {
+				walkExpr(a)
+			}
+		case ast.ExprStructLit:
+			for _, fi := range e.Fields {
+				walkExpr(fi.Expr)
+			}
 		}
 	}
 

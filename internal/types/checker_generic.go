@@ -123,7 +123,7 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 			return Invalid
 		}
 		names[i] = a.String()
-		generic = generic || ContainsTypeParam(a)
+		generic = generic || ContainsTypeParam(a) || ContainsSelf(a)
 	}
 	name := tm.Name + "<" + strings.Join(names, ", ") + ">"
 	if tm.home != nil && !tm.isPrelude() {
@@ -661,7 +661,7 @@ func (c *Checker) genericInstanceFor(tm *Template, e ast.Expr, expected *Type) *
 		}
 		return c.instantiate(tm, args, e.Span)
 	}
-	if expected != nil && expected.Kind == KindStruct && expected.InstArgs != nil && c.templateOf(expected) == tm {
+	if expected != nil && (expected.Kind == KindStruct || expected.Kind == KindEnum) && expected.InstArgs != nil && c.templateOf(expected) == tm {
 		return expected
 	}
 	c.diags.Add(e.Span, "cannot tell which %s<...> this builds: write %s<Type> { ... } or use it where the type is known (a typed let, a return, an argument)", tm.Name, tm.Name)
@@ -683,6 +683,14 @@ func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *
 	if _, _, isLocal := c.resolveLocal(root.Text); isLocal {
 		return nil
 	}
+	if recv.Kind == ast.ExprIdent && recv.Text == "Self" && c.curSelf != nil {
+		return c.curSelf
+	}
+	if recv.Kind == ast.ExprIdent && c.typeParams != nil {
+		if tp, ok := c.typeParams[recv.Text]; ok {
+			return tp
+		}
+	}
 	if recv.Kind == ast.ExprIdent && recv.Text == "Ptr" {
 		if len(recv.TypeArgs) > 0 {
 			return c.resolvePtr(recv.TypeArgs, recv.Span)
@@ -692,6 +700,13 @@ func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *
 		}
 		c.diags.Add(recv.Span, "cannot tell which Ptr<...> this makes: write Ptr<Type>.%s(...) or use it where the type is known (a typed let, a return, an argument)", name)
 		return Invalid
+	}
+	if recv.Kind == ast.ExprIdent {
+		if _, isPkg := c.lookupImport(recv.Text); !isPkg {
+			if pt := LookupPrimitive(recv.Text); pt != nil {
+				return pt
+			}
+		}
 	}
 	var tm *Template
 	var t *Type
@@ -715,6 +730,12 @@ func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *
 		return c.genericInstanceFor(tm, recv, expected)
 	}
 	if t != nil && t.Kind == KindStruct {
+		return t
+	}
+	if t != nil && t.Kind == KindEnum {
+		if v, _ := t.VariantByName(name); v != nil {
+			return nil // an enum variant constructor
+		}
 		return t
 	}
 	return nil

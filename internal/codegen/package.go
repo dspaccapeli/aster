@@ -188,7 +188,7 @@ func (e *Emitter) emitFile() {
 		}
 	})
 	for _, t := range e.checked.TypeOrder {
-		if t.NeedsDrop() && !types.ContainsTypeParam(t) {
+		if t.NeedsDrop() && !types.ContainsTypeParam(t) && !types.ContainsSelf(t) {
 			e.line("static void %s(%s* self);", mangleDrop(e.pkgName, t.Name), e.cType(t, false))
 		}
 	}

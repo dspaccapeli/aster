@@ -30,10 +30,10 @@ type Checker struct {
 	imported    map[string]*importedPkg
 	usedImports map[string]bool
 	scopes      []map[string]*localVar
-	typeParams map[string]*Type // active generic type params inside current fn
-	curFn      *FnSig
-	curSelf    *Type // target type inside an impl block or method body, for resolving Self
-	loopDepth  int
+	typeParams  map[string]*Type // active generic type params inside current fn
+	curFn       *FnSig
+	curSelf     *Type // target type inside an impl block or method body, for resolving Self
+	loopDepth   int
 
 	lambdas       []*lambdaCtx            // enclosing closure bodies, innermost last
 	unsafeDepth   int                     // > 0 inside an `unsafe { }` block or an `unsafe fn`
@@ -111,11 +111,11 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		ImportedGenerics: make(map[string]*ImportedGeneric),
 	}
 	c := &Checker{
-		pkgPath:    pkgPath,
-		file:       file,
-		fs:         fs,
-		diags:      diags,
-		checked:    cf,
+		pkgPath:     pkgPath,
+		file:        file,
+		fs:          fs,
+		diags:       diags,
+		checked:     cf,
 		consts:      make(map[string]*constDecl),
 		layoutDone:  make(map[*Type]bool),
 		usedImports: make(map[string]bool),
