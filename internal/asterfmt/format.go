@@ -49,6 +49,7 @@ type printer struct {
 	comments []comment
 	cidx     int
 	indent   int
+	inHeader bool
 	buf      bytes.Buffer
 	lastEnd  int // byte offset in src of the end of the last emitted AST node or comment
 }
@@ -365,7 +366,7 @@ func (p *printer) formatDecl(d ast.Decl) {
 		}
 		if d.Body != ast.NoStmt {
 			p.writeByte(' ')
-			p.formatBlock(p.file.Stmts[d.Body], true)
+			p.formatBlock(p.file.Stmts[d.Body])
 		}
 	}
 }
@@ -545,7 +546,7 @@ func (p *printer) formatMethodInline(d ast.Decl) {
 	}
 	if d.Body != ast.NoStmt {
 		p.writeByte(' ')
-		p.formatBlock(p.file.Stmts[d.Body], true)
+		p.formatBlock(p.file.Stmts[d.Body])
 	}
 }
 

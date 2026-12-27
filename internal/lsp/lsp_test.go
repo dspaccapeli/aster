@@ -522,6 +522,15 @@ func TestDefinitionLocalAndCrossPackage(t *testing.T) {
 	if loc := defAt(23, 22); loc == nil || loc.URI != geomURI || loc.Range.Start.Line != 5 {
 		t.Fatalf("def for cross-pkg `geometry.dot`: got %+v, want %s line 5", loc, geomURI)
 	}
+	c.sendRequest("textDocument/rename", RenameParams{
+		TextDocument: TextDocumentIdentifier{URI: appURI},
+		Position:     Position{Line: 23, Character: 22},
+		NewName:      "product",
+	})
+	_, _, edit, rpcErr := c.readResponse()
+	if rpcErr != nil || string(edit) != "null" {
+		t.Fatalf("rename without the declaration should return null, got %s, error %v", edit, rpcErr)
+	}
 	// Cross-package struct `geometry.Vec2` (line 22, char 22) -> geomURI line 0 `pub struct Vec2`
 	if loc := defAt(22, 22); loc == nil || loc.URI != geomURI || loc.Range.Start.Line != 0 {
 		t.Fatalf("def for cross-pkg `geometry.Vec2`: got %+v, want %s line 0", loc, geomURI)

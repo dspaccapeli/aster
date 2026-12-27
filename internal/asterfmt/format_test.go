@@ -110,6 +110,36 @@ fn main() {
 `,
 		},
 		{
+			name: "struct literal in a statement header",
+			in: `fn f() {
+    if (Point { x: 1 }).x == 1 { return }
+}
+`,
+			want: `fn f() {
+    if (Point { x: 1 }).x == 1 { return }
+}
+`,
+		},
+		{
+			name: "comments on call arguments",
+			in: `fn f() {
+    foo(
+        1, // first
+        2, // second
+    )
+    bar()
+}
+`,
+			want: `fn f() {
+    foo(
+        1, // first
+        2, // second
+    )
+    bar()
+}
+`,
+		},
+		{
 			name: "callable types and modes",
 			in: `fn run(f: fn((inout fn())), g: fn(sink (sink fn())), h: @sendable sink fn(inout i32) -> bool) {}
 `,

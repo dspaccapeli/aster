@@ -9,7 +9,7 @@ import (
 	"aster-lang/internal/lexer"
 )
 
-func (p *printer) formatBlock(s ast.Stmt, allowSingleLine bool) {
+func (p *printer) formatBlock(s ast.Stmt) {
 	if s.Unsafe {
 		p.writeString("unsafe ")
 	}
@@ -17,7 +17,7 @@ func (p *printer) formatBlock(s ast.Stmt, allowSingleLine bool) {
 		p.writeString("{}")
 		return
 	}
-	singleLine := allowSingleLine && len(s.Stmts) == 1 && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
+	singleLine := len(s.Stmts) == 1 && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
 	if singleLine {
 		p.writeString("{ ")
 		p.formatStmtInline(p.file.Stmts[s.Stmts[0]])
@@ -51,7 +51,7 @@ func (p *printer) formatBlock(s ast.Stmt, allowSingleLine bool) {
 func (p *printer) formatStmtInline(s ast.Stmt) {
 	switch s.Kind {
 	case ast.StmtBlock:
-		p.formatBlock(s, true)
+		p.formatBlock(s)
 	case ast.StmtLet:
 		p.writeString("let ")
 		p.writeString(s.Name)
@@ -99,36 +99,36 @@ func (p *printer) formatStmtInline(s ast.Stmt) {
 		p.formatExpr(s.Expr, 0)
 	case ast.StmtIf:
 		p.writeString("if ")
-		p.formatExpr(s.Expr, 0)
+		p.formatHeaderExpr(s.Expr)
 		p.writeByte(' ')
-		p.formatBlock(p.file.Stmts[s.Body], true)
+		p.formatBlock(p.file.Stmts[s.Body])
 		if s.ElseBody != ast.NoStmt {
 			p.writeString(" else ")
 			eb := p.file.Stmts[s.ElseBody]
 			if eb.Kind == ast.StmtIf {
 				p.formatStmtInline(eb)
 			} else {
-				p.formatBlock(eb, true)
+				p.formatBlock(eb)
 			}
 		}
 	case ast.StmtWhile:
 		p.writeString("while ")
-		p.formatExpr(s.Expr, 0)
+		p.formatHeaderExpr(s.Expr)
 		p.writeByte(' ')
-		p.formatBlock(p.file.Stmts[s.Body], true)
+		p.formatBlock(p.file.Stmts[s.Body])
 	case ast.StmtFor:
 		p.writeString("for ")
 		p.writeString(s.Name)
 		p.writeString(" in ")
-		p.formatExpr(s.Expr, 0)
+		p.formatHeaderExpr(s.Expr)
 		p.writeByte(' ')
-		p.formatBlock(p.file.Stmts[s.Body], true)
+		p.formatBlock(p.file.Stmts[s.Body])
 	case ast.StmtMatch:
 		p.writeString("match ")
 		if s.Sink {
 			p.writeString("sink ")
 		}
-		p.formatExpr(s.Expr, 0)
+		p.formatHeaderExpr(s.Expr)
 		p.writeString(" {\n")
 		p.indent++
 		for i, arm := range s.Arms {
@@ -232,15 +232,25 @@ func exprPrec(e ast.Expr) int {
 	return 10
 }
 
+// The parser reserves braces for the statement body in an unparenthesized header.
+func (p *printer) formatHeaderExpr(eid ast.ExprID) {
+	prev := p.inHeader
+	p.inHeader = true
+	p.formatExpr(eid, 0)
+	p.inHeader = prev
+}
+
 func (p *printer) formatExpr(eid ast.ExprID, parentPrec int) {
 	if eid == ast.NoExpr {
 		return
 	}
 	e := p.file.Exprs[eid]
 	prec := exprPrec(e)
-	needParen := parentPrec > 0 && prec < parentPrec
+	needParen := (parentPrec > 0 && prec < parentPrec) || (p.inHeader && e.Kind == ast.ExprStructLit)
+	inHeader := p.inHeader
 	if needParen {
 		p.writeByte('(')
+		p.inHeader = false
 	}
 	switch e.Kind {
 	case ast.ExprIntLit, ast.ExprFloatLit, ast.ExprStrLit:
@@ -302,16 +312,8 @@ func (p *printer) formatExpr(eid ast.ExprID, parentPrec int) {
 	case ast.ExprCall:
 		p.formatExpr(e.LHS, 10)
 		p.writeByte('(')
-		for i, a := range e.Args {
-			if i > 0 {
-				p.writeString(", ")
-			}
-			if i < len(e.ArgModes) && e.ArgModes[i] != ast.ModeLet {
-				p.writeString(e.ArgModes[i].String())
-				p.writeByte(' ')
-			}
-			p.formatExpr(a, 0)
-		}
+		p.inHeader = false
+		p.formatArgs(e, p.hasCommentBetween(p.file.Exprs[e.LHS].Span.End, e.Span.End))
 		p.writeByte(')')
 	case ast.ExprSliceLit:
 		p.formatSliceLit(e)
@@ -323,32 +325,41 @@ func (p *printer) formatExpr(eid ast.ExprID, parentPrec int) {
 	if needParen {
 		p.writeByte(')')
 	}
+	p.inHeader = inHeader
 }
 
 func (p *printer) formatSliceLit(e ast.Expr) {
-	if len(e.Args) == 0 {
-		p.writeString("[]")
-		return
+	multiLine := p.hasCommentBetween(e.Span.Start, e.Span.End)
+	if len(e.Args) > 1 {
+		first, last := e.Args[0], e.Args[len(e.Args)-1]
+		multiLine = multiLine || hasNewline(p.src, p.file.Exprs[first].Span.Start, p.file.Exprs[last].Span.Start)
 	}
-	multiLine := hasNewline(p.src, e.Span.Start, e.Span.End) && (len(e.Args) > 1 && hasNewline(p.src, p.file.Exprs[e.Args[0]].Span.Start, p.file.Exprs[e.Args[len(e.Args)-1]].Span.Start))
-	if !multiLine && !p.hasCommentBetween(e.Span.Start, e.Span.End) {
-		p.writeByte('[')
-		for i, a := range e.Args {
-			if i > 0 {
-				p.writeString(", ")
-			}
-			p.formatExpr(a, 0)
-		}
-		p.writeByte(']')
-		return
+	p.writeByte('[')
+	p.formatArgs(e, multiLine)
+	p.writeByte(']')
+}
+
+func (p *printer) formatArgs(e ast.Expr, multiLine bool) {
+	if multiLine {
+		p.newline()
+		p.indent++
 	}
-	p.writeString("[\n")
-	p.indent++
 	for i, a := range e.Args {
 		ae := p.file.Exprs[a]
-		p.emitCommentsBefore(ae.Span.Start, i > 0)
-		p.writeLineStart()
+		if multiLine {
+			p.emitCommentsBefore(ae.Span.Start, i > 0)
+			p.writeLineStart()
+		} else if i > 0 {
+			p.writeString(", ")
+		}
+		if i < len(e.ArgModes) && e.ArgModes[i] != ast.ModeLet {
+			p.writeString(e.ArgModes[i].String())
+			p.writeByte(' ')
+		}
 		p.formatExpr(a, 0)
+		if !multiLine {
+			continue
+		}
 		p.writeByte(',')
 		p.emitTrailingComment(ae.Span.End)
 		p.newline()
@@ -356,10 +367,11 @@ func (p *printer) formatSliceLit(e ast.Expr) {
 			p.lastEnd = ae.Span.End
 		}
 	}
-	p.emitCommentsBefore(e.Span.End, len(e.Args) > 0)
-	p.indent--
-	p.writeLineStart()
-	p.writeByte(']')
+	if multiLine {
+		p.emitCommentsBefore(e.Span.End, len(e.Args) > 0)
+		p.indent--
+		p.writeLineStart()
+	}
 }
 
 func (p *printer) formatStructLit(e ast.Expr) {
@@ -436,7 +448,7 @@ func (p *printer) formatLambda(e ast.Expr) {
 	}
 	p.writeString("| ")
 	if e.IsBlock {
-		p.formatBlock(p.file.Stmts[e.Body], true)
+		p.formatBlock(p.file.Stmts[e.Body])
 	} else {
 		p.formatExpr(e.RHS, 0)
 	}

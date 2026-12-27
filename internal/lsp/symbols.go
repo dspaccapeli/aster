@@ -154,19 +154,19 @@ func identAtOffset(fs *diag.FileSet, fileID, off int) (string, diag.Span, bool) 
 	return "", diag.Span{}, false
 }
 
-// computeReferences finds all references within the current package to the symbol at pos.
-func computeReferences(res *driver.AnalysisResult, targetPath string, pos Position, includeDecl bool, overlays map[string][]byte, cache depASTCache) []Location {
+// computeReferences reports the package references and whether the declaration is in the package.
+func computeReferences(res *driver.AnalysisResult, targetPath string, pos Position, includeDecl bool, overlays map[string][]byte, cache depASTCache) ([]Location, bool) {
 	if res == nil || res.Checked == nil || res.Checked.File == nil || res.FileSet == nil {
-		return nil
+		return nil, false
 	}
 	file := res.Checked.File
 	off, ok := positionToOffset(res.FileSet, file.FileID, targetPath, pos)
 	if !ok {
-		return nil
+		return nil, false
 	}
 	symName, symSpan, ok := identAtOffset(res.FileSet, file.FileID, off)
 	if !ok {
-		return nil
+		return nil, false
 	}
 
 	// Determine the canonical definition location of the symbol under cursor.
@@ -179,10 +179,11 @@ func computeReferences(res *driver.AnalysisResult, targetPath string, pos Positi
 
 	f := res.FileSet.File(file.FileID)
 	if f == nil {
-		return nil
+		return nil, false
 	}
 	toks := lexer.Scan(f, &diag.Bag{})
 	var locs []Location
+	hasDeclaration := false
 	seen := make(map[Location]bool)
 
 	for _, tok := range toks {
@@ -192,6 +193,7 @@ func computeReferences(res *driver.AnalysisResult, targetPath string, pos Positi
 		fpath, rng := spanToLocation(res.FileSet, tok.Span)
 		cand := Location{URI: pathToURI(fpath), Range: rng}
 		if sameLocation(cand, *defLoc) {
+			hasDeclaration = true
 			if includeDecl && !seen[cand] {
 				seen[cand] = true
 				locs = append(locs, cand)
@@ -206,7 +208,7 @@ func computeReferences(res *driver.AnalysisResult, targetPath string, pos Positi
 			}
 		}
 	}
-	return locs
+	return locs, hasDeclaration
 }
 
 func sameLocation(a, b Location) bool {
@@ -218,8 +220,8 @@ func computeRename(res *driver.AnalysisResult, targetPath string, pos Position, 
 	if !isValidIdent(newName) {
 		return nil, fmt.Errorf("invalid identifier %q", newName)
 	}
-	locs := computeReferences(res, targetPath, pos, true, overlays, cache)
-	if len(locs) == 0 {
+	locs, hasDeclaration := computeReferences(res, targetPath, pos, true, overlays, cache)
+	if !hasDeclaration {
 		return nil, nil
 	}
 	changes := make(map[string][]TextEdit)
@@ -233,13 +235,10 @@ func computeRename(res *driver.AnalysisResult, targetPath string, pos Position, 
 }
 
 func isValidIdent(s string) bool {
-	if len(s) == 0 {
+	if len(s) == 0 || (s[0] >= '0' && s[0] <= '9') {
 		return false
 	}
-	if !((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z') || s[0] == '_') {
-		return false
-	}
-	for i := 1; i < len(s); i++ {
+	for i := range len(s) {
 		if !isIdentByte(s[i]) {
 			return false
 		}
