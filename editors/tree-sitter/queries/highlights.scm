@@ -92,6 +92,8 @@
 ; Constants
 (const_declaration
   name: (identifier) @constant)
+(const_statement
+  name: (identifier) @constant)
 
 ; Functions & Methods
 (function_declaration

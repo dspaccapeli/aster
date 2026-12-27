@@ -223,6 +223,9 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		c.define(s.Name, t, true, false)
 		return false
 
+	case ast.StmtConst:
+		return false
+
 	case ast.StmtAssign:
 		c.fullExpr(sid, func() { c.checkAssign(sid, s) })
 		return false

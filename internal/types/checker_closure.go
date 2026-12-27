@@ -88,7 +88,7 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 	valid := true
 	for _, lc := range e.Captures {
 		v, idx, found := c.resolveLocal(lc.Name)
-		if !found {
+		if !found || v.isConst {
 			c.unknownCapture(lc)
 			valid = false
 			continue
@@ -141,7 +141,8 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 
 func (c *Checker) unknownCapture(lc ast.LambdaCapture) {
 	_, isFn := c.lookupFn(lc.Name)
-	if _, isConst := c.lookupConst(lc.Name, lc.Span); isFn || isConst {
+	v, _, isLocal := c.resolveLocal(lc.Name)
+	if _, isConst := c.lookupConst(lc.Name, lc.Span); isFn || isConst || (isLocal && v.isConst) {
 		c.diags.Add(lc.Span, "%q is not a variable, so a closure uses it without capturing it: leave it out of the list", lc.Name)
 		return
 	}
