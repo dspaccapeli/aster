@@ -350,14 +350,22 @@ fn main() -> i32 {
     var cat = began(os.Command.new("cat"), [os.Stream.Stdin, os.Stream.Stdout])
     show(cat.output())
 
-    // Several at once, more than a pipe holds, without a thread for each.
-    let start = time.Instant.now()
+    // All six must reach the read before any can write more than a pipe holds on both streams.
     var all = vec.Vec<os.Child>.new()
     for i in 0..6 {
-        all.push(began(sh("sleep 1; yes | head -c 100000; yes | head -c 90000 >&2"), [os.Stream.Stdout, os.Stream.Stderr]))
+        let c = sh("echo ready; read go || exit 1; yes | head -c 100000; yes | head -c 90000 >&2")
+        all.push(began(c, [os.Stream.Stdin, os.Stream.Stdout, os.Stream.Stderr]))
+    }
+    for i in 0..all.len() {
+        var out = all[i].stdout.take().unwrap()
+        if !await(inout out, "ready\n") { return 1 }
+        all[i].stdout = Option.Some(out)
+    }
+    for i in 0..all.len() {
+        var gate = all[i].stdin.take().unwrap()
+        let _ = gate.write("go\n").unwrap()
     }
     for i in 0..all.len() { lengths(all[i].output()) }
-    io.println(start.elapsed().as_millis() < 5500)
 
     // Reading in another thread, and one in the way of nothing: a program started meanwhile.
     var ticking = began(sh("for i in 1 2 3 4 5; do echo $i; sleep 0.05; done"), [os.Stream.Stdout])
@@ -459,7 +467,6 @@ code 0, 100000 and 90000 bytes
 code 0, 100000 and 90000 bytes
 code 0, 100000 and 90000 bytes
 code 0, 100000 and 90000 bytes
-true
 code 0, out [meanwhile
 ], err []
 code 0
