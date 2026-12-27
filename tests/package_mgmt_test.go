@@ -18,6 +18,7 @@ import (
 )
 
 func TestScopedImportsPathAndSubpackages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	depDir := filepath.Join(root, "deps", "math")
 	writeFile(t, filepath.Join(depDir, "math.aster"), `
@@ -65,6 +66,7 @@ fn main() -> i32 {
 }
 
 func TestAllowUnsafeEnforcement(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		depFiles map[string]string
@@ -195,6 +197,7 @@ fn main() -> i32 { io.println(sub.val()); return 0 }
 }
 
 func TestTransitiveUnsafeSmugglingRejected(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	evilDir := filepath.Join(root, "deps", "evil")
 	writeFile(t, filepath.Join(evilDir, "evil.aster"), `
@@ -233,6 +236,7 @@ fn main() -> i32 { return wrap.call() }
 }
 
 func TestOfflineBuildRejectsUnfetchedDep(t *testing.T) {
+	t.Parallel()
 	projDir := t.TempDir()
 	writeFile(t, filepath.Join(projDir, "aster.pkg"), `
 name = "offline"
@@ -278,6 +282,7 @@ func makeTarGz(t *testing.T, prefix string, files map[string]string) []byte {
 }
 
 func TestFetchGlobalCacheReuseCachedUnsafeAndVendor(t *testing.T) {
+	t.Parallel()
 	tarSafe := makeTarGz(t, "safe-1.0/", map[string]string{
 		"safe.aster": `pub fn answer() -> i32 { return 40 }`,
 	})
@@ -419,6 +424,7 @@ func gitIn(t *testing.T, dir string) func(args ...string) {
 // If a tag moves, a fetch notices any change to what the dependency holds, and what the lock file does not pin is not
 // fetched at all.
 func TestLockPinsAllFetchedFiles(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -458,6 +464,7 @@ func TestLockPinsAllFetchedFiles(t *testing.T) {
 }
 
 func TestFetchGitDependency(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}

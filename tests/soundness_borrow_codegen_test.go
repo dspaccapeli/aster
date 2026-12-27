@@ -196,6 +196,7 @@ fn main() -> i32 {
 `
 
 func TestHardeningBSoundnessAndCodegenUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -211,6 +212,7 @@ func TestHardeningBSoundnessAndCodegenUnderSanitizers(t *testing.T) {
 }
 
 func TestHardeningBCoherenceLocalTraitForForeignType(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"geom/geom.aster": `
 pub struct Point {
@@ -268,6 +270,7 @@ fn main() -> i32 {
 }
 
 func TestHardeningBMapAsSliceIsReadOnly(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		src  string

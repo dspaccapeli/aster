@@ -95,6 +95,7 @@ fn run(a: Slice<i32>, ns: Slice<N>, owners: Slice<Owner>) -> i32 {
 `
 
 func TestGenericClosuresRunAndDropCorrectly(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -148,6 +149,7 @@ fn main() -> i32 {
 `
 
 func TestNamedFunctionsAndFieldCapturesRun(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -167,6 +169,7 @@ func TestNamedFunctionsAndFieldCapturesRun(t *testing.T) {
 }
 
 func TestNamedFunctionAndFieldCaptureRejections(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, wantErr string }{
 		{"named function with the wrong signature", `fn f(x: i32) -> i32 { return x }
 fn run(g: fn(i32)) {}
@@ -403,6 +406,7 @@ drop a
 `
 
 func TestGenericOwnedClosures(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericOwnedProgram, san))
 		if code != 0 || out != genericOwnedWant {
@@ -441,6 +445,7 @@ fn main() -> i32 {
 `
 
 func TestOwnedClosuresToGenericMethods(t *testing.T) {
+	t.Parallel()
 	const want = "42\n14\ntrue\n5\n7\n"
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericMethodClosures, san))
@@ -480,6 +485,7 @@ fn main() -> i32 {
 `
 
 func TestLentClosureInsideGenericSinkFn(t *testing.T) {
+	t.Parallel()
 	const want = "drop ok\nok\n"
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, lentInsideGenericSink, san))

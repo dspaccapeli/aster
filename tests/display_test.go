@@ -13,6 +13,7 @@ import (
 // A library type implements core.Display and core.Ord; another package prints it, compares it, and calls a method
 // with a type parameter of its own.
 func TestDisplayAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"shape/shape.aster": `import "std/core"
 
@@ -79,6 +80,7 @@ fn main() -> i32 {
 }
 
 func TestDisplayErrors(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"a trait of another package for a built-in type", `import "std/core"
 impl core.Display for i32 {

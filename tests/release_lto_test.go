@@ -11,6 +11,7 @@ import (
 )
 
 func TestSlice07ReleaseModeLTO(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rtDir, _ := filepath.Abs("../runtime")
 	stdDir, _ := filepath.Abs("../std")
@@ -53,6 +54,7 @@ fn main() -> i32 {
 }
 
 func TestSlice07LineDirectivesInPanic(t *testing.T) {
+	t.Parallel()
 	tmpDir := t.TempDir()
 	rtDir, _ := filepath.Abs("../runtime")
 	srcPath := filepath.Join(tmpDir, "boom.aster")
@@ -79,6 +81,7 @@ func TestSlice07LineDirectivesInPanic(t *testing.T) {
 }
 
 func TestSlice07DiagnosticSnippets(t *testing.T) {
+	t.Parallel()
 	src := "fn main() -> i32 {\n    let x = 1\n    x = 2\n    return x\n}\n"
 	_, diagText, err := driver.CheckSource("sample.aster", []byte(src))
 	if err == nil {

@@ -38,6 +38,7 @@ fn main() -> i32 {
 `
 
 func TestPlainFnValueForTypeParam(t *testing.T) {
+	t.Parallel()
 	const want = "42\n42\n21\n21\n10\n"
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, fnAsTypeParamProgram, san))
@@ -97,6 +98,7 @@ fn main() -> i32 {
 `
 
 func TestGenericSliceLiterals(t *testing.T) {
+	t.Parallel()
 	const want = "1\ndrop a\ndrop b\n1\ndrop a\ndrop c\ndrop d\n2\n"
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericSliceLiteralProgram, san))

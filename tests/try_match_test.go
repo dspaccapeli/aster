@@ -8,6 +8,7 @@ import (
 // Programs that move, borrow and re-create heap-owning payloads through `?` and `match`. Each runs
 // plainly and, when ASTER_TEST_SANITIZERS=1, under AddressSanitizer.
 func TestTryAndMatchOwnership(t *testing.T) {
+	t.Parallel()
 	const prelude = `
 import "std/mem"
 fn mk() -> Option<mem.Buffer> { return Option.Some(mem.new_buffer(4)) }

@@ -148,6 +148,7 @@ end
 `
 
 func TestCallables(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"app/main.aster": callablesProgram}, callablesOutput)
 }
 
@@ -315,6 +316,7 @@ no
 `
 
 func TestCallableDrops(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"app/main.aster": callableDropsProgram}, callableDropsOutput)
 }
 
@@ -476,12 +478,14 @@ b
 `
 
 func TestCallablesAcrossPackages(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"lib/lib.aster": callableLib, "app/main.aster": callableLibUser}, callableLibOutput)
 }
 
 // An `extern "C" fn` is a bare C function pointer: it can be copied and compared, comes from C or from a named function,
 // and is checked against the C header.
 func TestCFunctionPointers(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{
 		"app/c.h": `#include <stdint.h>
 typedef int32_t (*op_t)(int32_t);
@@ -596,6 +600,7 @@ named 5
 // An owned fn or inout fn can be used wherever an owned sink fn is expected, also after it was called. It moves there, and
 // what it captured is dropped once: after the call, or with a sink fn that is never called.
 func TestReusableCallablesAsSinkFns(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{
 		"lib/lib.aster": `
 pub struct Job { pub run: sink fn() -> i32 }
@@ -718,6 +723,7 @@ fn main() -> i32 {
 // C that is given a sink fn ends it with aster_owned_fn_called after the call: the closure has dropped its captures by
 // then, and this frees its environment. One that is dropped without a call drops them itself.
 func TestSinkFnCalledByC(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{
 		"app/c.h": `#include "runtime.h"
 void run_once(void* f, void* out);
@@ -764,6 +770,7 @@ fn main() -> i32 {
 
 // C may build an owned fn. Used as a sink fn it is like any other, since what frees it is told that it was called.
 func TestFnBuiltByCAsSinkFn(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{
 		"app/c.h": `#include "runtime.h"
 AsterOwnedClosure adder(int32_t n);
@@ -836,6 +843,7 @@ func checkCallables(t *testing.T, src string) error {
 }
 
 func TestCallableUsesAccepted(t *testing.T) {
+	t.Parallel()
 	m := callableMain
 	for _, tc := range []struct{ name, src string }{
 		{"a closure and an argument that change two fields", m(`var p = P { a: 1, b: 2 }
@@ -962,6 +970,7 @@ impl C { fn go(sink self) -> sink fn() { return [sink self] || eat_c(sink self) 
 }
 
 func TestCallableRejections(t *testing.T) {
+	t.Parallel()
 	m := callableMain
 	lent := func(name string) string { return `"` + name + `" is only lent to this function for the call` }
 	for _, tc := range []struct{ name, src, want string }{
@@ -1244,6 +1253,7 @@ impl C { fn go(self) -> fn() -> i32 { return [sink self] || peek(self.r) } }`, `
 // Only a closure that is kept and owns something needs an allocation, once, when it is made: named functions, closures
 // with no captures and closures lent to a call need none, and neither does calling any of them.
 func TestCallableAllocations(t *testing.T) {
+	t.Parallel()
 	const pre = `struct S { f: fn(i32) -> i32 }
 fn double(x: i32) -> i32 { return x * 2 }
 fn lend(f: fn(i32) -> i32) -> i32 { return f(1) }
@@ -1297,6 +1307,7 @@ fn five() -> i32 { return 5 }
 
 // Generic code that takes, makes, keeps and calls closures has one body, however many types it is used with.
 func TestGenericCallablesCompileOnce(t *testing.T) {
+	t.Parallel()
 	const pre = `struct Cell<T> { f: inout fn(sink T) }
 impl<T> Cell<T> { fn call(inout self, sink x: T) { self.f(sink x) } }
 fn hold<T>(sink x: T) -> Cell<T> { return Cell<T> { f: [sink x] |y| { x = y } } }
@@ -1340,6 +1351,7 @@ fn apply<T>(x: T, f: fn(T) -> bool) -> bool { return f(x) }
 // Two bugs from before callables were reworked: a later argument could move what a lent closure had captured, and
 // assigning to a str that a closure captured generated wrong C.
 func TestCapturedPlaces(t *testing.T) {
+	t.Parallel()
 	err := checkCallables(t, `fn show(f: fn() -> i32, n: i32) -> i32 { return f() + n }
 `+callableMain(`let r = mk(1)
  show([r] || r.id, eat(sink r))`))
@@ -1367,6 +1379,7 @@ fn main() -> i32 {
 
 // C runs two closures on two threads: they may change different variables, and may both run one @sendable fn.
 func TestCallablesOnTwoThreads(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{
 		"app/c.h": `#include "runtime.h"
 void run_both(AsterClosure f, AsterClosure g);
@@ -1417,6 +1430,7 @@ fn main() -> i32 {
 // The callbacks of std take an inout fn, so what a closure learns or hands over goes through its captures. An fn that is
 // kept as an inout fn is still dropped once.
 func TestStdCallbacksChangeCaptures(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"app/main.aster": `
 import "std/core"
 import "std/io"

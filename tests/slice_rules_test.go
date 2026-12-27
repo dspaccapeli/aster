@@ -32,6 +32,7 @@ fn next(inout i: usize) -> usize {
 
 // A slice is a borrowed view: anything that would let one outlive or alias its elements is an error.
 func TestSliceRejections(t *testing.T) {
+	t.Parallel()
 	const (
 		borrowed = "a slice is a borrowed view"
 		kept     = "a slice literal cannot be kept in a variable"
@@ -84,6 +85,7 @@ func TestSliceRejections(t *testing.T) {
 
 // A slice passed to another thread would be shared with, and could outlive, the thread that owns it.
 func TestSliceCannotBeSentToAThread(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	dir := filepath.Join(root, "app")
 	_ = os.MkdirAll(dir, 0755)
@@ -104,6 +106,7 @@ fn main() -> i32 { return work([1]) }`
 // The statement that a literal is written in owns its elements and drops them, in order, once it is done. Each value prints
 // its id when dropped, so the output shows what is dropped and when.
 func TestSliceElementsAreDroppedOnce(t *testing.T) {
+	t.Parallel()
 	const ids = "fn count(s: Slice<R>) -> usize { return s.len() }\n"
 	cases := []struct{ name, src, want string }{
 		{"after the call", `fn main() -> i32 {
@@ -223,6 +226,7 @@ fn main() -> i32 {
 // The index used to be evaluated once for the bounds check and again for the access, so an index with a
 // side effect could read past the end.
 func TestIndexIsEvaluatedOnce(t *testing.T) {
+	t.Parallel()
 	src := "import \"std/vec\"\n" + sliceRulesPrelude + `
 fn pick(inout s: Slice<i32>) -> i32 {
     var i: usize = 0

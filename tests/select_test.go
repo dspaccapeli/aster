@@ -129,6 +129,7 @@ fn main() -> i32 {
 const selectWant = "19900\n400\n400\ntrue\n3\n9\nfalse\n500500\n1000\n"
 
 func TestSelect(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": selectProgram}), "app")
 	if code != 0 || out != selectWant {
 		t.Fatalf("exit %d, output %q, want %q", code, out, selectWant)
@@ -136,6 +137,7 @@ func TestSelect(t *testing.T) {
 }
 
 func TestSelectUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, selectProgram, san))
 		if code != 0 || out != selectWant {

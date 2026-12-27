@@ -8,6 +8,7 @@ import (
 )
 
 func TestSlice03OwnershipAndDropOrder(t *testing.T) {
+	t.Parallel()
 	src := `
 extern "C" fn putchar(c: i32) -> i32
 
@@ -86,6 +87,7 @@ fn main() -> i32 {
 }
 
 func TestSlice03DisjointFieldsAndCopy(t *testing.T) {
+	t.Parallel()
 	src := `
 @copy
 struct Pair {
@@ -122,6 +124,7 @@ fn main() -> i32 {
 }
 
 func TestSlice03InoutReplaceAndTryDrop(t *testing.T) {
+	t.Parallel()
 	src := `
 extern "C" fn putchar(c: i32) -> i32
 
@@ -163,6 +166,7 @@ fn main() -> i32 {
 }
 
 func TestSlice03NegativeCases(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		src     string

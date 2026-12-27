@@ -65,6 +65,7 @@ func runInEveryMode(t *testing.T, files map[string]string, want string) {
 	root := writeProject(t, files)
 	run := func(name string, change func(*driver.Options)) {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			opts := packageOptions(t)
 			opts.Output = filepath.Join(t.TempDir(), "app")
 			change(&opts)
@@ -145,6 +146,7 @@ fn main() -> i32 {
 `
 
 func TestSanitizerHarnessDetectsLeaks(t *testing.T) {
+	t.Parallel()
 	requireSanitizers(t)
 	bin := sanitizedProgram(t, leakySource, "address")
 	code, out := runSanitized(t, bin)
@@ -211,6 +213,7 @@ fn main() -> i32 {
 // Regression: drop glue for a struct field or enum payload whose type comes from another package
 // called a drop helper named after the *current* package, so the program failed to link.
 func TestDropGlueForImportedFieldAndPayloadTypesLinksAndRuns(t *testing.T) {
+	t.Parallel()
 	bin := sanitizedProgram(t, dropSource, "")
 	if code, out := runSanitized(t, bin); code != 42 {
 		t.Fatalf("expected exit 42, got %d:\n%s", code, out)
@@ -218,6 +221,7 @@ func TestDropGlueForImportedFieldAndPayloadTypesLinksAndRuns(t *testing.T) {
 }
 
 func TestDeterministicDropIsLeakAndDoubleFreeFreeUnderASan(t *testing.T) {
+	t.Parallel()
 	requireSanitizers(t)
 	bin := sanitizedProgram(t, dropSource, "address")
 	code, out := runSanitized(t, bin)
@@ -230,6 +234,7 @@ func TestDeterministicDropIsLeakAndDoubleFreeFreeUnderASan(t *testing.T) {
 }
 
 func TestExamplesRunCleanUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	modes := requireSanitizers(t)
 	examples := []struct {
 		dir  string
@@ -243,6 +248,7 @@ func TestExamplesRunCleanUnderSanitizers(t *testing.T) {
 	for _, san := range modes {
 		for _, ex := range examples {
 			t.Run(san+"/"+filepath.Base(ex.dir), func(t *testing.T) {
+				t.Parallel()
 				bin := sanitizedPackage(t, ex.dir, san)
 				code, out := runSanitized(t, bin)
 				if code != ex.code {

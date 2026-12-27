@@ -53,6 +53,7 @@ fn call(f: fn(inout i64, i64), inout n: i64) { f(inout n, n) }
 `
 
 func TestArgumentsPassedAsCopies(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, want, body string }{
 		{"a field of the receiver", "4", `var l = mk_l()
  l.at(l.pos)`},
@@ -110,6 +111,7 @@ func TestArgumentsPassedAsCopies(t *testing.T) {
 
 // What a call only borrows is still used in place, so nothing else in the call may change it.
 func TestArgumentsThatAreNotCopies(t *testing.T) {
+	t.Parallel()
 	const aliasing = "aliasing violation"
 	cases := []struct{ name, body string }{
 		{"text that is lent", `var l = mk_l()

@@ -126,6 +126,7 @@ fn main() -> i32 {
 const syncWant = "40000\n338350\n100\nkept\ndropped queued job\n30\n"
 
 func TestSync(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": syncProgram}), "app")
 	if code != 0 || out != syncWant {
 		t.Fatalf("exit %d, output %q, want %q", code, out, syncWant)
@@ -133,6 +134,7 @@ func TestSync(t *testing.T) {
 }
 
 func TestSyncUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, syncProgram, san))
 		if code != 0 || out != syncWant {
@@ -143,6 +145,7 @@ func TestSyncUnderSanitizers(t *testing.T) {
 
 // Locking a mutex again inside its own lock call would deadlock; it panics instead.
 func TestSyncRelockPanics(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"app/main.aster": `
 import "std/sync"
 fn main() -> i32 {
@@ -164,6 +167,7 @@ fn main() -> i32 {
 
 // A closure's return type can come from its body when the callee's is a type parameter.
 func TestClosureReturnInference(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRun(t, `
 struct Box<T> { v: T, }
 impl<T> Box<T> {
@@ -198,6 +202,7 @@ fn main() -> i32 {
 }
 
 func TestClosureReturnInferenceErrors(t *testing.T) {
+	t.Parallel()
 	const pre = "fn apply<R>(x: i32, f: fn(i32) -> R) -> R { return f(x) }\n"
 	cases := []struct{ name, src, want string }{
 		{"returns that disagree", `fn main() -> i32 {

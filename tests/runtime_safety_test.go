@@ -44,6 +44,7 @@ fn main() -> i32 {
 `
 
 func TestHardeningSelectTempReceiverAndTimeoutOverflow(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -69,6 +70,7 @@ fn main() -> i32 {
 `
 
 func TestHardeningChannelHugeCapacityPanicsCleanly(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -130,6 +132,7 @@ fn main() -> i32 {
 `
 
 func TestHardeningUBAndStdSafety(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {

@@ -19,6 +19,7 @@ func runClosureProgram(t *testing.T, files map[string]string, want string) {
 // Closure types that mention a type parameter or Self in fields, results, containers and traits; named functions and
 // existing closures given to generic code. Each Res is dropped exactly once.
 func TestClosuresBetweenGenericAndConcreteCode(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"app/main.aster": `
 import "std/core"
 import "std/io"
@@ -221,6 +222,7 @@ drop unused
 }
 
 func TestGenericClosuresAcrossPackages(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"lib/lib.aster": `
 import "std/vec"
 pub fn dbl(x: i64) -> i64 { return x * 2 }
@@ -297,6 +299,7 @@ fn main() -> i32 {
 
 // Generic code can keep an fn(T) that it is given, call it and hand it back.
 func TestGenericCodeCarriesFnValues(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"app/main.aster": `
 import "std/io"
 @copy
@@ -339,6 +342,7 @@ fn main() -> i32 {
 
 // A field of a call's result, passed on as an argument, is a value and not a place.
 func TestFieldOfCallResultAsArgument(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"app/main.aster": `
 import "std/io"
 @copy
@@ -357,6 +361,7 @@ fn deep() { io.println(out().i.p.b)
 
 // An fn may return a type built from a type parameter, which a closure's body or a named function can fix.
 func TestFnReturningOption(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"app/main.aster": `
 import "std/io"
 import "std/vec"
@@ -411,6 +416,7 @@ fn main() -> i32 {
 
 // A closure call in a condition runs only when, and as often as, the condition is evaluated.
 func TestClosureCallsInConditions(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"app/main.aster": `
 import "std/io"
 struct H { f: fn(i64) -> bool }

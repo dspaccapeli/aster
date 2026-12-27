@@ -298,6 +298,7 @@ var unitResultPrograms = []struct{ name, src, want string }{
 }
 
 func TestUnitResults(t *testing.T) {
+	t.Parallel()
 	for _, p := range unitResultPrograms {
 		t.Run(p.name+"/dev", func(t *testing.T) {
 			code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": p.src}), "app")
@@ -322,6 +323,7 @@ func TestUnitResults(t *testing.T) {
 }
 
 func TestUnitResultsUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		for _, p := range unitResultPrograms {
 			t.Run(san+"/"+p.name, func(t *testing.T) {

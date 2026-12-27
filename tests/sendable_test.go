@@ -43,6 +43,7 @@ func sendableMain(body string) string {
 }
 
 func TestSendableRejections(t *testing.T) {
+	t.Parallel()
 	m := sendableMain
 	const tallyWhy = `Tally is not Sendable: its part "cell" is a Ptr<i64>`
 	const noSay = `whose type does not say @sendable`
@@ -391,6 +392,7 @@ fn main() -> i32 {
 const sendableProgramOut = "10000\n3\nhello\n5\n63\n27\n10000\n"
 
 func TestSendableProgram(t *testing.T) {
+	t.Parallel()
 	if code, out := buildAndRun(t, sendableProgram); code != 0 || out != sendableProgramOut {
 		t.Fatalf("exit %d, got %q, want %q", code, out, sendableProgramOut)
 	}
@@ -403,6 +405,7 @@ func TestSendableProgram(t *testing.T) {
 
 // Whether a type is Sendable is part of its package's interface, and so is what a generic type's vouch asks for.
 func TestSendableAcrossPackages(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"lib/lib.aster": `import "std/core"
 struct Hidden { p: Ptr<i64> }
@@ -460,6 +463,7 @@ pub fn keep<T: Eq + Sendable>(sink v: T) -> i64 { return 6 }
 
 // C may keep a closure on the calling thread, as qsort does. The function that hands it over says so.
 func TestSameThreadClosureForC(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"app/main.aster": `import "std/io"
 @same_thread("apply_twice calls f before it returns, and starts no thread")

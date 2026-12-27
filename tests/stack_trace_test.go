@@ -202,6 +202,7 @@ func buildTraced(t *testing.T, opts driver.Options) (root string) {
 
 // A panic in a dev build is followed by the calls that led to it (SPEC §5.3).
 func TestStackTrace(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		t.Run("sanitizer="+san, func(t *testing.T) {
 			t.Parallel()
@@ -239,6 +240,7 @@ $`, lineOf(t, main, "// in sort"), lineOf(t, main, "// sort"))
 
 // Where there can be no trace, the panic's message is all that a program prints.
 func TestNoStackTrace(t *testing.T) {
+	t.Parallel()
 	message := fmt.Sprintf("panic at app/main.aster:%d: no names\n  in std/core/option.aster:%d\n",
 		lineOf(t, traceFiles["app/main.aster"], "// best"), lineOf(t, readFile(t, "../std/core/option.aster"), "panic(msg)"))
 	run := func(t *testing.T, root string, env ...string) string {
@@ -308,6 +310,7 @@ func TestNoStackTrace(t *testing.T) {
 
 // A program is linked again when the compiler that it starts is another one.
 func TestStackTraceOfAnotherCompiler(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"app/main.aster": "fn main() {}\n"})
 	opts := packageOptions(t)
 	opts.Output = filepath.Join(root, "program")
@@ -327,6 +330,7 @@ func TestStackTraceOfAnotherCompiler(t *testing.T) {
 
 // `aster test` prints the trace of the values that it shows, and not one for each that it tried.
 func TestStackTraceOfAProperty(t *testing.T) {
+	t.Parallel()
 	const src = `import "std/test"
 
 fn grade(n: i64) {

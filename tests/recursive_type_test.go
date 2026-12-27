@@ -12,6 +12,7 @@ import (
 // A type that contains itself by value has no finite size. These used to overflow the compiler's stack, or
 // instantiate generics until it ran out of memory.
 func TestTypesThatContainThemselvesAreRejected(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"directly", "struct N { v: i32, next: N }", "type N contains itself (through N.next)"},
 		{"in an Option", "struct N { next: Option<N> }", "through N.next)"},
@@ -36,6 +37,7 @@ func TestTypesThatContainThemselvesAreRejected(t *testing.T) {
 
 // The way to write a recursive type: hold the next value behind a Ptr, which its owner frees.
 func TestRecursiveTypesBehindAPointer(t *testing.T) {
+	t.Parallel()
 	const list = `
 struct Node { value: i32, next: Ptr<Node> }
 // Pointers may lead back to the type through other types, declared in any order.

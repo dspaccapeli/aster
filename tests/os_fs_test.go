@@ -81,6 +81,7 @@ fn main() -> i32 {
 `
 
 func TestStdOsArgsEnvAndCwd(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -112,6 +113,7 @@ fn main() -> i32 {
 `
 
 func TestStdOsExit(t *testing.T) {
+	t.Parallel()
 	bin := sanitizedProgram(t, osExitProgram, "")
 	code, out := runSanitized(t, bin)
 	if code != 42 || out != "exiting" {
@@ -248,6 +250,7 @@ fn main() -> i32 {
 `
 
 func TestStdFsRoundTripAndMetadata(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {

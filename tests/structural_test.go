@@ -284,6 +284,7 @@ fn main() -> i32 {
 }
 
 func TestStructuralTraits(t *testing.T) {
+	t.Parallel()
 	for _, tc := range structuralPrograms {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -296,6 +297,7 @@ func TestStructuralTraits(t *testing.T) {
 }
 
 func TestStructuralTraitsUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		for _, tc := range structuralPrograms {
 			t.Run(san+"/"+tc.name, func(t *testing.T) {
@@ -311,6 +313,7 @@ func TestStructuralTraitsUnderSanitizers(t *testing.T) {
 
 // A type without a trait stays valid. Using the trait is an error that says which part of the type is in the way.
 func TestStructuralTraitRejections(t *testing.T) {
+	t.Parallel()
 	const own = `it has a Drop of its own, so only an explicit impl can provide it`
 	cases := []struct{ name, src, want string }{
 		{"a float has no Hash", `struct P { x: f64 }
@@ -449,6 +452,7 @@ pub struct Hook { run: fn() -> str }
 
 // The importer takes the traits of a type from its package's interface.
 func TestStructuralTraitsAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"lib/lib.aster": structuralLib, "app/main.aster": `import "std/core"
 import "std/io"
 import "std/map"
@@ -502,6 +506,7 @@ Weighed { v: Shape.Dot, w: 1.5 }
 }
 
 func TestStructuralTraitRejectionsAcrossPackages(t *testing.T) {
+	t.Parallel()
 	const own = `it has a Drop of its own, so only an explicit impl can provide it`
 	cases := []struct{ name, src, want string }{
 		{"a Drop of its own", `fn f(a: lib.Res, b: lib.Res) -> bool { return a == b }`, `operator == does not work on lib.Res: type does not implement Eq: ` + own},
@@ -536,6 +541,7 @@ fn f(sink r: lib.Rec) -> i32 { take(sink r) return r.n }`, `use of moved value`}
 // The interface says which impls were inferred, under which bounds, and what each type lacks. It tells a Drop of the
 // type's own from parts that are dropped with it.
 func TestInterfaceOfStructuralTraits(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"lib/lib.aster":  structuralLib,
 		"app/main.aster": "import \"lib\"\nfn main() -> i32 { return lib.Session.new(0).n }\n",
@@ -612,6 +618,7 @@ func TestInterfaceOfStructuralTraits(t *testing.T) {
 // The impls of a generic type are compiled once, however many instances use them, and only those that something uses,
 // since the type is not pub.
 func TestInferredGenericImplsAreCompiledOnce(t *testing.T) {
+	t.Parallel()
 	for _, args := range [][]string{{"i32"}, {"i32", "bool", "u8", "str"}} {
 		src := "struct Box<T> { v: T, n: i32 }\n"
 		for i, arg := range args {

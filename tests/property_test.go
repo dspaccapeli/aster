@@ -36,6 +36,7 @@ func runProperties(t *testing.T, src string, opts driver.TestOptions) map[string
 
 // A property that fails is reported with the smallest values that make it fail the same way.
 func TestPropertiesShrink(t *testing.T) {
+	t.Parallel()
 	const src = `import "std/test"
 import "std/text"
 import "std/vec"
@@ -276,6 +277,7 @@ fn no_runs() { test.check(0, |g| true) }
 }
 
 func TestPropertyThatDoesNotEnd(t *testing.T) {
+	t.Parallel()
 	const src = `import "std/test"
 
 @test
@@ -295,6 +297,7 @@ fn hangs() {
 
 // A property that fails once only is reported as such, with what it said the first time.
 func TestPropertyThatDependsOnSomethingElse(t *testing.T) {
+	t.Parallel()
 	src := `import "std/fs"
 import "std/test"
 
@@ -316,6 +319,7 @@ fn fails_once() {
 
 // Without a panic too, as when AddressSanitizer ends the process.
 func TestPropertyWithAMemoryError(t *testing.T) {
+	t.Parallel()
 	if !hasSanitizer(t, "address") {
 		t.Skip("set ASTER_TEST_SANITIZERS=1 to run")
 	}
@@ -352,6 +356,7 @@ func hasSanitizer(t *testing.T, name string) bool {
 
 // testdata/std_properties has the rules that std keeps for all values.
 func TestStdProperties(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		var out bytes.Buffer
 		sum, err := driver.RunTests("testdata/std_properties", driver.TestOptions{Build: testBuildOpts(t, san), Stdout: &out})

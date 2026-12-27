@@ -16,6 +16,7 @@ import (
 // generic code relies on it matching the C struct that concrete code declares for the same instance. This checks
 // the two agree, field by field, for many mixes of field types.
 func TestComputedLayoutsMatchC(t *testing.T) {
+	t.Parallel()
 	ctypes := []string{"uint8_t", "bool", "uint16_t", "uint32_t", "float", "uint64_t", "double", "AsterStr", "N1", "N2", "E1"}
 	rng := rand.New(rand.NewSource(15))
 	var b strings.Builder

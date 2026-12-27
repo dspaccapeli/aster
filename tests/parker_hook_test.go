@@ -13,6 +13,7 @@ import (
 // AsterParkerOps / aster_parker_register) directly using a synthetic companion .c package,
 // without depending on external @aster/task or @aster/net packages.
 func TestRuntimeParkerHookContract(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	writeFiles(t, tmp, map[string]string{
 		"mockparker/mockparker.c": `

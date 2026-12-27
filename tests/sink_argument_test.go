@@ -41,6 +41,7 @@ fn via<T: Sinker>(s: T, sink r: R) -> i32 { return s.sink_into(sink r) }
 `
 
 func TestSinkArgumentRuns(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, want, body string }{
 		{"last use of a variable moves it", ".1.", `let r = mk(1)
  let n = eat(sink r)
@@ -123,6 +124,7 @@ func TestSinkArgumentRuns(t *testing.T) {
 
 // A ? that returns before the call is made leaves the argument with its owner, which drops it once.
 func TestSinkArgumentEarlyReturnBeforeCall(t *testing.T) {
+	t.Parallel()
 	src := sinkArgPrelude + `fn g() -> Option<i32> {
     let r = mk(1)
     return Option.Some(eat_n(sink r, none()?))
@@ -140,6 +142,7 @@ fn main() -> i32 {
 }
 
 func TestSinkArgumentRejections(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"no let at a call", "fn f() { let r = mk(1)\n let n = eat(let r) }", "`let` is not a parameter mode: leave it out, an argument without a mode is borrowed, copied or a new value"},
 		{"inout for a sink parameter", "fn f() { var r = mk(1)\n let n = eat(inout r) }", `argument 1 to "eat" is a sink parameter, cannot pass inout: write it without 'inout'`},
@@ -170,6 +173,7 @@ func TestSinkArgumentRejections(t *testing.T) {
 
 // A variable that a call takes is marked with `sink`, also where nothing uses it afterwards.
 func TestSinkArgumentNeedsMarker(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, write string }{
 		{"function, last use", "fn f() { let r = mk(1)\n let n = eat(r) }", "eat(sink r)"},
 		{"one of several arguments", "fn f() { let r = mk(1)\n let n = eat_n(r, 1) }", "sink r"},
@@ -199,6 +203,7 @@ func TestSinkArgumentNeedsMarker(t *testing.T) {
 
 // `sink` says that a variable ends at the call, so it is an error where none does.
 func TestSinkArgumentMisplacedMarker(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"read-only parameter", "fn f() { let r = mk(1)\n let n = peek(sink r) }", `argument 1 to "peek" is a plain (read-only) parameter, cannot pass sink`},
 		{"inout parameter", "fn g(inout r: R) {}\nfn f() { var r = mk(1)\n g(sink r) }", `argument 1 to "g" requires 'inout' at call site`},
@@ -229,6 +234,7 @@ func TestSinkArgumentMisplacedMarker(t *testing.T) {
 
 // An argument that cannot be moved is reported for that alone: the marker would not make it right.
 func TestSinkArgumentNoMarkerAdviceWithoutPermission(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"borrowed parameter", "fn f(r: R) -> i32 { return eat(r) }", `cannot move out of borrowed parameter "r"`},
 		{"payload of a borrowed parameter", "fn f(o: Option<R>) -> Option<i32> { return Option.Some(eat(o?)) }", `cannot move out of borrowed parameter "o"`},
@@ -249,6 +255,7 @@ func TestSinkArgumentNoMarkerAdviceWithoutPermission(t *testing.T) {
 // Changing a parameter between plain and sink makes every call that names a move-only variable an error, in both
 // directions, and leaves calls with copies and new values alone.
 func TestSinkArgumentParameterModeChange(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		mode, arg string
 		ok        bool

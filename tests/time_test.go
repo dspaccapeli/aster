@@ -170,6 +170,7 @@ fn main() -> i32 {
 `
 
 func TestStdTime(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {

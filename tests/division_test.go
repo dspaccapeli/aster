@@ -9,6 +9,7 @@ import (
 )
 
 func TestDivisionByZeroPanics(t *testing.T) {
+	t.Parallel()
 	const prelude = "fn zero() -> i32 { return 0 } struct P { n: i32 }\n"
 	cases := []struct{ name, body, want string }{
 		{"div", "let a = 1 / zero()", "main.aster:4: division by zero"},
@@ -29,6 +30,7 @@ func TestDivisionByZeroPanics(t *testing.T) {
 }
 
 func TestLiteralZeroDivisorIsRejected(t *testing.T) {
+	t.Parallel()
 	for _, stmt := range []string{"let b = a / 0", "let b = a % 0", "a /= 0"} {
 		_, text, err := driver.CheckSource("neg.aster", []byte("fn main() -> i32 {\n var a = 1\n "+stmt+"\n return 0\n}"))
 		if err == nil || !strings.Contains(text, "division by zero") {
@@ -40,6 +42,7 @@ func TestLiteralZeroDivisorIsRejected(t *testing.T) {
 // Dividing by -1 is a case of its own in the runtime, because C leaves MIN / -1 undefined (x86 raises a signal). It panics
 // (TestOverflowPanics); its remainder is 0.
 func TestDivisionByMinusOne(t *testing.T) {
+	t.Parallel()
 	var fns, calls strings.Builder
 	for i, ty := range []struct{ name, min string }{
 		{"i8", "-128"}, {"i16", "-32768"}, {"i32", "-2147483647 - 1"}, {"i64", "(-9223372036854775807) as i64 - 1"}, {"isize", "(-9223372036854775807) as isize - 1"},
@@ -61,6 +64,7 @@ func TestDivisionByMinusOne(t *testing.T) {
 }
 
 func TestCompoundDivisionEvaluatesItsTargetOnce(t *testing.T) {
+	t.Parallel()
 	src := `
 import "std/vec"
 fn next(inout i: usize) -> usize {

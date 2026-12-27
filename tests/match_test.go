@@ -9,6 +9,7 @@ import (
 
 // Patterns besides one variant or number: text, constants, characters, and several in one arm (SPEC §5.1).
 func TestMatchPatterns(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"lib/lib.aster": "pub const STAR: u8 = '*'\npub const NAME: str = \"lib\"\npub enum Color { Red, Green, Blue }\npub fn green() -> Color { return Color.Green }\n",
 		"app/main.aster": `import "lib"
@@ -207,6 +208,7 @@ warm
 }
 
 func TestMatchPatternErrors(t *testing.T) {
+	t.Parallel()
 	const decls = `
 const TEN: i32 = 10
 const NAME: str = "x"
@@ -269,6 +271,7 @@ fn f(n: i32, b: bool, s: str, k: K, p: P, x: f64) {
 
 // A match on a value that nothing can change meanwhile reads the payload where it is, whatever the arm does with it.
 func TestMatchReadsInPlace(t *testing.T) {
+	t.Parallel()
 	runInEveryMode(t, map[string]string{"app/main.aster": `import "std/core"
 import "std/io"
 import "std/thread"

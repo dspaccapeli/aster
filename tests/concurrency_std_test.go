@@ -10,6 +10,7 @@ import (
 )
 
 func TestSlice06ThreadSpawnJoin(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rtDir, _ := filepath.Abs("../runtime")
 	stdDir, _ := filepath.Abs("../std")
@@ -51,6 +52,7 @@ fn main() -> i32 {
 }
 
 func TestSlice06ChannelMutexAtomicSanitizers(t *testing.T) {
+	t.Parallel()
 	appSrc := `
 import "std/sync"
 import "std/thread"
@@ -129,6 +131,7 @@ fn main() -> i32 {
 }
 
 func TestSlice06OwnershipPreventsUseAfterSpawn(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rtDir, _ := filepath.Abs("../runtime")
 	stdDir, _ := filepath.Abs("../std")

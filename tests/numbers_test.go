@@ -52,6 +52,7 @@ func runWithLimits(t *testing.T, src string) (int, string) {
 
 // Each case prints the value of an expression of type TYPE with io.println.
 func TestNumbersAndConstants(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ typ, expr, want string }{
 		// Literals.
 		{"i32", "0xFF + 0b101 + 0o17 + 1_000", "1275"},
@@ -155,6 +156,7 @@ fn main() -> i32 {
 }
 
 func TestCompoundAssignment(t *testing.T) {
+	t.Parallel()
 	_, out := runWithLimits(t, `import "std/io"
 import "std/vec"
 fn next(inout n: i32) -> usize { n += 1
@@ -188,6 +190,7 @@ fn main() -> i32 {
 }
 
 func TestShiftByNegativePanics(t *testing.T) {
+	t.Parallel()
 	code, out := runWithLimits(t, "fn main() -> i32 {\n let n = 0 - 1\n return 1 << n }")
 	if code == 0 || !strings.Contains(out, "main.aster:3: shift by a negative number") {
 		t.Fatalf("exit %d, output %q", code, out)
@@ -195,6 +198,7 @@ func TestShiftByNegativePanics(t *testing.T) {
 }
 
 func TestChangedConstantRebuildsImporters(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"app/main.aster": "import \"lib\"\nfn main() -> i32 { return lib.N }",
 		"lib/lib.aster":  "pub const N = 1\n",
@@ -218,6 +222,7 @@ func TestChangedConstantRebuildsImporters(t *testing.T) {
 }
 
 func TestNumberAndConstantErrors(t *testing.T) {
+	t.Parallel()
 	const main = "\nfn main() -> i32 { return 0 }"
 	stmt := func(s string) string { return "fn main() -> i32 { " + s + "\n return 0 }" }
 	cases := []struct{ src, want string }{
@@ -273,6 +278,7 @@ func TestNumberAndConstantErrors(t *testing.T) {
 
 // Floats print as the shortest decimal that reads back as the same number, which is what Go's strconv finds.
 func TestFloatTextAgreesWithGo(t *testing.T) {
+	t.Parallel()
 	src := `import "std/io"
 
 fn main() -> i32 {

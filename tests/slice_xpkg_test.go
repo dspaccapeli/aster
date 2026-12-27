@@ -10,6 +10,7 @@ import (
 
 // A Slice<T> must be the same C type in every package that mentions it.
 func TestSliceAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rtDir, _ := filepath.Abs("../runtime")
 	_ = os.MkdirAll(filepath.Join(root, "lib"), 0755)

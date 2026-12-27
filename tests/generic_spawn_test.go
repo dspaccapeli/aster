@@ -76,6 +76,7 @@ fn main() -> i32 {
 `
 
 func TestGenericJoinHandleAndTask(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {

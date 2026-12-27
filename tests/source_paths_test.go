@@ -206,6 +206,7 @@ func TestSharedCodeAcrossCheckouts(t *testing.T) {
 
 // Debug information leads to files that hold what was compiled, though the checkout has changed since or is gone.
 func TestDebugInfoLeadsToSources(t *testing.T) {
+	t.Parallel()
 	cache := t.TempDir()
 	project := panicProject(t, cache)
 	root := checkout(t, nil)
@@ -312,6 +313,7 @@ func debugFiles(t *testing.T, program string) []string {
 // What std's C code includes counts by its contents: the same header in another checkout changes nothing, and an edited
 // one does, though it belongs to no package.
 func TestSharedCHeaders(t *testing.T) {
+	t.Parallel()
 	probe := map[string]string{
 		"std/probe/probe.aster": `extern "C" fn probe_tens() -> i32
 extern "C" fn aster_probe_ones() -> i32
@@ -362,6 +364,7 @@ pub fn value() -> i32 { unsafe { return probe_tens() * 10 + aster_probe_ones() }
 
 // Whoever works on std in a checkout gets errors that lead there.
 func TestErrorsInSharedSources(t *testing.T) {
+	t.Parallel()
 	project := writeProject(t, map[string]string{"app/main.aster": "import \"std/probe\"\nfn main() -> i32 { return probe.value() }\n"})
 	for _, tc := range []struct{ file, text, want string }{
 		{"std/probe/probe.aster", "pub fn value() -> i32 {\n    return \"text\"\n}\n", "/std/probe/probe.aster:2:"},
@@ -384,6 +387,7 @@ func TestErrorsInSharedSources(t *testing.T) {
 
 // What a project's cache holds stays out of the objects that all projects share.
 func TestSharedCodeIgnoresProjectHeaders(t *testing.T) {
+	t.Parallel()
 	project := writeProject(t, map[string]string{"app/main.aster": "fn main() -> i32 { return 0 }\n"})
 	opts := packageOptions(t)
 	opts.GlobalCacheDir, opts.Output = t.TempDir(), filepath.Join(project, "program")
@@ -414,6 +418,7 @@ func TestSharedCodeIgnoresProjectHeaders(t *testing.T) {
 
 // Debug information leads to the project's own code, so that is compiled again in a new place, and only that.
 func TestMovedProject(t *testing.T) {
+	t.Parallel()
 	parent, cache := t.TempDir(), t.TempDir()
 	first, second := filepath.Join(parent, "first"), filepath.Join(parent, "second")
 	calc := `pub fn add(a: i32, b: i32) -> i32 {
@@ -471,6 +476,7 @@ fn main() -> i32 {
 
 // A C compiler that cannot rename what __FILE__ says still builds everything. Only panics in C files have the path then.
 func TestLockedCodeWithOldCCompiler(t *testing.T) {
+	t.Parallel()
 	cc := driver.ResolveCC("")
 	family := "clang"
 	if out, err := exec.Command(cc.Compiler, "--version").Output(); err != nil {
@@ -534,6 +540,7 @@ func TestLockedCodeFindsHeadersFromWorkingDirectory(t *testing.T) {
 
 // With DebugStd, std is compiled where it is, and nothing is shared with other builds.
 func TestDebugStd(t *testing.T) {
+	t.Parallel()
 	cache := t.TempDir()
 	project := panicProject(t, cache)
 	root := checkout(t, nil)
@@ -575,6 +582,7 @@ func TestDebugStd(t *testing.T) {
 
 // A program that is given to others does not say where it was built.
 func TestReleaseProgramNamesNoDirectories(t *testing.T) {
+	t.Parallel()
 	cache := t.TempDir()
 	project := panicProject(t, cache)
 	writeFile(t, filepath.Join(project, "app", "native.c"), "#include \"runtime.h\"\nvoid aster_app_fail(void) { aster_panic(\"native\", __FILE__, __LINE__); }\n")

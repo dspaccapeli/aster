@@ -9,6 +9,7 @@ import (
 
 // The path functions agree with Go's path/filepath, except where a comment says so.
 func TestPathsAgreeWithGo(t *testing.T) {
+	t.Parallel()
 	paths := []string{"", ".", "..", "/", "//", "a", "a/", "a//b", "./a", "a/.", "a/..", "a/../b", "../a", "../../a/..", "/..", "/../a",
 		"/a/b/../c/", "a/b/c.txt", "a.b/c", "a/b.tar.gz", "/x.y/", ".git", "a/.git", "a/..b", "...", "a/b/../../..", "/a/../..", "é/ü.x"}
 	var b, want strings.Builder
@@ -66,6 +67,7 @@ func boolInt(b bool) int {
 }
 
 func TestWalkTempAndLinks(t *testing.T) {
+	t.Parallel()
 	src := `import "std/fs"
 import "std/io"
 import "std/text"

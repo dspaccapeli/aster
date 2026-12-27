@@ -14,6 +14,7 @@ import (
 // A function may bound a type parameter by several traits, also across packages, and a generic function may pass
 // its own type parameter on to another bounded generic function.
 func TestSeveralBoundsAndGenericCalls(t *testing.T) {
+	t.Parallel()
 	_, build := writePkgs(t, map[string]string{
 		"lib": `pub fn same<K: Eq + Hash>(a: K, b: K) -> bool { return a.eq(b) && a.hash() == b.hash() }
 pub fn twice<T: Eq + Hash>(a: T, b: T) -> i32 {
@@ -41,6 +42,7 @@ fn main() -> i32 {
 }
 
 func TestBoundErrors(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"missing one of two bounds", `fn f<T: Eq + Hash>(x: T) {}
 fn main() -> i32 { f(1.5)
@@ -118,6 +120,7 @@ fn main() -> i32 {
 `
 
 func TestOptionAndResultOfT(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := buildProjectAndRun(t, optionOfTProgram)
 	if code != 5 || out != "a\nnone\n7\nno\n" {
 		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
@@ -125,6 +128,7 @@ func TestOptionAndResultOfT(t *testing.T) {
 }
 
 func TestOptionAndResultOfTUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, optionOfTProgram, san))
 		if code != 5 || !strings.HasPrefix(out, "a\nnone\n7\nno\n") || hasSanitizerReport(out) {
@@ -221,6 +225,7 @@ fn main() -> i32 {
 `
 
 func TestGenericStructMethodsCompiledOnce(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := buildProjectAndRun(t, genericStructsProgram)
 	if code != 0 || out != "x\n2\n2\nw\n3\n" {
 		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
@@ -228,6 +233,7 @@ func TestGenericStructMethodsCompiledOnce(t *testing.T) {
 }
 
 func TestGenericStructMethodsCompiledOnceUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericStructsProgram, san))
 		if code != 0 || !strings.HasPrefix(out, "x\n2\n2\nw\n3\n") || hasSanitizerReport(out) {
@@ -238,6 +244,7 @@ func TestGenericStructMethodsCompiledOnceUnderSanitizers(t *testing.T) {
 
 // A generic method is checked where it is declared, whether or not anything uses it.
 func TestGenericMethodCheckedWithoutUsers(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"lib/l.aster": `pub struct C<T> { v: T }
 impl<T> C<T> { pub fn same(self) -> i32 { return self.v } }
 `})
@@ -250,6 +257,7 @@ impl<T> C<T> { pub fn same(self) -> i32 { return self.v } }
 // Editing the body of a generic method recompiles only the package that declares it: the others call it, and its
 // interface holds signatures only.
 func TestEditingAGenericBodyRebuildsOnlyItsPackage(t *testing.T) {
+	t.Parallel()
 	lib := `pub struct Box<T> { v: T, n: i32 }
 impl<T> Box<T> {
     pub fn new(sink v: T) -> Box<T> { return Box<T> { v: v, n: 1 } }
@@ -280,6 +288,7 @@ fn main() -> i32 { let b = lib.Box<str>.new("a")
 }
 
 func TestGenericImplErrors(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"two impls of a trait", `struct C<T> { v: T }
 impl<T: Eq> Eq for C<T> { fn eq(self, other: C<T>) -> bool { return true } }
@@ -312,6 +321,7 @@ fn main() -> i32 { let c = C<f64> { v: 1.5 }
 // A closure passed to a generic method is compiled with the method's calling convention, which passes T by pointer,
 // also when the method forwards it to another, or passes its own closure.
 func TestClosuresIntoGenericMethods(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := buildProjectAndRun(t, `import "std/vec"
 struct Bag<T> { items: vec.Vec<T>, k: i32 }
 impl<T> Bag<T> {
@@ -413,6 +423,7 @@ fn main() -> i32 {
 `
 
 func TestGenericEnumsAndInferredImpls(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := buildProjectAndRun(t, genericEnumsProgram)
 	want := "1\n2\nShape.Pair(Duo { a: p, b: q, n: 1 })\nShape.Dot\n"
 	if code != 0 || out != want {
@@ -421,6 +432,7 @@ func TestGenericEnumsAndInferredImpls(t *testing.T) {
 }
 
 func TestGenericEnumsAndInferredImplsUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericEnumsProgram, san))
 		if code != 0 || !strings.HasPrefix(out, "1\n2\nShape.Pair(") || hasSanitizerReport(out) {
@@ -432,6 +444,7 @@ func TestGenericEnumsAndInferredImplsUnderSanitizers(t *testing.T) {
 // Another package names a generic enum's variants through its own name, and uses a generic struct as a Map key:
 // the interface carries the traits that each has.
 func TestGenericEnumsAndInferredImplsAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"lib/lib.aster": `pub struct Pair<A, B> { pub a: A, pub b: B }
 
@@ -483,6 +496,7 @@ fn main() -> i32 {
 }
 
 func TestGenericEnumErrors(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"a unit variant of unknown arguments", `enum E<T> { A, B(T) }
 fn main() -> i32 { let e = E.A
@@ -514,6 +528,7 @@ fn main() -> i32 { let p = P<f64> { v: 1.5 }
 
 // @copy on a generic type makes an instance @copy when all its fields or payloads are.
 func TestCopyGenericTypes(t *testing.T) {
+	t.Parallel()
 	code, _, errOut := buildProjectAndRun(t, `@copy
 struct P<T> { v: T }
 @copy
@@ -542,6 +557,7 @@ fn main() -> i32 {
 // Option and Result are ordinary generic enums of std/core, which every package sees by name: they get Eq, Clone
 // and Hash like any other, infer their arguments from a payload, and are @copy when their payloads are.
 func TestOptionAndResultAreOrdinaryEnums(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := buildProjectAndRun(t, `import "std/io"
 import "std/map"
 fn half(n: i32) -> Result<i32, str> {
@@ -569,6 +585,7 @@ fn main() -> i32 {
 }
 
 func TestPreludeNames(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"std/core's other names need an import", `fn main() -> i32 { return core.max(1, 2) }`, `undefined`},
 		{"a unit variant of unknown arguments", `fn main() -> i32 { let o = Option.None
@@ -603,6 +620,7 @@ fn main() -> i32 { let o: Option<i32> = Option.None
 
 // Generic code can use a generic type that holds itself, whose descriptor points back at itself.
 func TestRecursiveGenericTypes(t *testing.T) {
+	t.Parallel()
 	const src = `import "std/io"
 import "std/vec"
 

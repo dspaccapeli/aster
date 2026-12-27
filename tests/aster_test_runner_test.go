@@ -32,6 +32,7 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 }
 
 func TestAsterTestWhiteBoxMainAndBuildExclusion(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	writeFiles(t, tmp, map[string]string{
 		"app/math.aster": `
@@ -93,6 +94,7 @@ fn struct_and_vec_drop() {
 }
 
 func TestAsterTestPanicIsolationFilterAndRecursive(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	writeFiles(t, tmp, map[string]string{
 		"pkg_a/a_test.aster": `
@@ -170,6 +172,7 @@ fn b_only() {
 }
 
 func TestAsterTestTimeout(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	writeFiles(t, tmp, map[string]string{
 		"slow_test.aster": `

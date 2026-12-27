@@ -190,6 +190,7 @@ func loopProgram(body string) string {
 }
 
 func TestLoopsAndMaps(t *testing.T) {
+	t.Parallel()
 	for _, tc := range loopPrograms {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out, errOut := buildProjectAndRun(t, loopProgram(tc.src))
@@ -201,6 +202,7 @@ func TestLoopsAndMaps(t *testing.T) {
 }
 
 func TestLoopsAndMapsUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	requireSanitizers(t)
 	var fns, calls strings.Builder
 	want := ""
@@ -218,6 +220,7 @@ func TestLoopsAndMapsUnderSanitizers(t *testing.T) {
 }
 
 func TestMissingKeyPanicsAtTheCaller(t *testing.T) {
+	t.Parallel()
 	src := loopProgram("var m = map.Map<str, i32>.new()\n m.insert(\"a\", 1)\n /*HERE*/ io.print(m[\"b\"])")
 	before, _, _ := strings.Cut(src, "/*HERE*/")
 	src = strings.Replace(src, "/*HERE*/", "", 1)
@@ -229,6 +232,7 @@ func TestMissingKeyPanicsAtTheCaller(t *testing.T) {
 }
 
 func TestLoopAndMapErrors(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, want, src, decls string }{
 		{"changing the container", `cannot change "v" inside a loop over it`, `var v = nums(2)
  for x in v { v.push(1) }`, ""},
@@ -271,6 +275,7 @@ impl A { borrow [i: i32](self) -> i32 { let x = 1
 // A parameter passed by pointer in C stays reachable around a local, loop variable or match binding of the
 // same name, and is hidden inside it.
 func TestLocalsMayReuseParameterNames(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := buildProjectAndRun(t, `import "std/io"
 struct R { id: i32 }
 fn f(r: R) -> i32 { var t = r.id

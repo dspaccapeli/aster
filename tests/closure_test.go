@@ -117,6 +117,7 @@ fn run(xs: Slice<i32>) -> i32 {
 `
 
 func TestClosuresRunAndDropCorrectly(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -156,6 +157,7 @@ fn run_r(f: fn(sink R)) { f(mk(1)) }
 `
 
 func TestClosureRejections(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		src     string
@@ -263,6 +265,7 @@ fn main() -> i32 {
 
 // Disjoint variables may be borrowed by the closure and passed to the same call.
 func TestClosureCapturesDisjointFromCallArguments(t *testing.T) {
+	t.Parallel()
 	src := closureHeader + `fn main() -> i32 {
     var v: i32 = 1
     var w: i32 = 2
@@ -278,6 +281,7 @@ func TestClosureCapturesDisjointFromCallArguments(t *testing.T) {
 // A pub function with a fn(...) parameter is described in the package's .iface and can be called with
 // a closure from another package, including closure types that mention the library's own types.
 func TestClosuresAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	libDir := filepath.Join(root, "iter")
 	appDir := filepath.Join(root, "app")
@@ -363,6 +367,7 @@ fn main() -> i32 {
 
 // A generic function may take a closure whose signature uses only concrete types.
 func TestClosureParameterInGenericFunction(t *testing.T) {
+	t.Parallel()
 	src := `
 trait Ord {
     fn cmp(self, other: Self) -> i32
@@ -492,6 +497,7 @@ drop 2
 `
 
 func TestOwnedClosures(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := buildProjectAndRun(t, ownedClosuresProgram)
 	// 16 + 1 + 42 + 20 + 2 + 1
 	if code != 82 || out != ownedClosuresOutput {
@@ -500,6 +506,7 @@ func TestOwnedClosures(t *testing.T) {
 }
 
 func TestOwnedClosuresUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, ownedClosuresProgram, san))
 		if code != 82 || !strings.HasPrefix(out, "keep 1\n") {
@@ -510,6 +517,7 @@ func TestOwnedClosuresUnderSanitizers(t *testing.T) {
 
 // Owned closure types cross packages: in a pub function's result and a pub struct's field.
 func TestOwnedClosuresAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"lib/lib.aster": `pub struct Counter { pub step: i32, pub next: fn(i32) -> i32 }
 pub fn adder(n: i32) -> fn(i32) -> i32 { return [sink n] |x| x + n }

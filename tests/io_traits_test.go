@@ -79,6 +79,7 @@ fn main() -> i32 {
 `
 
 func TestIOReaderWriterAndCopy(t *testing.T) {
+	t.Parallel()
 	src := strings.ReplaceAll(ioStreamingProgram, "%DIR%", t.TempDir())
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": src}), "app")
 	if code != 0 || strings.TrimSpace(out) != "io-stream-ok" {
@@ -87,6 +88,7 @@ func TestIOReaderWriterAndCopy(t *testing.T) {
 }
 
 func TestIOReaderWriterUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		src := strings.ReplaceAll(ioStreamingProgram, "%DIR%", t.TempDir())
 		code, out := runSanitized(t, sanitizedProgram(t, src, san))

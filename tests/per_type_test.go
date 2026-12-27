@@ -224,6 +224,7 @@ func perTypeProject(t *testing.T) string {
 }
 
 func TestVersionsPerType(t *testing.T) {
+	t.Parallel()
 	for _, release := range []bool{false, true} {
 		for _, san := range append([]string{""}, sanitizerModes()...) {
 			root := perTypeProject(t)
@@ -264,6 +265,7 @@ func packageC(t *testing.T, root, name string, release bool) string {
 
 // The versions are there, and call each other: nothing else would show if release code went back to the shared body.
 func TestVersionsCallVersions(t *testing.T) {
+	t.Parallel()
 	cSource := func(release bool) string { return packageC(t, perTypeProject(t), "app", release) }
 
 	if dev := cSource(false); strings.Contains(dev, "aster_V_") || strings.Contains(dev, "_body(") {
@@ -315,6 +317,7 @@ func TestVersionsCallVersions(t *testing.T) {
 // Generic code keeps small values in a buffer of a fixed size, and larger ones in one of their own size. These are values
 // on both sides of the limit (ASTER_SMALL in runtime.h), which have to come through every kind of temporary unharmed.
 func TestStorageForValuesOfEverySize(t *testing.T) {
+	t.Parallel()
 	var types, calls strings.Builder
 	want := ""
 	for _, words := range []int{1, 2, 7, 8, 9, 40} { // of 8 bytes: 8 are ASTER_SMALL
@@ -486,6 +489,7 @@ fn main() -> i32 {
 }
 
 func TestGenericCodeWithTypesOfItsOwn(t *testing.T) {
+	t.Parallel()
 	want := "42\n42\n42\n42\n42\n42\n11\n11\n7\n"
 	for _, release := range []bool{false, true} {
 		for _, san := range append([]string{""}, sanitizerModes()...) {
@@ -507,6 +511,7 @@ func TestGenericCodeWithTypesOfItsOwn(t *testing.T) {
 // Only shelf can name the type that its Queue keeps in a Vec, so a version of Queue's methods made by the app would call
 // Vec's shared code.
 func TestVersionsStayWherePrivateTypesAre(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, ownTypesFiles)
 	if c := packageC(t, root, "app", true); strings.Contains(c, "Queue") {
 		t.Error("the app has code for shelf's Queue<usize>")

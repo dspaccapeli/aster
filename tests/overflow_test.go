@@ -34,6 +34,7 @@ func intLimits(bits uint, signed bool) (lo, hi *big.Int) {
 // The operators, a.checked_add(b) and a.wrapping_add(b), against Go's big integers, for pairs of values where something
 // could go wrong. Where the result fits, an operator gives it; where it does not, TestOverflowPanics looks at it.
 func TestArithmeticAtTheLimits(t *testing.T) {
+	t.Parallel()
 	ops := []struct {
 		name, sign string
 		apply      func(z, x, y *big.Int) *big.Int
@@ -104,6 +105,7 @@ func TestArithmeticAtTheLimits(t *testing.T) {
 // Every way to go past a limit stops the program at its line, in a dev build and in a release build. What the program did
 // before that is done, and nothing after it.
 func TestOverflowPanics(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ body, before, want string }{
 		{"let x = -id(-2147483647 - 1)", "", "subtraction"},
 		{"let x = -(small(100) + 28)", "", "addition"},
@@ -184,6 +186,7 @@ fn say(x: i32) -> i32 { io.print(x)
 }
 
 func TestWrappingAndCheckedMistakes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ stmt, want string }{
 		{"a.wrapping_add()", "wrapping_add() expects 1 argument, got 0"},
 		{"a.checked_mul(1, 2)", "checked_mul() expects 1 argument, got 2"},

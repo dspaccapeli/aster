@@ -255,6 +255,7 @@ fn main() -> i32 {
 `
 
 func TestStrOrder(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": strOrderProgram}), "app")
 	if code != 0 || strings.TrimSpace(out) != "str-order-ok" {
 		t.Fatalf("exit %d, output %q", code, out)
@@ -262,6 +263,7 @@ func TestStrOrder(t *testing.T) {
 }
 
 func TestOrdOperators(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": ordOperatorProgram}), "app")
 	if code != 0 || strings.TrimSpace(out) != "ord-ok" {
 		t.Fatalf("exit %d, output %q", code, out)
@@ -269,6 +271,7 @@ func TestOrdOperators(t *testing.T) {
 }
 
 func TestOrdOperatorsUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, ordOperatorProgram, san))
 		if code != 0 || strings.TrimSpace(out) != "ord-ok" {
@@ -284,6 +287,7 @@ func TestOrdOperatorsUnderSanitizers(t *testing.T) {
 // The operators mean std/core's Ord wherever they are written: in a package that does not import it, on a type of a
 // package that is not imported either, and next to other traits named Ord.
 func TestOrdOperatorsAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"lib/lib.aster": `import "std/core"
 
@@ -377,6 +381,7 @@ fn main() -> i32 {
 }
 
 func TestOrdOperatorErrors(t *testing.T) {
+	t.Parallel()
 	const ver = `import "std/core"
 struct V { n: i32, s: str }
 impl core.Ord for V { fn cmp(self, other: Self) -> i32 { return self.n.cmp(other.n) } }

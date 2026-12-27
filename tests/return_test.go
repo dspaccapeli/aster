@@ -8,6 +8,7 @@ import (
 )
 
 func TestMissingReturnIsRejected(t *testing.T) {
+	t.Parallel()
 	const want = "can reach its end without returning"
 	cases := []struct{ name, src string }{
 		{"empty body", `fn f() -> i32 {}`},
@@ -78,6 +79,7 @@ fn g() -> i32 {
 }
 
 func TestEveryPathReturns(t *testing.T) {
+	t.Parallel()
 	src := `
 fn by_if(n: i32) -> i32 {
     if n == 0 { return 1 } else if n == 1 { return 2 } else { return 3 }
