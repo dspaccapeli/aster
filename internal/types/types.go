@@ -539,6 +539,16 @@ func ContainsTypeParam(t *Type) bool {
 	return anyType(t, func(x *Type) bool { return x.Kind == KindTypeParam })
 }
 
+// ContainsSelf reports whether t mentions SelfType anywhere (Self, Option<Self>, Slice<Self>, ...).
+func ContainsSelf(t *Type) bool {
+	return anyType(t, func(x *Type) bool { return x.Kind == KindSelf })
+}
+
+// HasSelf reports whether the signature has a `self` receiver as its first parameter.
+func (s *FnSig) HasSelf() bool {
+	return s != nil && len(s.Params) > 0 && s.Params[0].IsSelf
+}
+
 // typeParamKey distinguishes interned types that mention different functions' type parameters, which
 // all have the same display name ("T"). It is empty for types without type parameters.
 func typeParamKey(ts ...*Type) string {

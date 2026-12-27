@@ -223,6 +223,9 @@ func (p *Parser) parsePrefix() ast.ExprID {
 	case lexer.KwSelf:
 		p.advance()
 		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: "self"})
+	case lexer.KwSelfType:
+		p.advance()
+		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: "Self"})
 	case lexer.Ident:
 		p.advance()
 		// Struct literal: Name { field: expr, ... }

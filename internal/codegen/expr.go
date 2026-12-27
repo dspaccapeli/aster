@@ -557,16 +557,25 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr, consumed bool) string 
 		wName := witnessName(tmRef.TypeParam, tmRef.Trait)
 		args := []string{wName}
 		retTmp := ""
-		if tmRef.Method.Return == types.SelfType {
+		if witnessOpaque(tmRef.Method.Return) {
 			retTmp = e.freshTmp("tm")
-			e.preStmts = append(e.preStmts, e.opaqueStorage(tmRef.TypeParam, retTmp))
+			e.preStmts = append(e.preStmts, e.opaqueStorage(e.checked.ExprTypes[eid], retTmp))
 			args = append(args, retTmp)
 		}
-		ids := append([]ast.ExprID{callee.LHS}, ex.Args...)
+		var ids []ast.ExprID
+		if tmRef.Method.HasSelf() {
+			ids = append([]ast.ExprID{callee.LHS}, ex.Args...)
+		} else {
+			ids = ex.Args
+		}
 		args = append(args, e.renderOrdered(ids, func(i int) (string, string) {
 			p := tmRef.Method.Params[i]
-			if i == 0 || p.Type == types.SelfType {
+			if witnessOpaque(p.Type) {
 				return e.renderExpr(ids[i]), "void*"
+			}
+			if p.Type.Kind == types.KindSlice && types.ContainsSelf(p.Type) {
+				argP := types.ParamInfo{Mode: p.Mode, Type: e.checked.ExprTypes[ids[i]]}
+				return e.renderCallArg(ids[i], argP, false), e.cParamType(argP, false)
 			}
 			return e.renderCallArg(ids[i], p, false), e.cParamType(p, false)
 		})...)
