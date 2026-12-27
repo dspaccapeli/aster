@@ -34,7 +34,7 @@ Diagnostics from every front-end stage accumulate in `internal/diag.Bag` with by
 
 | Package | Responsibility |
 | :--- | :--- |
-| `cmd/aster` | CLI entry point (`init`, `build`, `run`, `check`, `test`, `fetch`, `vendor`, `lsp`, `env`) and embedded project templates. |
+| `cmd/aster` | CLI entry point (`init`, `build`, `run`, `check`, `test`, `clean`, `fetch`, `vendor`, `lsp`, `env`) and embedded project templates. |
 | `internal/version` | Single source of truth for the toolchain semantic version (`version.Number`). |
 | `internal/lexer`, `internal/ast`, `internal/parser`, `internal/diag` | Front-end syntax representation, lexing, parsing, and structured diagnostics. |
 | `internal/types` | Type system, type checker, trait/generic instantiation, structural/Sendable analysis, and cross-package interface bridging (`iface_bridge.go`). |

@@ -25,6 +25,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir]")
 	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster clean  [project-dir] [--global]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
 	fmt.Fprintln(w, "  aster vendor [project-dir]")
 	fmt.Fprintln(w, "  aster lsp")
@@ -198,6 +199,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInitCmd(args[1:], stdout, stderr)
 	case "test":
 		return runTestCmd(args[1:], stdout, stderr)
+	case "clean":
+		return runCleanCmd(args[1:], stdout, stderr)
 	case "fetch", "vendor":
 		return runPkgCmd(cmd, args[1:], stdout, stderr)
 	case "lsp":
@@ -371,6 +374,41 @@ func runTestCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if summary.Failed > 0 {
 		return 1
+	}
+	return 0
+}
+
+func runCleanCmd(args []string, stdout, stderr io.Writer) int {
+	var opts driver.CleanOptions
+	for _, arg := range args {
+		switch arg {
+		case "-h", "--help":
+			usage(stdout)
+			return 0
+		case "--global":
+			opts.Global = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				fmt.Fprintf(stderr, "error: unknown flag %q for \"clean\"\n", arg)
+				return 2
+			}
+			if opts.Dir != "" {
+				fmt.Fprintf(stderr, "error: unexpected extra argument %q\n", arg)
+				return 2
+			}
+			opts.Dir = arg
+		}
+	}
+	res, err := driver.Clean(opts)
+	if err != nil {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return 1
+	}
+	if res.LocalRemoved {
+		fmt.Fprintf(stdout, "removed %s\n", res.LocalDir)
+	}
+	if res.GlobalRemoved {
+		fmt.Fprintf(stdout, "removed %s\n", res.GlobalDir)
 	}
 	return 0
 }
