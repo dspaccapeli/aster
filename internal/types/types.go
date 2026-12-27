@@ -337,8 +337,8 @@ type FnSig struct {
 	TypeParams []*Type // non-empty for generic functions, and for methods of a generic struct (its impl's parameters)
 	// For a method of an instance of a generic struct: the generic method, compiled once, and the instance's arguments
 	// for its type parameters.
-	Generic  *FnSig
-	TypeArgs []*Type
+	Generic     *FnSig
+	TypeArgs    []*Type
 	Params      []ParamInfo
 	Return      *Type
 	InferReturn bool // true for a closure whose return type is inferred from its body

@@ -99,7 +99,7 @@ jobs:
         run: shellcheck --shell=sh install.sh
 
   lint:
-    name: Go lint (unused, ineffassign, govet)
+    name: Go lint & repo checks (govet, ineffassign, staticcheck, unparam, unused)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -107,6 +107,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+
+      - name: Parity & hygiene checks
+        run: ./scripts/check.sh
 
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v7
