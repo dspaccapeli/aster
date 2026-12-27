@@ -22,9 +22,13 @@ From now on, `import "@aster/task"` makes the package available as `task`, like 
 
 ## What the lines mean
 
-- A dependency has a name with `@` and says where it comes from: a git repository and a tag, or the `url` of a `.tar.gz` file.
+- A dependency has a name of the form `@org/name` and says where it comes from:
+  - `{ git = "...", tag = "v0.0.4" }` or `{ git = "...", rev = "<commit>" }` for a git repository
+  - `{ url = "https://.../pkg.tar.gz" }` for a `.tar.gz` archive
+  - `{ path = "../other" }` for a local folder on your machine (useful while developing a library alongside an app; not fetched or locked)
+- If a dependency has subfolders with `.aster` files, you can import them too: `import "@org/name/sub"`.
 - `aster fetch` is the only command that downloads anything. `aster build`, `run` and `test` never use the network, and a package can't run code while you build.
-- `fetch` also writes `aster.lock`, with a checksum of each package. Commit it together with `aster.pkg`. If someone changes what is behind the tag, the next `fetch` stops with an error instead of giving you the new code.
+- `fetch` also writes `aster.lock`, with a checksum of each remote package. Commit it together with `aster.pkg`. If someone changes what is behind the tag, the next `fetch` stops with an error instead of giving you the new code.
 - `aster vendor` copies the packages to the folder `vendor/`. Do this if you want to have them in your own repository.
 
 ## `allow_unsafe`
@@ -44,4 +48,4 @@ There is no central list of packages yet. These two are made together with Aster
 
 Before you add a package, look at the [standard library](../reference/std.md). Files, JSON, time and running programs are already there.
 
-To share a package of your own, put it in a git repository with an `aster.pkg` and add a tag.
+To share a package of your own, put an `aster.pkg` at the root of a git repository, place your library's `.aster` files at the root (and in subfolders for any subpackages), and add a git tag.

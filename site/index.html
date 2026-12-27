@@ -97,6 +97,16 @@
   </table>
   <p class="small">Measured on one Linux machine with 2 cores on 25 December 2026, with clang 18, Go 1.27 and Rust 1.100. Go has one kind of build. <a href="https://github.com/dspaccapeli/aster/blob/master/bench/README.md">Run the benchmarks yourself</a>.</p>
 
+  <h2>What else comes in the box</h2>
+  <ul>
+    <li><strong>No derive boilerplate.</strong> Structs and enums get <code>Eq</code>, <code>Hash</code>, <code>Clone</code> and <code>Display</code> automatically whenever their fields have them (<a href="book/learn/traits-and-generics.html">traits and generics</a>).</li>
+    <li><strong>Data-race-free, uncolored concurrency.</strong> No <code>async</code>/<code>await</code>; the compiler infers <code>Sendable</code> and works with OS threads, channels, <code>Mutex</code>, <code>select</code>, and opt-in Go-style tasks in <code>@aster/task</code> (<a href="book/learn/sharing-between-threads.html">sharing between threads</a>).</li>
+    <li><strong>Auditable dependencies.</strong> Zero build scripts, SHA-256 lockfiles, and <code>allow_unsafe</code>: any external package using <code>unsafe</code>, C files, or native libraries fails to build until you approve it (<a href="book/learn/dependencies.html">dependencies</a>).</li>
+    <li><strong>Header-checked C, Rust and Zig interop.</strong> Drop <code>.c</code>/<code>.h</code> files beside your code or link system and prebuilt libraries; the build checks <code>extern "C"</code> signatures against the real C headers (<a href="book/learn/calling-c.html">calling C</a>).</li>
+    <li><strong>Property testing built in.</strong> <code>aster test</code> runs each <code>@test</code> in its own process and includes shrinking property tests with <code>test.check</code> (<a href="book/learn/testing-and-building.html">testing and building</a>).</li>
+    <li><strong>One binary, LSP included.</strong> <code>aster</code> carries the standard library, runtime, package manager and <a href="book/install.html#editor-setup">language server</a> in a single file.</li>
+  </ul>
+
   <h2>Read on</h2>
   <ul>
     <li><a href="book/learn/index.html">Learn Aster in 30 minutes</a>, then go on to real programs and advanced topics</li>

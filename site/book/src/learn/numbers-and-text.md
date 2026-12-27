@@ -1,4 +1,4 @@
-# Numbers and text
+# Numbers, constants and text
 
 *Real programs*
 
@@ -41,7 +41,52 @@ None
 - `_` makes long numbers easier to read. `0x` starts a hexadecimal number, `0b` a binary one and `0o` an octal one.
 - Dividing whole numbers drops the fraction. Dividing one by zero panics.
 - A `u8` ends at 255, so `small + 100` would panic. `checked_add` returns an `Option` instead, and `wrapping_add` starts again from 0. There are `sub` and `mul` versions of both.
-- For single bits there are `&`, `|`, `^`, `<<` and `>>`.
+- For single bits there are `&`, `|`, `^`, `<<`, `>>`, and unary `^x` to invert every bit. Bitwise operators bind tighter than `==`, so `n & 1 == 0` needs no parentheses.
+
+## Constants
+
+`const` names a value that the compiler computes before the program runs. A constant can hold a number, a `bool`, or a `str`, built from literals, operators, casts, and other constants.
+
+```rust
+import "std/io"
+
+const HEADER_BYTES: usize = 16
+const MAX_ITEMS = 4
+const BUFFER_SIZE: usize = HEADER_BYTES + (MAX_ITEMS as usize) * 8
+
+enum Level {
+    Low,
+    Medium,
+    High,
+}
+
+const HIGH_CODE = Level.High as i32
+
+fn label(code: i32) -> str {
+    const LOW_CODE = Level.Low as i32
+    match code {
+        LOW_CODE => return "low",
+        HIGH_CODE => return "high",
+        _ => return "other",
+    }
+}
+
+fn main() {
+    io.println(BUFFER_SIZE)
+    io.println(label(0))
+    io.println(label(2))
+}
+```
+
+```text
+48
+low
+high
+```
+
+- **Unlike a literal, a constant has a fixed type.** `const MAX_ITEMS = 4` is an `i32`, so write `const HEADER_BYTES: usize = 16` when you want a `usize`. A constant whose value doesn't fit its type is a compile error.
+- **Top-level or local.** Outside functions, a constant can be `pub const` (other packages use it as `pkg.NAME`), and top-level constants can refer to each other in any order. Inside a function or block, `const` is local to that block (with no `pub`), can be used in `match` patterns, and can be used inside closures without listing it in `[...]`.
+- **Compile-time only.** A `const` can't read a `let`, `var`, or function parameter. Default values on struct fields (`points: i32 = 0`) follow the same rules: they must be compile-time numbers, `bool`, or `str`.
 
 ## From one type to another
 
@@ -50,12 +95,19 @@ None
 ```rust
 import "std/io"
 
+enum Color {
+    Red,
+    Green,
+    Blue,
+}
+
 fn main() {
     let large = 300
     let negative = -1
     io.println(3.99 as i32)
     io.println(large as u8)
     io.println(negative as u32)
+    io.println(Color.Blue as i32)
 }
 ```
 
@@ -63,9 +115,12 @@ fn main() {
 3
 44
 4294967295
+2
 ```
 
 So when a number comes from outside, compare it before you make it smaller: `if n >= 0 && n <= 255`.
+
+An `enum` whose variants carry no values can also be cast to an integer with `as`, giving its position starting from `0`. You can't cast an integer back to an enum, because not every number is a valid variant; write a `match` instead.
 
 ## Text is bytes
 

@@ -24,8 +24,8 @@ For when you build something that you want to keep. Each page stands on its own,
 
 | Page | Afterwards you can |
 | :--- | :--- |
-| [Packages](packages.md) | split a program into parts |
-| [Numbers and text](numbers-and-text.md) | choose number types, and take text apart |
+| [Packages and project layout](packages.md) | organize a project into packages and files |
+| [Numbers, constants and text](numbers-and-text.md) | choose number types, write constants, and take text apart |
 | [Files, JSON and other programs](files-and-json.md) | write a command-line tool |
 | [Types that sort, compare and look up](your-own-types.md) | sort your own types and use them as keys |
 | [Using other people's packages](dependencies.md) | add a dependency and know what you trust |
