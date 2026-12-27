@@ -186,17 +186,33 @@ func TestPositionsInMultiFilePackages(t *testing.T) {
 }
 
 func TestFileOfAPackageSuggestsTheDirectory(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"app/a.aster": "fn main() -> i32 { return helper() }",
-		"app/b.aster": "fn helper() -> i32 { return 0 }",
+		"app/b.aster": "const ANSWER: i32 = 42\nstruct Point { x: i32 }\ntrait Greet { fn hi(self) -> i32 }\nfn helper() -> i32 { return 0 }\n",
 		"app/c.aster": "fn c() -> i32 { return nowhere() }",
+		"app/d.aster": "fn main() -> i32 { let p = Point { x: ANSWER }\n return p.x }",
+		"app/e.aster": "struct Box { v: i32 }\nimpl Greet for Box { fn hi(self) -> i32 { return self.v } }\nfn main() -> i32 { return 0 }",
+		"app/f.aster": "impl Point { fn get(self) -> i32 { return self.x } }\nfn main() -> i32 { return 0 }",
+		"app/g.aster": "fn use_greet<T: Greet>(x: T) -> i32 { return 0 }\nfn main() -> i32 { return 0 }",
 	})
 	opts := packageOptions(t)
-	err := driver.CheckFile(filepath.Join(root, "app", "a.aster"), opts)
-	if err == nil || !strings.Contains(err.Error(), `note: "helper" is declared in`) || !strings.Contains(err.Error(), "b.aster") {
-		t.Errorf("want a note about b.aster, got: %v", err)
+	for _, tc := range []struct {
+		file, wantName string
+	}{
+		{"a.aster", "helper"},
+		{"d.aster", "Point"},
+		{"e.aster", "Greet"},
+		{"f.aster", "Point"},
+		{"g.aster", "Greet"},
+	} {
+		err := driver.CheckFile(filepath.Join(root, "app", tc.file), opts)
+		wantNote := `note: "` + tc.wantName + `" is declared in`
+		if err == nil || !strings.Contains(err.Error(), wantNote) || !strings.Contains(err.Error(), "b.aster") {
+			t.Errorf("%s: want %q mentioning b.aster, got: %v", tc.file, wantNote, err)
+		}
 	}
-	err = driver.CheckFile(filepath.Join(root, "app", "c.aster"), opts)
+	err := driver.CheckFile(filepath.Join(root, "app", "c.aster"), opts)
 	if err == nil || strings.Contains(err.Error(), "note:") {
 		t.Errorf("want an error without a note, got: %v", err)
 	}

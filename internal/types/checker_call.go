@@ -357,6 +357,7 @@ func (c *Checker) checkFreeCall(eid ast.ExprID, e, callee ast.Expr) *Type {
 		c.checked.PkgFnCalls[eid] = sig
 	}
 	if !ok {
+		c.recordUndefined(callee.Text)
 		switch callee.Text {
 		case "println", "print", "eprintln", "eprint":
 			c.diags.Add(callee.Span, "undefined function %q; did you mean io.%s? Add: import \"std/io\"", callee.Text, callee.Text)

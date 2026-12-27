@@ -59,6 +59,13 @@ func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
 	return CheckWithImports("main", file, nil, nil, diags)
 }
 
+func (c *Checker) recordUndefined(name string) {
+	if name == "" || slices.Contains(c.checked.UndefinedNames, name) {
+		return
+	}
+	c.checked.UndefinedNames = append(c.checked.UndefinedNames, name)
+}
+
 // CheckWithImports checks a package against the interfaces of its imports, by alias. The source of imported
 // generic structs is added to fs.
 func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.Interface, fs *diag.FileSet, diags *diag.Bag) *CheckedFile {

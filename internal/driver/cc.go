@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -147,17 +146,44 @@ func (cfg CCConfig) hasMacroPrefixMap() bool {
 	return ok
 }
 
-var versionRE = regexp.MustCompile(`\b(\d+)\.\d+\.\d+`)
+func isWordChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
 
-// llvmMajor finds the major version in `clang --version` or `ld.lld --version` output, such as 18 in
+func scanDigits(s string, i int) int {
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		i++
+	}
+	return i
+}
+
+// llvmMajor finds the major version in `clang --version`, `gcc --version`, or `ld.lld --version` output, such as 18 in
 // "Ubuntu clang version 18.1.3" or "LLD 18.1.3 (compatible with GNU linkers)". It returns 0 when there is none.
 func llvmMajor(versionOutput string) int {
-	m := versionRE.FindStringSubmatch(versionOutput)
-	if m == nil {
-		return 0
+	for i := 0; i < len(versionOutput); i++ {
+		if versionOutput[i] < '0' || versionOutput[i] > '9' {
+			continue
+		}
+		if i > 0 && isWordChar(versionOutput[i-1]) {
+			continue
+		}
+		endMajor := scanDigits(versionOutput, i)
+		if endMajor >= len(versionOutput) || versionOutput[endMajor] != '.' {
+			i = endMajor - 1
+			continue
+		}
+		endMinor := scanDigits(versionOutput, endMajor+1)
+		if endMinor == endMajor+1 || endMinor >= len(versionOutput) || versionOutput[endMinor] != '.' {
+			continue
+		}
+		endPatch := scanDigits(versionOutput, endMinor+1)
+		if endPatch == endMinor+1 {
+			continue
+		}
+		n, _ := strconv.Atoi(versionOutput[i:endMajor])
+		return n
 	}
-	n, _ := strconv.Atoi(m[1])
-	return n
+	return 0
 }
 
 // lto returns the link-time optimization mode of the configuration.

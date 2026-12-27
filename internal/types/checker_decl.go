@@ -263,6 +263,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		}
 		tr := c.lookupTrait(d.TraitName)
 		if tr == nil {
+			c.recordUndefined(d.TraitName)
 			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
 			return
 		}
@@ -296,6 +297,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		}
 	}
 	if !ok {
+		c.recordUndefined(d.Name)
 		c.diags.Add(d.Span, "impl target type %q not found", d.Name)
 		return
 	}
@@ -326,6 +328,7 @@ func (c *Checker) addTypeParams(tps []ast.TypeParam, first int) []*Type {
 			if tr := c.lookupTrait(b); tr != nil {
 				bounds = append(bounds, tr)
 			} else {
+				c.recordUndefined(b)
 				c.diags.Add(tp.Span, "unknown trait bound %q", b)
 			}
 		}
@@ -365,6 +368,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 	if d.TraitName != "" && d.TraitName != "Drop" {
 		tr := c.lookupTrait(d.TraitName)
 		if tr == nil {
+			c.recordUndefined(d.TraitName)
 			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
 			return
 		}
@@ -645,6 +649,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if t, ok := c.lookupNamedType(te.Name); ok {
 		return t
 	}
+	c.recordUndefined(te.Name)
 	c.diags.Add(te.Span, "unknown type %q", te.Name)
 	return Invalid
 }
