@@ -234,7 +234,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	toks := lexer.Scan(src.file, diags)
 	astFile := parser.Parse(src.file.ID, toks, diags)
 	if diags.HasErrors() {
-		return nil, errors.New(diags.Format(src.fs))
+		return nil, errors.New(diags.FormatErrors(src.fs))
 	}
 	usesUnsafe, unsafeReason := detectUnsafe(p, astFile, src.fs)
 
@@ -250,11 +250,11 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	}
 	checked := types.CheckWithImports(p.ImportPath, astFile, imports, src.fs, diags)
 	if diags.HasErrors() {
-		return nil, &checkError{msg: diags.Format(src.fs), undefined: checked.UndefinedNames}
+		return nil, &checkError{msg: diags.FormatErrors(src.fs), undefined: checked.UndefinedNames}
 	}
 	drops := borrow.Check(checked, diags)
 	if diags.HasErrors() {
-		return nil, errors.New(diags.Format(src.fs))
+		return nil, errors.New(diags.FormatErrors(src.fs))
 	}
 	iface := types.BuildInterface(p.ImportPath, checked, src.fs)
 	setDeps(iface, ifaces)

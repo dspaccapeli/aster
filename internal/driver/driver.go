@@ -110,7 +110,7 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 	toks := lexer.Scan(f, diags)
 	astFile := parser.Parse(f.ID, toks, diags)
 	if diags.HasErrors() {
-		return "", diags.Format(fs), errors.New("syntax error")
+		return "", diags.FormatErrors(fs), errors.New("syntax error")
 	}
 
 	stdDir, err := findStdDir(filename, Options{})
@@ -123,12 +123,12 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 	}
 	checked := types.CheckWithImports("main", astFile, map[string]*pkg.Interface{types.PreludeAlias: prelude}, fs, diags)
 	if diags.HasErrors() {
-		return "", diags.Format(fs), errors.New("type error")
+		return "", diags.FormatErrors(fs), errors.New("type error")
 	}
 
 	drops := borrow.Check(checked, diags)
 	if diags.HasErrors() {
-		return "", diags.Format(fs), errors.New("borrow error")
+		return "", diags.FormatErrors(fs), errors.New("borrow error")
 	}
 
 	cSrc := codegen.EmitC11("main", fs, checked, drops)
