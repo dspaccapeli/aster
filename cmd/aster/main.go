@@ -21,10 +21,10 @@ const cliVersion = "aster v" + version.Number
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  aster init   [name]")
-	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
-	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
+	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir]")
-	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
 	fmt.Fprintln(w, "  aster clean  [project-dir] [--global]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
 	fmt.Fprintln(w, "  aster vendor [project-dir]")
@@ -37,8 +37,10 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "Build profiles (build, run and test):")
 	fmt.Fprintln(w, "  dev (default)  fast to build. Your packages: -O0 -g. std and dependencies, built once per machine")
 	fmt.Fprintln(w, "                 and cached: -O2. Only what changed is recompiled; an unchanged program is not relinked.")
-	fmt.Fprintln(w, "  --release      fast to run. -O2 everywhere plus link-time optimization across packages: ThinLTO with a")
-	fmt.Fprintln(w, "                 cache (clang with lld, or Apple's linker), full LTO without lld, gcc's LTO with gcc.")
+	fmt.Fprintln(w, "  --release      fast to run. -O2 everywhere, with per-type generic specializations and small std/ helpers")
+	fmt.Fprintln(w, "                 inlined in headers, without LTO so builds stay fast.")
+	fmt.Fprintln(w, "  --lto          with --release: enable link-time optimization across packages (ThinLTO with a cache")
+	fmt.Fprintln(w, "                 for clang+lld/Apple ld64, full LTO without lld, gcc's LTO with gcc).")
 	fmt.Fprintln(w, "  --debug-std    dev, for work on std: compile std and dependencies like your packages, -O0 -g, from where their")
 	fmt.Fprintln(w, "                 files are and into the project's own cache. Debuggers then lead to the std you edit.")
 	fmt.Fprintln(w, "  --timings      print where the build's time went: Aster to C, C to objects, and linking.")
@@ -65,7 +67,7 @@ func reportBuild(w io.Writer, rep *driver.BuildReport, timings bool) {
 	switch {
 	case !rep.Linked:
 		fmt.Fprintf(w, "  link           %s   skipped: up to date\n", ms(rep.Link))
-	case strings.HasPrefix(rep.Profile, "release"):
+	case strings.Contains(rep.Profile, "LTO"):
 		fmt.Fprintf(w, "  link           %s   includes link-time optimization and code generation\n", ms(rep.Link))
 	default:
 		fmt.Fprintf(w, "  link           %s\n", ms(rep.Link))
@@ -93,6 +95,10 @@ func flagValue(args []string, i *int, name string) (value string, ok bool, err e
 func parseBuildFlag(args []string, i *int, opts *driver.Options) (ok bool, err error) {
 	if args[*i] == "--release" {
 		opts.Release = true
+		return true, nil
+	}
+	if args[*i] == "--lto" {
+		opts.LTO = true
 		return true, nil
 	}
 	if args[*i] == "--debug-std" {

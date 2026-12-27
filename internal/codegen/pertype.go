@@ -325,6 +325,7 @@ func (e *Emitter) genericDef(sig *types.FnSig, linkage string, body func()) {
 	g := e.generics[sym]
 	saved := e.gen
 	e.gen = g
+	liftedBefore := e.lifted.Len()
 	text := e.aside(body)
 	e.gen = saved
 	var fns []string
@@ -338,13 +339,18 @@ func (e *Emitter) genericDef(sig *types.FnSig, linkage string, body func()) {
 		bodyParams += fmt.Sprintf(", AsterFn _f%d", i)
 	}
 	proto := fmt.Sprintf("%s %s_body(%s, %s)", ret, sym, bodyParams, strings.Join(params, ", "))
-	if linkage == "" {
-		fmt.Fprintf(&e.bodyProtos, "%s;\n", proto)
+	if e.canInlineBodyInStdHeader(text, liftedBefore) {
+		fmt.Fprintf(&e.bodyProtos, "static ASTER_BODY %s;\n", proto)
+		fmt.Fprintf(&e.bodyDefs, "static ASTER_BODY %s {\n    (void)_fn;\n%s}\n\n", proto, stripLineDirectives(text))
+	} else {
+		if linkage == "" {
+			fmt.Fprintf(&e.bodyProtos, "%s;\n", proto)
+		}
+		e.line("%sASTER_BODY %s {", linkage, proto)
+		e.line("    (void)_fn;")
+		e.sb.WriteString(text)
+		e.line("}")
 	}
-	e.line("%sASTER_BODY %s {", linkage, proto)
-	e.line("    (void)_fn;")
-	e.sb.WriteString(text)
-	e.line("}")
 	e.sb.WriteString(fnTable(sym, fns))
 	e.line("%s%s %s(%s) {", linkage, ret, sym, strings.Join(params, ", "))
 	e.line("    %s%s_body(%s, %s);", returning(ret), sym, fnArgs(sym, fns), strings.Join(names, ", "))

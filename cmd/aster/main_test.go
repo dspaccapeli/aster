@@ -48,8 +48,11 @@ func TestCLIParseArgsFlexibleAndValidated(t *testing.T) {
 			t.Fatalf("%s: target=%q, err=%v", cmd, target, err)
 		}
 	}
-	if target, opts, _, err := parseArgs("build", []string{"--release"}); err != nil || target != "." || !opts.Release {
+	if target, opts, _, err := parseArgs("build", []string{"--release"}); err != nil || target != "." || !opts.Release || opts.LTO {
 		t.Fatalf("build --release: target=%q opts=%+v err=%v", target, opts, err)
+	}
+	if target, opts, _, err := parseArgs("build", []string{"--release", "--lto"}); err != nil || target != "." || !opts.Release || !opts.LTO {
+		t.Fatalf("build --release --lto: target=%q opts=%+v err=%v", target, opts, err)
 	}
 	if target, opts, _, err := parseArgs("run", []string{"--", "--flag", "arg1"}); err != nil || target != "." || strings.Join(opts.Args, " ") != "--flag arg1" {
 		t.Fatalf("run -- args: target=%q args=%v err=%v", target, opts.Args, err)

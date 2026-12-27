@@ -30,6 +30,7 @@ type Options struct {
 	GlobalCacheDir string // shared machine-wide cache for std/*, runtime/, and locked deps
 	Output         string
 	Release        bool
+	LTO            bool
 	CC             string
 	Sanitizer      string
 	// DebugStd is for work on std: it is compiled like the project's own packages, and so are dependencies and the runtime.
@@ -316,6 +317,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	if opts.DebugStd && opts.Release {
 		return nil, errors.New("--debug-std is for dev builds, so it cannot be combined with --release")
 	}
+	if opts.LTO && !opts.Release {
+		return nil, errors.New("--lto is for release builds, so it must be combined with --release")
+	}
 	baseCacheDir := opts.CacheDir
 	if baseCacheDir == "" {
 		baseCacheDir = filepath.Join(dir, ".aster-cache")
@@ -326,6 +330,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 
 	ccCfg := ResolveCC(opts.CC)
 	ccCfg.Release = opts.Release
+	ccCfg.LTO = opts.LTO
 	ccCfg.Sanitizer = opts.Sanitizer
 	ccCfg.DebugStd = opts.DebugStd
 
@@ -509,7 +514,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		}
 		src.fs.Rename(files, p.Files)
 
-		perType := ccCfg.lto() != ltoNone // only link-time optimization can make use of versions per type
+		perType := opts.Release
 		var headerC, sourceC string
 		if isMain && opts.TestMode {
 			headerC, sourceC = codegen.EmitTestPackage(p, cp.iface, perType, tracer, src.fs, cp.checked, cp.drops)
