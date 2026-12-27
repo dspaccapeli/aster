@@ -55,12 +55,16 @@ func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, warnWriter io.Wr
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return err
 		}
-		if warnWriter != nil && p.SourceBase == "" && cp.warnings != "" {
-			_, _ = io.WriteString(warnWriter, cp.warnings)
-		}
+		writeWarnings(warnWriter, p, cp.warnings)
 		ifaces[p.ImportPath] = cp.iface
 	}
 	return nil
+}
+
+func writeWarnings(w io.Writer, p *pkg.Package, warnings string) {
+	if w != nil && p.SourceBase == "" && warnings != "" {
+		_, _ = io.WriteString(w, warnings)
+	}
 }
 
 func resolveGlobalCacheDir(opts Options) string {

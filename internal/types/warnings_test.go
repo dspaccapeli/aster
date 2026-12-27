@@ -100,6 +100,17 @@ fn main() {
 	}
 }
 
+func TestImportUsedOnlyInTraitBound(t *testing.T) {
+	traits := buildIface(t, "traits", "pub trait Value { fn value(self) -> i32 }\n")
+	fs, diags := checkWithBag(`
+import "traits"
+fn get<T: traits.Value>(x: T) -> i32 { return x.value() }
+`, map[string]*pkg.Interface{"traits": traits})
+	if diags.HasErrors() || diags.HasWarnings() {
+		t.Fatalf("unexpected diagnostics:\n%s", diags.Format(fs))
+	}
+}
+
 func TestTypeCheckerSecondaryLabels(t *testing.T) {
 	t.Run("redefinition", func(t *testing.T) {
 		src := `

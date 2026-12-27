@@ -9,20 +9,17 @@ import (
 	"aster-lang/internal/types"
 )
 
-type varState int
-
-const (
-	stateAlive varState = iota
-	stateMoved
-)
+type varState struct {
+	moved   bool
+	movedAt diag.Span
+}
 
 type varSlot struct {
+	varState
 	name    string
 	typ     *types.Type
-	owned   bool // true for locals & sink params; false for plain (read-only) and inout params
-	isInout bool // true for inout params (must drop old value on reassignment)
-	state   varState
-	movedAt diag.Span
+	owned   bool   // true for locals & sink params; false for plain (read-only) and inout params
+	isInout bool   // true for inout params (must drop old value on reassignment)
 	dropAs  string // a pending move of the variable with this name (see temps.go); name is empty
 	element bool   // a for loop's variable, borrowed from the container
 	payload bool   // a payload bound by a match that borrows the matched value
@@ -106,7 +103,6 @@ func (c *checker) define(name string, typ *types.Type, owned bool, isInout bool)
 		typ:     typ,
 		owned:   owned,
 		isInout: isInout,
-		state:   stateAlive,
 	})
 }
 
@@ -126,7 +122,7 @@ func (c *checker) snapshot() map[*varSlot]varState {
 	m := make(map[*varSlot]varState)
 	for _, sc := range c.scopes {
 		for _, sl := range sc.slots {
-			m[sl] = sl.state
+			m[sl] = sl.varState
 		}
 	}
 	return m
@@ -134,23 +130,40 @@ func (c *checker) snapshot() map[*varSlot]varState {
 
 func (c *checker) restore(snap map[*varSlot]varState) {
 	for sl, st := range snap {
-		sl.state = st
+		sl.varState = st
 	}
 }
 
-// disagreeing returns the variables of snapshot first whose state is not the same in all the others, in declaration
-// order, so that errors about them always come out in that order.
-func (c *checker) disagreeing(first map[*varSlot]varState, others ...map[*varSlot]varState) []*varSlot {
-	var slots []*varSlot
+type moveConflict struct {
+	name           string
+	movedAt        diag.Span
+	initiallyMoved bool
+}
+
+// Compare liveness in declaration order. Different paths may move the same value at different sites.
+func (c *checker) disagreeing(first map[*varSlot]varState, others ...map[*varSlot]varState) []moveConflict {
+	var conflicts []moveConflict
 	for _, sc := range c.scopes {
 		for _, sl := range sc.slots {
 			st, ok := first[sl]
-			if ok && slices.ContainsFunc(others, func(snap map[*varSlot]varState) bool { return snap[sl] != st }) {
-				slots = append(slots, sl)
+			if !ok {
+				continue
+			}
+			for _, snap := range others {
+				other := snap[sl]
+				if st.moved == other.moved {
+					continue
+				}
+				movedAt := st.movedAt
+				if other.moved {
+					movedAt = other.movedAt
+				}
+				conflicts = append(conflicts, moveConflict{sl.name, movedAt, st.moved})
+				break
 			}
 		}
 	}
-	return slots
+	return conflicts
 }
 
 // ownsDrops reports whether a variable of type t that owns its value has something to drop. A slice is a view, and the only
@@ -165,7 +178,7 @@ func (c *checker) collectDropsFrom(minScope int) []DropOp {
 		sc := c.scopes[sIdx]
 		for i := len(sc.slots) - 1; i >= 0; i-- {
 			sl := sc.slots[i]
-			if sl.owned && sl.state == stateAlive && ownsDrops(sl.typ) {
+			if sl.owned && !sl.moved && ownsDrops(sl.typ) {
 				ops = append(ops, DropOp{Name: sl.dropName(), Type: sl.typ})
 			}
 		}
@@ -446,10 +459,10 @@ func (c *checker) checkAssign(sid ast.StmtID, s ast.Stmt) {
 		return
 	}
 	if sl, _ := c.lookup(tgt.Text); sl != nil {
-		if (sl.owned || sl.isInout) && sl.state == stateAlive && sl.typ.NeedsDrop() {
+		if (sl.owned || sl.isInout) && !sl.moved && sl.typ.NeedsDrop() {
 			c.plan.AssignDrops[sid] = true
 		}
-		sl.state = stateAlive
+		sl.varState = varState{}
 	}
 }
 
@@ -482,7 +495,7 @@ func (c *checker) checkLoopBody(s ast.Stmt, before map[*varSlot]varState) {
 		paths = append(paths, c.snapshot())
 	}
 	for _, sl := range c.disagreeing(before, paths...) {
-		if before[sl] == stateAlive {
+		if !sl.initiallyMoved {
 			c.diags.Add(sl.movedAt, "cannot move variable %q defined outside loop, unless this path returns: the loop, or the code after it, may still use it", sl.name)
 			continue
 		}

@@ -72,14 +72,13 @@ func (c *checker) moveIdent(e ast.Expr) {
 		c.diags.Add(e.Span, "cannot move out of borrowed parameter %q", e.Text)
 		return
 	}
-	if sl.state == stateMoved {
+	if sl.moved {
 		c.diags.Add(e.Span, "use of moved value %q", e.Text).
 			Label(sl.movedAt, "value moved here")
 		return
 	}
 	c.noteWrite(sl, accessPath{root: e.Text, span: e.Span}, c.moveOwner, "move", e.Span)
-	sl.state = stateMoved
-	sl.movedAt = e.Span
+	sl.varState = varState{moved: true, movedAt: e.Span}
 }
 
 // checkRead checks an expression in a borrowing/non-moving position. A value it creates is a temporary.
@@ -101,7 +100,7 @@ func (c *checker) visit(eid ast.ExprID) {
 	e := c.file.Exprs[eid]
 	switch e.Kind {
 	case ast.ExprIdent:
-		if sl, _ := c.lookup(e.Text); sl != nil && sl.state == stateMoved {
+		if sl, _ := c.lookup(e.Text); sl != nil && sl.moved {
 			c.diags.Add(e.Span, "use of moved value %q", e.Text).
 				Label(sl.movedAt, "value moved here")
 		}
@@ -175,7 +174,7 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 		return
 	}
 	for _, cp := range info.Captures {
-		if sl, _ := c.lookup(cp.Name); sl != nil && sl.state == stateMoved && (!cp.Sink || copied(cp.Type)) {
+		if sl, _ := c.lookup(cp.Name); sl != nil && sl.moved && (!cp.Sink || copied(cp.Type)) {
 			c.diags.Add(cp.Span, "closure captures %q, which has been moved", cp.Name).
 				Label(sl.movedAt, "value moved here")
 		}
@@ -416,7 +415,7 @@ func (c *checker) checkSinkMark(e ast.Expr, i int, fnName string) {
 		if marked {
 			c.diags.Add(arg.Span, "argument %d to %q is a new value, not a variable: write it without 'sink'", i+1, fnName)
 		}
-	case !marked && sl.state == stateMoved && arg.Span.Start <= sl.movedAt.Start && sl.movedAt.End <= arg.Span.End:
+	case !marked && sl.moved && arg.Span.Start <= sl.movedAt.Start && sl.movedAt.End <= arg.Span.End:
 		write := "sink " + path.root
 		for ; arg.Kind == ast.ExprTry; arg = c.file.Exprs[arg.LHS] {
 			write += "?"

@@ -170,9 +170,9 @@ func (c *checker) tryExitDrops(e ast.Expr, slot *varSlot) []DropOp {
 		c.diags.Add(e.Span, "`?` would move the error out of %s, which is only borrowed here", what)
 		return nil
 	}
-	saved := base.state
-	base.state = stateMoved
+	saved := base.moved
+	base.moved = true
 	ops := c.collectDropsFrom(c.fnBase)
-	base.state = saved
+	base.moved = saved
 	return ops
 }

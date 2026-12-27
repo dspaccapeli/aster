@@ -4,11 +4,41 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"aster-lang/internal/driver"
 )
+
+func TestCachedBuildEmitsWarnings(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.aster")
+	if err := os.WriteFile(src, []byte("fn main() { let unused = 42 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var warnings bytes.Buffer
+	opts := driver.Options{
+		GlobalCacheDir: filepath.Join(dir, "global"),
+		Output:         filepath.Join(dir, "app"),
+		WarnWriter:     &warnings,
+	}
+	if _, err := driver.BuildFileReport(src, opts); err != nil {
+		t.Fatal(err)
+	}
+	want := warnings.String()
+	if !strings.Contains(want, `warning: unused variable "unused"`) {
+		t.Fatalf("missing warning on first build: %q", want)
+	}
+	warnings.Reset()
+	report, err := driver.BuildFileReport(src, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(report.Cached, filepath.Base(dir)) || warnings.String() != want {
+		t.Fatalf("cached packages %v, warnings %q, want cached entry package with %q", report.Cached, warnings.String(), want)
+	}
+}
 
 func TestCheckFileEmitsWarnings(t *testing.T) {
 	dir := t.TempDir()

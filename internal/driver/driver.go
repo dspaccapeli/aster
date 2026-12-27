@@ -80,11 +80,13 @@ type pkgMeta struct {
 	IsTest         bool              `json:"is_test,omitempty"`
 	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
 	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
+	Warnings       string            `json:"warnings,omitempty"`
 	CInputs        *cInputs          `json:"c_inputs,omitempty"`
 }
 
 // identity is what a package's objects were built from: its sources, its dependencies' interfaces and the toolchain.
 func (m pkgMeta) identity() string {
+	m.Warnings = ""           // Diagnostics are output, not inputs to the linker.
 	b, err := json.Marshal(m) // deterministic: struct fields in order, map keys sorted
 	if err != nil {
 		panic(err)
@@ -477,6 +479,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 					ifaceHashes[p.ImportPath] = meta.IfaceHash
 					objFiles = appendPkgObjects(objFiles, meta.identity(), objPath, cObjPaths)
 					report.Cached = append(report.Cached, p.ImportPath)
+					writeWarnings(opts.WarnWriter, p, meta.Warnings)
 					continue
 				}
 			}
@@ -490,9 +493,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
 		}
-		if opts.WarnWriter != nil && p.SourceBase == "" && cp.warnings != "" {
-			_, _ = io.WriteString(opts.WarnWriter, cp.warnings)
-		}
+		writeWarnings(opts.WarnWriter, p, cp.warnings)
 
 		for _, t := range cp.iface.Templates {
 			for i := range t.Source {
@@ -574,6 +575,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			IsTest:         isMain && opts.TestMode,
 			UsesUnsafe:     cp.usesUnsafe,
 			UnsafeReason:   cp.unsafeReason,
+		}
+		if p.SourceBase == "" {
+			meta.Warnings = cp.warnings
 		}
 		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles), reliableDeps: true}
 		cFlags := slices.Concat(libCflags, cNameFlags(ccCfg, p))

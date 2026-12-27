@@ -69,7 +69,7 @@ func (c *checker) takeTemps(mark int) []DropOp {
 	top := c.scopes[len(c.scopes)-1]
 	var ops []DropOp
 	for i := len(top.slots) - 1; i >= mark; i-- {
-		if sl := top.slots[i]; sl.state == stateAlive {
+		if sl := top.slots[i]; !sl.moved {
 			ops = append(ops, DropOp{Name: sl.dropName(), Type: sl.typ})
 		}
 	}
@@ -143,7 +143,7 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 		pending = append(pending, c.addTemp(op.expr))
 	}
 	for _, p := range pending {
-		p.state = stateMoved
+		p.moved = true
 	}
 	if len(elements) > 0 {
 		kept := c.holds[:0:0]

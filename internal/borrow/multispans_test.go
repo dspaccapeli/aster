@@ -78,6 +78,46 @@ fn main() {
 			},
 		},
 		{
+			name: "use after move points to the branch that reaches the use",
+			src: `struct Box { v: i32 }
+fn consume(sink b: Box) {}
+fn read(b: Box) {}
+fn main() {
+    let b = Box { v: 1 }
+    if true {
+        consume(sink b)
+    } else {
+        consume(sink b)
+        return
+    }
+    read(b)
+}
+`,
+			want: []string{
+				`error: use of moved value "b"`,
+				`test.aster:7:22: note: value moved here`,
+			},
+		},
+		{
+			name: "conditional move points to the branch that leaves the value moved",
+			src: `struct Box { v: i32 }
+fn consume(sink b: Box) {}
+fn main() {
+    var b = Box { v: 1 }
+    if true {
+        consume(sink b)
+    } else {
+        consume(sink b)
+        b = Box { v: 2 }
+    }
+}
+`,
+			want: []string{
+				`error: conditional move: variable "b" is moved in only one branch of if/else`,
+				`test.aster:6:22: note: value moved here`,
+			},
+		},
+		{
 			name: "mutation inside borrowing match arm shows match",
 			src: `
 struct Box { v: i32 }
