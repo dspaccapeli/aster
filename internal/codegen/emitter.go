@@ -266,7 +266,7 @@ func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
 func (e *Emitter) dropProtos(ts []*types.Type) {
 	for _, t := range ts {
 		if t.NeedsDrop() && (!t.Pub || t.PkgPath != e.pkgName) && !types.ContainsTypeParam(t) {
-			e.line("static void %s(%s* self);", mangleDrop(e.pkgName, t.Name), e.cType(t, false))
+			e.line("static ASTER_UNUSED void %s(%s* self);", mangleDrop(e.pkgName, t.Name), e.cType(t, false))
 		}
 	}
 }
@@ -276,12 +276,13 @@ func (e *Emitter) emitDropHelpers(ts []*types.Type, exportPub bool) {
 		if !t.NeedsDrop() || types.ContainsTypeParam(t) {
 			continue
 		}
-		linkage := "static "
+		linkage := "static ASTER_UNUSED "
 		if exportPub && t.Pub && t.PkgPath == e.pkgName {
 			linkage = ""
 		}
 		e.line("%svoid %s(%s* self) {", linkage, mangleDrop(e.pkgName, t.Name), e.cType(t, false))
 		e.indent++
+		e.line("(void)self;")
 		if t.HasDrop && t.DropFn != nil {
 			e.line("%s(self);", e.fnCSymbol(t.DropFn))
 		}
@@ -487,8 +488,12 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 			e.ptrParams[p.Name] = true
 		}
 	}
+	_, _, names := e.fnParts(sig, false)
 	body := func() {
 		e.indent++
+		for _, name := range names {
+			e.line("(void)%s;", name)
+		}
 		e.withDescriptors(func() {
 			// The body is a block of its own, so a local may reuse a parameter's name, as in Aster.
 			e.writeIndent()

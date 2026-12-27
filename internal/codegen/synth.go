@@ -36,10 +36,14 @@ func private(impl *types.TraitImpl) bool {
 }
 
 func (e *Emitter) emitSynthesizedMethod(impl *types.TraitImpl, sig *types.FnSig, linkage string) {
+	_, _, names := e.fnParts(sig, false)
 	e.sb.WriteString(linkage)
 	e.emitFnProto(sig, false)
 	e.sb.WriteString(" {\n")
 	e.indent++
+	for _, name := range names {
+		e.line("(void)%s;", name)
+	}
 	switch impl.Trait.Name {
 	case "Eq":
 		e.emitSynthEq(impl.Target)
@@ -451,8 +455,12 @@ func (e *Emitter) emitInferredGeneric(header bool) {
 // whose type mentions a type parameter is reached through the descriptor, and every part's method is called through its
 // witness table.
 func (e *Emitter) emitInferredMethod(tm *types.Template, gi *types.GenericImpl, g *types.FnSig, linkage string) {
+	_, _, names := e.fnParts(g, false)
 	e.genericDef(g, linkage, func() {
 		e.indent++
+		for _, name := range names {
+			e.line("(void)%s;", name)
+		}
 		e.tparams = gi.Params
 		e.withDescriptors(func() { e.inferredBody(tm, gi, g) })
 		e.tparams = nil

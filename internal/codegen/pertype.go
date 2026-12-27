@@ -250,12 +250,17 @@ func (e *Emitter) genericDecl(sig *types.FnSig) string {
 	sym := e.fnCSymbol(sig)
 	ret, params, names := e.fnParts(sig, false)
 	list := strings.Join(params, ", ")
+	hc := e.hiddenCount(sig)
+	var unusedHidden strings.Builder
+	for _, n := range names[:hc] {
+		fmt.Fprintf(&unusedHidden, "(void)%s; ", n)
+	}
 	args := ""
-	for _, n := range names[e.hiddenCount(sig):] {
+	for _, n := range names[hc:] {
 		args += ", " + n
 	}
-	return fmt.Sprintf("%s %s(%s);\n#define %s_SIG(name) %s name(%s)\n#define %s_DO(...) %s%s_body(__VA_ARGS__%s)\n",
-		ret, sym, list, sym, ret, list, sym, returning(ret), sym, args)
+	return fmt.Sprintf("%s %s(%s);\n#define %s_SIG(name) %s name(%s)\n#define %s_DO(...) %s%s%s_body(__VA_ARGS__%s)\n",
+		ret, sym, list, sym, ret, list, sym, unusedHidden.String(), returning(ret), sym, args)
 }
 
 func returning(ret string) string {
@@ -337,6 +342,7 @@ func (e *Emitter) genericDef(sig *types.FnSig, linkage string, body func()) {
 		fmt.Fprintf(&e.bodyProtos, "%s;\n", proto)
 	}
 	e.line("%sASTER_BODY %s {", linkage, proto)
+	e.line("    (void)_fn;")
 	e.sb.WriteString(text)
 	e.line("}")
 	e.sb.WriteString(fnTable(sym, fns))
