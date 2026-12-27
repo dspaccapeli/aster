@@ -25,6 +25,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir]")
 	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster fmt    [file.aster|dir|./...] [--check] [--list] [--stdout]")
 	fmt.Fprintln(w, "  aster clean  [project-dir] [--global]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
 	fmt.Fprintln(w, "  aster vendor [project-dir]")
@@ -199,6 +200,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInitCmd(args[1:], stdout, stderr)
 	case "test":
 		return runTestCmd(args[1:], stdout, stderr)
+	case "fmt":
+		return runFmtCmd(args[1:], os.Stdin, stdout, stderr)
 	case "clean":
 		return runCleanCmd(args[1:], stdout, stderr)
 	case "fetch", "vendor":
