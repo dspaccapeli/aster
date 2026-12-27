@@ -13,11 +13,27 @@ import (
 )
 
 func (c *Checker) pushScope() {
-	c.scopes = append(c.scopes, make(map[string]localVar))
+	c.scopes = append(c.scopes, make(map[string]*localVar))
 }
 
 func (c *Checker) popScope() {
+	top := c.scopes[len(c.scopes)-1]
 	c.scopes = c.scopes[:len(c.scopes)-1]
+	if c.diags.HasErrors() {
+		return
+	}
+	var unused []*localVar
+	for _, v := range top {
+		if v.checkUnused && !v.used && v.typ != Invalid && !strings.HasPrefix(v.name, "_") {
+			unused = append(unused, v)
+		}
+	}
+	slices.SortFunc(unused, func(a, b *localVar) int {
+		return a.span.Start - b.span.Start
+	})
+	for _, v := range unused {
+		c.diags.Warn(v.span, "unused variable %q", v.name)
+	}
 }
 
 func (c *Checker) defineVar(name string, v localVar) {
@@ -25,11 +41,14 @@ func (c *Checker) defineVar(name string, v localVar) {
 		return
 	}
 	top := c.scopes[len(c.scopes)-1]
-	if _, exists := top[name]; exists {
-		c.diags.Add(v.span, "redefinition of variable %q in the same scope", name)
+	if prev, exists := top[name]; exists {
+		c.diags.Add(v.span, "redefinition of variable %q in the same scope", name).
+			Label(prev.span, "previous definition of %q here", name)
 		return
 	}
-	top[name] = v
+	v.name = name
+	lv := v
+	top[name] = &lv
 }
 
 func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
@@ -102,9 +121,10 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		}
 		c.checked.StmtTypes[sid] = finalType
 		c.defineVar(s.Name, localVar{
-			typ:     finalType,
-			mutable: s.Kind == ast.StmtVar,
-			span:    s.Span,
+			typ:         finalType,
+			mutable:     s.Kind == ast.StmtVar,
+			span:        s.Span,
+			checkUnused: true,
 		})
 
 	case ast.StmtConst:
@@ -112,7 +132,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		if s.Type != ast.NoType {
 			if want = c.resolveType(s.Type); want == Invalid {
 				c.checked.StmtTypes[sid] = Invalid
-				c.defineVar(s.Name, localVar{typ: Invalid, isConst: true, span: s.Span})
+				c.defineVar(s.Name, localVar{typ: Invalid, isConst: true, span: s.Span, checkUnused: true})
 				return
 			}
 		}
@@ -123,10 +143,11 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		}
 		c.checked.StmtTypes[sid] = t
 		c.defineVar(s.Name, localVar{
-			typ:      t,
-			isConst:  true,
-			constant: k,
-			span:     s.Span,
+			typ:         t,
+			isConst:     true,
+			constant:    k,
+			span:        s.Span,
+			checkUnused: true,
 		})
 
 	case ast.StmtAssign:
@@ -260,9 +281,9 @@ func (c *Checker) checkAssignable(target ast.ExprID) {
 // checkExclusive checks that the inout fn at target can be called, or lent to be, and reports whether it can: that
 // changes what it captured, so it must be lent to this function, which has it to itself, or in a place that can change.
 func (c *Checker) checkExclusive(target ast.ExprID) bool {
-	before := len(c.diags.Diags)
+	before := c.diags.ErrorCount()
 	c.checkAssignableAt(target, nil, true)
-	return len(c.diags.Diags) == before
+	return c.diags.ErrorCount() == before
 }
 
 // checkAssignableAt is checkAssignable, or with calling checkExclusive, for a target under the chain of field accesses in
@@ -288,7 +309,8 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 			} else if calling {
 				c.diags.Add(e.Span, "calling an inout fn changes what it captured, but %q cannot change: keep the callable in a `var`", e.Text)
 			} else {
-				c.diags.Add(e.Span, "cannot assign to immutable variable %q (declared with let)", e.Text)
+				c.diags.Add(e.Span, "cannot assign to immutable variable %q (declared with let)", e.Text).
+					Label(v.span, "declared as immutable here")
 			}
 		}
 		if ok {

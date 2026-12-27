@@ -137,9 +137,9 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 		return nil
 	}
 
-	before := len(c.diags.Diags)
+	before := c.diags.ErrorCount()
 	t := c.checkExpr(value, want)
-	if t == Invalid || len(c.diags.Diags) > before {
+	if t == Invalid || c.diags.ErrorCount() > before {
 		return nil
 	}
 	if want != nil && t != want {

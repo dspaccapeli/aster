@@ -66,7 +66,7 @@ func analyze(t *testing.T, src string) analysis {
 		return analysis{file: file, errs: diags.Format(fs)}
 	}
 	plan := borrow.Check(checked, diags)
-	return analysis{file: file, plan: plan, errs: diags.Format(fs)}
+	return analysis{file: file, plan: plan, errs: diags.FormatErrors(fs)}
 }
 
 func mustPass(t *testing.T, src string) analysis {
