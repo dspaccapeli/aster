@@ -53,6 +53,7 @@ type Emitter struct {
 	lateTypes    strings.Builder // the types after that
 	bodyProtos   strings.Builder // of the generic functions' bodies, for the header
 	bodyDefs     strings.Builder // static inline bodies emitted in std/ headers
+	inlineStd    bool
 	inlined      map[ast.DeclID]bool
 	privateSyms  []string // C symbols in pkg.c not visible in pkg.h
 }
@@ -477,10 +478,14 @@ func (e *Emitter) fnParts(sig *types.FnSig, isExtern bool) (ret string, params, 
 }
 
 func (e *Emitter) canInlineBodyInStdHeader(text string, liftedBefore int) bool {
-	if !e.perType || !strings.HasPrefix(e.pkgName, "std/") {
+	if !e.inlineStd {
 		return false
 	}
-	if e.lifted.Len() != liftedBefore || strings.Contains(text, "aster_V_") || strings.Contains(text, "aster_IW_") || strings.Count(text, "\n") > 60 {
+	if e.lifted.Len() != liftedBefore || strings.Count(text, "\n") > 60 {
+		return false
+	}
+	// Versions, instance wrappers and C function pointer thunks are declared only in pkg.c.
+	if strings.Contains(text, "aster_V_") || strings.Contains(text, "aster_IW_") || strings.Contains(text, "aster_CP_") {
 		return false
 	}
 	pkgPrefix := "aster_" + SanitizePkgName(e.pkgName) + "_"
@@ -515,10 +520,6 @@ func stripLineDirectives(s string) string {
 	return b.String()
 }
 
-func (e *Emitter) canInlineInStdHeader(d ast.Decl, text string, liftedBefore int) bool {
-	return d.Pub && e.canInlineBodyInStdHeader(text, liftedBefore)
-}
-
 func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 	sig := e.checked.DeclSigs[did]
 	if sig == nil || d.Body == ast.NoStmt {
@@ -551,10 +552,10 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 	}
 	if len(sig.TypeParams) > 0 {
 		e.genericDef(sig, "", body)
-	} else if e.perType && strings.HasPrefix(e.pkgName, "std/") && d.Pub {
+	} else if e.inlineStd && d.Pub && !sig.CanBeCFunctionPointer() {
 		liftedBefore := e.lifted.Len()
 		text := e.aside(body)
-		if e.canInlineInStdHeader(d, text, liftedBefore) {
+		if e.canInlineBodyInStdHeader(text, liftedBefore) {
 			if e.inlined == nil {
 				e.inlined = map[ast.DeclID]bool{}
 			}

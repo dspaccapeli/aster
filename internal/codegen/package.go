@@ -273,7 +273,8 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer stri
 	}
 	c.sb.WriteByte('\n')
 	c.emitTypesOf(inSource, maps.Clone(h.named))
-	if perType && strings.HasPrefix(pkgName, "std/") {
+	c.inlineStd = perType && p.Immutable && p.SourceBase == "std"
+	if c.inlineStd {
 		c.collectPrivateSyms(inSource, p.Imports, iface.Mentions)
 	}
 	c.emitDeclProtos(protosSource)
@@ -348,6 +349,9 @@ func (e *Emitter) collectPrivateSyms(inSource []*types.Type, imports, mentions [
 		}
 	}
 	for _, t := range inSource {
+		if t.Kind == types.KindCFn || t.Kind == types.KindSlice {
+			e.privateSyms = append(e.privateSyms, e.cType(t, false))
+		}
 		if t.PkgPath == e.pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !t.Pub && t.Name != "" {
 			e.privateSyms = append(e.privateSyms, e.cType(t, false), "aster_Inst_"+SanitizePkgName(e.pkgName)+"_"+t.Name, mangleDrop(e.pkgName, t.Name), mangleTypeInfo(e.pkgName, t.Name))
 		}
