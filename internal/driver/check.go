@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 
@@ -246,7 +245,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	}
 	checked := types.CheckWithImports(p.ImportPath, astFile, imports, src.fs, diags)
 	if diags.HasErrors() {
-		return nil, errors.New(diags.Format(src.fs))
+		return nil, &checkError{msg: diags.Format(src.fs), undefined: checked.UndefinedNames}
 	}
 	drops := borrow.Check(checked, diags)
 	if diags.HasErrors() {
@@ -312,7 +311,14 @@ var (
 	preludeCache = map[string]*pkg.Interface{}
 )
 
-var undefinedName = regexp.MustCompile(`error: (?:undefined (?:identifier|function)|unknown (?:type|struct|trait|trait bound)|impl target type) "(\w+)"`)
+// checkError is a front-end diagnostic error that also carries any unresolved names from type checking,
+// so single-file checks can suggest the enclosing package directory without parsing diagnostic text.
+type checkError struct {
+	msg       string
+	undefined []string
+}
+
+func (e *checkError) Error() string { return e.msg }
 
 // withSiblingHint adds a note to an error about a name that another file in the same directory declares: the
 // file is part of a package, and has to be checked or built together with it.
@@ -320,12 +326,13 @@ func withSiblingHint(srcPath string, err error) error {
 	if err == nil {
 		return nil
 	}
-	missing := make(map[string]bool)
-	for _, m := range undefinedName.FindAllStringSubmatch(err.Error(), -1) {
-		missing[m[1]] = true
-	}
-	if len(missing) == 0 {
+	var ce *checkError
+	if !errors.As(err, &ce) || len(ce.undefined) == 0 {
 		return err
+	}
+	missing := make(map[string]bool, len(ce.undefined))
+	for _, name := range ce.undefined {
+		missing[name] = true
 	}
 	dir := filepath.Dir(srcPath)
 	siblings, _ := filepath.Glob(filepath.Join(dir, "*.aster"))

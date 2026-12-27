@@ -417,6 +417,10 @@ type CheckedFile struct {
 	CallableCalls   map[ast.ExprID]*Type    // calls of an Aster callable (a variable, field or any expression), to its type
 	CaptureIdents   map[ast.ExprID]*Capture // identifiers that name a capture of the innermost enclosing closure
 
+	// UndefinedNames lists unresolved names (identifiers, functions, types, structs, traits,
+	// trait bounds, and impl targets) reported during checking, in encounter order without duplicates.
+	UndefinedNames []string
+
 	imported map[string]*importedPkg // the packages that can be named in the source, by alias
 
 	// ImportedGenerics are the generic functions of other packages by C symbol, in a release build.

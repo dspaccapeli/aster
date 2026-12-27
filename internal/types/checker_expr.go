@@ -143,6 +143,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 {
 			t = c.namedFn(eid, e, sig, expected)
 		} else {
+			c.recordUndefined(e.Text)
 			c.diags.Add(e.Span, "undefined identifier %q", e.Text)
 			t = Invalid
 		}
@@ -177,6 +178,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		} else {
 			st, ok = c.lookupNamedType(e.Text)
 			if !ok || st.Kind != KindStruct {
+				c.recordUndefined(e.Text)
 				c.diags.Add(e.Span, "unknown struct %q", e.Text)
 				t = Invalid
 				break

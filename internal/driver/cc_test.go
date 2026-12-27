@@ -145,6 +145,38 @@ esac`)
 	}
 }
 
+func TestLLVMMajor(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		out  string
+		want int
+	}{
+		{"ubuntu clang", "Ubuntu clang version 18.1.3 (1ubuntu1)\nTarget: x86_64-pc-linux-gnu\n", 18},
+		{"upstream clang", "clang version 20.1.8 (https://github.com/llvm/llvm-project 87f0227cb601)", 20},
+		{"apple clang", "Apple clang version 16.0.0 (clang-1600.0.26.6)\nTarget: arm64-apple-darwin24.0.0\n", 16},
+		{"ubuntu gcc", "gcc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\n", 13},
+		{"homebrew gcc", "gcc-14 (Homebrew GCC 14.2.0_1) 14.2.0", 14},
+		{"lld", "LLD 18.1.3 (compatible with GNU linkers)", 18},
+		{"debian lld", "Debian LLD 14.0.6 (compatible with GNU linkers)", 14},
+		{"no version", "LLD (compatible with GNU linkers)", 0},
+		{"empty", "", 0},
+		{"two components only", "clang version 18.1", 0},
+		{"non-word-boundary prefix", "foo18.1.3", 0},
+		{"v-prefixed", "v18.1.3", 0},
+		{"bad triple before good triple", "build 1.2.a clang version 19.0.1", 19},
+		{"start of string", "17.0.6-rc1", 17},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := llvmMajor(tc.out); got != tc.want {
+				t.Errorf("llvmMajor(%q) = %d, want %d", tc.out, got, tc.want)
+			}
+		})
+	}
+}
+
 func writeScript(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {

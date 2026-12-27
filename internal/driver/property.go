@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 )
@@ -114,36 +113,131 @@ func shrinkFailure(binPath, name, record string, rec []uint64, out string, err e
 	return fmt.Sprintf("test.check failed on run %d. %s\n", run, found) + last
 }
 
-var (
-	panicPlace = regexp.MustCompile(`(?m)^panic at (.*?:\d+): `)
-	panicIn    = regexp.MustCompile(`(?m)^  in (.*:\d+)$`) // the line after the message, if the first one names a call
-	sanSummary = regexp.MustCompile(`(?m)^SUMMARY: \S+ \S+`)
-)
-
 // failureKind tells apart the ways a test can fail, without the values that a message has: by the line of the program where it
 // panicked, or else by what the sanitizer or the system says.
 func failureKind(out string, err error) string {
-	if all := panicPlace.FindAllStringSubmatchIndex(out, -1); all != nil {
-		last := all[len(all)-1]
-		msg := out[last[1]:]
+	if place, msg, ok := lastPanicPlace(out); ok {
 		if strings.HasPrefix(msg, "the property is false\n") { // std/test/property.aster says so at several lines
 			return "false"
 		}
-		place := out[last[2]:last[3]]
-		ins := panicIn.FindAllStringSubmatch(msg, -1)
-		if ins == nil {
+		in, hasIn := lastPanicIn(msg)
+		if !hasIn {
 			return place
 		}
-		in := ins[len(ins)-1][1]
 		if strings.HasPrefix(in, "std/") || strings.HasPrefix(in, "@") {
 			return place + " in " + in // each call of a library's function, such as unwrap, can be a mistake of its own
 		}
 		return in // the same mistake, whichever call led there
 	}
-	if s := sanSummary.FindString(out); s != "" {
+	if s := firstSanSummary(out); s != "" {
 		return s
 	}
 	return fmt.Sprint(err)
+}
+
+func isDigits(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
+}
+
+// parsePanicLine matches a line of the form "panic at <file>:<line>: <msg>" and returns
+// "<file>:<line>" and the index in line where <msg> starts.
+func parsePanicLine(line string) (place string, msgStart int, ok bool) {
+	const prefix = "panic at "
+	if !strings.HasPrefix(line, prefix) {
+		return "", 0, false
+	}
+	rest := line[len(prefix):]
+	for search := 0; ; {
+		sep := strings.Index(rest[search:], ": ")
+		if sep < 0 {
+			return "", 0, false
+		}
+		sep += search
+		cand := rest[:sep]
+		if colon := strings.LastIndexByte(cand, ':'); colon >= 0 && isDigits(cand[colon+1:]) {
+			return cand, len(prefix) + sep + 2, true
+		}
+		search = sep + 2
+	}
+}
+
+func lastPanicPlace(out string) (place, msg string, ok bool) {
+	for start := 0; start <= len(out); {
+		end := strings.IndexByte(out[start:], '\n')
+		var line string
+		var next int
+		if end < 0 {
+			line = out[start:]
+			next = len(out) + 1
+		} else {
+			line = out[start : start+end]
+			next = start + end + 1
+		}
+		if p, off, matched := parsePanicLine(line); matched {
+			place = p
+			msg = out[start+off:]
+			ok = true
+		}
+		start = next
+	}
+	return place, msg, ok
+}
+
+// lastPanicIn finds the last "  in <file>:<line>" line in msg (the line after the panic message,
+// if the first one names a call).
+func lastPanicIn(msg string) (string, bool) {
+	const prefix = "  in "
+	var last string
+	found := false
+	for line := range strings.SplitSeq(msg, "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		cand := line[len(prefix):]
+		if colon := strings.LastIndexByte(cand, ':'); colon >= 0 && isDigits(cand[colon+1:]) {
+			last = cand
+			found = true
+		}
+	}
+	return last, found
+}
+
+// firstSanSummary finds the first "SUMMARY: <tool> <kind>" prefix in sanitizer output.
+func firstSanSummary(out string) string {
+	const prefix = "SUMMARY: "
+	for line := range strings.SplitSeq(out, "\n") {
+		if !strings.HasPrefix(line, prefix) {
+			continue
+		}
+		i := len(prefix)
+		tok1Start := i
+		for i < len(line) && !isASCIIWhitespace(line[i]) {
+			i++
+		}
+		if i > tok1Start && i < len(line) && line[i] == ' ' {
+			i++
+			tok2Start := i
+			for i < len(line) && !isASCIIWhitespace(line[i]) {
+				i++
+			}
+			if i > tok2Start {
+				return line[:i]
+			}
+		}
+	}
+	return ""
 }
 
 // readRecord reports false if there is no record, since the test does not use test.check.
