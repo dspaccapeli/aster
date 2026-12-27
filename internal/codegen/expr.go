@@ -447,7 +447,11 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 		// The environments of closures lent to this call end with it.
 		out := "(void)0"
 		if t := e.checked.ExprTypes[eid]; e.isVoidCall(eid) {
-			e.preStmts = append(e.preStmts, call+";")
+			if strings.Contains(call, "(") {
+				e.preStmts = append(e.preStmts, call+";")
+			} else {
+				e.preStmts = append(e.preStmts, "(void)("+call+");")
+			}
 		} else if e.checked.PlaceCall(eid) != nil && !opaque(t) {
 			at := e.freshTmp("at")
 			e.preStmts = append(e.preStmts, fmt.Sprintf("%s* %s = &%s;", e.cType(t, false), at, call))

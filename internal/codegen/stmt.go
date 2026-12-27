@@ -164,7 +164,7 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			break
 		}
 		e.writeIndent()
-		fmt.Fprintf(e.sb, "while (%s) ", cond)
+		fmt.Fprintf(e.sb, "while (%s) ", stripOuterParens(cond))
 		e.emitBlock(s.Body)
 		e.sb.WriteByte('\n')
 
@@ -220,7 +220,11 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 	case ast.StmtExpr:
 		exprStr := e.renderEffect(s.Expr)
 		e.flushPreStmts()
-		e.line("%s;", exprStr)
+		if e.isVoidCall(s.Expr) && strings.Contains(exprStr, "(") {
+			e.line("%s;", exprStr)
+		} else {
+			e.line("(void)(%s);", exprStr)
+		}
 		e.emitDropOps(e.drops.TempDrops[sid])
 	}
 }
@@ -311,7 +315,7 @@ func (e *Emitter) emitIfStmt(sid ast.StmtID) {
 	s := e.file.Stmts[sid]
 	cond := e.endExpr(sid, "bool", e.renderExpr(s.Expr))
 	e.writeIndent()
-	fmt.Fprintf(e.sb, "if (%s) ", cond)
+	fmt.Fprintf(e.sb, "if (%s) ", stripOuterParens(cond))
 	e.emitBlock(s.Body)
 	if s.ElseBody != ast.NoStmt {
 		es := e.file.Stmts[s.ElseBody]
@@ -348,7 +352,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 		member = "->"
 	}
 	if member == "->" {
-		e.line("%s* %s = &(%s);", e.cType(scrutT, false), tmp, scrutVal)
+		e.line("const %s* %s = &(%s);", e.cType(scrutT, false), tmp, scrutVal)
 	} else if generic {
 		if inPlace {
 			e.line("uint8_t* %s = (uint8_t*)(%s);", tmp, scrutVal)
@@ -403,7 +407,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 			} else if generic {
 				e.line("%s", e.copyOutOf(v.Payload, mangleLocal(binding), fmt.Sprintf("%s + %s", tmp, payloadOffset(e.typeInfoExpr(scrutT)))))
 			} else if member == "->" && !v.Payload.IsCopy {
-				e.line("%s* %s = &%s->%s;", e.cType(v.Payload, false), mangleLocal(binding), tmp, mangleField(v.Name))
+				e.line("const %s* %s = &%s->%s;", e.cType(v.Payload, false), mangleLocal(binding), tmp, mangleField(v.Name))
 			} else {
 				e.line("%s %s = %s%s%s;", e.cType(v.Payload, false), mangleLocal(binding), tmp, member, mangleField(v.Name))
 			}
@@ -512,4 +516,46 @@ func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
 	e.emitDropOps(e.drops.TempDrops[sid])
 	e.indent--
 	e.line("}")
+}
+
+// stripOuterParens removes matching outer parentheses around s so `if (a == b)` does not emit `if ((a == b))`.
+func stripOuterParens(s string) string {
+	for len(s) >= 2 && s[0] == '(' && s[len(s)-1] == ')' {
+		depth := 0
+		inStr := byte(0)
+		escaped := false
+		matched := true
+		for i := 0; i < len(s); i++ {
+			ch := s[i]
+			if inStr != 0 {
+				if escaped {
+					escaped = false
+				} else if ch == '\\' {
+					escaped = true
+				} else if ch == inStr {
+					inStr = 0
+				}
+				continue
+			}
+			switch ch {
+			case '"', '\'':
+				inStr = ch
+			case '(':
+				depth++
+			case ')':
+				depth--
+				if depth == 0 && i < len(s)-1 {
+					matched = false
+				}
+			}
+			if !matched {
+				break
+			}
+		}
+		if !matched || depth != 0 {
+			break
+		}
+		s = s[1 : len(s)-1]
+	}
+	return s
 }

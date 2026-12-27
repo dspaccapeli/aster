@@ -259,7 +259,7 @@ func (e *Emitter) emitTemplateDrops(header, privProtos bool) {
 		if self == nil || self == types.Invalid || (tm.Enum && self.DropFn == nil) {
 			continue // a generic enum's descriptor drops it through aster_drop_enum unless it has a Drop of its own
 		}
-		linkage := "static "
+		linkage := "static ASTER_UNUSED "
 		if tm.Pub {
 			linkage = ""
 		}
@@ -278,6 +278,8 @@ func (e *Emitter) emitTemplateDrops(header, privProtos bool) {
 		}
 		e.line("%s {", proto)
 		e.indent++
+		e.line("(void)_ti;")
+		e.line("(void)self;")
 		first := 0 // a struct's descriptor holds its type arguments; an enum's, its payloads and then those
 		if tm.Enum {
 			first = len(self.Variants)

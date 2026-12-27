@@ -103,6 +103,12 @@ typedef void (*AsterFn)(void);
 #define ASTER_BODY inline
 #endif
 
+#if defined(__GNUC__) || defined(__clang__)
+#define ASTER_UNUSED __attribute__((unused))
+#else
+#define ASTER_UNUSED
+#endif
+
 /* Storage for a value of size bytes, aligned for any type: see opaqueStorage in internal/codegen/instance.go. */
 #define ASTER_SMALL 64
 #define ASTER_STORAGE(name, size) \

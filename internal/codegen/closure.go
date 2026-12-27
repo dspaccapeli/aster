@@ -257,6 +257,8 @@ func (e *Emitter) emitEnvDrop(fnName, envType string, info *types.LambdaInfo, on
 	})
 	if mayBeTaken {
 		e.line("if (!_called) {")
+	} else {
+		e.line("(void)_called;")
 	}
 	e.indent--
 	e.withDescriptors(func() {
@@ -407,6 +409,9 @@ func (e *Emitter) emitLambdaFn(fnName, envType string, info *types.LambdaInfo, h
 	}
 	for _, l := range prologue {
 		e.line("%s", l)
+	}
+	for _, p := range info.Params {
+		e.line("(void)%s;", mangleLocal(p.Name))
 	}
 	e.lamRetOut = !opaque(ret)
 	e.indent--

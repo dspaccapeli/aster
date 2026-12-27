@@ -195,6 +195,7 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 
 		e.line("static %s {", e.witnessFnProto(tm, thunkName))
 		e.indent++
+		e.line("(void)_w;")
 		callStr := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(callArgs, ", "))
 		switch tm.Return {
 		case types.SelfType:
