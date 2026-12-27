@@ -120,7 +120,7 @@ func (e *Emitter) emitTypesOf(ts []*types.Type, visited map[*types.Type]bool) {
 			e.sb.WriteByte('\n')
 			return
 		}
-		if t == nil || visited[t] || types.ContainsTypeParam(t) && !fixed(t) {
+		if t == nil || visited[t] || types.ContainsSelf(t) || types.ContainsTypeParam(t) && !fixed(t) {
 			return
 		}
 		if t.Kind != types.KindStruct && t.Kind != types.KindEnum && t.Kind != types.KindSlice {
@@ -197,7 +197,7 @@ func (e *Emitter) emitTypesOf(ts []*types.Type, visited map[*types.Type]bool) {
 	// Forward-declare every struct and enum first, so a type can hold a Ptr to itself or to a type
 	// declared after it.
 	for _, t := range ts {
-		if (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && (!types.ContainsTypeParam(t) || fixed(t)) &&
+		if (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !types.ContainsSelf(t) && (!types.ContainsTypeParam(t) || fixed(t)) &&
 			(t.PkgPath == "" || t.PkgPath == e.pkgName) {
 			e.line("typedef struct %s %s;", e.cType(t, false), e.cType(t, false))
 		}

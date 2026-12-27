@@ -129,7 +129,7 @@ func completeMember(res *driver.AnalysisResult, targetPath string, pos Position,
 	// 2. Local enum or struct static completion: `Option.` / `Tier.` / `Vec.`
 	if len(chain) == 1 {
 		if t := cf.NamedTypes[chain[0]]; t != nil {
-			return completeTypeStatic(t)
+			return completeTypeStatic(cf, t)
 		}
 	}
 
@@ -192,8 +192,9 @@ func completePackageIface(iface *pkg.Interface) []CompletionItem {
 	return items
 }
 
-func completeTypeStatic(t *types.Type) []CompletionItem {
+func completeTypeStatic(cf *types.CheckedFile, t *types.Type) []CompletionItem {
 	var items []CompletionItem
+	seen := make(map[string]bool)
 	if t.Kind == types.KindEnum {
 		for _, v := range t.Variants {
 			detail := v.Name
@@ -204,8 +205,20 @@ func completeTypeStatic(t *types.Type) []CompletionItem {
 		}
 	}
 	for _, m := range t.Methods {
-		if len(m.Params) == 0 || !m.Params[0].IsSelf {
+		if !m.HasSelf() {
+			seen[m.Name] = true
 			items = append(items, CompletionItem{Label: m.Name, Kind: CompletionKindMethod, Detail: formatFnSig(m)})
+		}
+	}
+	for _, impl := range cf.TraitImpls {
+		if impl.Target != t {
+			continue
+		}
+		for _, m := range impl.Methods {
+			if !m.HasSelf() && !seen[m.Name] {
+				seen[m.Name] = true
+				items = append(items, CompletionItem{Label: m.Name, Kind: CompletionKindMethod, Detail: formatFnSig(m)})
+			}
 		}
 	}
 	return items

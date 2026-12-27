@@ -115,7 +115,7 @@ func (e *Emitter) mayWrite(id ast.ExprID, vars map[string]bool) bool {
 				return sig.Params[0].Mode == ast.ModeInout && !sig.View && among(e.file.Exprs[x.LHS].LHS)
 			}
 			if ref, ok := e.checked.TraitMethodCalls[id]; ok {
-				return ref.Method.Params[0].Mode == ast.ModeInout && among(e.file.Exprs[x.LHS].LHS)
+				return ref.Method.HasSelf() && ref.Method.Params[0].Mode == ast.ModeInout && among(e.file.Exprs[x.LHS].LHS)
 			}
 			ct := e.checked.CallableCalls[id]
 			return ct != nil && ct.Invoke == ast.ModeInout && among(x.LHS) // it may change what this closure has captured as well
