@@ -135,3 +135,30 @@ fn f() {
             (identifier))
           (expression_statement
             (identifier)))))))
+
+================================================================================
+Local const statements
+================================================================================
+
+fn f() {
+    const N = 404
+    const M: usize = N + 1
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (const_statement
+        (identifier)
+        (integer_literal))
+      (const_statement
+        (identifier)
+        (named_type
+          (identifier))
+        (binary_expression
+          (identifier)
+          (integer_literal))))))

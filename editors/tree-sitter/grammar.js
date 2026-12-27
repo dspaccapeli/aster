@@ -331,6 +331,7 @@ module.exports = grammar({
     _statement: $ => choice(
       $.let_statement,
       $.var_statement,
+      $.const_statement,
       $.return_statement,
       $.if_statement,
       $.while_statement,
@@ -354,6 +355,14 @@ module.exports = grammar({
 
     var_statement: $ => seq(
       'var',
+      field('name', $.identifier),
+      optional(seq(':', field('type', $._type))),
+      '=',
+      field('value', $._expression),
+    ),
+
+    const_statement: $ => seq(
+      'const',
       field('name', $.identifier),
       optional(seq(':', field('type', $._type))),
       '=',

@@ -119,7 +119,13 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 	var bad *ast.Expr
 	c.file.AnyExpr(value, func(_ ast.ExprID, e ast.Expr) bool {
 		switch e.Kind {
-		case ast.ExprIntLit, ast.ExprFloatLit, ast.ExprBoolLit, ast.ExprStrLit, ast.ExprIdent, ast.ExprUnary, ast.ExprBinary, ast.ExprCast,
+		case ast.ExprIdent:
+			if v, _, ok := c.resolveLocal(e.Text); ok && !v.isConst {
+				bad = &e
+				return true
+			}
+			return false
+		case ast.ExprIntLit, ast.ExprFloatLit, ast.ExprBoolLit, ast.ExprStrLit, ast.ExprUnary, ast.ExprBinary, ast.ExprCast,
 			ast.ExprField: // pkg.NAME, or Enum.Variant for `Enum.Variant as i32`; there is nothing else to take a field of
 			return false
 		}

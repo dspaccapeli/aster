@@ -10,10 +10,12 @@ import (
 )
 
 type localVar struct {
-	typ     *Type
-	mutable bool
-	span    diag.Span
-	owned   *Capture // the `sink` capture that this variable of a closure's body is, or nil
+	typ      *Type
+	mutable  bool
+	isConst  bool      // function-local `const` (shadows outer names even if its initializer had an error)
+	constant *Constant // non-nil when isConst && initializer succeeded
+	span     diag.Span
+	owned    *Capture // the `sink` capture that this variable of a closure's body is, or nil
 }
 
 type Checker struct {

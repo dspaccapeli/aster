@@ -107,6 +107,28 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			span:    s.Span,
 		})
 
+	case ast.StmtConst:
+		var want *Type
+		if s.Type != ast.NoType {
+			if want = c.resolveType(s.Type); want == Invalid {
+				c.checked.StmtTypes[sid] = Invalid
+				c.defineVar(s.Name, localVar{typ: Invalid, isConst: true, span: s.Span})
+				return
+			}
+		}
+		k := c.evalConstExpr("a constant", s.Name, s.Expr, want, s.Span)
+		t := Invalid
+		if k != nil {
+			t = k.Type
+		}
+		c.checked.StmtTypes[sid] = t
+		c.defineVar(s.Name, localVar{
+			typ:      t,
+			isConst:  true,
+			constant: k,
+			span:     s.Span,
+		})
+
 	case ast.StmtAssign:
 		lhsType := c.checkExpr(s.Target, nil)
 		c.checkAssignable(s.Target)
@@ -250,6 +272,12 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 	switch e.Kind {
 	case ast.ExprIdent:
 		v, idx, ok := c.resolveLocal(e.Text)
+		if ok && v.isConst {
+			if c.checked.ExprTypes[target] != Invalid {
+				c.notAssignable(target, e.Text)
+			}
+			return
+		}
 		lent := ok && v.typ.Kind == KindFnLent
 		if lent && !calling {
 			return // reading it here has reported that it is only lent
@@ -504,7 +532,11 @@ func (c *Checker) patternConst(pat ast.Pattern, t *Type) (k *Constant, ok bool) 
 	name := strings.Join(append(slices.Clone(pat.Qualifier), pat.Name), ".")
 	switch len(pat.Qualifier) {
 	case 0:
-		if _, _, isLocal := c.resolveLocal(name); !isLocal {
+		if v, _, isLocal := c.resolveLocal(name); isLocal {
+			if v.isConst {
+				k, ok = v.constant, true
+			}
+		} else {
 			k, ok = c.lookupConst(name, pat.Span)
 		}
 	case 1:

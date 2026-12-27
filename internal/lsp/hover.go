@@ -109,7 +109,7 @@ func hoverExpr(res *driver.AnalysisResult, eid ast.ExprID, off int) *Hover {
 			return makeHover(res.FileSet, e.Span, formatFnSig(sig))
 		}
 		if t := exprType(cf, eid); t != nil {
-			if c := cf.Consts[e.Text]; c != nil {
+			if cf.ConstExprs[eid] != nil {
 				return makeHover(res.FileSet, e.Span, fmt.Sprintf("const %s: %s", e.Text, t))
 			}
 			return makeHover(res.FileSet, e.Span, fmt.Sprintf("%s: %s", e.Text, t))
@@ -195,12 +195,15 @@ func hoverStmt(res *driver.AnalysisResult, off int) *Hover {
 		}
 		sid := ast.StmtID(i)
 		switch s.Kind {
-		case ast.StmtLet, ast.StmtVar:
+		case ast.StmtLet, ast.StmtVar, ast.StmtConst:
 			if nameSp := findIdentSpanIn(res.FileSet, s.Span, s.Name); spanContains(nameSp, off) {
 				if t := stmtType(cf, sid); t != nil {
 					kw := "let"
-					if s.Kind == ast.StmtVar {
+					switch s.Kind {
+					case ast.StmtVar:
 						kw = "var"
+					case ast.StmtConst:
+						kw = "const"
 					}
 					return makeHover(res.FileSet, nameSp, fmt.Sprintf("%s %s: %s", kw, s.Name, t))
 				}

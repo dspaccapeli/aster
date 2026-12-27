@@ -59,6 +59,9 @@ func mentionsIdent(s, id string) bool {
 
 func (e *Emitter) emitStmt(sid ast.StmtID) {
 	s := e.file.Stmts[sid]
+	if s.Kind == ast.StmtConst {
+		return
+	}
 	if s.Kind != ast.StmtBlock {
 		e.emitLineDirective(s.Span)
 	}

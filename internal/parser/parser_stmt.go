@@ -60,9 +60,7 @@ func (p *Parser) parseStmt() ast.StmtID {
 		}
 		return b
 	case lexer.KwConst:
-		p.diags.Add(p.cur().Span, "constants are declared outside functions; use `let` here")
-		p.advance()
-		return ast.NoStmt
+		return p.parseBinding(ast.StmtConst)
 	default:
 		lhs := p.parseExpr(0)
 		if lhs == ast.NoExpr {

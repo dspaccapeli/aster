@@ -166,6 +166,7 @@ const (
 	StmtBlock StmtKind = iota
 	StmtLet
 	StmtVar
+	StmtConst
 	StmtAssign
 	StmtReturn
 	StmtIf
@@ -213,11 +214,11 @@ func (a MatchArm) Binding() string {
 type Stmt struct {
 	Kind     StmtKind
 	Span     diag.Span
-	Name     string     // Let, Var, For loop variable
-	Type     TypeID     // optional annotation on Let/Var
+	Name     string     // Let, Var, Const, For loop variable
+	Type     TypeID     // optional annotation on Let/Var/Const
 	Target   ExprID     // Assign LHS place (Ident, Field, Index)
 	Op       lexer.Kind // Assign op (=, +=, <<=, ...)
-	Expr     ExprID     // Let/Var/Assign rhs, Return value, If/While/Match scrutinee, For range, ExprStmt
+	Expr     ExprID     // Let/Var/Const/Assign rhs, Return value, If/While/Match scrutinee, For range, ExprStmt
 	Body     StmtID     // If then-branch, While/For body
 	ElseBody StmtID     // If else-branch (Block or IfStmt, or NoStmt)
 	Stmts    []StmtID   // StmtBlock children

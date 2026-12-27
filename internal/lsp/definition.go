@@ -349,7 +349,7 @@ func findLocalBinding(fs *diag.FileSet, file *ast.File, name string, off int) (d
 				if cs.Span.Start > off {
 					break
 				}
-				if (cs.Kind == ast.StmtLet || cs.Kind == ast.StmtVar) && cs.Name == name && cs.Span.End <= off {
+				if (cs.Kind == ast.StmtLet || cs.Kind == ast.StmtVar || cs.Kind == ast.StmtConst) && cs.Name == name && cs.Span.End <= off {
 					best = findIdentSpanIn(fs, cs.Span, cs.Name)
 					found = true
 				}
@@ -357,7 +357,7 @@ func findLocalBinding(fs *diag.FileSet, file *ast.File, name string, off int) (d
 					walkStmt(child)
 				}
 			}
-		case ast.StmtLet, ast.StmtVar:
+		case ast.StmtLet, ast.StmtVar, ast.StmtConst:
 			walkExpr(s.Expr)
 		case ast.StmtAssign:
 			walkExpr(s.Target)

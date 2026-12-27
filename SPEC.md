@@ -126,7 +126,7 @@ ClosureParam= Ident [ ":" Type ] ;
 
 Block       = "{" { Stmt } "}" ;                    (* no implicit result: a function returns with `return`, §5.0 *)
 
-Stmt        = LetStmt | VarStmt | ReturnStmt | BreakStmt | ContinueStmt
+Stmt        = LetStmt | VarStmt | ConstDecl | ReturnStmt | BreakStmt | ContinueStmt
             | IfStmt | MatchStmt | WhileStmt | ForStmt | UnsafeStmt | Block
             | AssignStmt | ExprStmt ;
 
@@ -195,10 +195,13 @@ Float arithmetic follows IEEE 754, so dividing by zero gives an infinity or NaN.
 a value out of range becomes the nearest limit, and NaN becomes 0.
 
 #### 3.1.1 Constants
-`const NAME = expr`, optionally with a type and `pub`, declares a constant outside functions. Its value is a number, `bool` or `str`
-computed at compile time from literals, operators, casts (also `Color.Red as i32`) and other constants, in any order of declaration. Other packages
-use it as `pkg.NAME`. Unlike a literal, a constant has a fixed type: `const N = 8` is an `i32`, so write
+`const NAME = expr`, optionally with a type, declares a constant. Its value is a number, `bool` or `str`
+computed at compile time from literals, operators, casts (also `Color.Red as i32`) and other constants. Unlike a literal, a constant has a fixed type: `const N = 8` is an `i32`, so write
 `const N: usize = 8` to use it as a `usize`. A constant whose value overflows its type is a compile error.
+
+Outside functions, a constant may also be `pub` (other packages use it as `pkg.NAME`), and top-level constants may refer to one another in any order of declaration.
+
+Inside a function or block, `const NAME = expr` (with no `pub` or attributes) is in scope in that block from its declaration onward, shadows any outer name (constant, parameter, or variable) as `let` does, can be used in `match` patterns, and is used by closures without being captured (§3.5). Its initializer still follows the same compile-time rules and cannot refer to variables (`let`, `var`, or parameters).
 
 ### 3.2 Built-in Compound Types
 - **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` and sub-slicing `slice[a..b]` (both panic on out-of-bounds or inverted ranges).

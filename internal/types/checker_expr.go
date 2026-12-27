@@ -130,13 +130,17 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 
 	case ast.ExprIdent:
 		if v, idx, ok := c.resolveLocal(e.Text); ok {
-			t = v.typ
-			if cp := c.noteCapture(e.Text, v, idx, &CaptureUse{Fields: c.identFields[eid]}, e.Span); cp != nil {
-				c.checked.CaptureIdents[eid] = cp
-			}
-			if t.Kind == KindFnLent && !opts.lentOK {
-				c.diags.Add(e.Span, "%q is only lent to this function for the call: it can be called or passed on as an argument, but not stored, returned, copied or replaced; to keep a callable, take it with `sink %s: %s`", e.Text, e.Text, t)
-				t = Invalid
+			if v.isConst {
+				t = c.useConst(eid, v.constant)
+			} else {
+				t = v.typ
+				if cp := c.noteCapture(e.Text, v, idx, &CaptureUse{Fields: c.identFields[eid]}, e.Span); cp != nil {
+					c.checked.CaptureIdents[eid] = cp
+				}
+				if t.Kind == KindFnLent && !opts.lentOK {
+					c.diags.Add(e.Span, "%q is only lent to this function for the call: it can be called or passed on as an argument, but not stored, returned, copied or replaced; to keep a callable, take it with `sink %s: %s`", e.Text, e.Text, t)
+					t = Invalid
+				}
 			}
 		} else if k, ok := c.lookupConst(e.Text, e.Span); ok {
 			t = c.useConst(eid, k)

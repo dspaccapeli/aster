@@ -8,7 +8,7 @@ import (
 
 // checkValueUse checks an expression in a value/owning position (let/var init, return, sink arg, struct field init).
 func (c *checker) checkValueUse(eid ast.ExprID) {
-	if eid == ast.NoExpr {
+	if eid == ast.NoExpr || c.checked.ConstExprs[eid] != nil {
 		return
 	}
 	t := c.checked.ExprTypes[eid]
@@ -94,6 +94,9 @@ func (c *checker) checkRead(eid ast.ExprID) {
 
 // visit checks an expression, leaving what happens to its value to the caller.
 func (c *checker) visit(eid ast.ExprID) {
+	if c.checked.ConstExprs[eid] != nil {
+		return
+	}
 	e := c.file.Exprs[eid]
 	switch e.Kind {
 	case ast.ExprIdent:

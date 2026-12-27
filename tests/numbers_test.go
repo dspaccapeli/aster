@@ -243,7 +243,8 @@ func TestNumberAndConstantErrors(t *testing.T) {
 		{stmt("let a = 5\n let x = a % 0x0"), "division by zero"},
 		{stmt("match 1.5 { _ => {} }"), "match works on enums"},
 		{stmt("match 3 { 1 => {}, 0x1 => {}, _ => {} }"), "duplicate pattern 1"},
-		{stmt("const X = 1"), "constants are declared outside functions"},
+		{stmt("let a = 1\nconst X = a"), "can only use literals"},
+		{stmt("const X = 1\nX = 2"), `cannot change constant "X"`},
 		{"struct P { x: fn() }\nfn f(a: P, b: P) -> bool { return a == b }" + main, "does not implement Eq"},
 
 		{"const A = B\nconst B = A" + main, "defined in terms of itself"},

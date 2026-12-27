@@ -563,3 +563,83 @@ func TestIncrementalDidChange(t *testing.T) {
 		t.Fatalf("expected type error after incremental edit, got none")
 	}
 }
+
+func TestHoverAndDefinitionLocalConst(t *testing.T) {
+	t.Parallel()
+	c := startTestServer(t)
+	defer c.shutdownAndExit()
+	c.initialize()
+
+	src := strings.Join([]string{
+		"const TOP = 100",
+		"fn f(code: i32) -> i32 {",
+		"    const NOT_FOUND = 404",
+		"    const TOP = 7",
+		"    let x = NOT_FOUND + TOP",
+		"    return x + code",
+		"}",
+		"",
+	}, "\n")
+	uri := pathToURI(filepath.Join(t.TempDir(), "local_const.aster"))
+	c.sendNotification("textDocument/didOpen", DidOpenTextDocumentParams{
+		TextDocument: TextDocumentItem{URI: uri, LanguageID: "aster", Version: 1, Text: src},
+	})
+	if d := c.readDiagnostics(); len(d.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", d.Diagnostics)
+	}
+
+	hoverAt := func(line, char int) string {
+		c.sendRequest("textDocument/hover", TextDocumentPositionParams{
+			TextDocument: TextDocumentIdentifier{URI: uri},
+			Position:     Position{Line: line, Character: char},
+		})
+		_, _, raw, rpcErr := c.readResponse()
+		if rpcErr != nil {
+			t.Fatalf("hover(%d,%d) error: %+v", line, char, rpcErr)
+		}
+		if string(raw) == "null" {
+			return ""
+		}
+		var h Hover
+		if err := json.Unmarshal(raw, &h); err != nil {
+			t.Fatalf("unmarshal Hover: %v", err)
+		}
+		return h.Contents.Value
+	}
+
+	defAt := func(line, char int) *Location {
+		c.sendRequest("textDocument/definition", TextDocumentPositionParams{
+			TextDocument: TextDocumentIdentifier{URI: uri},
+			Position:     Position{Line: line, Character: char},
+		})
+		_, _, raw, rpcErr := c.readResponse()
+		if rpcErr != nil {
+			t.Fatalf("definition(%d,%d) error: %+v", line, char, rpcErr)
+		}
+		if string(raw) == "null" {
+			return nil
+		}
+		var loc Location
+		if err := json.Unmarshal(raw, &loc); err != nil {
+			t.Fatalf("unmarshal Location: %v", err)
+		}
+		return &loc
+	}
+
+	// Hover on local const declaration name `NOT_FOUND` (line 2, char 12).
+	if got := hoverAt(2, 12); !strings.Contains(got, "const NOT_FOUND: i32") {
+		t.Fatalf("hover on local const decl: got %q, want const NOT_FOUND: i32", got)
+	}
+	// Hover on local const use `NOT_FOUND` (line 4, char 14).
+	if got := hoverAt(4, 14); !strings.Contains(got, "const NOT_FOUND: i32") {
+		t.Fatalf("hover on local const use: got %q, want const NOT_FOUND: i32", got)
+	}
+	// Go-to-definition on local const use `NOT_FOUND` (line 4, char 14) -> line 2.
+	if loc := defAt(4, 14); loc == nil || loc.URI != uri || loc.Range.Start.Line != 2 {
+		t.Fatalf("def for local const NOT_FOUND: got %+v, want line 2", loc)
+	}
+	// Go-to-definition on shadowed local const `TOP` (line 4, char 25) -> line 3 (not line 0).
+	if loc := defAt(4, 25); loc == nil || loc.URI != uri || loc.Range.Start.Line != 3 {
+		t.Fatalf("def for shadowed local const TOP: got %+v, want line 3", loc)
+	}
+}
