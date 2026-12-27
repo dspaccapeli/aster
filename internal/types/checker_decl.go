@@ -724,6 +724,20 @@ func (c *Checker) resolveFnType(te ast.TypeExpr) *Type {
 	return c.checked.InternFn(KindCFn, ast.ModeLet, false, params, ret)
 }
 
+// CanBeCFunctionPointer reports whether a named function can be used as an extern "C" fn value.
+// Such a function needs a single address across packages.
+func (s *FnSig) CanBeCFunctionPointer() bool {
+	if s.OwnerType != nil || s.IsExtern || s.Unsafe || len(s.TypeParams) != 0 || s.Return != Unit && !passesThroughC(s.Return) {
+		return false
+	}
+	for _, p := range s.Params {
+		if p.Mode != ast.ModeLet || !passesThroughC(p.Type) {
+			return false
+		}
+	}
+	return true
+}
+
 // passesThroughC reports whether t is the same type in a C function pointer's signature as in Aster's, so that an Aster
 // function can be called through it without a conversion. A str or a struct passed by value is not: a call to a foreign
 // function converts those one by one.

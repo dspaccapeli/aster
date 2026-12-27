@@ -52,6 +52,10 @@ type Emitter struct {
 	typesDone    int             // how much of TypeOrder is emitted
 	lateTypes    strings.Builder // the types after that
 	bodyProtos   strings.Builder // of the generic functions' bodies, for the header
+	bodyDefs     strings.Builder // static inline bodies emitted in std/ headers
+	inlineStd    bool
+	inlined      map[ast.DeclID]bool
+	privateSyms  []string // C symbols in pkg.c not visible in pkg.h
 }
 
 // fnState is the state of the function being emitted. A closure's body is emitted with one of its own.
@@ -473,6 +477,49 @@ func (e *Emitter) fnParts(sig *types.FnSig, isExtern bool) (ret string, params, 
 	return ret, params, names
 }
 
+func (e *Emitter) canInlineBodyInStdHeader(text string, liftedBefore int) bool {
+	if !e.inlineStd {
+		return false
+	}
+	if e.lifted.Len() != liftedBefore || strings.Count(text, "\n") > 60 {
+		return false
+	}
+	// Versions, instance wrappers and C function pointer thunks are declared only in pkg.c.
+	if strings.Contains(text, "aster_V_") || strings.Contains(text, "aster_IW_") || strings.Contains(text, "aster_CP_") {
+		return false
+	}
+	pkgPrefix := "aster_" + SanitizePkgName(e.pkgName) + "_"
+	if strings.Contains(text, pkgPrefix+"drop_") || strings.Contains(text, pkgPrefix+"TI_") || strings.Contains(text, pkgPrefix+"W_") {
+		return false
+	}
+	for _, sym := range e.privateSyms {
+		if strings.Contains(text, sym) {
+			return false
+		}
+	}
+	return true
+}
+
+// stripLineDirectives removes /* #line ... */ marker lines so static inline helpers in std/ headers do not embed
+// toolchain paths into header hashes.
+func stripLineDirectives(s string) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		nl := strings.IndexByte(s, '\n')
+		var line string
+		if nl < 0 {
+			line, s = s, ""
+		} else {
+			line, s = s[:nl+1], s[nl+1:]
+		}
+		if strings.HasPrefix(strings.TrimSpace(line), "#line ") {
+			continue
+		}
+		b.WriteString(line)
+	}
+	return b.String()
+}
+
 func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 	sig := e.checked.DeclSigs[did]
 	if sig == nil || d.Body == ast.NoStmt {
@@ -505,6 +552,29 @@ func (e *Emitter) emitFnDef(did ast.DeclID, d ast.Decl) {
 	}
 	if len(sig.TypeParams) > 0 {
 		e.genericDef(sig, "", body)
+	} else if e.inlineStd && d.Pub && !sig.CanBeCFunctionPointer() {
+		liftedBefore := e.lifted.Len()
+		text := e.aside(body)
+		if e.canInlineBodyInStdHeader(text, liftedBefore) {
+			if e.inlined == nil {
+				e.inlined = map[ast.DeclID]bool{}
+			}
+			e.inlined[did] = true
+			e.bodyDefs.WriteString("static inline ")
+			saved := e.sb
+			e.sb = &e.bodyDefs
+			e.emitFnProto(sig, false)
+			e.sb = saved
+			e.bodyDefs.WriteString(" {\n")
+			e.bodyDefs.WriteString(stripLineDirectives(text))
+			e.bodyDefs.WriteString("}\n\n")
+		} else {
+			e.emitFnProto(sig, false)
+			e.sb.WriteString(" {\n")
+			e.sb.WriteString(text)
+			e.line("}")
+			e.sb.WriteByte('\n')
+		}
 	} else {
 		e.emitFnProto(sig, false)
 		e.sb.WriteString(" {\n")

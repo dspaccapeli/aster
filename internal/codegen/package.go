@@ -64,6 +64,9 @@ func (e *Emitter) emitDeclProtos(mode protoMode) {
 			if mode == protosHeader && !d.Pub || mode == protosSource && d.Pub {
 				continue
 			}
+			if mode == protosHeader && e.inlined[did] {
+				e.sb.WriteString("static inline ")
+			}
 			e.emitFnProto(e.checked.DeclSigs[did], false)
 			e.sb.WriteString(";\n")
 		case ast.DeclImpl:
@@ -72,6 +75,9 @@ func (e *Emitter) emitDeclProtos(mode protoMode) {
 				exported := md.Pub || d.TraitName != ""
 				if mode == protosHeader && !exported || mode == protosSource && exported {
 					continue
+				}
+				if mode == protosHeader && e.inlined[mid] {
+					e.sb.WriteString("static inline ")
 				}
 				e.emitFnProto(e.checked.DeclSigs[mid], false)
 				e.sb.WriteString(";\n")
@@ -247,6 +253,15 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer stri
 	h.genericDecls()
 	inHeader, inSource := h.splitTypes()
 
+	// The header includes those of the packages it names something of and no others, so that iface.Mentions says which
+	// headers a package that includes this one reads.
+	for t := range h.named {
+		types.MentionType(iface, t)
+	}
+	for _, tr := range h.traits {
+		iface.Mention(tr.PkgPath)
+	}
+
 	// 2. Implementation (pkg.c)
 	c := newEmitter(pkgName, fs, checked, drops)
 	c.sourceName = p.SourceName
@@ -258,6 +273,10 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer stri
 	}
 	c.sb.WriteByte('\n')
 	c.emitTypesOf(inSource, maps.Clone(h.named))
+	c.inlineStd = perType && p.Immutable && p.SourceBase == "std"
+	if c.inlineStd {
+		c.collectPrivateSyms(inSource, p.Imports, iface.Mentions)
+	}
 	c.emitDeclProtos(protosSource)
 	c.dropProtos(c.checked.TypeOrder)
 	c.emitTemplateDrops(false, true)
@@ -280,14 +299,31 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer stri
 		c.listGenerics(iface)
 	}
 
-	// The header includes those of the packages it names something of and no others, so that iface.Mentions says which
-	// headers a package that includes this one reads.
-	for t := range h.named {
-		types.MentionType(iface, t)
+	// Re-emit header declarations without non-static prototypes for functions inlined into bodyDefs.
+	if len(c.inlined) > 0 {
+		h.inlined = c.inlined
+		h.sb.Reset()
+		h.emitWitnessDecls(true)
+		h.emitDeclProtos(protosHeader)
+		h.emitTemplateDrops(true, false)
+		h.emitInferredGeneric(true)
+		for _, t := range h.checked.TypeOrder {
+			if t.Pub && t.PkgPath == pkgName && t.NeedsDrop() {
+				h.line("void %s(%s* self);", mangleDrop(pkgName, t.Name), h.cType(t, false))
+			}
+			if t.Pub && t.PkgPath == pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) {
+				h.line("extern const AsterTypeInfo %s;", mangleTypeInfo(pkgName, t.Name))
+			}
+		}
+		h.eachSynthesized(func(impl *types.TraitImpl, sig *types.FnSig) {
+			if !private(impl) {
+				h.emitFnProto(sig, false)
+				h.sb.WriteString(";\n")
+			}
+		})
+		h.genericDecls()
 	}
-	for _, tr := range h.traits {
-		iface.Mention(tr.PkgPath)
-	}
+
 	decls := h.sb.String()
 	h.sb.Reset()
 	guard := "ASTER_PKG_" + strings.ToUpper(SanitizePkgName(pkgName)) + "_H"
@@ -301,8 +337,50 @@ func emitPackage(p *pkg.Package, iface *pkg.Interface, perType bool, tracer stri
 	h.emitTypesOf(inHeader, make(map[*types.Type]bool))
 	h.sb.WriteString(decls)
 	h.sb.WriteString(c.bodyProtos.String())
+	h.sb.WriteString(c.bodyDefs.String())
 	h.line("#endif // %s", guard)
 	return h.sb.String(), markLines(c.sb.String())
+}
+
+func (e *Emitter) collectPrivateSyms(inSource []*types.Type, imports, mentions []string) {
+	for _, dep := range imports {
+		if !slices.Contains(mentions, dep) {
+			e.privateSyms = append(e.privateSyms, "aster_"+SanitizePkgName(dep)+"_")
+		}
+	}
+	for _, t := range inSource {
+		if t.Kind == types.KindCFn || t.Kind == types.KindSlice {
+			e.privateSyms = append(e.privateSyms, e.cType(t, false))
+		}
+		if t.PkgPath == e.pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !t.Pub && t.Name != "" {
+			e.privateSyms = append(e.privateSyms, e.cType(t, false), "aster_Inst_"+SanitizePkgName(e.pkgName)+"_"+t.Name, mangleDrop(e.pkgName, t.Name), mangleTypeInfo(e.pkgName, t.Name))
+		}
+	}
+	for _, tm := range e.checked.Templates {
+		if !tm.Pub && tm.Name != "" {
+			e.privateSyms = append(e.privateSyms, "aster_Inst_"+SanitizePkgName(e.pkgName)+"_"+tm.Name)
+		}
+	}
+	for _, did := range e.file.Top {
+		d := e.file.Decls[did]
+		switch d.Kind {
+		case ast.DeclExternFn:
+			if !d.Pub && !isRuntimeHeaderInline(d.Name) {
+				e.privateSyms = append(e.privateSyms, e.fnCSymbol(e.checked.DeclSigs[did]))
+			}
+		case ast.DeclFn:
+			if !d.Pub {
+				e.privateSyms = append(e.privateSyms, e.fnCSymbol(e.checked.DeclSigs[did]))
+			}
+		case ast.DeclImpl:
+			for _, mid := range d.Methods {
+				md := e.file.Decls[mid]
+				if !md.Pub && d.TraitName == "" {
+					e.privateSyms = append(e.privateSyms, e.fnCSymbol(e.checked.DeclSigs[mid]))
+				}
+			}
+		}
+	}
 }
 
 func (e *Emitter) traceWith(tracer, root string) {

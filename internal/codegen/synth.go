@@ -68,6 +68,9 @@ func (e *Emitter) deferPrivate() {
 	e.eachSynthesized(func(impl *types.TraitImpl, sig *types.FnSig) {
 		if private(impl) {
 			name := e.fnCSymbol(sig)
+			if e.inlineStd {
+				e.privateSyms = append(e.privateSyms, name)
+			}
 			add(name, "static "+e.fnProtoString(sig, name, false)+";\n", func() { e.emitSynthesizedMethod(impl, sig, "static ") })
 		}
 	})

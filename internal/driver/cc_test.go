@@ -56,7 +56,7 @@ func hasAll(args []string, want ...string) bool {
 }
 
 // Dev builds leave the project's code unoptimized and optimize what is built once per machine; release builds optimize
-// everything and link with LTO.
+// everything with -O2 and only link with LTO when LTO is enabled.
 func TestProfileFlags(t *testing.T) {
 	for _, cc := range []string{"clang", "gcc"} {
 		dev := CCConfig{Compiler: cc}
@@ -69,18 +69,21 @@ func TestProfileFlags(t *testing.T) {
 		if f := dev.linkFlags(); len(f) != 0 {
 			t.Errorf("%s dev link: %v", cc, f)
 		}
-		rel := CCConfig{Compiler: cc, Release: true, LTOCacheDir: "/cache"}
+		rel := CCConfig{Compiler: cc, Release: true}
 		for _, prebuilt := range []bool{false, true} {
-			if f := rel.flags(prebuilt); !hasAll(f, "-O2") || hasAll(f, "-g") {
-				t.Errorf("%s release: %v", cc, f)
+			if f := rel.flags(prebuilt); !hasAll(f, "-O2") || hasAll(f, "-g") || hasAll(f, "-flto") || hasAll(f, "-flto=thin") || hasAll(f, "-flto=auto") {
+				t.Errorf("%s release (no LTO): %v", cc, f)
 			}
 		}
+		if f := rel.linkFlags(); len(f) != 0 {
+			t.Errorf("%s release (no LTO) link: %v", cc, f)
+		}
 	}
-	gcc := CCConfig{Compiler: "gcc", Release: true}
+	gcc := CCConfig{Compiler: "gcc", Release: true, LTO: true}
 	if f := gcc.linkFlags(); !hasAll(f, "-O2", "-flto=auto") {
-		t.Errorf("gcc release link: %v", f)
+		t.Errorf("gcc release+LTO link: %v", f)
 	}
-	clang := CCConfig{Compiler: "clang", Release: true, LTOCacheDir: "/cache"}
+	clang := CCConfig{Compiler: "clang", Release: true, LTO: true, LTOCacheDir: "/cache"}
 	switch clang.lto() {
 	case ltoThin:
 		if f := clang.flags(false); !hasAll(f, "-flto=thin") {
@@ -101,7 +104,7 @@ func TestProfileFlags(t *testing.T) {
 			t.Errorf("full LTO link: %v", f)
 		}
 	default:
-		t.Errorf("clang release builds without LTO")
+		t.Errorf("clang release+LTO builds without LTO")
 	}
 }
 
@@ -135,7 +138,7 @@ func TestThinLTONeedsMatchingLLD(t *testing.T) {
 --version) echo 'Ubuntu clang version 18.1.3 (1ubuntu1)' ;;
 esac`)
 			t.Setenv("PATH", "/nonexistent")
-			if got := (CCConfig{Compiler: clang, Release: true}).lto(); got != tc.want {
+			if got := (CCConfig{Compiler: clang, Release: true, LTO: true}).lto(); got != tc.want {
 				t.Errorf("LTO mode %q, want %q", got, tc.want)
 			}
 		})
@@ -215,5 +218,25 @@ func TestMissingCCSaysHowToInstallOne(t *testing.T) {
 				t.Errorf("%s: the error does not say %q:\n%v", cc, want, err)
 			}
 		}
+	}
+}
+
+func TestLTORequiresRelease(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "main.aster")
+	if err := os.WriteFile(src, []byte("fn main() {}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := BuildFile(src, Options{LTO: true}); err == nil || !strings.Contains(err.Error(), "--lto") {
+		t.Fatalf("expected --lto without --release error, got %v", err)
+	}
+}
+
+func TestToolchainKeySeparatesLTO(t *testing.T) {
+	if got := (CCConfig{Compiler: "clang", Release: true, LTO: false}).Describe(); strings.Contains(got, "LTO") {
+		t.Errorf("plain release Describe() should not mention LTO: %q", got)
+	}
+	if got := (CCConfig{Compiler: "clang", Release: true, LTO: true}).Describe(); !strings.Contains(got, "LTO") {
+		t.Errorf("release+LTO Describe() should mention LTO: %q", got)
 	}
 }
