@@ -440,10 +440,13 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 			idxStr := e.renderExpr(ex.RHS)
 			if recvT.ArrayLen == 0 {
 				checked := fmt.Sprintf("aster_bounds_check((size_t)(%s), 0, %s)", idxStr, e.panicLoc(eid))
+				// The check always panics. Dereference outside the comma expression
+				// so the result is still an lvalue for assignments and inout.
+				ptr := fmt.Sprintf("((void)(%s), (void)%s, (void*)NULL)", recvStr, checked)
 				if opaque(recvT.Elem) {
-					return fmt.Sprintf("((void)(%s), (void)%s, (void*)NULL)", recvStr, checked)
+					return ptr
 				}
-				return fmt.Sprintf("((void)(%s), (void)%s, *(%s*)NULL)", recvStr, checked, e.cType(recvT.Elem, false))
+				return fmt.Sprintf("(*(%s*)%s)", e.cType(recvT.Elem, false), ptr)
 			}
 			checked := fmt.Sprintf("aster_bounds_check((size_t)(%s), %dULL, %s)", idxStr, recvT.ArrayLen, e.panicLoc(eid))
 			if opaque(recvT) {

@@ -248,8 +248,8 @@ func (e *Emitter) concretePartArg(base string, pt *types.Type, member string) st
 	return val
 }
 
-func (e *Emitter) concreteElemArg(base string, elemT *types.Type, idx string) string {
-	val := fmt.Sprintf("(%s).data[%s]", base, idx)
+func (e *Emitter) concreteElemArg(base string, elemT *types.Type) string {
+	val := fmt.Sprintf("(%s).data[_i]", base)
 	if !passByValue(elemT) {
 		return "&" + val
 	}
@@ -270,7 +270,7 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 		eqSig := e.checked.LookupTraitImpl("Eq", t.Elem).Methods["eq"]
 		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
 		e.indent++
-		e.line("if (!%s(%s, %s)) return false;", e.fnCSymbol(eqSig), e.concreteElemArg(a, t.Elem, "_i"), e.concreteElemArg(b, t.Elem, "_i"))
+		e.line("if (!%s(%s, %s)) return false;", e.fnCSymbol(eqSig), e.concreteElemArg(a, t.Elem), e.concreteElemArg(b, t.Elem))
 		e.indent--
 		e.line("}")
 		e.line("return true;")
@@ -298,7 +298,7 @@ func (e *Emitter) emitSynthClone(t *types.Type) {
 		e.line("%s _out;", ct)
 		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
 		e.indent++
-		e.line("_out.data[_i] = %s(%s);", e.fnCSymbol(clSig), e.concreteElemArg(a, t.Elem, "_i"))
+		e.line("_out.data[_i] = %s(%s);", e.fnCSymbol(clSig), e.concreteElemArg(a, t.Elem))
 		e.indent--
 		e.line("}")
 		e.line("return _out;")
@@ -326,7 +326,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 			hSig := e.checked.LookupTraitImpl("Hash", t.Elem).Methods["hash"]
 			e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
 			e.indent++
-			e.line("h = aster_hash_mix(h, %s(%s));", e.fnCSymbol(hSig), e.concreteElemArg(a, t.Elem, "_i"))
+			e.line("h = aster_hash_mix(h, %s(%s));", e.fnCSymbol(hSig), e.concreteElemArg(a, t.Elem))
 			e.indent--
 			e.line("}")
 		}
@@ -424,7 +424,7 @@ func (e *Emitter) emitSynthDisplay(impl *types.TraitImpl, sig *types.FnSig) {
 			e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
 			e.indent++
 			e.line("if (_i > 0) { %s(aster_str_lit(\", \", 2), %s); }", w.pushStr, w.builder)
-			e.line("%s(%s, %s);", e.fnCSymbol(write), e.concreteElemArg(a, t.Elem, "_i"), w.builder)
+			e.line("%s(%s, %s);", e.fnCSymbol(write), e.concreteElemArg(a, t.Elem), w.builder)
 			e.indent--
 			e.line("}")
 		}
@@ -454,7 +454,7 @@ func (e *Emitter) emitSynthEncode(impl *types.TraitImpl, sig *types.FnSig) {
 			enc := e.checked.LookupTraitImpl(impl.Trait.Key(), t.Elem).Methods[sig.Name]
 			e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
 			e.indent++
-			e.line("%s(%s, %s);", e.fnCSymbol(enc), e.concreteElemArg(a, t.Elem, "_i"), out)
+			e.line("%s(%s, %s);", e.fnCSymbol(enc), e.concreteElemArg(a, t.Elem), out)
 			e.indent--
 			e.line("}")
 		}

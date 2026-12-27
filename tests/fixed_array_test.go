@@ -322,6 +322,15 @@ func TestFixedArrayBoundsPanic(t *testing.T) {
 			want: "index 0 out of bounds (len 0)",
 		},
 		{
+			name: "zero_len_write_oob",
+			src: `fn main() {
+    var a: [i32; 0] = []
+    a[0] = 1
+}
+`,
+			want: "index 0 out of bounds (len 0)",
+		},
+		{
 			name: "subslice_oob",
 			src: `fn main() {
     let a: [i32; 3] = [1, 2, 3]
