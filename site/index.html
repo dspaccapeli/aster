@@ -37,45 +37,50 @@
   <p>A call says what happens to a value. After <code>check_in</code> has kept the ticket, using it again doesn't compile.</p>
 
   <h2>Next to Go and Rust</h2>
-  <p><code>longest</code> returns the longer of two texts. Something has to know when that text can be freed. Aster reads like Go here, without the garbage collector.</p>
+  <p>A player struct with a name and score, a function that adds points, and one that takes two players and returns the leader's name.</p>
 
   <div class="language">
     <div>
-      <h3>Go: a garbage collector knows</h3>
-      <p>It looks for unused text while the program runs.</p>
+      <h3>Go: pointers and a GC</h3>
+      <p>Mutation uses nullable pointers; a garbage collector cleans up in the background, and callers can still mutate a player afterwards.</p>
     </div>
-<pre id="longest-go"><code><i>func</i> <span class="f">longest</span>(a, b <span class="t">string</span>) <span class="t">string</span> {
-    <i>if</i> <span class="f">len</span>(a) &gt; <span class="f">len</span>(b) {
-        <i>return</i> a
-    }
-    <i>return</i> b
+<pre id="longest-go"><code><i>type</i> <span class="t">Player</span> <i>struct</i> { name <span class="t">string</span>; points <span class="t">int</span> }
+
+<i>func</i> <span class="f">award</span>(p *<span class="t">Player</span>, bonus <span class="t">int</span>) { p.points += bonus }
+
+<i>func</i> <span class="f">leader</span>(a, b *<span class="t">Player</span>) <span class="t">string</span> {
+    <i>if</i> a.points &gt;= b.points { <i>return</i> a.name }
+    <i>return</i> b.name
 }
 </code></pre>
   </div>
   <div class="language">
     <div>
-      <h3>Rust: you write it down</h3>
-      <p>Each <code>'a</code> says that the result lives no longer than the two texts.</p>
+      <h3>Rust: lifetimes in every signature</h3>
+      <p>Holding a borrowed string puts <code>'a</code> on the struct and on every function that touches it.</p>
     </div>
-<pre id="longest-rust"><code><i>fn</i> <span class="f">longest</span>&lt;<b class="lifetime">'a</b>&gt;(a: &amp;<b class="lifetime">'a</b> <span class="t">str</span>,
-               b: &amp;<b class="lifetime">'a</b> <span class="t">str</span>) -&gt; &amp;<b class="lifetime">'a</b> <span class="t">str</span> {
-    <i>if</i> a.<span class="f">len</span>() &gt; b.<span class="f">len</span>() {
-        <i>return</i> a;
-    }
-    b
+<pre id="longest-rust"><code><i>struct</i> <span class="t">Player</span>&lt;<b class="lifetime">'a</b>&gt; { name: &amp;<b class="lifetime">'a</b> <span class="t">str</span>, points: <span class="t">i32</span> }
+
+<i>fn</i> <span class="f">award</span>(p: &amp;<i>mut</i> <span class="t">Player</span>&lt;<b class="lifetime">'_</b>&gt;, bonus: <span class="t">i32</span>) { p.points += bonus; }
+
+<i>fn</i> <span class="f">leader</span>&lt;<b class="lifetime">'a</b>&gt;(a: <span class="t">Player</span>&lt;<b class="lifetime">'a</b>&gt;, b: <span class="t">Player</span>&lt;<b class="lifetime">'a</b>&gt;) -&gt; &amp;<b class="lifetime">'a</b> <span class="t">str</span> {
+    <i>if</i> a.points &gt;= b.points { <i>return</i> a.name; }
+    b.name
 }
 </code></pre>
   </div>
   <div class="language">
     <div>
-      <h3>Aster: the text itself knows</h3>
-      <p>It counts its users and is freed with the last one. Nothing runs in the background.</p>
+      <h3>Aster: <code>inout</code>, <code>sink</code>, no lifetimes</h3>
+      <p>Default fields, mutation without pointers, explicit ownership transfer, and <code>str</code> frees deterministically with no GC.</p>
     </div>
-<pre id="longest-aster"><code><i>fn</i> <span class="f">longest</span>(a: <span class="t">str</span>, b: <span class="t">str</span>) -&gt; <span class="t">str</span> {
-    <i>if</i> a.<span class="f">len</span>() &gt; b.<span class="f">len</span>() {
-        <i>return</i> a
-    }
-    <i>return</i> b
+<pre id="longest-aster"><code><i>struct</i> <span class="t">Player</span> { name: <span class="t">str</span>, points: <span class="t">i32</span> = <span class="n">0</span> }
+
+<i>fn</i> <span class="f">award</span>(<b>inout</b> p: <span class="t">Player</span>, bonus: <span class="t">i32</span>) { p.points += bonus }
+
+<i>fn</i> <span class="f">leader</span>(<b>sink</b> a: <span class="t">Player</span>, <b>sink</b> b: <span class="t">Player</span>) -&gt; <span class="t">str</span> {
+    <i>if</i> a.points &gt;= b.points { <i>return</i> a.name }
+    <i>return</i> b.name
 }
 </code></pre>
   </div>
@@ -87,24 +92,32 @@
       <tr><th scope="col">Less is better</th><th scope="col">Aster</th><th scope="col">Go</th><th scope="col">Rust</th></tr>
     </thead>
     <tbody>
-      <tr><th scope="row">Build 57,000 lines</th><td>3.0&nbsp;s</td><td><strong>2.8&nbsp;s</strong></td><td>4.8&nbsp;s</td></tr>
-      <tr><th scope="row">Build again after changing one function</th><td><strong>0.31&nbsp;s</strong></td><td>0.43&nbsp;s</td><td>1.09&nbsp;s</td></tr>
-      <tr><th scope="row">Optimized build, from scratch</th><td>20.4&nbsp;s</td><td><strong>2.8&nbsp;s</strong></td><td>14.2&nbsp;s</td></tr>
+      <tr><th scope="row">Dev build, 57,000 lines</th><td>3.0&nbsp;s</td><td><strong>2.8&nbsp;s</strong></td><td>4.8&nbsp;s</td></tr>
+      <tr><th scope="row">Rebuild after changing one function</th><td><strong>0.31&nbsp;s</strong></td><td>0.43&nbsp;s</td><td>1.09&nbsp;s</td></tr>
       <tr><th scope="row">Sort lists of a million items</th><td>302&nbsp;ms</td><td>419&nbsp;ms</td><td><strong>263&nbsp;ms</strong></td></tr>
       <tr><th scope="row">6 million map operations</th><td><strong>264&nbsp;ms</strong></td><td>523&nbsp;ms</td><td>381&nbsp;ms</td></tr>
-      <tr><th scope="row">Recursive calls, <code>fib(40)</code></th><td>397&nbsp;ms</td><td>393&nbsp;ms</td><td><strong>268&nbsp;ms</strong></td></tr>
     </tbody>
   </table>
-  <p class="small">Measured on one Linux machine with 2 cores on 25 December 2026, with clang 18, Go 1.27 and Rust 1.100. Go has one kind of build. <a href="https://github.com/dspaccapeli/aster/blob/master/bench/README.md">Run the benchmarks yourself</a>.</p>
+  <p class="small">Measured on one Linux machine with 2 cores (clang 18, Go 1.27, Rust 1.100). Package-local <code>--release</code> builds also compile faster than <code>cargo build --release</code>, with <code>--lto</code> opt-in. <a href="https://github.com/dspaccapeli/aster/blob/master/bench/README.md">See all benchmarks and run them yourself</a>.</p>
+
+  <h2>Auditable dependencies</h2>
+  <p>No central registry and no build scripts. Every remote dependency is pinned by SHA-256 in <code>aster.lock</code>, and any external package — direct or transitive — that uses <code>unsafe</code>, C files, or native libraries fails to build until you list it in <code>allow_unsafe</code>:</p>
+<pre><code>name = <span class="s">"myapp"</span>
+<b>allow_unsafe</b> = [<span class="s">"@acme/sqlite"</span>]
+
+[deps]
+<span class="s">"@acme/sqlite"</span> = { git = <span class="s">"https://example.com/sqlite.git"</span>, tag = <span class="s">"v1.0.0"</span> }
+<span class="s">"@acme/dates"</span>  = { git = <span class="s">"https://example.com/dates.git"</span>,  tag = <span class="s">"v1.2.0"</span> }
+</code></pre>
+  <p class="small">If <code>@acme/dates</code> ever adds <code>unsafe</code> or a C file, the build stops and tells you why (<a href="book/learn/dependencies.html">dependencies</a>).</p>
 
   <h2>What else comes in the box</h2>
   <ul>
     <li><strong>No derive boilerplate.</strong> Structs and enums get <code>Eq</code>, <code>Hash</code>, <code>Clone</code> and <code>Display</code> automatically whenever their fields have them (<a href="book/learn/traits-and-generics.html">traits and generics</a>).</li>
     <li><strong>Data-race-free, uncolored concurrency.</strong> No <code>async</code>/<code>await</code>; the compiler infers <code>Sendable</code> and works with OS threads, channels, <code>Mutex</code>, <code>select</code>, and opt-in Go-style tasks in <code>@aster/task</code> (<a href="book/learn/sharing-between-threads.html">sharing between threads</a>).</li>
-    <li><strong>Auditable dependencies.</strong> Zero build scripts, SHA-256 lockfiles, and <code>allow_unsafe</code>: any external package using <code>unsafe</code>, C files, or native libraries fails to build until you approve it (<a href="book/learn/dependencies.html">dependencies</a>).</li>
     <li><strong>Header-checked C, Rust and Zig interop.</strong> Drop <code>.c</code>/<code>.h</code> files beside your code or link system and prebuilt libraries; the build checks <code>extern "C"</code> signatures against the real C headers (<a href="book/learn/calling-c.html">calling C</a>).</li>
     <li><strong>Property testing built in.</strong> <code>aster test</code> runs each <code>@test</code> in its own process and includes shrinking property tests with <code>test.check</code> (<a href="book/learn/testing-and-building.html">testing and building</a>).</li>
-    <li><strong>One binary, LSP included.</strong> <code>aster</code> carries the standard library, runtime, package manager and <a href="book/install.html#editor-setup">language server</a> in a single file.</li>
+    <li><strong>One binary, LSP included.</strong> <code>aster</code> carries the standard library, runtime, formatter, package manager and <a href="book/install.html#editor-setup">language server</a> in a single file.</li>
   </ul>
 
   <h2>Read on</h2>
