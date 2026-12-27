@@ -1,3 +1,4 @@
+// Package lexer tokenizes Aster source files into tokens and source spans.
 package lexer
 
 import (

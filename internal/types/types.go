@@ -370,13 +370,13 @@ type VariantRef struct {
 	VariantIdx int
 }
 
-// CheckedFile carries resolved types and metadata for an ast.File.
 // MatchedPattern is what a pattern of a match matches: a variant, a value, or anything (`_`).
 type MatchedPattern struct {
 	Variant int             // index of the enum's variant, or -1
 	Value   *pkg.ConstValue // a number, a bool or a text; nil for a variant and `_`
 }
 
+// CheckedFile carries resolved types and metadata for an ast.File.
 type CheckedFile struct {
 	PkgPath          string
 	File             *ast.File
