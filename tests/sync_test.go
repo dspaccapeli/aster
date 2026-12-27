@@ -127,7 +127,7 @@ const syncWant = "40000\n338350\n100\nkept\ndropped queued job\n30\n"
 
 func TestSync(t *testing.T) {
 	t.Parallel()
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": syncProgram}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": syncProgram}))
 	if code != 0 || out != syncWant {
 		t.Fatalf("exit %d, output %q, want %q", code, out, syncWant)
 	}

@@ -108,7 +108,7 @@ func (c *Checker) checkStaticCall(eid ast.ExprID, e, callee ast.Expr, t *Type) *
 }
 
 func (c *Checker) checkEnumPayloadCall(eid ast.ExprID, e, callee ast.Expr, enumT *Type, infer bool) *Type {
-	var checked ast.ExprID = ast.NoExpr // a payload already checked, to infer the enum's arguments
+	checked := ast.NoExpr // a payload already checked, to infer the enum's arguments
 	if infer {
 		if len(e.Args) == 1 {
 			checked = e.Args[0]

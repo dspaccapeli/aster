@@ -256,7 +256,7 @@ fn main() -> i32 {
 
 func TestStrOrder(t *testing.T) {
 	t.Parallel()
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": strOrderProgram}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": strOrderProgram}))
 	if code != 0 || strings.TrimSpace(out) != "str-order-ok" {
 		t.Fatalf("exit %d, output %q", code, out)
 	}
@@ -264,7 +264,7 @@ func TestStrOrder(t *testing.T) {
 
 func TestOrdOperators(t *testing.T) {
 	t.Parallel()
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": ordOperatorProgram}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": ordOperatorProgram}))
 	if code != 0 || strings.TrimSpace(out) != "ord-ok" {
 		t.Fatalf("exit %d, output %q", code, out)
 	}
@@ -375,7 +375,7 @@ fn main() -> i32 {
 }
 `,
 	})
-	if code, out := buildAndRunProject(t, root, "app"); code != 0 {
+	if code, out := buildAndRunProject(t, root); code != 0 {
 		t.Fatalf("exit %d, output %q", code, out)
 	}
 }

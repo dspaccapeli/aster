@@ -52,7 +52,7 @@ fn main() -> i32 {
 
 func TestShadowingReadsTheOuterVariable(t *testing.T) {
 	t.Parallel()
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": shadowProgram}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": shadowProgram}))
 	if want := "10\n42\n33\nouter\n7\n1\n"; code != 0 || out != want {
 		t.Fatalf("exit %d, output %q, want %q", code, out, want)
 	}

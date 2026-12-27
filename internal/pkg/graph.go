@@ -322,7 +322,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				name := e.Name()
 				switch {
 				case strings.HasSuffix(name, ".aster"):
-					if strings.HasSuffix(name, "_test.aster") && !(opts.IncludeTests && impPath == opts.EntryPkg) {
+					if strings.HasSuffix(name, "_test.aster") && (!opts.IncludeTests || impPath != opts.EntryPkg) {
 						continue
 					}
 					files = append(files, filepath.Join(res.dir, name))

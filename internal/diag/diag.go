@@ -1,3 +1,4 @@
+// Package diag collects and formats compiler diagnostics with source spans.
 package diag
 
 import (

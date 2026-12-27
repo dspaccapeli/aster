@@ -54,7 +54,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 	for _, p := range sig.Params {
 		c.defineVar(p.Name, localVar{
 			typ:     p.Type,
-			mutable: p.Mode == ast.ModeInout && !(sig.View && p.IsSelf),
+			mutable: p.Mode == ast.ModeInout && (!sig.View || !p.IsSelf),
 			span:    p.Span,
 		})
 	}

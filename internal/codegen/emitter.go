@@ -265,7 +265,7 @@ func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
 // dropProtos declares the drop helpers of those of ts that only this package's C code has.
 func (e *Emitter) dropProtos(ts []*types.Type) {
 	for _, t := range ts {
-		if t.NeedsDrop() && !(t.Pub && t.PkgPath == e.pkgName) && !types.ContainsTypeParam(t) {
+		if t.NeedsDrop() && (!t.Pub || t.PkgPath != e.pkgName) && !types.ContainsTypeParam(t) {
 			e.line("static void %s(%s* self);", mangleDrop(e.pkgName, t.Name), e.cType(t, false))
 		}
 	}

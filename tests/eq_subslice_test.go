@@ -180,7 +180,7 @@ fn check(inout nums: Slice<i32>) -> i32 {
 
 func TestEqOperator(t *testing.T) {
 	t.Parallel()
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": eqOperatorProgram}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": eqOperatorProgram}))
 	if code != 0 || strings.TrimSpace(out) != "eq-ok" {
 		t.Fatalf("exit %d, output %q", code, out)
 	}
@@ -235,7 +235,7 @@ fn f(sink b: Box) -> bool { return b == take(sink b) }` + main,
 
 func TestSliceSubslice(t *testing.T) {
 	t.Parallel()
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": sliceSubsliceProgram}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": sliceSubsliceProgram}))
 	if code != 0 || strings.TrimSpace(out) != "subslice-ok" {
 		t.Fatalf("exit %d, output %q", code, out)
 	}

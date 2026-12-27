@@ -300,9 +300,9 @@ func missingCCError(compiler string) error {
 	if runtime.GOOS == "darwin" {
 		install = "Install Apple's command line tools, which include clang: xcode-select --install"
 	}
-	return fmt.Errorf("C compiler %q not found: Aster compiles to C and needs a C11 compiler such as clang or gcc.\n"+
+	return fmt.Errorf("the C compiler %q not found: Aster compiles to C and needs a C11 compiler such as clang or gcc\n"+
 		"%s\n"+
-		"To use another C compiler, pass --cc=<compiler> or set $CC.", compiler, install)
+		"To use another C compiler, pass --cc=<compiler> or set $CC", compiler, install)
 }
 
 // CompileC compiles C11 source files (a program and the runtime's) into a native executable.

@@ -196,12 +196,13 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 		e.line("static %s {", e.witnessFnProto(tm, thunkName))
 		e.indent++
 		callStr := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(callArgs, ", "))
-		if tm.Return == types.SelfType {
+		switch tm.Return {
+		case types.SelfType:
 			e.line("%s _r = %s;", ct, callStr)
 			e.line("memcpy(out_ret, &_r, sizeof(%s));", ct)
-		} else if tm.Return == types.Unit {
+		case types.Unit:
 			e.line("%s;", callStr)
-		} else {
+		default:
 			e.line("return %s;", callStr)
 		}
 		e.indent--

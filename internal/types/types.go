@@ -337,8 +337,8 @@ type FnSig struct {
 	TypeParams []*Type // non-empty for generic functions, and for methods of a generic struct (its impl's parameters)
 	// For a method of an instance of a generic struct: the generic method, compiled once, and the instance's arguments
 	// for its type parameters.
-	Generic  *FnSig
-	TypeArgs []*Type
+	Generic     *FnSig
+	TypeArgs    []*Type
 	Params      []ParamInfo
 	Return      *Type
 	InferReturn bool // true for a closure whose return type is inferred from its body
@@ -370,13 +370,13 @@ type VariantRef struct {
 	VariantIdx int
 }
 
-// CheckedFile carries resolved types and metadata for an ast.File.
 // MatchedPattern is what a pattern of a match matches: a variant, a value, or anything (`_`).
 type MatchedPattern struct {
 	Variant int             // index of the enum's variant, or -1
 	Value   *pkg.ConstValue // a number, a bool or a text; nil for a variant and `_`
 }
 
+// CheckedFile carries resolved types and metadata for an ast.File.
 type CheckedFile struct {
 	PkgPath          string
 	File             *ast.File

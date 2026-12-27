@@ -288,7 +288,7 @@ func TestStructuralTraits(t *testing.T) {
 	for _, tc := range structuralPrograms {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": tc.src}), "app")
+			code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": tc.src}))
 			if code != 0 || out != tc.want {
 				t.Fatalf("exit %d, got:\n%s\nwant:\n%s", code, out, tc.want)
 			}
@@ -494,7 +494,7 @@ true
 9
 Weighed { v: Shape.Dot, w: 1.5 }
 `
-	if code, out := buildAndRunProject(t, root, "app"); code != 0 || out != want {
+	if code, out := buildAndRunProject(t, root); code != 0 || out != want {
 		t.Fatalf("exit %d, got:\n%s\nwant:\n%s", code, out, want)
 	}
 	for _, san := range sanitizerModes() {

@@ -409,7 +409,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			t = Invalid
 			break
 		}
-		if !((srcT.IsNumeric() || srcT == Bool) && dstT.IsNumeric()) {
+		if (!srcT.IsNumeric() && srcT != Bool) || !dstT.IsNumeric() {
 			c.diags.Add(e.Span, "cannot cast from %s to %s", srcT, dstT)
 			t = Invalid
 			break

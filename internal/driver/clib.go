@@ -73,9 +73,9 @@ func bundledCLib(dir string, lib pkg.CLibrary) (cLib, error) {
 		}
 	}
 	if len(others) == 0 {
-		return cLib{}, fmt.Errorf("C library %s should come with the package, but there is no %s", lib.Name, file)
+		return cLib{}, fmt.Errorf("the C library %s should come with the package, but there is no %s", lib.Name, file)
 	}
-	return cLib{}, fmt.Errorf("C library %s comes with the package ready-built for %s, but not for %s", lib.Name, strings.Join(others, ", "), platform)
+	return cLib{}, fmt.Errorf("the C library %s comes with the package ready-built for %s, but not for %s", lib.Name, strings.Join(others, ", "), platform)
 }
 
 // pkgConfigTool is the program that knows the installed C libraries. A test changes it to one that does not exist.
@@ -104,7 +104,7 @@ func resolveCLib(lib pkg.CLibrary) (cLib, error) {
 		if req == name {
 			return fallback, nil
 		}
-		return cLib{}, fmt.Errorf("C library %s is needed, but its version is unknown: pkg-config is not installed, and there is no %s.pc in %s",
+		return cLib{}, fmt.Errorf("the C library %s is needed, but its version is unknown: pkg-config is not installed, and there is no %s.pc in %s",
 			req, name, strings.Join(dirs, ", "))
 	}
 	if err == nil {

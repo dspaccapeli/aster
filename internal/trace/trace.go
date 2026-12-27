@@ -81,9 +81,10 @@ func open(file, root string) (*program, error) {
 	const objectFile, fn = 0x66, 0x24 // N_OSO and N_FUN in <mach-o/stab.h>
 	var in function
 	for _, s := range f.Symtab.Syms {
-		if s.Type == objectFile {
+		switch s.Type {
+		case objectFile:
 			in.object, in.built = s.Name, int64(s.Value)
-		} else if s.Type == fn {
+		case fn:
 			if s.Name != "" {
 				in.symbol, in.addr, in.size = strings.TrimPrefix(s.Name, "_"), s.Value, 0
 				p.fns = append(p.fns, in)

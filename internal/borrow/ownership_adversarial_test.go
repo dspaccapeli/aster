@@ -27,7 +27,7 @@ fn t() {
     }
 }
 `)
-	cont := a.stmts(t, "t", ast.StmtContinue)
+	cont := a.stmts(t, ast.StmtContinue)
 	if got := names(a.plan.EarlyExits[cont[0]]); got != "" {
 		t.Fatalf("inner continue drops = %q, want none (r belongs to the outer loop body and j is @copy)", got)
 	}
@@ -43,7 +43,7 @@ fn t() {
     }
 }
 `)
-	brk := a.stmts(t, "t", ast.StmtBreak)
+	brk := a.stmts(t, ast.StmtBreak)
 	if got := names(a.plan.EarlyExits[brk[0]]); got != "" {
 		t.Fatalf("break drops = %q, want none", got)
 	}
@@ -62,7 +62,7 @@ fn t() {
     }
 }
 `)
-	rets := a.stmts(t, "t", ast.StmtReturn)
+	rets := a.stmts(t, ast.StmtReturn)
 	if got := names(a.plan.EarlyExits[rets[0]]); got != "c,b,a" {
 		t.Fatalf("return drops = %q, want c,b,a", got)
 	}
@@ -147,11 +147,11 @@ fn t() -> i32 {
 `)
 	// The inner r was moved, so the inner block drops nothing; the outer r is only read, and is
 	// dropped on the return.
-	rets := a.stmts(t, "t", ast.StmtReturn)
+	rets := a.stmts(t, ast.StmtReturn)
 	if got := names(a.plan.EarlyExits[rets[0]]); got != "r" {
 		t.Fatalf("return drops = %q, want the outer r", got)
 	}
-	for _, blk := range a.stmts(t, "t", ast.StmtBlock) {
+	for _, blk := range a.stmts(t, ast.StmtBlock) {
 		if blk == a.mustBody(t, "t") {
 			continue
 		}
@@ -250,7 +250,7 @@ fn t(inout r: R) {
     r = mk(2)
 }
 `)
-	assigns := a.stmts(t, "t", ast.StmtAssign)
+	assigns := a.stmts(t, ast.StmtAssign)
 	if !a.plan.AssignDrops[assigns[0]] {
 		t.Fatalf("assigning through an inout parameter must drop the old value")
 	}
@@ -370,7 +370,7 @@ fn t() {
     }
 }
 `)
-	assigns := a.stmts(t, "t", ast.StmtAssign)
+	assigns := a.stmts(t, ast.StmtAssign)
 	found := false
 	for _, id := range assigns {
 		if tgt := a.file.Exprs[a.file.Stmts[id].Target]; tgt.Text == "r" {

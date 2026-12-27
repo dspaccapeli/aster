@@ -1,0 +1,75 @@
+# Architecture
+
+This document describes the `aster-lang` compiler pipeline, package boundaries, key invariants, and local verification workflow.
+
+## Compiler Pipeline
+
+Aster compiles source packages to portable C11 and invokes the host C compiler (`clang` or `gcc`) to produce native binaries:
+
+```
+.aster source
+    │
+    ▼
+internal/lexer    Tokenizes UTF-8 source into spans and tokens
+    │
+    ▼
+internal/parser   Recursive-descent parser producing an arena-allocated AST (internal/ast)
+    │
+    ▼
+internal/types    Name resolution, type inference, trait/generic checking, Sendable/structural checks
+    │
+    ▼
+internal/borrow   Ownership, move/copy tracking, call-site exclusivity, holds, and deterministic DropPlan
+    │
+    ▼
+internal/codegen  Emits C11 headers/sources (per-package + synthesized trait/closure/generic glue)
+    │
+    ▼
+cc (clang / gcc)  Compiles emitted C11 + runtime/core.c + std/*/*.c and links the final binary
+```
+
+Diagnostics from every front-end stage accumulate in `internal/diag.Bag` with byte-offset `diag.Span` locations.
+
+## Package Boundaries
+
+| Package | Responsibility |
+| :--- | :--- |
+| `cmd/aster` | CLI entry point (`init`, `build`, `run`, `check`, `test`, `fetch`, `vendor`, `lsp`, `env`) and embedded project templates. |
+| `internal/version` | Single source of truth for the toolchain semantic version (`version.Number`). |
+| `internal/lexer`, `internal/ast`, `internal/parser`, `internal/diag` | Front-end syntax representation, lexing, parsing, and structured diagnostics. |
+| `internal/types` | Type system, type checker, trait/generic instantiation, structural/Sendable analysis, and cross-package interface bridging (`iface_bridge.go`). |
+| `internal/borrow` | Move semantics, call-site exclusivity (`exclusivity.go`), active borrow/view holds (`holds.go`), temporary lifetimes (`temps.go`), and deterministic `DropPlan` generation (`drop.go`, `ownership.go`, `ownership_expr.go`). |
+| `internal/codegen` | C11 code emission (`emitter.go`, `expr.go`, `stmt.go`, `types.go`, `closure.go`, `generic_ops.go`, `synth.go`, `witness.go`, `descriptor.go`, `pertype.go`, `package.go`, `ccall.go`, `mangle.go`). Consumes `types.CheckedFile` and `borrow.DropPlan` without mutating type-checker state. |
+| `internal/driver` | End-to-end build orchestration, incremental caching, C compiler/linker invocation (`cc.go`, `link.go`), C header/library integration (`cheader.go`, `clib.go`, `pcfile.go`), embedded `std/`/`runtime/` extraction (`embedded.go`), and `aster test` runner (`test.go`, `property.go`). |
+| `internal/pkg` | Project manifest (`aster.pkg`), lockfile (`aster.lock`), dependency graph resolution (`graph.go`), package fetching/vendoring (`fetch.go`), and package interface serialization (`iface.go`). |
+| `internal/lsp` | Language Server Protocol implementation (`server.go`, `protocol.go`, `transport.go`, `hover.go`, `definition.go`) layered on `internal/driver` analysis. |
+| `internal/trace` | Runtime panic stack-trace symbolizer invoked by compiled binaries via the hidden `aster trace` subcommand. |
+
+## Key Invariants
+
+- **Single version source**: `internal/version/version.go` (`version.Number`) is the only place the toolchain version is defined. CLI output, cache keys, and release metadata derive from it.
+- **Centralized type traversal**: Recursive operations over `*types.Type` must go through the shared walkers in `internal/types/types.go` (`walkType`, `anyType`, `mapType`, and `forEachMember`) rather than ad-hoc `switch t.Kind` loops, so new `TypeKind` variants are handled uniformly.
+- **Semantic predicates on `types.Type`**: Use `t.CopyOnUse()` (whether reading a value leaves the source place intact, i.e., `@copy` types and shared `str`) and `t.NonEscaping()` (types that are stack-bound views such as `Slice<T>` and lent callables) instead of duplicating kind checks across `types`, `borrow`, and `codegen`.
+- **No mutable side-channel maps or `KindInvalid` sentinels**: Pass analysis results explicitly through `types.CheckedFile` and `borrow.DropPlan`. Do not stash ad-hoc mutable state in global maps, and use the canonical `types.Invalid` singleton rather than inventing synthetic invalid-kind sentinels.
+- **Strict C11 runtime and stdlib**: `runtime/core.c` and all `std/*/*.c` files must compile cleanly under `-std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime` with both `clang` and `gcc`.
+- **File size discipline**: Every non-test `.go` file under `cmd/` and `internal/` must stay under 900 lines. Split large files along cohesive boundaries (e.g., `ownership.go` / `ownership_expr.go`).
+- **Feature-named tests**: Tests in `tests/` and package directories must be named after the feature or invariant they verify. Phase-named test files (`slice[0-9]_test.go`, `hardening_*_test.go`) are prohibited.
+- **No committed build caches**: `.aster-cache/` directories must never be tracked in git.
+
+## Local Checks
+
+Run the parity check script before pushing:
+
+```sh
+./scripts/check.sh
+```
+
+`scripts/check.sh` runs `gofmt`, `go vet`, `golangci-lint` (when installed on `PATH`), strict C11 syntax checks on `runtime/core.c` and `std/*/*.c`, the 900-line non-test Go file cap, and repo hygiene checks (no tracked `.aster-cache/` paths and no phase-named test files). CI runs the same script in the `lint` job alongside `golangci-lint`.
+
+### Opt-in Pre-commit Hook
+
+To run `scripts/check.sh` automatically on every commit, enable the tracked hooks directory:
+
+```sh
+git config core.hooksPath .githooks
+```

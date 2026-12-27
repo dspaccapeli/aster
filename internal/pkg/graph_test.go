@@ -10,7 +10,7 @@ import (
 
 func TestSourceName(t *testing.T) {
 	dir := t.TempDir()
-	file := func(name, text string) string {
+	file := func(name, text string) {
 		t.Helper()
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -19,7 +19,6 @@ func TestSourceName(t *testing.T) {
 		if err := os.WriteFile(path, []byte(text), 0644); err != nil {
 			t.Fatal(err)
 		}
-		return path
 	}
 	const empty = "fn f() {}\n"
 	file("aster/std/core/core.aster", empty)

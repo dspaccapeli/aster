@@ -73,7 +73,7 @@ fn main() -> i32 {
 }
 `,
 	})
-	code, out := buildAndRunProject(t, root, "app")
+	code, out := buildAndRunProject(t, root)
 	if code != 5 || out != "Sq 5;1.5;Some(x);\n" {
 		t.Fatalf("exit %d, output %q", code, out)
 	}
@@ -113,13 +113,13 @@ fn show(p: P) { io.println(p) }`, `type P does not implement trait "Display" req
 	}
 }
 
-// buildAndRunProject builds package app of the project at root and runs it, returning its exit code and output.
-func buildAndRunProject(t *testing.T, root, app string) (int, string) {
+// buildAndRunProject builds package "app" of the project at root and runs it, returning its exit code and output.
+func buildAndRunProject(t *testing.T, root string) (int, string) {
 	t.Helper()
 	bin := filepath.Join(root, "bin")
 	opts := packageOptions(t)
 	opts.Output = bin
-	if _, err := driver.BuildProject(root, app, opts); err != nil {
+	if _, err := driver.BuildProject(root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command(bin).Output()

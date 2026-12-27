@@ -108,10 +108,10 @@ func (a analysis) mustBody(t *testing.T, name string) ast.StmtID {
 	return d.Body
 }
 
-// stmts returns every statement reachable from the body of fn `name`, in source order.
-func (a analysis) stmts(t *testing.T, name string, kind ast.StmtKind) []ast.StmtID {
+// stmts returns every statement reachable from the body of fn `t`, in source order.
+func (a analysis) stmts(t *testing.T, kind ast.StmtKind) []ast.StmtID {
 	t.Helper()
-	_, d := a.fn(t, name)
+	_, d := a.fn(t, "t")
 	var out []ast.StmtID
 	var walk func(ast.StmtID)
 	walk = func(id ast.StmtID) {
@@ -224,7 +224,7 @@ fn t(c: bool) {
     let d = mk(3)
 }
 `)
-	rets := a.stmts(t, "t", ast.StmtReturn)
+	rets := a.stmts(t, ast.StmtReturn)
 	if len(rets) != 1 {
 		t.Fatalf("found %d returns, want 1", len(rets))
 	}
@@ -245,7 +245,7 @@ fn t() -> R {
     return b
 }
 `)
-	rets := a.stmts(t, "t", ast.StmtReturn)
+	rets := a.stmts(t, ast.StmtReturn)
 	if got := names(a.plan.EarlyExits[rets[0]]); got != "a" {
 		t.Fatalf("return drops = %q, want only a (b is moved out)", got)
 	}
@@ -267,8 +267,8 @@ fn t() {
     }
 }
 `)
-	cont := a.stmts(t, "t", ast.StmtContinue)
-	brk := a.stmts(t, "t", ast.StmtBreak)
+	cont := a.stmts(t, ast.StmtContinue)
+	brk := a.stmts(t, ast.StmtBreak)
 	if got := names(a.plan.EarlyExits[cont[0]]); got != "y,x" {
 		t.Fatalf("continue drops = %q, want y,x (not outer)", got)
 	}
@@ -286,7 +286,7 @@ fn t() {
     r = mk(3)
 }
 `)
-	assigns := a.stmts(t, "t", ast.StmtAssign)
+	assigns := a.stmts(t, ast.StmtAssign)
 	if len(assigns) != 2 {
 		t.Fatalf("found %d assignments, want 2", len(assigns))
 	}

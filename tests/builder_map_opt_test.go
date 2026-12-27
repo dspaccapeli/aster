@@ -61,7 +61,7 @@ const builderMapOptWant = "-9223372036854775808,0,9223372036854775807\n200\n"
 
 func TestBuilderIntoStrAndMapUpdate(t *testing.T) {
 	t.Parallel()
-	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": builderMapOptProgram}), "app")
+	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": builderMapOptProgram}))
 	if code != 0 || out != builderMapOptWant {
 		t.Fatalf("exit %d, output %q, want %q", code, out, builderMapOptWant)
 	}

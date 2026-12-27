@@ -43,9 +43,9 @@ type Checker struct {
 	pendingImpls  []func()                // impl registrations waiting until traits are known
 	boundedImpls  []func()                // impls with bounds, waiting until every other impl is known
 	implsReady    bool
-	boundsReady   bool                // every explicit impl is known
-	vouches       []vouch             // the `unsafe impl Sendable`s of this package
-	curSameThread bool // in the body of a @same_thread function
+	boundsReady   bool    // every explicit impl is known
+	vouches       []vouch // the `unsafe impl Sendable`s of this package
+	curSameThread bool    // in the body of a @same_thread function
 	asked         []*asked
 	structural    []*TraitInfo // Eq, Hash, Clone and core.Display: see structural.go
 	verdicts      map[structuralKey]*verdict
