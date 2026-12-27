@@ -83,7 +83,7 @@ func (e *Emitter) deferPrivate() {
 				if e.perType {
 					linkage, decl = "", "" // the header declares it, for the versions that other packages make of what calls it
 				}
-				add(name, decl, func() { e.emitInferredMethod(tm, gi, g, linkage) })
+				add(name, decl, func() { e.emitInferredMethod(gi, g, linkage) })
 			}
 		}
 	}
@@ -256,6 +256,17 @@ func (e *Emitter) concreteElemArg(base string, elemT *types.Type) string {
 	return val
 }
 
+func (e *Emitter) emitArrayEq(t *types.Type, compare func() string) {
+	if t.ArrayLen > 0 {
+		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+		e.indent++
+		e.line("if (!%s) return false;", compare())
+		e.indent--
+		e.line("}")
+	}
+	e.line("return true;")
+}
+
 func (e *Emitter) emitSynthEq(t *types.Type) {
 	a := e.synthValAccess("self", t)
 	b := e.synthValAccess("other", t)
@@ -263,17 +274,10 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 	case types.KindStr:
 		e.line("return aster_str_eq(%s, %s);", a, b)
 	case types.KindArray:
-		if t.ArrayLen == 0 {
-			e.line("return true;")
-			return
-		}
-		eqSig := e.checked.LookupTraitImpl("Eq", t.Elem).Methods["eq"]
-		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
-		e.indent++
-		e.line("if (!%s(%s, %s)) return false;", e.fnCSymbol(eqSig), e.concreteElemArg(a, t.Elem), e.concreteElemArg(b, t.Elem))
-		e.indent--
-		e.line("}")
-		e.line("return true;")
+		e.emitArrayEq(t, func() string {
+			eqSig := e.checked.LookupTraitImpl("Eq", t.Elem).Methods["eq"]
+			return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(eqSig), e.concreteElemArg(a, t.Elem), e.concreteElemArg(b, t.Elem))
+		})
 	case types.KindStruct, types.KindEnum:
 		e.emitEqBody(t, fmt.Sprintf("(%s).tag", a), fmt.Sprintf("(%s).tag", b), func(i int) string {
 			pt, member := partOf(t, i)
@@ -513,29 +517,35 @@ func (e *Emitter) encodeValue(sig *types.FnSig, t *types.Type, name, tag string,
 	e.line("}")
 }
 
-// emitInferredGeneric emits the methods of the inferred impls of each pub generic struct or enum declared here, or
-// declares them in the header. Those of the others are emitted on first use.
+// emitInferredGeneric emits the methods of inferred impls of pub generic types and arrays, or declares them in the
+// header. Those of private types are emitted on first use.
 func (e *Emitter) emitInferredGeneric(header bool) {
+	emit := func(gi *types.GenericImpl, g *types.FnSig) {
+		if header {
+			e.line("%s;", e.fnProtoString(g, e.fnCSymbol(g), false))
+		} else {
+			e.emitInferredMethod(gi, g, "")
+		}
+	}
+	for _, gi := range e.checked.ArrayEq {
+		emit(gi, gi.Methods[0])
+	}
 	for _, tm := range e.checked.Templates {
 		if !tm.Pub {
 			continue
 		}
 		for _, gi := range tm.Written() {
 			for _, g := range gi.Methods {
-				if header {
-					e.line("%s;", e.fnProtoString(g, e.fnCSymbol(g), false))
-				} else {
-					e.emitInferredMethod(tm, gi, g, "")
-				}
+				emit(gi, g)
 			}
 		}
 	}
 }
 
-// emitInferredMethod emits method g of gi, an inferred impl of generic type tm, compiled once like the others: a part
+// emitInferredMethod emits method g of gi, an inferred impl of a generic type, compiled once like the others: a part
 // whose type mentions a type parameter is reached through the descriptor, and every part's method is called through its
 // witness table.
-func (e *Emitter) emitInferredMethod(tm *types.Template, gi *types.GenericImpl, g *types.FnSig, linkage string) {
+func (e *Emitter) emitInferredMethod(gi *types.GenericImpl, g *types.FnSig, linkage string) {
 	_, _, names := e.fnParts(g, false)
 	e.genericDef(g, linkage, func() {
 		e.indent++
@@ -543,14 +553,14 @@ func (e *Emitter) emitInferredMethod(tm *types.Template, gi *types.GenericImpl, 
 			e.line("(void)%s;", name)
 		}
 		e.tparams = gi.Params
-		e.withDescriptors(func() { e.inferredBody(tm, gi, g) })
+		e.withDescriptors(func() { e.inferredBody(gi, g) })
 		e.tparams = nil
 		e.indent--
 	})
 }
 
 // inferredBody writes the body of method g of gi, an inferred impl.
-func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *types.FnSig) {
+func (e *Emitter) inferredBody(gi *types.GenericImpl, g *types.FnSig) {
 	t := gi.Target
 	tr := gi.Trait
 	call := func(pt *types.Type, args ...string) string {
@@ -573,6 +583,13 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 
 	switch tr.Name {
 	case "Eq":
+		if t.Kind == types.KindArray {
+			e.emitArrayEq(t, func() string {
+				offset := " + _i * " + e.typeInfoExpr(t.Elem) + "->size"
+				return call(t.Elem, "(const uint8_t*)"+self+offset, "(const uint8_t*)"+other+offset)
+			})
+			return
+		}
 		e.emitEqBody(t, tag(self), tag(other), func(i int) string {
 			pt, _ := partOf(t, i)
 			return call(pt, partAddr(self, i), partAddr(other, i))
@@ -588,13 +605,13 @@ func (e *Emitter) inferredBody(tm *types.Template, gi *types.GenericImpl, g *typ
 			return call(pt, partAddr(self, i))
 		})
 	case "Encode":
-		e.encodeValue(g, t, tm.Name, tag(self), func(i int, out string) string {
+		e.encodeValue(g, t, t.BaseName, tag(self), func(i int, out string) string {
 			pt, _ := partOf(t, i)
 			return call(pt, partAddr(self, i), out)
 		})
 	case "Display":
 		w := e.newDisplayWriter(tr, g)
-		w.value(t, tm.Name, tag(self), func(i int) string {
+		w.value(t, t.BaseName, tag(self), func(i int) string {
 			pt, _ := partOf(t, i)
 			return call(pt, partAddr(self, i), w.builder)
 		})

@@ -371,10 +371,29 @@ func (c *Checker) has(t *Type, tr *TraitInfo) (ok bool, why string) {
 }
 
 func (c *Checker) ensureArrayImpl(t *Type, tr *TraitInfo) {
-	if ContainsTypeParam(t) || c.checked.LookupTraitImpl(tr.Key(), t) != nil {
+	if !ContainsTypeParam(t) {
+		c.registerSynthesizedImpl(tr, t, diag.Span{}).IsBuiltin = true
 		return
 	}
-	c.registerSynthesizedImpl(tr, t, diag.Span{}).IsBuiltin = true
+	if tr != c.builtinTraits["Eq"] {
+		return
+	}
+
+	// All [T; N] of a given length share one method, taking T's descriptor
+	// and Eq witness just like the inferred methods of a generic struct.
+	for _, gi := range c.checked.ArrayEq {
+		if gi.Target.ArrayLen == t.ArrayLen {
+			c.addInstanceImpl(gi, t, []*Type{t.Elem})
+			return
+		}
+	}
+	elem := &Type{Kind: KindTypeParam, Name: "T", Bounds: []*TraitInfo{tr}}
+	target := c.checked.InternArray(elem, t.ArrayLen)
+	g := c.synthesizedSig(tr, tr.Methods[0], target, diag.Span{})
+	g.PkgPath, g.TypeParams = c.pkgPath, []*Type{elem}
+	gi := &GenericImpl{Trait: tr, Target: target, Params: g.TypeParams, Methods: []*FnSig{g}}
+	c.checked.ArrayEq = append(c.checked.ArrayEq, gi)
+	c.addInstanceImpl(gi, t, []*Type{t.Elem})
 }
 
 func (c *Checker) instanceHas(t *Type, tr *TraitInfo) (ok bool, why string) {

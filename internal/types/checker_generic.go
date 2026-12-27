@@ -455,7 +455,7 @@ func (c *Checker) addInstanceImpl(gi *GenericImpl, inst *Type, bindings []*Type)
 	if c.checked.TraitImpls[key] != nil {
 		return
 	}
-	c.checked.addImpl(key, &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span})
+	c.checked.addImpl(key, &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span, IsBuiltin: inst.Kind == KindArray})
 }
 
 // instanceSig is generic method g as a method of inst: its signature with the arguments substituted.

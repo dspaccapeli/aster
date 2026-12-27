@@ -387,8 +387,9 @@ type CheckedFile struct {
 	File             *ast.File
 	Fns              map[string]*FnSig
 	NamedTypes       map[string]*Type
-	Templates        []*Template // generic structs declared here, in source order
-	TypeOrder        []*Type     // user and instantiated generic/slice types in C emission order
+	Templates        []*Template    // generic structs declared here, in source order
+	ArrayEq          []*GenericImpl // one generic Eq impl per array length, in order of first use
+	TypeOrder        []*Type        // user and instantiated generic/slice types in C emission order
 	Traits           map[string]*TraitInfo
 	TraitOrder       []*TraitInfo
 	TraitImpls       map[TraitImplKey]*TraitImpl

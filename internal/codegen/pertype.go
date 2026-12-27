@@ -298,6 +298,9 @@ func (e *Emitter) eachGenericSig(f func(sig *types.FnSig)) {
 			}
 		}
 	}
+	for _, gi := range e.checked.ArrayEq {
+		visit(gi.Methods[0])
+	}
 }
 
 // genericDecls declares the generic functions of the source that this package's header is for. Private ones are there as

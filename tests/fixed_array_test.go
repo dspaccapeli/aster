@@ -258,6 +258,55 @@ fn main() {
 	}
 }
 
+func TestFixedArrayGenericEquality(t *testing.T) {
+	files := map[string]string{
+		"aster.pkg": "name = \"app\"\n",
+		"lib/lib.aster": `pub fn same<T: Eq>(a: [T; 2], b: [T; 2]) -> bool {
+    return a == b
+}
+
+pub fn different<T: Eq>(a: [T; 2], b: [T; 2]) -> bool {
+    return a != b
+}
+
+pub fn empty<T: Eq>(a: [T; 0], b: [T; 0]) -> bool {
+    return a.eq(b)
+}
+
+fn equal<T: Eq>(a: T, b: T) -> bool { return a == b }
+
+pub fn nested<T: Eq>(a: [[T; 2]; 1], b: [[T; 2]; 1]) -> bool {
+    return equal(a, b)
+}
+`,
+		"app/main.aster": `import "lib"
+
+struct Near { value: i32 }
+impl Eq for Near {
+    fn eq(self, other: Near) -> bool { return self.value / 10 == other.value / 10 }
+}
+
+fn main() {
+    let a: [Near; 2] = [Near { value: 11 }, Near { value: 22 }]
+    let b: [Near; 2] = [Near { value: 19 }, Near { value: 24 }]
+    let c: [Near; 2] = [Near { value: 19 }, Near { value: 34 }]
+    if !lib.same(a, b) || lib.different(a, b) { panic("custom equality") }
+    if lib.same(a, c) || !lib.different(a, c) { panic("second element") }
+    let left = [a; 1]
+    if !lib.nested(left, [b; 1]) { panic("nested equality") }
+    if lib.nested(left, [c; 1]) { panic("nested inequality") }
+    let empty: [str; 0] = []
+    if !lib.empty(empty, empty) { panic("empty equality") }
+}
+`,
+	}
+	for _, rel := range []bool{false, true} {
+		if code, out := runFixedArrayProject(t, files, rel); code != 0 {
+			t.Fatalf("release=%v: exit=%d out=%q", rel, code, out)
+		}
+	}
+}
+
 func TestFixedArrayCrossPackageIface(t *testing.T) {
 	files := map[string]string{
 		"aster.pkg": "name = \"app\"\n",
@@ -396,6 +445,13 @@ fn main() {
 }
 `,
 			want: "can only use literals, operators, casts and other constants",
+		},
+		{
+			name: "generic_equality_requires_eq",
+			src: `fn same<T>(a: [T; 2], b: [T; 2]) -> bool { return a == b }
+fn main() {}
+`,
+			want: "its element type T does not implement Eq",
 		},
 		{
 			name: "no_partial_move_out_of_array",
