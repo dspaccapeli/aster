@@ -228,6 +228,7 @@ drop h-new
 `
 
 func TestGenericTakeOwnsItsValue(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericTakeProgram, san))
 		if code != 0 || hasSanitizerReport(out) || out != genericTakeWant {
@@ -313,6 +314,7 @@ fn main() -> i32 {
 // later require: concrete pointers passed to or returned from generic functions and instance wrappers are cast
 // explicitly. Older compilers only warn, so the test makes the warning an error.
 func TestGenericTakeEmitsTypeCorrectC(t *testing.T) {
+	t.Parallel()
 	cfg := driver.ResolveCC("")
 	real, err := exec.LookPath(cfg.Compiler)
 	if err != nil {

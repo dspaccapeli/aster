@@ -10,6 +10,7 @@ import (
 )
 
 func TestUnsafeRejections(t *testing.T) {
+	t.Parallel()
 	const ext = `extern "C" fn putchar(c: i32) -> i32
 unsafe fn danger(x: i32) -> i32 { return x }
 `
@@ -65,6 +66,7 @@ fn main() -> i32 { return 0 }`, `expected 'fn' or 'impl' after 'unsafe'`},
 }
 
 func TestUnsafeBlocksAndFunctionsRun(t *testing.T) {
+	t.Parallel()
 	src := `
 extern "C" fn abs(x: i32) -> i32
 
@@ -103,6 +105,7 @@ fn main() -> i32 {
 
 // An `unsafe fn` keeps its marker across the package boundary, so importers still need an unsafe context.
 func TestUnsafeFnAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rtDir, _ := filepath.Abs("../runtime")
 	_ = os.MkdirAll(filepath.Join(root, "lib"), 0755)

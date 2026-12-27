@@ -179,6 +179,7 @@ fn check(inout nums: Slice<i32>) -> i32 {
 `
 
 func TestEqOperator(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": eqOperatorProgram}), "app")
 	if code != 0 || strings.TrimSpace(out) != "eq-ok" {
 		t.Fatalf("exit %d, output %q", code, out)
@@ -186,6 +187,7 @@ func TestEqOperator(t *testing.T) {
 }
 
 func TestEqOperatorErrors(t *testing.T) {
+	t.Parallel()
 	main := "\nfn main() -> i32 { return 0 }\n"
 	cases := []struct {
 		name string
@@ -232,6 +234,7 @@ fn f(sink b: Box) -> bool { return b == take(sink b) }` + main,
 }
 
 func TestSliceSubslice(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": sliceSubsliceProgram}), "app")
 	if code != 0 || strings.TrimSpace(out) != "subslice-ok" {
 		t.Fatalf("exit %d, output %q", code, out)
@@ -239,6 +242,7 @@ func TestSliceSubslice(t *testing.T) {
 }
 
 func TestSliceSubslicePanic(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		expr string
@@ -265,6 +269,7 @@ fn main() -> i32 { return part([1, 2, 3, 4]) }
 }
 
 func TestSliceSubsliceErrors(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		src  string
@@ -313,6 +318,7 @@ fn f(inout nums: Slice<i32>) { both(nums[0..2], inout nums[2..4]) }`,
 }
 
 func TestEqAndSubsliceUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, eqOperatorProgram, san))
 		if code != 0 || strings.TrimSpace(out) != "eq-ok" {

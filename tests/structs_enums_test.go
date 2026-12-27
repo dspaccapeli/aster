@@ -8,6 +8,7 @@ import (
 )
 
 func TestSlice02StructsEnumsMatch(t *testing.T) {
+	t.Parallel()
 	src := `
 struct Point {
     x: i32,
@@ -48,6 +49,7 @@ fn main() -> i32 {
 }
 
 func TestSlice02OptionResultTry(t *testing.T) {
+	t.Parallel()
 	src := `
 enum ErrKind {
     Neg,
@@ -104,6 +106,7 @@ fn main() -> i32 {
 }
 
 func TestSlice02SliceForCast(t *testing.T) {
+	t.Parallel()
 	src := `
 import "std/vec"
 fn main() -> i32 {
@@ -129,6 +132,7 @@ fn main() -> i32 {
 }
 
 func TestSlice02BoundsCheckPanic(t *testing.T) {
+	t.Parallel()
 	src := `
 fn at(nums: Slice<i32>, i: usize) -> i32 { return nums[i] }
 fn main() -> i32 { return at([1, 2, 3], 5) }
@@ -143,6 +147,7 @@ fn main() -> i32 { return at([1, 2, 3], 5) }
 }
 
 func TestSlice02ExplicitPanic(t *testing.T) {
+	t.Parallel()
 	src := `
 fn main() -> i32 {
     panic("kaboom")
@@ -159,6 +164,7 @@ fn main() -> i32 {
 }
 
 func TestSlice02NegativeCases(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		src     string

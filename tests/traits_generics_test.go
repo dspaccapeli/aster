@@ -8,6 +8,7 @@ import (
 )
 
 func TestSlice04PolymorphicGenericsSingleBody(t *testing.T) {
+	t.Parallel()
 	src := `
 trait Ord {
     fn cmp(self, other: Self) -> i32
@@ -67,6 +68,7 @@ fn main() -> i32 {
 }
 
 func TestSlice04GenericDropNoLeak(t *testing.T) {
+	t.Parallel()
 	src := `
 extern "C" fn putchar(c: i32) -> i32
 
@@ -117,6 +119,7 @@ fn main() -> i32 {
 }
 
 func TestSlice04InferredEqCloneDisplay(t *testing.T) {
+	t.Parallel()
 	src := `
 import "std/io"
 struct Point {
@@ -149,6 +152,7 @@ fn main() -> i32 {
 }
 
 func TestSlice04NegativeCases(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		src     string

@@ -11,6 +11,7 @@ import (
 
 // The C code of a package reads and makes text through runtime.h's functions.
 func TestTextInCompanionC(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"words/words.c": `#include "runtime.h"
 #include "words.h"
@@ -117,6 +118,7 @@ fn main() -> i32 {
 
 // std does as it asks of other packages: what an AsterStr holds is known to runtime/ and the compiler only.
 func TestStdDoesNotReadTextFields(t *testing.T) {
+	t.Parallel()
 	paths, err := filepath.Glob("../std/*/*.[ch]")
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no C files in std: %v", err)

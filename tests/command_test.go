@@ -45,6 +45,7 @@ fn twice(s: str) -> str { return text.format("{}{}", [s, s]) }
 `
 
 func TestRunningPrograms(t *testing.T) {
+	t.Parallel()
 	src := commandPrelude + `
 fn main() -> i32 {
     show(sh("echo out; echo err >&2; exit 3").output())
@@ -209,6 +210,7 @@ true
 
 // A program that is not told otherwise shares this one's streams, in order.
 func TestProgramSharesTheStreams(t *testing.T) {
+	t.Parallel()
 	src := commandPrelude + `
 fn main() -> i32 {
     io.print("first ")
@@ -223,6 +225,7 @@ fn main() -> i32 {
 }
 
 func TestBackgroundPrograms(t *testing.T) {
+	t.Parallel()
 	src := commandPrelude + `
 fn ended(r: Result<os.Exit, os.Error>) -> str {
     match r {
@@ -476,6 +479,7 @@ true
 
 // A thread that waits for standard input holds its lock, which must not keep a program from starting.
 func TestStartWhileAnotherThreadReadsInput(t *testing.T) {
+	t.Parallel()
 	src := commandPrelude + `
 fn main() -> i32 {
     let reader = thread.spawn([] || { return io.read_line().unwrap_or("none") })
@@ -516,6 +520,7 @@ fn main() -> i32 {
 
 // Where SIGCHLD is ignored, the system does not keep how a program ended. That must not pass for success.
 func TestUnknownExitIsAnError(t *testing.T) {
+	t.Parallel()
 	src := commandPrelude + `
 extern "C" fn ignore_children()
 extern "C" fn heed_children()

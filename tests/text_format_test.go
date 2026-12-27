@@ -6,6 +6,7 @@ import (
 )
 
 func TestTextFormat(t *testing.T) {
+	t.Parallel()
 	src := `import "std/core"
 import "std/io"
 import "std/text"

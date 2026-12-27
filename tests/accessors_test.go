@@ -249,6 +249,7 @@ func accessorProgram(body string) string {
 }
 
 func TestNamedPlaceAccessors(t *testing.T) {
+	t.Parallel()
 	for _, tc := range accessorPrograms {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -261,6 +262,7 @@ func TestNamedPlaceAccessors(t *testing.T) {
 }
 
 func TestNamedPlaceAccessorsUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	requireSanitizers(t)
 	var fns, calls strings.Builder
 	want := ""
@@ -278,6 +280,7 @@ func TestNamedPlaceAccessorsUnderSanitizers(t *testing.T) {
 }
 
 func TestNamedPlaceAccessorErrors(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, want, src, decls string }{
 		{"a number that a match binds, which is a copy", "must return a field or element of self", "", "enum N { A(i32) }\nimpl N { borrow x(self) -> i32 { match self { N.A(n) => return n } } }"},
 		{"the payload of another value", "must return a field or element of self", "", "impl R { borrow x(self, s: Shape) -> Player { match s { Shape.Named(p) => return p, _ => panic(\"\") } } }"},
@@ -334,6 +337,7 @@ fn go(w: W) { for x in w { } }`},
 
 // A place that is not there is reported where the accessor is used, also when it goes through other accessors.
 func TestMissingPlacePanicsAtTheCaller(t *testing.T) {
+	t.Parallel()
 	src := accessorProgram("var t = team()\n t.clear()\n /*HERE*/ t.score() = 1")
 	before, _, _ := strings.Cut(src, "/*HERE*/")
 	src = strings.Replace(src, "/*HERE*/", "", 1)
@@ -345,6 +349,7 @@ func TestMissingPlacePanicsAtTheCaller(t *testing.T) {
 }
 
 func TestNamedPlaceAccessorsAcrossPackages(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"lib/lib.aster": `import "std/vec"
 pub struct Row { pub n: i32, pub s: str }

@@ -5,6 +5,7 @@ import "testing"
 // Vec.sort and sort_by, on sizes around those where the algorithm changes and on orders that are hard for some algorithms.
 // Every element counts itself, so that one that is lost or dropped twice shows.
 func TestSort(t *testing.T) {
+	t.Parallel()
 	src := `import "std/core"
 import "std/io"
 import "std/sync"

@@ -117,6 +117,7 @@ func docExamples(t *testing.T, path string) (examples []docExample) {
 }
 
 func TestTutorial(t *testing.T) {
+	t.Parallel()
 	pages, err := filepath.Glob("../site/book/src/learn/*.md")
 	if err != nil || len(pages) == 0 {
 		t.Fatalf("no tutorial pages: %v", err)
@@ -194,6 +195,7 @@ func compareDoc(t *testing.T, what, got, want string) {
 
 // The first program of the tutorial is the one that aster init writes.
 func TestTutorialStartsWithInit(t *testing.T) {
+	t.Parallel()
 	template, err := os.ReadFile("../cmd/aster/templates/main.aster.tmpl")
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +225,7 @@ func homeCode(t *testing.T, id string) string {
 
 // The homepage's example, with what it leaves out, does what its comments say.
 func TestHomepageExample(t *testing.T) {
+	t.Parallel()
 	code := `import "std/io"
 
 struct Ticket {
@@ -252,6 +255,7 @@ fn move_back(inout ticket: Ticket) {
 
 // The function that the homepage compares works in each of the three languages.
 func TestHomepageLongest(t *testing.T) {
+	t.Parallel()
 	const want = "Grace\n"
 	t.Run("aster", func(t *testing.T) {
 		code := "import \"std/io\"\n\n" + homeCode(t, "longest-aster") + "\nfn main() {\n    io.println(longest(\"Ada\", \"Grace\"))\n}\n"

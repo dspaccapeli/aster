@@ -9,6 +9,7 @@ import (
 
 // Texts of every length around the ends of a block, hashed at once and in parts, against Go's crypto/sha256.
 func TestSHA256AgreesWithGo(t *testing.T) {
+	t.Parallel()
 	src := `import "std/core"
 import "std/io"
 import "std/sha256"

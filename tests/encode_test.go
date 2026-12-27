@@ -96,6 +96,7 @@ true
 `
 
 func TestEncode(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"lib/lib.aster": encodeLib, "app/main.aster": encodeApp})
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		if code, out := runSanitized(t, sanitizedPackage(t, root+"/app", san)); code != 0 || out != encodeWant {
@@ -113,6 +114,7 @@ func TestEncode(t *testing.T) {
 }
 
 func TestEncodeErrors(t *testing.T) {
+	t.Parallel()
 	const see = "fn see<T: core.Encode>(v: T) {}\n"
 	cases := []struct{ name, src, want string }{
 		{"not asked for", see + "struct S { x: i32 }\nfn f() { see(S { x: 1 }) }", `type S does not implement trait "Encode"`},

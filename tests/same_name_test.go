@@ -62,6 +62,7 @@ func writePkgs(t *testing.T, pkgs map[string]string) (root string, build func() 
 }
 
 func TestSameNamedTypesFromTwoPackages(t *testing.T) {
+	t.Parallel()
 	const imports = "import \"a\"\nimport \"b\"\n"
 	cases := []struct {
 		name, src string
@@ -114,6 +115,7 @@ fn main() -> i32 { return both([a.Pt { x: 1 }], [Pt { z: 5 }]) }`, 6},
 }
 
 func TestSameNamedTypesAreNotInterchangeable(t *testing.T) {
+	t.Parallel()
 	const imports = "import \"a\"\nimport \"b\"\n"
 	cases := []struct{ name, src, wantErr string }{
 		{"lent callable", `fn fwd(f: fn(a.Pt) -> i32) -> i32 { return b.each(f) }
@@ -144,6 +146,7 @@ fn main() -> i32 {
 // A package may expose another package's type in its own signatures, whether or not it has a type of
 // the same name and whether or not the importer imports the type's package.
 func TestTypesOfIndirectDependencies(t *testing.T) {
+	t.Parallel()
 	const a = "pub struct Pt { pub x: i32 }\n"
 	const b = `import "a"
 pub struct Pt { pub q: i64 }

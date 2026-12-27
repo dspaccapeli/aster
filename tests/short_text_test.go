@@ -11,6 +11,7 @@ import (
 // Short text is kept in the str itself, and longer text in a block that is counted. Nothing but the time they take tells
 // them apart: these programs go through every length around the limit, 15 bytes.
 func TestShortAndLongText(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"c/c.h": "#include <stddef.h>\nsize_t c_length(const char* s);\nint c_same(const char* a, const char* b);\n",
 		"c/c.c": "#include \"c.h\"\n#include <string.h>\nsize_t c_length(const char* s) { return strlen(s); }\nint c_same(const char* a, const char* b) { return strcmp(a, b) == 0; }\n",
@@ -190,6 +191,7 @@ fn main() -> i32 {
 // A Builder changes its block where it is, so two of them must never have the same one: it has no Clone, and neither has
 // what holds one. It can still move, also to another thread.
 func TestBuilderIsNotCopied(t *testing.T) {
+	t.Parallel()
 	const why = "it has a Drop of its own"
 	for _, tc := range []struct{ name, use string }{
 		{"clone", "let c = b.clone()"},

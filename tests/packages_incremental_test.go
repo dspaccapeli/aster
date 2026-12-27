@@ -26,6 +26,7 @@ func runBin(t *testing.T, binPath string) int {
 }
 
 func TestSlice05MultiPackageAndIncrementalCache(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rtDir, _ := filepath.Abs("../runtime")
 	mathDir := filepath.Join(root, "math")
@@ -123,6 +124,7 @@ fn main() -> i32 {
 }
 
 func TestSlice05CyclicImportRejected(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rtDir, _ := filepath.Abs("../runtime")
 	_ = os.MkdirAll(filepath.Join(root, "a"), 0755)
@@ -137,6 +139,7 @@ func TestSlice05CyclicImportRejected(t *testing.T) {
 }
 
 func TestSlice05VisibilityAndCoherenceRejected(t *testing.T) {
+	t.Parallel()
 	rtDir, _ := filepath.Abs("../runtime")
 
 	t.Run("private function rejected", func(t *testing.T) {

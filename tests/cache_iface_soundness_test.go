@@ -13,6 +13,7 @@ import (
 // injective package mangling, and lexer-based multi-file import skipping.
 
 func TestHardeningCPrivateFieldDropAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"lib/lib.aster": `
 import "std/sync"
@@ -69,6 +70,7 @@ fn main() -> i32 {
 }
 
 func TestHardeningCPrivateFieldLayoutChangeRecompilesDependents(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"lib/lib.aster": `
 struct Secret {
@@ -142,6 +144,7 @@ pub fn make(t: i64) -> Handle {
 }
 
 func TestHardeningCIsMainToggleInSharedCache(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"a/a.aster": `
 pub fn val() -> i32 { return 7 }
@@ -188,6 +191,7 @@ fn main() -> i32 { return a.val() + 1 }
 }
 
 func TestHardeningCSiblingStandaloneFilesDoNotCollide(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"prog/a.aster": `import "std/io"
 fn main() -> i32 { return 11 }
@@ -215,6 +219,7 @@ fn main() -> i32 { return 22 }
 }
 
 func TestHardeningCPackagePathSlashVsUnderscoreNoCollision(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"a/b/b.aster":   `pub fn num() -> i32 { return 10 }`,
 		"a_b/a_b.aster": `pub fn num() -> i32 { return 32 }`,
@@ -236,6 +241,7 @@ fn main() -> i32 {
 }
 
 func TestHardeningCMultiFileLexerImportSkipping(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"lib/lib.aster": `pub fn two() -> i32 { return 2 }`,
 		"app/a.aster": `import "lib"

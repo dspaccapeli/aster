@@ -103,6 +103,7 @@ var panicLineCases = []panicLineCase{
 
 // `panic(msg)` names the line that called the function it is in, and then its own (SPEC §5.3).
 func TestPanicNamesTheCall(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{}
 	var imports, calls strings.Builder
 	want := map[string]string{}

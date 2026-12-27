@@ -171,6 +171,7 @@ fn main() -> i32 {
 `
 
 func TestStdTextAndStrSubSlicing(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -186,6 +187,7 @@ func TestStdTextAndStrSubSlicing(t *testing.T) {
 }
 
 func TestStrSubSliceOutOfBoundsPanics(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string

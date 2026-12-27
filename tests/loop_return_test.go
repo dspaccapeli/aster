@@ -24,6 +24,7 @@ fn fail(stop: bool) -> Option<i32> { if stop { return Option.None }
 `
 
 func TestReturnFromALoop(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, want, fn, body string }{
 		{"the variable itself", "..1", `fn f() -> R { let r = mk(1)
  var n = 0
@@ -95,6 +96,7 @@ func TestReturnFromALoop(t *testing.T) {
 
 // Any other path may reach a use of the variable, in the next round or after the loop.
 func TestMovesThatALoopCannotMake(t *testing.T) {
+	t.Parallel()
 	const outside = `cannot move variable "r" defined outside loop, unless this path returns`
 	cases := []struct{ name, want, body string }{
 		{"goes round again", outside, `for i in 0..2 { eat(sink r) }`},

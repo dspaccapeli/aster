@@ -124,6 +124,7 @@ fn main() -> i32 {
 `
 
 func TestCoreErgonomics(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -139,6 +140,7 @@ func TestCoreErgonomics(t *testing.T) {
 }
 
 func TestCoreErgonomicsPanics(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		body string
@@ -167,6 +169,7 @@ func TestCoreErgonomicsPanics(t *testing.T) {
 }
 
 func TestCoreErgonomicsRejections(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		src  string
@@ -207,6 +210,7 @@ func TestCoreErgonomicsRejections(t *testing.T) {
 }
 
 func TestCoreIntegerLimitsAndIOFromErrno(t *testing.T) {
+	t.Parallel()
 	src := `
 import "std/core"
 import "std/io"

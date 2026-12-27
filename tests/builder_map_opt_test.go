@@ -60,6 +60,7 @@ fn main() -> i32 {
 const builderMapOptWant = "-9223372036854775808,0,9223372036854775807\n200\n"
 
 func TestBuilderIntoStrAndMapUpdate(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": builderMapOptProgram}), "app")
 	if code != 0 || out != builderMapOptWant {
 		t.Fatalf("exit %d, output %q, want %q", code, out, builderMapOptWant)
@@ -67,6 +68,7 @@ func TestBuilderIntoStrAndMapUpdate(t *testing.T) {
 }
 
 func TestBuilderIntoStrAndMapUpdateUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, builderMapOptProgram, san))
 		if code != 0 || out != builderMapOptWant {

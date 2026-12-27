@@ -50,6 +50,7 @@ func buildProjectAndRun(t *testing.T, appSrc string) (int, string, string) {
 }
 
 func TestStdIoPrintFunctions(t *testing.T) {
+	t.Parallel()
 	src := `
 import "std/core"
 import "std/io"
@@ -107,6 +108,7 @@ fn main() -> i32 {
 }
 
 func TestStdIoLinesNotInterleavedAcrossThreads(t *testing.T) {
+	t.Parallel()
 	src := `
 import "std/io"
 import "std/thread"
@@ -152,6 +154,7 @@ fn main() -> i32 {
 }
 
 func TestStdMemBufferAndRawAlloc(t *testing.T) {
+	t.Parallel()
 	src := `
 import "std/mem"
 
@@ -187,6 +190,7 @@ fn main() -> i32 {
 }
 
 func TestStdMemBufferBoundsPanic(t *testing.T) {
+	t.Parallel()
 	src := `
 import "std/mem"
 

@@ -35,6 +35,7 @@ fn main() -> i32 {
 const threadHandleWant = "4950\n100\n"
 
 func TestThreadHandles(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": threadHandleProgram}), "app")
 	if code != 0 || out != threadHandleWant {
 		t.Fatalf("exit %d, output %q, want %q", code, out, threadHandleWant)
@@ -42,6 +43,7 @@ func TestThreadHandles(t *testing.T) {
 }
 
 func TestThreadHandlesUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, threadHandleProgram, san))
 		if code != 0 || out != threadHandleWant {

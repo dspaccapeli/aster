@@ -12,6 +12,7 @@ import (
 // A package is rebuilt when something changes that it can see through its imports, however it reaches it, and not when
 // something changes that it cannot see.
 func TestRebuildReachesWhatPackagesSee(t *testing.T) {
+	t.Parallel()
 	const point = "pub struct Pt { pub x: i32 }\npub fn pt(n: i32) -> Pt { return Pt { x: n } }\n"
 	const wide = "pub struct Pt { pub pad: i64, pub x: i32 }\npub fn pt(n: i32) -> Pt { return Pt { pad: 9, x: n } }\n"
 	cases := []struct {

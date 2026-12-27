@@ -254,6 +254,7 @@ func containerProgram(body string) string {
 }
 
 func TestContainers(t *testing.T) {
+	t.Parallel()
 	for _, tc := range containerPrograms {
 		t.Run(tc.name, func(t *testing.T) {
 			code, out, errOut := buildProjectAndRun(t, containerProgram(tc.src))
@@ -265,6 +266,7 @@ func TestContainers(t *testing.T) {
 }
 
 func TestContainersUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	requireSanitizers(t)
 	// All programs in one, to build once.
 	var fns, calls strings.Builder
@@ -283,6 +285,7 @@ func TestContainersUnderSanitizers(t *testing.T) {
 }
 
 func TestContainerPanics(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, want, src string }{
 		{"index", "main.aster:LINE: index out of bounds", "var v = nums(3)\n /*HERE*/ v[3] = 1"},
 		{"index in another function", "main.aster:LINE: index out of bounds", "let v = nums(0)\n /*HERE*/ io.print(v[0])"},
@@ -316,6 +319,7 @@ func TestContainerPanics(t *testing.T) {
 }
 
 func TestViewsCannotBeKept(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, want, src, decls string }{
 		{"slice view in a variable", "a slice cannot be kept in a variable", `let v = nums(1)
  let t = v.as_slice()`, ""},
@@ -350,6 +354,7 @@ struct C { s: str }`},
 }
 
 func TestAccessorForwardsAView(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := buildProjectAndRun(t, containersPrelude+containersHelpers+`
 struct Page { title: str, rows: vec.Vec<str>, nums: vec.Vec<i32> }
 impl Page {
@@ -371,6 +376,7 @@ fn main() -> i32 { var p = Page { title: "", rows: tags(), nums: nums(3) }
 }
 
 func TestBoundedImpls(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"app/main.aster": containerProgram(`let v = rs(1)
  v.contains(R { id: 1 })`)})
 	err := driver.CheckProject(root, "app", packageOptions(t))
@@ -381,6 +387,7 @@ func TestBoundedImpls(t *testing.T) {
 
 // An instance is the same type in every package, and its methods see the names of the package that declares it.
 func TestGenericStructAcrossPackages(t *testing.T) {
+	t.Parallel()
 	files := map[string]string{
 		"util/util.aster": `pub const STEP: i32 = 10
 pub fn twice(n: i32) -> i32 { return n * 2 }
@@ -465,6 +472,7 @@ fn main() -> i32 { let c = lib.Cell<str>.new("a")
 // Other packages resolve the fields and method signatures of a pub generic struct, so those may use only pub names.
 // Its method bodies are compiled where it is declared (D3), and may use anything.
 func TestPubGenericStructUsesOnlyPubNames(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, want, src string }{
 		{"type", `private type "P"`, `struct P { n: i32 }
 pub struct C<T> { v: T, p: Ptr<P> }`},
@@ -501,6 +509,7 @@ impl<T> D<T> { fn f(self) { help() } }
 }
 
 func TestPrivateMembersOfImportedGenericStruct(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, want, src string }{
 		{"field", `field "count" of struct std/vec.Vec is private`, `import "std/vec"
 fn main() -> i32 { var v = vec.Vec<i32>.new()
@@ -524,6 +533,7 @@ impl<T> C<T> { pub fn new(sink v: T) -> C<T> { return C<T> { v: v } }
 }
 
 func TestReadLine(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"app/main.aster": `import "std/io"
 fn main() -> i32 { while true { match io.read_line() {
  Option.Some(l) => { io.print(l.len())
@@ -555,6 +565,7 @@ fn main() -> i32 { while true { match io.read_line() {
 
 // Threads copy and drop the same text at once, so its count must be updated atomically.
 func TestTextSharedBetweenThreads(t *testing.T) {
+	t.Parallel()
 	src := `import "std/io"
 import "std/vec"
 import "std/core"

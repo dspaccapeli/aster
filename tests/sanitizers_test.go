@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"aster-lang/internal/driver"
+	"aster-lang/internal/pkg"
 )
 
 // Sanitizer runs are opt-in: set ASTER_TEST_SANITIZERS=1 (and CC if the default compiler lacks the
@@ -65,6 +66,7 @@ func runInEveryMode(t *testing.T, files map[string]string, want string) {
 	root := writeProject(t, files)
 	run := func(name string, change func(*driver.Options)) {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			opts := packageOptions(t)
 			opts.Output = filepath.Join(t.TempDir(), "app")
 			change(&opts)
@@ -105,13 +107,18 @@ func sanitizedPackage(t *testing.T, pkgDir, san string) string {
 	}
 	rt, _ := filepath.Abs("../runtime")
 	std, _ := filepath.Abs("../std")
+	globalCache, err := pkg.GlobalCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
 	bin := filepath.Join(t.TempDir(), "app")
 	if _, err := driver.BuildProject(filepath.Dir(abs), filepath.Base(abs), driver.Options{
-		RuntimeDir: rt,
-		StdDir:     std,
-		CacheDir:   filepath.Join(t.TempDir(), "cache"),
-		Output:     bin,
-		Sanitizer:  san,
+		RuntimeDir:     rt,
+		StdDir:         std,
+		CacheDir:       filepath.Join(t.TempDir(), "cache"),
+		GlobalCacheDir: globalCache,
+		Output:         bin,
+		Sanitizer:      san,
 	}); err != nil {
 		t.Fatalf("build %s with -fsanitize=%s failed (is it supported by your C compiler? try CC=gcc):\n%v", pkgDir, san, err)
 	}
@@ -145,6 +152,7 @@ fn main() -> i32 {
 `
 
 func TestSanitizerHarnessDetectsLeaks(t *testing.T) {
+	t.Parallel()
 	requireSanitizers(t)
 	bin := sanitizedProgram(t, leakySource, "address")
 	code, out := runSanitized(t, bin)
@@ -211,6 +219,7 @@ fn main() -> i32 {
 // Regression: drop glue for a struct field or enum payload whose type comes from another package
 // called a drop helper named after the *current* package, so the program failed to link.
 func TestDropGlueForImportedFieldAndPayloadTypesLinksAndRuns(t *testing.T) {
+	t.Parallel()
 	bin := sanitizedProgram(t, dropSource, "")
 	if code, out := runSanitized(t, bin); code != 42 {
 		t.Fatalf("expected exit 42, got %d:\n%s", code, out)
@@ -218,6 +227,7 @@ func TestDropGlueForImportedFieldAndPayloadTypesLinksAndRuns(t *testing.T) {
 }
 
 func TestDeterministicDropIsLeakAndDoubleFreeFreeUnderASan(t *testing.T) {
+	t.Parallel()
 	requireSanitizers(t)
 	bin := sanitizedProgram(t, dropSource, "address")
 	code, out := runSanitized(t, bin)
@@ -230,6 +240,7 @@ func TestDeterministicDropIsLeakAndDoubleFreeFreeUnderASan(t *testing.T) {
 }
 
 func TestExamplesRunCleanUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	modes := requireSanitizers(t)
 	examples := []struct {
 		dir  string
@@ -243,6 +254,7 @@ func TestExamplesRunCleanUnderSanitizers(t *testing.T) {
 	for _, san := range modes {
 		for _, ex := range examples {
 			t.Run(san+"/"+filepath.Base(ex.dir), func(t *testing.T) {
+				t.Parallel()
 				bin := sanitizedPackage(t, ex.dir, san)
 				code, out := runSanitized(t, bin)
 				if code != ex.code {

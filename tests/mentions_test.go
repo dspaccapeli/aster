@@ -11,6 +11,7 @@ import (
 // An interface lists the packages that it mentions, and a release build's mentions more of them than a dev build's. Which
 // ones they are decides what is loaded and rebuilt, but never what a name means or whether a program compiles.
 func TestMentionsDoNotChangeWhatNamesMean(t *testing.T) {
+	t.Parallel()
 	const (
 		point = "pub struct Pt { pub x: i32 }\n"
 		show  = "import \"a\"\npub trait Show { fn show(self) -> i32 }\nimpl Show for a.Pt { fn show(self) -> i32 { return self.x } }\n" +

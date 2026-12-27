@@ -176,6 +176,7 @@ fn main() -> i32 {
 const channelWant = "24000\n287988000\n31996000\n5\n3\n37492500\n"
 
 func TestChannels(t *testing.T) {
+	t.Parallel()
 	code, out := buildAndRunProject(t, writeProject(t, map[string]string{"app/main.aster": channelProgram}), "app")
 	if code != 0 || out != channelWant {
 		t.Fatalf("exit %d, output %q, want %q", code, out, channelWant)
@@ -183,6 +184,7 @@ func TestChannels(t *testing.T) {
 }
 
 func TestChannelsUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, channelProgram, san))
 		if code != 0 || out != channelWant {

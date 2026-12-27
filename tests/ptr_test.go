@@ -159,6 +159,7 @@ fn main() -> i32 {
 `
 
 func TestPtrVectorsRunAndDropCorrectly(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		name := san
 		if name == "" {
@@ -183,6 +184,7 @@ func TestPtrVectorsRunAndDropCorrectly(t *testing.T) {
 }
 
 func TestPtrRejections(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, wantErr string }{
 		{"operations need unsafe", `fn main() -> i32 {
     let p = Ptr<i32>.null()
@@ -284,6 +286,7 @@ fn main() -> i32 {
 
 // A struct may hold a Ptr to itself, or to a type declared after it.
 func TestPtrSelfReferentialAndForwardTypes(t *testing.T) {
+	t.Parallel()
 	src := `
 struct Node {
     v: i32,
@@ -342,6 +345,7 @@ fn main() -> i32 {
 
 // What an opaque pointer cannot do, whether or not a unit value, which takes a byte, would allow it.
 func TestOpaquePtrHasNoElements(t *testing.T) {
+	t.Parallel()
 	for _, op := range []string{"add(1)", "read()", "take()", "write(v)", "drop_in_place()", "free()", "realloc(2)", "copy_from(p, 1)", "as_slice(1)", "as_raw()", "type_info()"} {
 		t.Run(op, func(t *testing.T) {
 			name, _, _ := strings.Cut(op, "(")
@@ -517,6 +521,7 @@ fn main() -> i32 {
 const opaquePtrWant = "true\ntrue\ntrue\n42\n"
 
 func TestPtrStaticsAndOpaquePtr(t *testing.T) {
+	t.Parallel()
 	programs := []struct {
 		name  string
 		files map[string]string
@@ -541,6 +546,7 @@ func TestPtrStaticsAndOpaquePtr(t *testing.T) {
 // A size in bytes that does not fit is a panic at the line of the alloc or realloc, whether the element's size is known
 // when compiling or only when running.
 func TestPtrAllocOverflowPanics(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, src string }{
 		{"concrete", "let p = Ptr<i64>.alloc(n)"},
 		{"realloc", "let p = Ptr<i64>.null().realloc(n)"},

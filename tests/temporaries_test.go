@@ -45,6 +45,7 @@ fn idt<T>(sink x: T) -> T { return x }
 // A value that is never stored in a variable is dropped at the end of its statement, or of its match. When a
 // `?` returns early, so is everything that was still waiting to move into a call or literal.
 func TestTemporariesAreDropped(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, want, src string }{
 		{"statement", "1.", `fn main() -> i32 { mk(1)
  dot()
@@ -245,6 +246,7 @@ fn eat(sink r: R) -> bool { return true }
 `
 
 func TestTemporaryRejections(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, src, want string }{
 		{"container changed while its element is passed", "fn f(inout v: V) { let n = pk2(v[0], v.clear()) }", "an element of it is already in use"},
 		{"move that may not happen", "fn f(sink r: R, b: bool) { if b && eat(sink r) { } }", "moved only if the right side of && runs"},

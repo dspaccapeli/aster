@@ -80,6 +80,7 @@ true
 
 // A struct literal may leave out the fields that have a default, also of a generic struct and of another package's.
 func TestDefaultFieldValues(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"lib/lib.aster": defaultsLib, "app/main.aster": defaultsApp})
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		if code, out := runSanitized(t, sanitizedPackage(t, root+"/app", san)); code != 0 || out != defaultsWant {
@@ -97,6 +98,7 @@ func TestDefaultFieldValues(t *testing.T) {
 }
 
 func TestDefaultFieldErrors(t *testing.T) {
+	t.Parallel()
 	const main = "\nfn main() -> i32 { return 0 }\n"
 	cases := []struct{ name, src, want string }{
 		{"a call", "fn f() -> i32 { return 1 }\nstruct S { x: i32 = f() }", "a default can only use literals, operators, casts and other constants"},

@@ -12,6 +12,7 @@ import (
 // TestReproducibleOutput builds one program several times, each into an empty cache, and expects the same generated
 // files every time. Output that follows Go's random map order differs between builds.
 func TestReproducibleOutput(t *testing.T) {
+	t.Parallel()
 	src := filepath.Join(writeProject(t, map[string]string{"main.aster": channelProgram}), "main.aster")
 	cache := filepath.Join(t.TempDir(), "cache") // always the same, as #line directives lead to the copy of std in it
 	for _, release := range []bool{false, true} {

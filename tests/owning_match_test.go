@@ -121,6 +121,7 @@ drop 4
 `
 
 func TestOwningMatch(t *testing.T) {
+	t.Parallel()
 	code, out, errOut := buildProjectAndRun(t, owningMatchProgram)
 	if code != 10 || out != owningMatchOutput {
 		t.Fatalf("exit %d, output %q, stderr %q", code, out, errOut)
@@ -128,6 +129,7 @@ func TestOwningMatch(t *testing.T) {
 }
 
 func TestOwningMatchUnderSanitizers(t *testing.T) {
+	t.Parallel()
 	for _, san := range requireSanitizers(t) {
 		code, out := runSanitized(t, sanitizedProgram(t, owningMatchProgram, san))
 		if code != 10 || !strings.HasPrefix(out, "keep 1\n") {
@@ -137,6 +139,7 @@ func TestOwningMatchUnderSanitizers(t *testing.T) {
 }
 
 func TestOwningMatchErrors(t *testing.T) {
+	t.Parallel()
 	const res = "struct R { s: str }\nfn make() -> Option<R> { return Option.None }\nfn take(sink r: R) {}\n"
 	cases := []struct{ name, src, want string }{
 		{"use after match sink", `fn main() -> i32 { let o = make()
@@ -169,6 +172,7 @@ fn main() -> i32 { return 0 }`, `cannot move out of borrowed parameter "o"`},
 
 // A pub generic enum with Drop, used by another package, concretely and from its generic code.
 func TestGenericEnumDropAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{
 		"lib/lib.aster": `import "std/io"
 pub enum Slot<T> { Empty, Full(T), }

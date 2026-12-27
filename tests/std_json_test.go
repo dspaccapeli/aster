@@ -148,6 +148,7 @@ fn main() -> i32 {
 }
 
 func TestJSONValues(t *testing.T) {
+	t.Parallel()
 	src := `import "std/core"
 import "std/io"
 import "std/json"

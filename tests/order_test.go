@@ -171,12 +171,14 @@ const readAfterWriteOutput = `202
 `
 
 func TestReadAfterWriteInOneExpression(t *testing.T) {
+	t.Parallel()
 	runClosureProgram(t, map[string]string{"app/main.aster": readAfterWriteProgram}, readAfterWriteOutput)
 }
 
 // Most C compilers happen to run operands from the first to the last and hide a missing order, so this reads the C: no
 // statement may read a variable after a call that changes it.
 func TestReadAfterWriteIsOrderedInC(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"app/main.aster": readAfterWriteProgram})
 	opts := packageOptions(t)
 	opts.CacheDir = filepath.Join(root, "cache")

@@ -9,6 +9,7 @@ import (
 
 // The linker gets the path of the cache whole: -Wl would split it at a comma.
 func TestReleaseWithCommaInCachePath(t *testing.T) {
+	t.Parallel()
 	root := writeProject(t, map[string]string{"app/main.aster": "fn main() -> i32 { return 7 }\n"})
 	opts := packageOptions(t)
 	opts.Release, opts.Output = true, filepath.Join(root, "bin")

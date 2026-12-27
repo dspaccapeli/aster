@@ -10,6 +10,7 @@ import (
 )
 
 func TestFnValuesRun(t *testing.T) {
+	t.Parallel()
 	src := `
 struct Op { run: fn(i32) -> i32 }
 struct Cell { n: i32 }
@@ -54,6 +55,7 @@ fn main() -> i32 {
 }
 
 func TestFnValueRejections(t *testing.T) {
+	t.Parallel()
 	const pre = `extern "C" fn abs(x: i32) -> i32
 fn inc(x: i32) -> i32 { return x + 1 }
 fn is_lent(f: fn()) {}
@@ -112,6 +114,7 @@ fn main() -> i32 {
 // fn types in a public signature or field are written to the .iface file and read back, including
 // nested ones, and every package must agree on their C types.
 func TestFnValuesAcrossPackages(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	rtDir, _ := filepath.Abs("../runtime")
 	_ = os.MkdirAll(filepath.Join(root, "lib"), 0755)

@@ -165,6 +165,7 @@ drop e
 `
 
 func TestGenericResultsAndMatchesInPlace(t *testing.T) {
+	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		code, out := runSanitized(t, sanitizedProgram(t, genericInPlaceProgram, san))
 		if code != 0 || hasSanitizerReport(out) || out != genericInPlaceWant {
