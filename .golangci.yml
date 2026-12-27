@@ -8,3 +8,8 @@ linters:
     - staticcheck
     - unparam
     - unused
+  settings:
+    staticcheck:
+      checks:
+        - all
+        - -ST1005
