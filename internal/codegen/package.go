@@ -375,7 +375,7 @@ func (e *Emitter) collectPrivateSyms(inSource []*types.Type, imports, mentions [
 		case ast.DeclImpl:
 			for _, mid := range d.Methods {
 				md := e.file.Decls[mid]
-				if !(md.Pub || d.TraitName != "") {
+				if !md.Pub && d.TraitName == "" {
 					e.privateSyms = append(e.privateSyms, e.fnCSymbol(e.checked.DeclSigs[mid]))
 				}
 			}
