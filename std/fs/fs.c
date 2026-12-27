@@ -5,6 +5,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 
 /* What a system call returned, or the negative of its error code. */
@@ -80,6 +81,23 @@ int32_t aster_fs_sync(int32_t fd) {
         rc = fsync(fd);
     } while (rc < 0 && errno == EINTR);
     return result(rc);
+}
+
+/* Acquires an exclusive advisory lock on fd (file or directory).
+   Returns 1 on success, 0 if !wait and already locked, or -errno on error. */
+int32_t aster_fs_lock(int32_t fd, bool wait) {
+    int op = wait ? LOCK_EX : (LOCK_EX | LOCK_NB);
+    int rc;
+    do {
+        rc = flock(fd, op);
+    } while (rc < 0 && errno == EINTR);
+    if (rc == 0) {
+        return 1;
+    }
+    if (!wait && (errno == EWOULDBLOCK || errno == EAGAIN)) {
+        return 0;
+    }
+    return -errno;
 }
 
 void aster_fs_close(int32_t fd) {

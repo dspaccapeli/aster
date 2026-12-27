@@ -18,6 +18,7 @@ extern "C" fn aster_fs_write_bytes(fd: i32, buf: Ptr<u8>, n: usize) -> i64
 extern "C" fn aster_fs_write(fd: i32, s: str) -> i64
 extern "C" fn aster_fs_seek(fd: i32, offset: i64, whence: i32) -> i64
 extern "C" fn aster_fs_sync(fd: i32) -> i32
+extern "C" fn aster_fs_lock(fd: i32, wait: bool) -> i32
 extern "C" fn aster_fs_close(fd: i32)
 extern "C" fn aster_fs_stat(fd: i32, path: str, follow: bool, inout size_bytes: u64, inout mode_bits: u32, inout kind: i32, inout mtime: i64) -> i32
 extern "C" fn aster_fs_remove(path: str) -> i32
@@ -51,6 +52,7 @@ pub enum Op {
     Write,
     Seek,
     Sync,
+    Lock,
     Stat,
     Remove,
     Rename,
@@ -93,6 +95,7 @@ impl core.Display for Error {
             Op.Write => b.push("write: ")
             Op.Seek => b.push("seek: ")
             Op.Sync => b.push("sync: ")
+            Op.Lock => b.push("lock: ")
             Op.Stat => b.push("stat: ")
             Op.Remove => b.push("remove: ")
             Op.Rename => b.push("rename: ")
@@ -257,6 +260,22 @@ impl File {
     // Flushes file data and metadata to disk.
     pub fn sync(inout self) -> Result<bool, Error> {
         unsafe { return done(Op.Sync, aster_fs_sync(self.fd)) }
+    }
+
+    // Acquires an exclusive advisory lock on this file or directory, waiting until no other process holds it.
+    // The lock ends when the File is dropped or the process exits. Advisory: it only holds back processes
+    // that also ask for the lock.
+    pub fn lock(inout self) -> Result<bool, Error> {
+        unsafe { return done(Op.Lock, aster_fs_lock(self.fd, true)) }
+    }
+
+    // Like `lock`, without waiting: returns `Ok(true)` if the lock was acquired, or `Ok(false)` if another
+    // process holds it.
+    pub fn try_lock(inout self) -> Result<bool, Error> {
+        unsafe {
+            let n = check(Op.Lock, aster_fs_lock(self.fd, false) as i64)?
+            return Result.Ok(n != 0)
+        }
     }
 
     // Returns metadata for this open file.

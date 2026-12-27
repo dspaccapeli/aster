@@ -282,6 +282,8 @@ Files, directories, and metadata. Dropping a `File` closes it.
 | `File.write(inout self, data: str) -> Result<usize, Error>` | Writes all of `data` |
 | `File.seek(inout self, offset: i64, whence: i32) -> Result<u64, Error>` | Moves offset using `SEEK_START`, `SEEK_CURRENT`, or `SEEK_END` |
 | `File.sync(inout self) -> Result<bool, Error>` | Flushes file data and metadata to disk (`fsync`) |
+| `File.lock(inout self) -> Result<bool, Error>` | Waits for an exclusive advisory lock on an open file or directory (`flock`); released when the `File` is dropped or the process exits. Advisory: only holds back processes that also ask for the lock |
+| `File.try_lock(inout self) -> Result<bool, Error>` | Like `lock`, without waiting: `Ok(true)` if acquired, `Ok(false)` if another process holds it |
 | `File.metadata(self) -> Result<Metadata, Error>` | Metadata for an open file |
 | `read_file`, `write_file`, `append_file` | Whole-file convenience functions |
 | `metadata(path)`, `exists(path)` | Entry metadata (`size`, `mode`, `is_file`, `is_dir`, `is_symlink`, `mtime_ms`) |
