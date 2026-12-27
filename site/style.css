@@ -74,7 +74,7 @@ a:hover { color: var(--text); }
 /* Code. The words with a background are those that say what happens to a value: Aster's modes and Rust's lifetimes. */
 
 code, pre { font-family: var(--mono); }
-p code, th code { font-size: 0.92em; }
+p code, th code, li code { font-size: 0.92em; }
 pre { margin: 0; padding: 0.875rem; overflow-x: auto; background: var(--panel); border-radius: 0.5rem; font-size: 0.78125rem; line-height: 1.6; }
 #example { margin-top: 2.25rem; padding: 1.125rem 1rem; font-size: clamp(0.78125rem, 0.7rem + 0.4vw, 0.875rem); }
 pre i { color: var(--keyword); font-style: normal; }
