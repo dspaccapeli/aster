@@ -64,6 +64,13 @@ jobs:
           ASTER_TEST_SANITIZERS: "1"
         run: go test -timeout 20m ./tests
 
+  linux:
+    name: Linux (clang + gcc sanitizers)
+    needs: [linux-clang, linux-gcc]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Linux clang and gcc sanitizer jobs passed"
+
   tree-sitter:
     name: Tree-sitter grammar
     runs-on: ubuntu-latest
