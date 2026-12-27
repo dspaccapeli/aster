@@ -389,12 +389,12 @@ func (c *Checker) addInstanceMethods(tm *Template, inst *Type) {
 // try is CheckedFile.Try.
 func (c *Checker) try(f func()) bool {
 	cf := c.checked
-	types, impls, errs := len(cf.TypeOrder), len(cf.TraitImplOrder), len(c.diags.Diags)
+	types, impls, diagMark, errs := len(cf.TypeOrder), len(cf.TraitImplOrder), len(c.diags.Diags), c.diags.ErrorCount()
 	f()
-	if len(c.diags.Diags) == errs {
+	if c.diags.ErrorCount() == errs {
 		return true
 	}
-	c.diags.Diags = c.diags.Diags[:errs]
+	c.diags.Diags = c.diags.Diags[:diagMark]
 	gone := make(map[*Type]bool)
 	for _, t := range cf.TypeOrder[types:] {
 		gone[t] = true
@@ -638,6 +638,9 @@ func (c *Checker) lookupImport(alias string) (*importedPkg, bool) {
 		return ip, ok
 	}
 	ip, ok := c.imported[alias]
+	if ok {
+		c.usedImports[alias] = true
+	}
 	return ip, ok
 }
 

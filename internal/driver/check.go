@@ -3,6 +3,7 @@ package driver
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,7 +24,7 @@ func CheckProject(rootDir, entryPkg string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	return checkPackages(pkgs, manifest)
+	return checkPackages(pkgs, manifest, opts.WarnWriter)
 }
 
 // CheckFile checks a single file and everything it imports. Other files in its directory are not read,
@@ -36,10 +37,10 @@ func CheckFile(srcPath string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	return withSiblingHint(srcPath, checkPackages(pkgs, manifest))
+	return withSiblingHint(srcPath, checkPackages(pkgs, manifest, opts.WarnWriter))
 }
 
-func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest) error {
+func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, warnWriter io.Writer) error {
 	allowedUnsafe := manifest.AllowUnsafeSet()
 	ifaces := make(map[string]*pkg.Interface)
 	for _, p := range pkgs {
@@ -53,6 +54,9 @@ func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest) error {
 		}
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return err
+		}
+		if warnWriter != nil && p.SourceBase == "" && cp.warnings != "" {
+			_, _ = io.WriteString(warnWriter, cp.warnings)
 		}
 		ifaces[p.ImportPath] = cp.iface
 	}
@@ -220,6 +224,7 @@ type checkedPackage struct {
 	iface        *pkg.Interface
 	usesUnsafe   bool
 	unsafeReason string
+	warnings     string
 }
 
 // checkPackage parses, type-checks and borrow-checks a package against the interfaces of its imports, which
@@ -259,6 +264,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 		iface:        iface,
 		usesUnsafe:   usesUnsafe,
 		unsafeReason: unsafeReason,
+		warnings:     diags.FormatWarnings(src.fs),
 	}, nil
 }
 

@@ -228,6 +228,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	opts.Tracer = self
+	opts.WarnWriter = stderr
 
 	info, statErr := os.Stat(target)
 	isDir := statErr == nil && info.IsDir()

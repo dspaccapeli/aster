@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -43,6 +44,8 @@ type Options struct {
 	// Tracer is the compiler's own program. A dev build starts it as `aster trace` to print a stack trace when it panics, and
 	// prints none if this is "".
 	Tracer string
+	// WarnWriter receives formatted compiler warnings for local project packages when non-nil.
+	WarnWriter io.Writer
 }
 
 // BuildReport says what a build did and where its time went.
@@ -486,6 +489,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		}
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
+		}
+		if opts.WarnWriter != nil && p.SourceBase == "" && cp.warnings != "" {
+			_, _ = io.WriteString(opts.WarnWriter, cp.warnings)
 		}
 
 		for _, t := range cp.iface.Templates {

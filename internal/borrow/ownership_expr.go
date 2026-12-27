@@ -73,10 +73,11 @@ func (c *checker) moveIdent(e ast.Expr) {
 		return
 	}
 	if sl.state == stateMoved {
-		c.diags.Add(e.Span, "use of moved value %q", e.Text)
+		c.diags.Add(e.Span, "use of moved value %q", e.Text).
+			Label(sl.movedAt, "value moved here")
 		return
 	}
-	c.noteWrite(sl, accessPath{root: e.Text}, c.moveOwner, "move", e.Span)
+	c.noteWrite(sl, accessPath{root: e.Text, span: e.Span}, c.moveOwner, "move", e.Span)
 	sl.state = stateMoved
 	sl.movedAt = e.Span
 }
@@ -101,7 +102,8 @@ func (c *checker) visit(eid ast.ExprID) {
 	switch e.Kind {
 	case ast.ExprIdent:
 		if sl, _ := c.lookup(e.Text); sl != nil && sl.state == stateMoved {
-			c.diags.Add(e.Span, "use of moved value %q", e.Text)
+			c.diags.Add(e.Span, "use of moved value %q", e.Text).
+				Label(sl.movedAt, "value moved here")
 		}
 
 	case ast.ExprStructLit:
@@ -174,7 +176,8 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 	}
 	for _, cp := range info.Captures {
 		if sl, _ := c.lookup(cp.Name); sl != nil && sl.state == stateMoved && (!cp.Sink || copied(cp.Type)) {
-			c.diags.Add(cp.Span, "closure captures %q, which has been moved", cp.Name)
+			c.diags.Add(cp.Span, "closure captures %q, which has been moved", cp.Name).
+				Label(sl.movedAt, "value moved here")
 		}
 	}
 

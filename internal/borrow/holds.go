@@ -83,17 +83,23 @@ func (c *checker) checkHolds(slot *varSlot, path accessPath, owner ast.ExprID, v
 		}
 		switch h.kind {
 		case holdCallPlace:
-			c.diags.Add(span, "cannot %s %q here: it is already in use in the same call", verb, path.root)
+			c.diags.Add(span, "cannot %s %q here: it is already in use in the same call", verb, path.root).
+				Label(h.path.span, "first used here")
 		case holdCallElement:
-			c.diags.Add(span, "cannot %s %q here: an element of it is already in use in the same call", verb, path.root)
+			c.diags.Add(span, "cannot %s %q here: an element of it is already in use in the same call", verb, path.root).
+				Label(h.path.span, "element borrowed here")
 		case holdView:
-			c.diags.Add(span, "cannot %s %q in the same statement as %s() on it, which refers to its contents; split the statement in two", verb, path.root, h.label)
+			c.diags.Add(span, "cannot %s %q in the same statement as %s() on it, which refers to its contents; split the statement in two", verb, path.root, h.label).
+				Label(h.path.span, "%s() borrows it here", h.label)
 		case holdLoop:
-			c.diags.Add(span, "cannot %s %q inside a loop over it: %q refers to its elements. Loop over the indexes (for i in 0..n) to change it", verb, path.root, h.label)
+			c.diags.Add(span, "cannot %s %q inside a loop over it: %q refers to its elements. Loop over the indexes (for i in 0..n) to change it", verb, path.root, h.label).
+				Label(h.path.span, "loop borrows %q here", path.root)
 		case holdMatch:
-			c.diags.Add(span, "cannot %s %q inside this match arm: %q still refers to its contents", verb, path.root, h.label)
+			c.diags.Add(span, "cannot %s %q inside this match arm: %q still refers to its contents", verb, path.root, h.label).
+				Label(h.path.span, "match borrows %q here", path.root)
 		default:
-			c.diags.Add(span, "cannot %s %q in the same statement as a `?` on it; split the statement in two", verb, path.root)
+			c.diags.Add(span, "cannot %s %q in the same statement as a `?` on it; split the statement in two", verb, path.root).
+				Label(h.path.span, "`?` borrows %q here", path.root)
 		}
 		return
 	}
@@ -122,7 +128,8 @@ func (c *checker) checkTry(eid ast.ExprID, e ast.Expr, asValue bool) {
 	if slot != nil {
 		for _, w := range c.writes[c.fnWrites:] {
 			if w.slot == slot && pathsOverlap(w.path, path) {
-				c.diags.Add(e.Span, "cannot use `?` on %q in the same statement that moves or changes it; split the statement in two", path.root)
+				c.diags.Add(e.Span, "cannot use `?` on %q in the same statement that moves or changes it; split the statement in two", path.root).
+					Label(w.path.span, "%q modified or moved here", path.root)
 				break
 			}
 		}

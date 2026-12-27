@@ -203,7 +203,8 @@ func (c *checker) checkLazy(eid ast.ExprID, rhs ast.ExprID) {
 		c.plan.LazyDrops[eid] = ops
 	}
 	for _, sl := range c.disagreeing(before, c.snapshot()) {
-		c.diags.Add(c.file.Exprs[rhs].Span, "conditional move: variable %q is moved only if the right side of %s runs", sl.name, c.file.Exprs[eid].Op)
+		c.diags.Add(c.file.Exprs[rhs].Span, "conditional move: variable %q is moved only if the right side of %s runs", sl.name, c.file.Exprs[eid].Op).
+			Label(sl.movedAt, "value moved here")
 	}
 }
 

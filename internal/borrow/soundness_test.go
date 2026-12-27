@@ -23,7 +23,7 @@ func checkBorrow(t *testing.T, src string) (*borrow.DropPlan, string) {
 		t.Fatalf("unexpected type/parse error:\n%s", diags.Format(fs))
 	}
 	plan := borrow.Check(checked, diags)
-	return plan, diags.Format(fs)
+	return plan, diags.FormatErrors(fs)
 }
 
 func TestHardeningBCrossArgMoveAndHoldRejections(t *testing.T) {

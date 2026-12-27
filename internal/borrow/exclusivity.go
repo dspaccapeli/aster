@@ -99,13 +99,17 @@ func checkCallExclusivity(diags *diag.Bag, paths []accessPath) bool {
 				exclusive = false
 				switch {
 				case b.captured && a.captured:
-					diags.Add(b.span, "aliasing violation: two closure arguments capture %q as %s and %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode))
+					diags.Add(b.span, "aliasing violation: two closure arguments capture %q as %s and %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).
+						Label(a.span, "first closure captures %q as %s here", a.root, modeWord(a.mode))
 				case b.captured:
-					diags.Add(b.span, "aliasing violation: this closure captures %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode))
+					diags.Add(b.span, "aliasing violation: this closure captures %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).
+						Label(a.span, "first passed as %s here", modeWord(a.mode))
 				case a.captured:
-					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while a closure argument already captures it as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode))
+					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while a closure argument already captures it as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).
+						Label(a.span, "closure captures %q as %s here", a.root, modeWord(a.mode))
 				default:
-					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode))
+					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).
+						Label(a.span, "first passed as %s here", modeWord(a.mode))
 				}
 			}
 		}
