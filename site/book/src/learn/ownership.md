@@ -91,6 +91,9 @@ fn main() {
 main.aster:14:16: error: use of moved value "ticket"
  14 |     io.println(ticket.seat)
     |                ^~~~~~
+main.aster:13:19: note: value moved here
+ 13 |     check_in(sink ticket)
+    |                   ------
 ```
 
 Look for the `sink` above the line in the message: that is where the value went. There are three ways to fix it.
@@ -151,6 +154,9 @@ main.aster:9:15: error: argument 1 to "add_bonus" requires 'inout' at call site
 main.aster:9:15: error: cannot assign to immutable variable "points" (declared with let)
  9 |     add_bonus(points)
    |               ^~~~~~
+main.aster:8:5: note: declared as immutable here
+ 8 |     let points = 10
+   |     ---------------
 ```
 
 For the first one, write `add_bonus(inout points)`. Whoever reads the call then sees that `points` may change.

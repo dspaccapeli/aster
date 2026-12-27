@@ -10,26 +10,30 @@ import (
 )
 
 type localVar struct {
-	typ      *Type
-	mutable  bool
-	isConst  bool      // function-local `const` (shadows outer names even if its initializer had an error)
-	constant *Constant // non-nil when isConst && initializer succeeded
-	span     diag.Span
-	owned    *Capture // the `sink` capture that this variable of a closure's body is, or nil
+	name        string
+	typ         *Type
+	mutable     bool
+	isConst     bool      // function-local `const` (shadows outer names even if its initializer had an error)
+	constant    *Constant // non-nil when isConst && initializer succeeded
+	span        diag.Span
+	owned       *Capture // the `sink` capture that this variable of a closure's body is, or nil
+	checkUnused bool     // emit an unused-variable warning if never referenced before scope exit
+	used        bool
 }
 
 type Checker struct {
-	pkgPath    string
-	file       *ast.File
-	fs         *diag.FileSet
-	diags      *diag.Bag
-	checked    *CheckedFile
-	imported   map[string]*importedPkg
-	scopes     []map[string]localVar
-	typeParams map[string]*Type // active generic type params inside current fn
-	curFn      *FnSig
-	curSelf    *Type // target type inside an impl block or method body, for resolving Self
-	loopDepth  int
+	pkgPath     string
+	file        *ast.File
+	fs          *diag.FileSet
+	diags       *diag.Bag
+	checked     *CheckedFile
+	imported    map[string]*importedPkg
+	usedImports map[string]bool
+	scopes      []map[string]*localVar
+	typeParams  map[string]*Type // active generic type params inside current fn
+	curFn       *FnSig
+	curSelf     *Type // target type inside an impl block or method body, for resolving Self
+	loopDepth   int
 
 	lambdas       []*lambdaCtx            // enclosing closure bodies, innermost last
 	unsafeDepth   int                     // > 0 inside an `unsafe { }` block or an `unsafe fn`
@@ -107,13 +111,14 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		ImportedGenerics: make(map[string]*ImportedGeneric),
 	}
 	c := &Checker{
-		pkgPath:    pkgPath,
-		file:       file,
-		fs:         fs,
-		diags:      diags,
-		checked:    cf,
-		consts:     make(map[string]*constDecl),
-		layoutDone: make(map[*Type]bool),
+		pkgPath:     pkgPath,
+		file:        file,
+		fs:          fs,
+		diags:       diags,
+		checked:     cf,
+		consts:      make(map[string]*constDecl),
+		layoutDone:  make(map[*Type]bool),
+		usedImports: make(map[string]bool),
 
 		templates:     make(map[string]*Template),
 		builtinTraits: make(map[string]*TraitInfo),
@@ -225,6 +230,18 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		case ast.DeclImpl:
 			for _, mid := range d.Methods {
 				c.checkFnBody(mid, file.Decls[mid])
+			}
+		}
+	}
+
+	if !c.diags.HasErrors() {
+		for _, imp := range file.Imports {
+			alias := imp.Alias
+			if alias == "" {
+				alias = pkg.ImportAlias(imp.Path)
+			}
+			if !c.usedImports[alias] && c.imported[alias] != nil {
+				c.diags.Warn(imp.Span, "unused import %q", imp.Path)
 			}
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -44,6 +45,8 @@ type Options struct {
 	// Tracer is the compiler's own program. A dev build starts it as `aster trace` to print a stack trace when it panics, and
 	// prints none if this is "".
 	Tracer string
+	// WarnWriter receives formatted compiler warnings for local project packages when non-nil.
+	WarnWriter io.Writer
 }
 
 // BuildReport says what a build did and where its time went.
@@ -78,11 +81,13 @@ type pkgMeta struct {
 	IsTest         bool              `json:"is_test,omitempty"`
 	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
 	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
+	Warnings       string            `json:"warnings,omitempty"`
 	CInputs        *cInputs          `json:"c_inputs,omitempty"`
 }
 
 // identity is what a package's objects were built from: its sources, its dependencies' interfaces and the toolchain.
 func (m pkgMeta) identity() string {
+	m.Warnings = ""           // Diagnostics are output, not inputs to the linker.
 	b, err := json.Marshal(m) // deterministic: struct fields in order, map keys sorted
 	if err != nil {
 		panic(err)
@@ -108,7 +113,7 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 	toks := lexer.Scan(f, diags)
 	astFile := parser.Parse(f.ID, toks, diags)
 	if diags.HasErrors() {
-		return "", diags.Format(fs), errors.New("syntax error")
+		return "", diags.FormatErrors(fs), errors.New("syntax error")
 	}
 
 	stdDir, err := findStdDir(filename, Options{})
@@ -121,12 +126,12 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 	}
 	checked := types.CheckWithImports("main", astFile, map[string]*pkg.Interface{types.PreludeAlias: prelude}, fs, diags)
 	if diags.HasErrors() {
-		return "", diags.Format(fs), errors.New("type error")
+		return "", diags.FormatErrors(fs), errors.New("type error")
 	}
 
 	drops := borrow.Check(checked, diags)
 	if diags.HasErrors() {
-		return "", diags.Format(fs), errors.New("borrow error")
+		return "", diags.FormatErrors(fs), errors.New("borrow error")
 	}
 
 	cSrc := codegen.EmitC11("main", fs, checked, drops)
@@ -479,6 +484,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 					ifaceHashes[p.ImportPath] = meta.IfaceHash
 					objFiles = appendPkgObjects(objFiles, meta.identity(), objPath, cObjPaths)
 					report.Cached = append(report.Cached, p.ImportPath)
+					writeWarnings(opts.WarnWriter, p, meta.Warnings)
 					continue
 				}
 			}
@@ -492,6 +498,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
 		}
+		writeWarnings(opts.WarnWriter, p, cp.warnings)
 
 		for _, t := range cp.iface.Templates {
 			for i := range t.Source {
@@ -573,6 +580,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			IsTest:         isMain && opts.TestMode,
 			UsesUnsafe:     cp.usesUnsafe,
 			UnsafeReason:   cp.unsafeReason,
+		}
+		if p.SourceBase == "" {
+			meta.Warnings = cp.warnings
 		}
 		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles), reliableDeps: true}
 		cFlags := slices.Concat(libCflags, cNameFlags(ccCfg, p))

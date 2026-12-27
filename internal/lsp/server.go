@@ -5,6 +5,8 @@ import (
 	"io"
 	"path/filepath"
 
+	"aster-lang/internal/asterfmt"
+	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 	"aster-lang/internal/version"
 )
@@ -140,6 +142,18 @@ func (s *Server) handleMessage(msg rpcMessage) {
 		s.handleHover(msg)
 	case "textDocument/definition":
 		s.handleDefinition(msg)
+	case "textDocument/completion":
+		s.handleCompletion(msg)
+	case "textDocument/signatureHelp":
+		s.handleSignatureHelp(msg)
+	case "textDocument/documentSymbol":
+		s.handleDocumentSymbol(msg)
+	case "textDocument/references":
+		s.handleReferences(msg)
+	case "textDocument/rename":
+		s.handleRename(msg)
+	case "textDocument/formatting":
+		s.handleFormatting(msg)
 	case "$/cancelRequest", "$/setTrace":
 		// Standard optional notifications; ignore cleanly.
 	default:
@@ -164,6 +178,16 @@ func (s *Server) handleInitialize(msg rpcMessage) {
 			},
 			HoverProvider:      true,
 			DefinitionProvider: true,
+			CompletionProvider: &CompletionOptions{
+				TriggerCharacters: []string{"."},
+			},
+			SignatureHelpProvider: &SignatureHelpOptions{
+				TriggerCharacters: []string{"(", ","},
+			},
+			DocumentSymbolProvider:     true,
+			ReferencesProvider:         true,
+			RenameProvider:             true,
+			DocumentFormattingProvider: true,
 		},
 		ServerInfo: &ServerInfo{
 			Name:    "aster-lsp",
@@ -258,6 +282,122 @@ func (s *Server) handleDefinition(msg rpcMessage) {
 	})
 }
 
+func (s *Server) handleCompletion(msg rpcMessage) {
+	s.answerAtPosition(msg, "completion", func(doc *document, pos Position) any {
+		return computeCompletion(doc.analysis, doc.text, doc.path, pos)
+	})
+}
+
+func (s *Server) handleSignatureHelp(msg rpcMessage) {
+	s.answerAtPosition(msg, "signatureHelp", func(doc *document, pos Position) any {
+		return computeSignatureHelp(doc.analysis, doc.text, doc.path, pos)
+	})
+}
+
+func (s *Server) handleDocumentSymbol(msg rpcMessage) {
+	if !s.isRequest(msg) {
+		return
+	}
+	var params DocumentSymbolParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		_ = s.sendError(msg.ID, CodeInvalidParams, "invalid documentSymbol params: "+err.Error())
+		return
+	}
+	doc := s.ensureAnalyzed(params.TextDocument.URI)
+	if doc == nil || doc.analysis == nil {
+		_ = s.sendResult(msg.ID, []DocumentSymbol{})
+		return
+	}
+	_ = s.sendResult(msg.ID, computeDocumentSymbols(doc.analysis, doc.path))
+}
+
+func (s *Server) handleReferences(msg rpcMessage) {
+	if !s.isRequest(msg) {
+		return
+	}
+	var params ReferenceParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		_ = s.sendError(msg.ID, CodeInvalidParams, "invalid references params: "+err.Error())
+		return
+	}
+	doc := s.ensureAnalyzed(params.TextDocument.URI)
+	if doc == nil || doc.analysis == nil {
+		_ = s.sendResult(msg.ID, []Location{})
+		return
+	}
+	locs, _ := computeReferences(doc.analysis, doc.path, params.Position, params.Context.IncludeDeclaration, s.overlays(), s.depCache)
+	if locs == nil {
+		locs = []Location{}
+	}
+	_ = s.sendResult(msg.ID, locs)
+}
+
+func (s *Server) handleRename(msg rpcMessage) {
+	if !s.isRequest(msg) {
+		return
+	}
+	var params RenameParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		_ = s.sendError(msg.ID, CodeInvalidParams, "invalid rename params: "+err.Error())
+		return
+	}
+	doc := s.ensureAnalyzed(params.TextDocument.URI)
+	if doc == nil || doc.analysis == nil {
+		_ = s.sendResult(msg.ID, nil)
+		return
+	}
+	edit, err := computeRename(doc.analysis, doc.path, params.Position, params.NewName, s.overlays(), s.depCache)
+	if err != nil {
+		_ = s.sendError(msg.ID, CodeInvalidParams, err.Error())
+		return
+	}
+	_ = s.sendResult(msg.ID, edit)
+}
+
+func (s *Server) handleFormatting(msg rpcMessage) {
+	if !s.isRequest(msg) {
+		return
+	}
+	var params DocumentFormattingParams
+	if err := json.Unmarshal(msg.Params, &params); err != nil {
+		_ = s.sendError(msg.ID, CodeInvalidParams, "invalid formatting params: "+err.Error())
+		return
+	}
+	doc, ok := s.docs[params.TextDocument.URI]
+	if !ok {
+		_ = s.sendResult(msg.ID, []TextEdit{})
+		return
+	}
+	formatted, err := asterfmt.FormatFile(doc.path, []byte(doc.text))
+	if err != nil || string(formatted) == doc.text {
+		_ = s.sendResult(msg.ID, []TextEdit{})
+		return
+	}
+	endPos := textEndPosition(doc.text)
+	_ = s.sendResult(msg.ID, []TextEdit{
+		{
+			Range: Range{
+				Start: Position{Line: 0, Character: 0},
+				End:   endPos,
+			},
+			NewText: string(formatted),
+		},
+	})
+}
+
+func textEndPosition(text string) Position {
+	line := 0
+	lastNL := -1
+	for i := 0; i < len(text); i++ {
+		if text[i] == '\n' {
+			line++
+			lastNL = i
+		}
+	}
+	lastLine := text[lastNL+1:]
+	return Position{Line: line, Character: byteColToUTF16(lastLine, len(lastLine))}
+}
+
 // answerAtPosition answers a request about a position in a document with what compute finds there, or with null if the
 // document could not be analyzed.
 func (s *Server) answerAtPosition(msg rpcMessage, what string, compute func(*document, Position) any) {
@@ -316,11 +456,32 @@ func (s *Server) analyzeAndPublish(doc *document) {
 			if fpath != "" && filepath.Clean(fpath) != targetClean {
 				continue
 			}
+			sev := SeverityError
+			if d.Severity == diag.SeverityWarning {
+				sev = SeverityWarning
+			}
+			var related []DiagnosticRelatedInformation
+			for _, lbl := range d.Labels {
+				lpath, lrng := spanToLocation(res.FileSet, lbl.Span)
+				uri := doc.uri
+				if lpath != "" {
+					uri = pathToURI(lpath)
+				}
+				related = append(related, DiagnosticRelatedInformation{
+					Location: Location{URI: uri, Range: lrng},
+					Message:  lbl.Msg,
+				})
+			}
+			msg := d.Msg
+			for _, note := range d.Notes {
+				msg += "\nnote: " + note
+			}
 			diags = append(diags, Diagnostic{
-				Range:    rng,
-				Severity: SeverityError,
-				Source:   "aster",
-				Message:  d.Msg,
+				Range:              rng,
+				Severity:           sev,
+				Source:             "aster",
+				Message:            msg,
+				RelatedInformation: related,
 			})
 		}
 	}

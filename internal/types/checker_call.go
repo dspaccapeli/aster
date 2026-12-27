@@ -91,20 +91,92 @@ func (c *Checker) checkStaticCall(eid ast.ExprID, e, callee ast.Expr, t *Type) *
 	if t.Kind == KindPtr {
 		return c.checkPtrStatic(eid, e, callee, t)
 	}
-	sig := t.Methods[callee.Text]
-	if sig == nil {
-		c.noMethod(t, "function", callee)
+	if t.Kind == KindTypeParam {
+		return c.checkTraitParamStaticCall(eid, e, callee, t)
+	}
+	// Inherent static method takes precedence over trait static methods (SPEC §6.1).
+	if sig := t.Methods[callee.Text]; sig != nil {
+		if sig.HasSelf() {
+			c.diags.Add(callee.Span, "method %q takes self; call it on a value, as in value.%s(...)", callee.Text, callee.Text)
+			return Invalid
+		}
+		c.checked.PkgFnCalls[eid] = sig
+		c.checkMethodVisible(t, sig, callee.Span)
+		c.requireUnsafe(sig, callee.Span)
+		c.checkCallArgs(e, sig, 0)
+		return sig.Return
+	}
+	// Concrete static trait method call (e.g. Point.default(), i32.default()).
+	var unseen, impl *TraitImpl
+	for _, other := range c.checked.implsOf[t] {
+		if other.Methods[callee.Text] == nil {
+			continue
+		}
+		if !c.implInSight(other) {
+			unseen = other
+			continue
+		}
+		if impl != nil {
+			c.diags.Add(callee.Span, "method %q of %s is in both %s and %s", callee.Text, t, c.traitLabel(impl.Trait), c.traitLabel(other.Trait))
+			return Invalid
+		}
+		impl = other
+	}
+	if impl != nil {
+		mSig := impl.Methods[callee.Text]
+		if mSig.HasSelf() {
+			c.diags.Add(callee.Span, "method %q takes self; call it on a value, as in value.%s(...)", callee.Text, callee.Text)
+			return Invalid
+		}
+		c.checked.PkgFnCalls[eid] = mSig
+		c.requireUnsafe(mSig, callee.Span)
+		c.checkCallArgs(e, mSig, 0)
+		return mSig.Return
+	}
+	if unseen != nil {
+		c.diags.Add(callee.Span, "type %s has no function %q here: its impl of %s is in a package that is not imported. Add: import %q", t, callee.Text, c.traitLabel(unseen.Trait), unseen.PkgPath)
 		return Invalid
 	}
-	if len(sig.Params) > 0 && sig.Params[0].IsSelf {
+	c.noMethod(t, "function", callee)
+	return Invalid
+}
+
+func (c *Checker) checkTraitParamStaticCall(eid ast.ExprID, e, callee ast.Expr, tp *Type) *Type {
+	if len(tp.Bounds) == 0 {
+		c.diags.Add(callee.Span, "type parameter %s has no trait bound for method %q", tp.Name, callee.Text)
+		return Invalid
+	}
+	var mSig *FnSig
+	var trait *TraitInfo
+	for _, b := range tp.Bounds {
+		if m := b.MethodByName(callee.Text); m != nil {
+			if mSig != nil {
+				c.diags.Add(callee.Span, "method %q of %s is in both %s and %s", callee.Text, tp.Name, c.traitLabel(trait), c.traitLabel(b))
+				return Invalid
+			}
+			mSig, trait = m, b
+		}
+	}
+	if mSig == nil {
+		if len(tp.Bounds) == 1 {
+			c.diags.Add(callee.Span, "trait %s has no method %q", tp.Bounds[0].Name, callee.Text)
+		} else {
+			c.diags.Add(callee.Span, "none of the traits bounding %s has a method %q", tp.Name, callee.Text)
+		}
+		return Invalid
+	}
+	if mSig.HasSelf() {
 		c.diags.Add(callee.Span, "method %q takes self; call it on a value, as in value.%s(...)", callee.Text, callee.Text)
 		return Invalid
 	}
-	c.checked.PkgFnCalls[eid] = sig
-	c.checkMethodVisible(t, sig, callee.Span)
-	c.requireUnsafe(sig, callee.Span)
-	c.checkCallArgs(e, sig, 0)
-	return sig.Return
+	c.checked.TraitMethodCalls[eid] = TraitMethodRef{
+		TypeParam: tp,
+		Trait:     trait,
+		Method:    mSig,
+	}
+	subSig := c.substituteSelf(mSig, tp)
+	c.checkCallArgs(e, subSig, 0)
+	return subSig.Return
 }
 
 func (c *Checker) checkEnumPayloadCall(eid ast.ExprID, e, callee ast.Expr, enumT *Type, infer bool) *Type {
@@ -262,6 +334,10 @@ func (c *Checker) checkTraitParamMethodCall(eid ast.ExprID, e, callee ast.Expr, 
 		}
 		return Invalid
 	}
+	if !mSig.HasSelf() {
+		c.diags.Add(callee.Span, "method %q does not take self; call it on the type, as in %s.%s(...)", callee.Text, recvT.Name, callee.Text)
+		return Invalid
+	}
 	c.checked.TraitMethodCalls[eid] = TraitMethodRef{
 		TypeParam: recvT,
 		Trait:     trait,
@@ -320,6 +396,10 @@ func (c *Checker) checkReceiverMethodCall(eid ast.ExprID, e, callee ast.Expr, re
 		}
 		if impl != nil {
 			mSig := impl.Methods[callee.Text]
+			if !mSig.HasSelf() {
+				c.diags.Add(callee.Span, "method %q does not take self; call it on the type, as in %s.%s(...)", callee.Text, recvT, callee.Text)
+				return Invalid
+			}
 			c.checked.MethodCalls[eid] = mSig
 			c.requireUnsafe(mSig, callee.Span)
 			if mSig.Params[0].Mode == ast.ModeInout {
@@ -412,8 +492,11 @@ func (c *Checker) implInSight(impl *TraitImpl) bool {
 	if !impl.Imported || impl.PkgPath == impl.Target.PkgPath || impl.PkgPath == pkg.Prelude {
 		return true
 	}
-	for _, ip := range c.imported {
+	for alias, ip := range c.imported {
 		if ip.path == impl.PkgPath {
+			if c.home == nil {
+				c.usedImports[alias] = true
+			}
 			return true
 		}
 	}

@@ -22,18 +22,21 @@ func (c *Checker) registerTrait(d ast.Decl) {
 			continue
 		}
 		seen[md.Name] = true
+		if len(md.TypeParams) > 0 {
+			c.diags.Add(md.Span, "trait method %s.%s cannot have type parameters of its own", d.Name, md.Name)
+		}
 		params := make([]ParamInfo, 0, len(md.Params))
-		for _, p := range md.Params {
+		for i, p := range md.Params {
 			var pt *Type
 			if p.IsSelf {
+				if i > 0 {
+					c.diags.Add(p.Span, "'self' must be the first parameter")
+				}
 				pt = SelfType
 			} else {
 				pt = c.resolveParamType(p.Type, p.Mode)
 			}
 			params = append(params, ParamInfo{Mode: p.Mode, IsSelf: p.IsSelf, Name: p.Name, Type: pt, Span: p.Span})
-		}
-		if len(params) == 0 || !params[0].IsSelf {
-			c.diags.Add(md.Span, "trait method %s.%s must take self as its first parameter", d.Name, md.Name)
 		}
 		ret := Unit
 		if md.ReturnType != ast.NoType {
@@ -516,7 +519,13 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			} else {
 				for i, ep := range expected.Params {
 					wantT := c.checked.SubstituteSelf(ep.Type, target)
-					if params[i].Mode != ep.Mode || params[i].Type != wantT {
+					if params[i].IsSelf != ep.IsSelf {
+						if ep.IsSelf {
+							c.diags.Add(params[i].Span, "method %q in impl %s for %s must take self as its first parameter", md.Name, traitInfo.Name, target.Name)
+						} else {
+							c.diags.Add(params[i].Span, "method %q in impl %s for %s must not take self (trait %s declares it as a static method)", md.Name, traitInfo.Name, target.Name, traitInfo.Name)
+						}
+					} else if params[i].Mode != ep.Mode || params[i].Type != wantT {
 						c.diags.Add(params[i].Span, "parameter %d of %q has (%s), trait %s expects (%s)", i+1, md.Name, modedType(params[i].Mode, params[i].Type), traitInfo.Name, modedType(ep.Mode, wantT))
 					}
 				}

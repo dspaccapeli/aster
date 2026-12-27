@@ -22,7 +22,8 @@ type AnalysisResult struct {
 	Diags    *diag.Bag
 	AST      *ast.File
 	Checked  *types.CheckedFile
-	Packages map[string]*pkg.Package // importPath -> discovered dependency package
+	Packages map[string]*pkg.Package   // importPath -> discovered dependency package
+	Imports  map[string]*pkg.Interface // importAlias -> resolved package interface
 	PkgPath  string
 }
 
@@ -97,14 +98,14 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 	f := fs.AddFiles(validFiles, srcs)
 	toks := lexer.Scan(f, diags)
 	astFile := parser.Parse(f.ID, toks, diags)
-	if diags.HasErrors() {
-		return &AnalysisResult{FileSet: fs, Diags: diags, AST: astFile}
-	}
+	parseHadErrors := diags.HasErrors()
 
 	dir := filepath.Dir(absPath)
 	stdDir, stdErr := stdDirFor(opts, dir)
 	if stdErr != nil {
-		diags.Add(diag.Span{File: f.ID}, "%v", stdErr)
+		if !parseHadErrors {
+			diags.Add(diag.Span{File: f.ID}, "%v", stdErr)
+		}
 		return &AnalysisResult{FileSet: fs, Diags: diags, AST: astFile}
 	}
 	entryPkg := filepath.Base(dir)
@@ -209,9 +210,19 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 		}
 	}
 
-	checked := types.CheckWithImports(entryPkg, astFile, importsMap, fs, diags)
-	if !diags.HasErrors() {
-		borrow.Check(checked, diags)
+	var checked *types.CheckedFile
+	if parseHadErrors {
+		// Best-effort type-checking on a partial AST so LSP completion/hover/signatureHelp
+		// keep working mid-edit without flooding diagnostics with cascading type errors.
+		func() {
+			defer func() { _ = recover() }()
+			checked = types.CheckWithImports(entryPkg, astFile, importsMap, fs, &diag.Bag{})
+		}()
+	} else {
+		checked = types.CheckWithImports(entryPkg, astFile, importsMap, fs, diags)
+		if !diags.HasErrors() {
+			borrow.Check(checked, diags)
+		}
 	}
 
 	return &AnalysisResult{
@@ -220,6 +231,7 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 		AST:      astFile,
 		Checked:  checked,
 		Packages: discoveredPkgs,
+		Imports:  importsMap,
 		PkgPath:  entryPkg,
 	}
 }

@@ -210,7 +210,7 @@ func TestDiagnosticsLiveSyntaxTypeBorrowAndClear(t *testing.T) {
 			URI:        uri,
 			LanguageID: "aster",
 			Version:    1,
-			Text:       "fn main() {\n    let x = 42\n}\n",
+			Text:       "fn main() {\n    let _x = 42\n}\n",
 		},
 	})
 	diagParams := c.readDiagnostics()
@@ -268,9 +268,15 @@ func TestDiagnosticsLiveSyntaxTypeBorrowAndClear(t *testing.T) {
 	if !strings.Contains(strings.ToLower(diagParams.Diagnostics[0].Message), "move") {
 		t.Fatalf("expected move diagnostic, got %q", diagParams.Diagnostics[0].Message)
 	}
+	if len(diagParams.Diagnostics[0].RelatedInformation) != 1 {
+		t.Fatalf("expected 1 relatedInformation entry for move site, got %+v", diagParams.Diagnostics[0].RelatedInformation)
+	}
+	if rel := diagParams.Diagnostics[0].RelatedInformation[0]; rel.Location.Range.Start.Line != 4 || !strings.Contains(rel.Message, "moved here") {
+		t.Fatalf("unexpected relatedInformation: %+v", rel)
+	}
 
 	// 5. Fix via didSave with text -> diagnostics cleared.
-	fixed := "fn main() {\n    let x = 1\n}\n"
+	fixed := "fn main() {\n    let _x = 1\n}\n"
 	c.sendNotification("textDocument/didSave", DidSaveTextDocumentParams{
 		TextDocument: TextDocumentIdentifier{URI: uri},
 		Text:         &fixed,
@@ -459,6 +465,7 @@ func TestDefinitionLocalAndCrossPackage(t *testing.T) {
 		"    let v = geometry.Vec2 { x: b, y: c }",
 		"    let d = geometry.dot(v, v)",
 		"    let f: fn() -> i32 = [sink d] || d",
+		"    let _ = f()",
 		"}",
 	}, "\n") + "\n"
 	if err := os.WriteFile(appPath, []byte(appSrc), 0o644); err != nil {
@@ -522,6 +529,15 @@ func TestDefinitionLocalAndCrossPackage(t *testing.T) {
 	if loc := defAt(23, 22); loc == nil || loc.URI != geomURI || loc.Range.Start.Line != 5 {
 		t.Fatalf("def for cross-pkg `geometry.dot`: got %+v, want %s line 5", loc, geomURI)
 	}
+	c.sendRequest("textDocument/rename", RenameParams{
+		TextDocument: TextDocumentIdentifier{URI: appURI},
+		Position:     Position{Line: 23, Character: 22},
+		NewName:      "product",
+	})
+	_, _, edit, rpcErr := c.readResponse()
+	if rpcErr != nil || string(edit) != "null" {
+		t.Fatalf("rename without the declaration should return null, got %s, error %v", edit, rpcErr)
+	}
 	// Cross-package struct `geometry.Vec2` (line 22, char 22) -> geomURI line 0 `pub struct Vec2`
 	if loc := defAt(22, 22); loc == nil || loc.URI != geomURI || loc.Range.Start.Line != 0 {
 		t.Fatalf("def for cross-pkg `geometry.Vec2`: got %+v, want %s line 0", loc, geomURI)
@@ -539,21 +555,21 @@ func TestIncrementalDidChange(t *testing.T) {
 			URI:        uri,
 			LanguageID: "aster",
 			Version:    1,
-			Text:       "fn main() {\n    let x: i32 = 1\n}\n",
+			Text:       "fn main() {\n    let _x: i32 = 1\n}\n",
 		},
 	})
 	if d := c.readDiagnostics(); len(d.Diagnostics) != 0 {
 		t.Fatalf("expected 0 diags, got %+v", d.Diagnostics)
 	}
 
-	// Replace `1` at line 1, char 17..18 with `"bad"`.
+	// Replace `1` at line 1, char 18..19 with `"bad"`.
 	c.sendNotification("textDocument/didChange", DidChangeTextDocumentParams{
 		TextDocument: VersionedTextDocumentIdentifier{URI: uri, Version: 2},
 		ContentChanges: []TextDocumentContentChangeEvent{
 			{
 				Range: &Range{
-					Start: Position{Line: 1, Character: 17},
-					End:   Position{Line: 1, Character: 18},
+					Start: Position{Line: 1, Character: 18},
+					End:   Position{Line: 1, Character: 19},
 				},
 				Text: `"bad"`,
 			},
@@ -641,5 +657,49 @@ func TestHoverAndDefinitionLocalConst(t *testing.T) {
 	// Go-to-definition on shadowed local const `TOP` (line 4, char 25) -> line 3 (not line 0).
 	if loc := defAt(4, 25); loc == nil || loc.URI != uri || loc.Range.Start.Line != 3 {
 		t.Fatalf("def for shadowed local const TOP: got %+v, want line 3", loc)
+	}
+}
+
+func TestLSPWarningsAndRelatedInformation(t *testing.T) {
+	c := startTestServer(t)
+	defer c.shutdownAndExit()
+	c.initialize()
+
+	root := t.TempDir()
+	helperDir := filepath.Join(root, "helper")
+	appDir := filepath.Join(root, "app")
+	if err := os.MkdirAll(helperDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(helperDir, "helper.aster"), []byte("pub fn noop() {}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	uri := pathToURI(filepath.Join(appDir, "warn.aster"))
+	src := strings.Join([]string{
+		`import "helper"`,
+		`fn main() {`,
+		`    let unused = 42`,
+		`}`,
+	}, "\n") + "\n"
+	c.sendNotification("textDocument/didOpen", DidOpenTextDocumentParams{
+		TextDocument: TextDocumentItem{
+			URI:        uri,
+			LanguageID: "aster",
+			Version:    1,
+			Text:       src,
+		},
+	})
+	d := c.readDiagnostics()
+	if len(d.Diagnostics) != 2 {
+		t.Fatalf("expected 2 warnings, got %+v", d.Diagnostics)
+	}
+	for _, diag := range d.Diagnostics {
+		if diag.Severity != SeverityWarning {
+			t.Errorf("expected SeverityWarning (%d), got %d for %q", SeverityWarning, diag.Severity, diag.Message)
+		}
 	}
 }

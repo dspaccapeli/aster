@@ -269,7 +269,7 @@ func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
 // dropProtos declares the drop helpers of those of ts that only this package's C code has.
 func (e *Emitter) dropProtos(ts []*types.Type) {
 	for _, t := range ts {
-		if t.NeedsDrop() && (!t.Pub || t.PkgPath != e.pkgName) && !types.ContainsTypeParam(t) {
+		if t.NeedsDrop() && (!t.Pub || t.PkgPath != e.pkgName) && !types.ContainsTypeParam(t) && !types.ContainsSelf(t) {
 			e.line("static ASTER_UNUSED void %s(%s* self);", mangleDrop(e.pkgName, t.Name), e.cType(t, false))
 		}
 	}
@@ -277,7 +277,7 @@ func (e *Emitter) dropProtos(ts []*types.Type) {
 
 func (e *Emitter) emitDropHelpers(ts []*types.Type, exportPub bool) {
 	for _, t := range ts {
-		if !t.NeedsDrop() || types.ContainsTypeParam(t) {
+		if !t.NeedsDrop() || types.ContainsTypeParam(t) || types.ContainsSelf(t) {
 			continue
 		}
 		linkage := "static ASTER_UNUSED "

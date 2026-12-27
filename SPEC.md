@@ -805,23 +805,28 @@ trait Ord {
     fn cmp(self, other: Self) -> i32
 }
 
+trait Default {
+    fn default() -> Self
+}
+
 trait Drop {
     fn drop(inout self)
 }
 ```
 - No associated types, no default method bodies, no supertraits, no blanket impls.
+- **Static trait methods:** A trait method may omit `self` (such as `fn default() -> Self` or `fn from_str(s: str) -> Option<Self>`). It is called on a type parameter as `T.default()` in generic code, on a concrete type as `Point.default()`, `i32.default()`, or `Box<i32>.default()`, and as `Self.default()` inside an impl block. Static trait methods live in the trait's witness table alongside instance methods.
 - **Coherence:** `impl Trait for Type` is allowed only in the package that defines `Type` **or** the one that defines
   `Trait` (Rust's rule). A built-in type such as `i64` or `str` belongs to no package, so only the trait's package can
   implement a trait for it. Imports have no cycles, so two packages can never both implement one trait for one type.
 - A trait of another package is named with its package: `impl core.Display for Point`, `fn f<T: core.Ord>`.
 - A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl. On a
   generic type they come after the type's, and their names must differ from its: `impl<T> Mutex<T> { fn lock<R>(...) }`.
-- Calling a trait's method on a value (`p.show()`) needs its impl in sight: in the package of the call, the package of the
+- Calling a trait's method on a value (`p.show()`) or a static trait method on a type (`Point.default()`) needs its impl in sight: in the package of the call, the package of the
   type, `std/core`, or a package that the calling one imports. So an impl that the trait's package has for a type of
   another package, or for a built-in type, can be called this way only where the trait's package is imported, as Rust
   asks for the trait to be in scope. What the imported packages import makes no difference. Generic functions are not
   affected: a bound names its trait.
-- A type may implement two traits that have a method of the same name. Calling it on a value of that type (`p.show()`) is an
+- A type may implement two traits that have a method of the same name. Calling it on a value of that type (`p.show()`) or as a static method on the type (`Point.make()`) is an
   error that names both traits, unless the type has a method of its own with that name, which comes first. To choose a trait,
   call the method where only that trait is known: in a function with the bound `T: Named`. Operators and generic
   functions are not affected, since each asks for one trait.

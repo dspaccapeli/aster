@@ -21,6 +21,11 @@ func (s Span) To(last Span) Span {
 	return Span{File: s.File, Start: s.Start, End: last.End}
 }
 
+// IsZero reports whether s is the uninitialized zero span.
+func (s Span) IsZero() bool {
+	return s.File == 0 && s.Start == 0 && s.End == 0
+}
+
 // Pos is a 1-based line and column location in a source file.
 type Pos struct {
 	File string
@@ -170,10 +175,53 @@ func (f *File) locate(sp Span) (lineIdx, off int) {
 	return lineIdx, off
 }
 
-// Diag represents a single compiler diagnostic.
-type Diag struct {
+// Severity indicates whether a diagnostic is a fatal error or a non-fatal warning.
+type Severity uint8
+
+const (
+	SeverityError Severity = iota
+	SeverityWarning
+)
+
+func (s Severity) String() string {
+	switch s {
+	case SeverityWarning:
+		return "warning"
+	default:
+		return "error"
+	}
+}
+
+// Label attaches a secondary source span and explanatory message to a diagnostic.
+type Label struct {
 	Span Span
 	Msg  string
+}
+
+// Diag represents a single compiler diagnostic with optional secondary labels and notes.
+type Diag struct {
+	Severity Severity
+	Span     Span
+	Msg      string
+	Labels   []Label
+	Notes    []string
+}
+
+// Label attaches a secondary source span to d. A zero span is ignored.
+func (d *Diag) Label(sp Span, format string, args ...any) *Diag {
+	if !sp.IsZero() {
+		d.Labels = append(d.Labels, Label{
+			Span: sp,
+			Msg:  fmt.Sprintf(format, args...),
+		})
+	}
+	return d
+}
+
+// Note attaches a plain explanatory note (without a source span) to d.
+func (d *Diag) Note(format string, args ...any) *Diag {
+	d.Notes = append(d.Notes, fmt.Sprintf(format, args...))
+	return d
 }
 
 // Bag collects diagnostics across compiler stages.
@@ -181,15 +229,51 @@ type Bag struct {
 	Diags []Diag
 }
 
-func (b *Bag) Add(sp Span, format string, args ...any) {
+// Add appends an error diagnostic and returns a pointer to it for chaining Label/Note calls.
+// The returned pointer is valid until the next Add or Warn call on the same Bag.
+func (b *Bag) Add(sp Span, format string, args ...any) *Diag {
 	b.Diags = append(b.Diags, Diag{
-		Span: sp,
-		Msg:  fmt.Sprintf(format, args...),
+		Severity: SeverityError,
+		Span:     sp,
+		Msg:      fmt.Sprintf(format, args...),
 	})
+	return &b.Diags[len(b.Diags)-1]
+}
+
+// Warn appends a warning diagnostic and returns a pointer to it for chaining Label/Note calls.
+// The returned pointer is valid until the next Add or Warn call on the same Bag.
+func (b *Bag) Warn(sp Span, format string, args ...any) *Diag {
+	b.Diags = append(b.Diags, Diag{
+		Severity: SeverityWarning,
+		Span:     sp,
+		Msg:      fmt.Sprintf(format, args...),
+	})
+	return &b.Diags[len(b.Diags)-1]
+}
+
+// ErrorCount returns the number of error diagnostics in the bag.
+func (b *Bag) ErrorCount() int {
+	n := 0
+	for _, d := range b.Diags {
+		if d.Severity == SeverityError {
+			n++
+		}
+	}
+	return n
 }
 
 func (b *Bag) HasErrors() bool {
-	return len(b.Diags) > 0
+	return b.ErrorCount() > 0
+}
+
+// HasWarnings reports whether the bag contains any warning diagnostics.
+func (b *Bag) HasWarnings() bool {
+	for _, d := range b.Diags {
+		if d.Severity == SeverityWarning {
+			return true
+		}
+	}
+	return false
 }
 
 // LineText returns the source line a span starts on.
@@ -212,34 +296,80 @@ func (fs *FileSet) LineText(sp Span) string {
 	return string(f.Src[start:end])
 }
 
+func writeSnippet(sb *strings.Builder, fs *FileSet, sp Span, primary bool) {
+	lineStr := fs.LineText(sp)
+	if lineStr == "" {
+		return
+	}
+	p := fs.Position(sp)
+	numStr := fmt.Sprintf("%d", p.Line)
+	pad := strings.Repeat(" ", len(numStr))
+	fmt.Fprintf(sb, " %s | %s\n", numStr, lineStr)
+	caretCol := p.Col - 1
+	if caretCol < 0 {
+		caretCol = 0
+	}
+	spanLen := sp.End - sp.Start
+	if spanLen < 1 {
+		spanLen = 1
+	}
+	if caretCol+spanLen > len(lineStr) {
+		spanLen = len(lineStr) - caretCol
+		if spanLen < 1 {
+			spanLen = 1
+		}
+	}
+	var underline string
+	if primary {
+		underline = "^"
+		if spanLen > 1 {
+			underline += strings.Repeat("~", spanLen-1)
+		}
+	} else {
+		underline = strings.Repeat("-", spanLen)
+	}
+	fmt.Fprintf(sb, " %s | %s%s\n", pad, strings.Repeat(" ", caretCol), underline)
+}
+
+func formatDiag(sb *strings.Builder, fs *FileSet, d Diag) {
+	p := fs.Position(d.Span)
+	fmt.Fprintf(sb, "%s:%d:%d: %s: %s\n", p.File, p.Line, p.Col, d.Severity, d.Msg)
+	writeSnippet(sb, fs, d.Span, true)
+	for _, lbl := range d.Labels {
+		lp := fs.Position(lbl.Span)
+		fmt.Fprintf(sb, "%s:%d:%d: note: %s\n", lp.File, lp.Line, lp.Col, lbl.Msg)
+		writeSnippet(sb, fs, lbl.Span, false)
+	}
+	for _, note := range d.Notes {
+		fmt.Fprintf(sb, "note: %s\n", note)
+	}
+}
+
 func (b *Bag) Format(fs *FileSet) string {
 	var sb strings.Builder
 	for _, d := range b.Diags {
-		p := fs.Position(d.Span)
-		fmt.Fprintf(&sb, "%s:%d:%d: error: %s\n", p.File, p.Line, p.Col, d.Msg)
-		if lineStr := fs.LineText(d.Span); lineStr != "" {
-			numStr := fmt.Sprintf("%d", p.Line)
-			pad := strings.Repeat(" ", len(numStr))
-			fmt.Fprintf(&sb, " %s | %s\n", numStr, lineStr)
-			caretCol := p.Col - 1
-			if caretCol < 0 {
-				caretCol = 0
-			}
-			spanLen := d.Span.End - d.Span.Start
-			if spanLen < 1 {
-				spanLen = 1
-			}
-			if caretCol+spanLen > len(lineStr) {
-				spanLen = len(lineStr) - caretCol
-				if spanLen < 1 {
-					spanLen = 1
-				}
-			}
-			underline := "^"
-			if spanLen > 1 {
-				underline += strings.Repeat("~", spanLen-1)
-			}
-			fmt.Fprintf(&sb, " %s | %s%s\n", pad, strings.Repeat(" ", caretCol), underline)
+		formatDiag(&sb, fs, d)
+	}
+	return sb.String()
+}
+
+// FormatErrors formats only error diagnostics in the bag.
+func (b *Bag) FormatErrors(fs *FileSet) string {
+	var sb strings.Builder
+	for _, d := range b.Diags {
+		if d.Severity == SeverityError {
+			formatDiag(&sb, fs, d)
+		}
+	}
+	return sb.String()
+}
+
+// FormatWarnings formats only warning diagnostics in the bag.
+func (b *Bag) FormatWarnings(fs *FileSet) string {
+	var sb strings.Builder
+	for _, d := range b.Diags {
+		if d.Severity == SeverityWarning {
+			formatDiag(&sb, fs, d)
 		}
 	}
 	return sb.String()

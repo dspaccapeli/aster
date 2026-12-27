@@ -132,6 +132,9 @@ fn main() {
 main.aster:13:5: error: conditional move: variable "ticket" is moved in only one branch of if/else
  13 |     if ticket.seat < 20 {
     |     ^~~~~~~~~~~~~~~~~~~~~
+main.aster:14:23: note: value moved here
+ 14 |         check_in(sink ticket)
+    |                       ------
 ```
 
 Say what happens to the ticket otherwise. `core.drop` ends a value early, so this is one way:
