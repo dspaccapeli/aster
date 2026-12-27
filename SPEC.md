@@ -1272,8 +1272,13 @@ what the generated C computes besides them defined.
   clang ... -O2 -gline-tables-only -c std_core.c -o ...   # std, dependencies, runtime (gcc: -O2 -g1)
   clang *.o -lpthread -o app                              # skipped when nothing changed
   ```
-- **Release build (`--release`): fast to run.** Everything at `-O2`, with link-time optimization across packages so
-  that generic std code is inlined where it is used, in a version for the type it is used with (§8.2).
+- **Release build (`--release`): fast to run.** Each package compiles at `-O2` and makes versions of generic functions
+  for the types it uses (§8.2). Small std helpers in package headers can be inlined by their callers.
+  ```sh
+  clang ... -O2 -c pkg.c -o pkg.o
+  clang *.o -lpthread -o app
+  ```
+  Add `--lto` to `--release` for link-time optimization across packages. For example, with clang and lld:
   ```sh
   clang ... -O2 -flto=thin -c pkg.c -o pkg.o
   clang -O2 -flto=thin -fuse-ld=lld -Xlinker --thinlto-cache-dir=<cache>/lto *.o -lpthread -o app

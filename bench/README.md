@@ -24,7 +24,7 @@ go run ./bench/buildbench -project examples/parallel_workers -entry app
 - **Aster -> C**: finding packages, lexing, parsing, type- and borrow-checking them and emitting C. Packages run one
   after another; a cached package is only read.
 - **C -> obj**: the C compiler runs, one per package to compile, in parallel. *(summed)* adds their times up.
-- **link**: in release builds this is also where link-time optimization optimizes and generates code.
+- **link**: with `--release --lto` this includes link-time optimization and code generation.
 
 | Build | What changed |
 | :--- | :--- |
@@ -52,7 +52,7 @@ go run ./bench/buildbench -pkgs 20 -fns 150 -against -reps 5
 This writes the synthetic project in Go and in Rust as well, function by function, and times `aster build`, `go build` and
 `cargo build`, and the two that have one with `--release`. A full build finds the standard library built, but nothing of the
 project. The edit is to the body of a function in the package that all others depend on. Every time is new work: no two
-edits are the same, and ThinLTO's cache is emptied before a full build. Without `cargo` on the PATH, Rust is left out. The
+edits are the same. Without `cargo` on the PATH, Rust is left out. The
 caches are private here too.
 
 ### Driver benchmarks

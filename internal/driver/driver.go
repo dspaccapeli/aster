@@ -65,7 +65,7 @@ type BuildReport struct {
 	CCompile    time.Duration
 	CCompileSum time.Duration
 	CJobs       int
-	// Link is the time of linking, which in release builds is also where LTO optimizes and generates code.
+	// Link includes optimization and code generation when LTO is enabled.
 	Link time.Duration
 	// Linked is false when the program was up to date and was not linked again.
 	Linked bool

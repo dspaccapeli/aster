@@ -91,7 +91,7 @@ go build -o aster ./cmd/aster
 
 ./aster run    examples/hello.aster            # build (cached) and run
 ./aster run    examples/pipeline               # run a package directory
-./aster build  examples/hello.aster --release  # -O2 + ThinLTO: slower to build, fast to run
+./aster build  examples/hello.aster --release  # -O2 per package, add --lto for link-time optimization
 ./aster check  examples/pipeline               # type- & borrow-check without building
 ./aster test   ./...                           # compile and run @test functions in *_test.aster
 ./aster fmt    ./...                           # format .aster files canonically (--check for CI)
@@ -134,7 +134,7 @@ Aster finds installed libraries through `pkg-config` or, without it, by reading 
 | Your packages | `-O0 -g` | `-O2` |
 | Generic code | compiled once, shared by all types | a version per type |
 | std & dependencies | `-O2`, compiled once per machine and cached | `-O2` |
-| Linking | skipped when unchanged, except with installed C libraries | ThinLTO across all packages, cached per package |
+| Linking | skipped when unchanged, except with installed C libraries | link-time optimization across packages with `--lto` only |
 
 ```console
 $ ./aster build examples/parallel_workers/app --timings

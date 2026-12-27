@@ -70,6 +70,7 @@ pub fn apply(f: extern "C" fn(i64) -> i32) -> Option<i32> {
     unsafe { return Option.Some(f(1)) }
 }
 pub fn via_wrapper() -> Option<i32> { return apply(checked) }
+pub fn compare(x: i32) -> Option<bool> { return Option.Some(x.eq(x)) }
 `,
 	})
 	project := writeProject(t, map[string]string{
@@ -83,6 +84,7 @@ fn main() -> i32 {
     if !same(probe.twice, lib.pointer()) { return 1 }
     if probe.via_pointer().unwrap() != 42 { return 2 }
     if probe.via_wrapper().unwrap() != 42 { return 3 }
+    if !probe.compare(1).unwrap() { return 4 }
     return 0
 }
 `,
