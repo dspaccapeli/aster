@@ -34,7 +34,7 @@ Diagnostics from every front-end stage accumulate in `internal/diag.Bag` with by
 
 | Package | Responsibility |
 | :--- | :--- |
-| `cmd/aster` | CLI entry point (`init`, `build`, `run`, `check`, `test`, `clean`, `fetch`, `vendor`, `lsp`, `env`) and embedded project templates. |
+| `cmd/aster` | CLI entry point (`init`, `build`, `run`, `check`, `test`, `fmt`, `clean`, `fetch`, `vendor`, `lsp`, `env`) and embedded project templates. |
 | `internal/version` | Single source of truth for the toolchain semantic version (`version.Number`). |
 | `internal/lexer`, `internal/ast`, `internal/parser`, `internal/diag` | Front-end syntax representation, lexing, parsing, and structured diagnostics. |
 | `internal/types` | Type system, type checker, trait/generic instantiation, structural/Sendable analysis, and cross-package interface bridging (`iface_bridge.go`). |
@@ -42,7 +42,8 @@ Diagnostics from every front-end stage accumulate in `internal/diag.Bag` with by
 | `internal/codegen` | C11 code emission (`emitter.go`, `expr.go`, `stmt.go`, `types.go`, `closure.go`, `generic_ops.go`, `synth.go`, `witness.go`, `descriptor.go`, `pertype.go`, `package.go`, `ccall.go`, `mangle.go`). Consumes `types.CheckedFile` and `borrow.DropPlan` without mutating type-checker state. |
 | `internal/driver` | End-to-end build orchestration, incremental caching, C compiler/linker invocation (`cc.go`, `link.go`), C header/library integration (`cheader.go`, `clib.go`, `pcfile.go`), embedded `std/`/`runtime/` extraction (`embedded.go`), and `aster test` runner (`test.go`, `property.go`). |
 | `internal/pkg` | Project manifest (`aster.pkg`), lockfile (`aster.lock`), dependency graph resolution (`graph.go`), package fetching/vendoring (`fetch.go`), and package interface serialization (`iface.go`). |
-| `internal/lsp` | Language Server Protocol implementation (`server.go`, `protocol.go`, `transport.go`, `hover.go`, `definition.go`) layered on `internal/driver` analysis. |
+| `internal/asterfmt` | Canonical, comment-preserving source formatter (`aster fmt` and LSP `textDocument/formatting`). |
+| `internal/lsp` | Language Server Protocol implementation (`server.go`, `protocol.go`, `transport.go`, `hover.go`, `definition.go`, `completion.go`, `signature.go`, `symbols.go`) layered on `internal/driver` analysis. |
 | `internal/trace` | Runtime panic stack-trace symbolizer invoked by compiled binaries via the hidden `aster trace` subcommand. |
 
 ## Key Invariants

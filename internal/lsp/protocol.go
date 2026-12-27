@@ -119,10 +119,24 @@ type TextDocumentSyncOptions struct {
 	Save      *SaveOptions `json:"save,omitempty"`
 }
 
+type CompletionOptions struct {
+	TriggerCharacters []string `json:"triggerCharacters,omitempty"`
+}
+
+type SignatureHelpOptions struct {
+	TriggerCharacters []string `json:"triggerCharacters,omitempty"`
+}
+
 type ServerCapabilities struct {
-	TextDocumentSync   TextDocumentSyncOptions `json:"textDocumentSync"`
-	HoverProvider      bool                    `json:"hoverProvider"`
-	DefinitionProvider bool                    `json:"definitionProvider"`
+	TextDocumentSync           TextDocumentSyncOptions `json:"textDocumentSync"`
+	HoverProvider              bool                    `json:"hoverProvider"`
+	DefinitionProvider         bool                    `json:"definitionProvider"`
+	CompletionProvider         *CompletionOptions      `json:"completionProvider,omitempty"`
+	SignatureHelpProvider      *SignatureHelpOptions   `json:"signatureHelpProvider,omitempty"`
+	DocumentSymbolProvider     bool                    `json:"documentSymbolProvider,omitempty"`
+	ReferencesProvider         bool                    `json:"referencesProvider,omitempty"`
+	RenameProvider             bool                    `json:"renameProvider,omitempty"`
+	DocumentFormattingProvider bool                    `json:"documentFormattingProvider,omitempty"`
 }
 
 type InitializeResult struct {
@@ -182,6 +196,114 @@ type MarkupContent struct {
 type Hover struct {
 	Contents MarkupContent `json:"contents"`
 	Range    *Range        `json:"range,omitempty"`
+}
+
+// LSP CompletionItemKind constants.
+const (
+	CompletionKindMethod     = 2
+	CompletionKindFunction   = 3
+	CompletionKindField      = 5
+	CompletionKindVariable   = 6
+	CompletionKindInterface  = 8
+	CompletionKindModule     = 9
+	CompletionKindKeyword    = 14
+	CompletionKindEnum       = 13
+	CompletionKindEnumMember = 20
+	CompletionKindConstant   = 21
+	CompletionKindStruct     = 22
+	CompletionKindTypeParam  = 25
+)
+
+type CompletionParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+	Position     Position               `json:"position"`
+}
+
+type CompletionItem struct {
+	Label  string `json:"label"`
+	Kind   int    `json:"kind,omitempty"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type SignatureHelpParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+	Position     Position               `json:"position"`
+}
+
+type ParameterInformation struct {
+	Label string `json:"label"`
+}
+
+type SignatureInformation struct {
+	Label      string                 `json:"label"`
+	Parameters []ParameterInformation `json:"parameters,omitempty"`
+}
+
+type SignatureHelp struct {
+	Signatures      []SignatureInformation `json:"signatures"`
+	ActiveSignature int                    `json:"activeSignature"`
+	ActiveParameter int                    `json:"activeParameter"`
+}
+
+// LSP SymbolKind constants.
+const (
+	SymbolKindClass      = 5
+	SymbolKindMethod     = 6
+	SymbolKindField      = 8
+	SymbolKindEnum       = 10
+	SymbolKindInterface  = 11
+	SymbolKindFunction   = 12
+	SymbolKindConstant   = 14
+	SymbolKindEnumMember = 22
+	SymbolKindStruct     = 23
+)
+
+type DocumentSymbolParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+}
+
+type DocumentSymbol struct {
+	Name           string           `json:"name"`
+	Detail         string           `json:"detail,omitempty"`
+	Kind           int              `json:"kind"`
+	Range          Range            `json:"range"`
+	SelectionRange Range            `json:"selectionRange"`
+	Children       []DocumentSymbol `json:"children,omitempty"`
+}
+
+type ReferenceContext struct {
+	IncludeDeclaration bool `json:"includeDeclaration"`
+}
+
+type ReferenceParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+	Position     Position               `json:"position"`
+	Context      ReferenceContext       `json:"context"`
+}
+
+type RenameParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+	Position     Position               `json:"position"`
+	NewName      string                 `json:"newName"`
+}
+
+type TextEdit struct {
+	Range   Range  `json:"range"`
+	NewText string `json:"newText"`
+}
+
+type WorkspaceEdit struct {
+	Changes map[string][]TextEdit `json:"changes,omitempty"`
+}
+
+type FormattingOptions struct {
+	TabSize      int  `json:"tabSize"`
+	InsertSpaces bool `json:"insertSpaces"`
+}
+
+type DocumentFormattingParams struct {
+	TextDocument TextDocumentIdentifier `json:"textDocument"`
+	Options      FormattingOptions      `json:"options"`
 }
 
 // --- URI / Path / Position conversion helpers ---

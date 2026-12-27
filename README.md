@@ -94,6 +94,7 @@ go build -o aster ./cmd/aster
 ./aster build  examples/hello.aster --release  # -O2 + ThinLTO: slower to build, fast to run
 ./aster check  examples/pipeline               # type- & borrow-check without building
 ./aster test   ./...                           # compile and run @test functions in *_test.aster
+./aster fmt    ./...                           # format .aster files canonically (--check for CI)
 ./aster fetch                                  # fetch & SHA-256 pin deps from aster.pkg
 ./aster vendor                                 # vendor locked deps for offline builds
 ./aster lsp                                    # start the language server (JSON-RPC 2.0 over stdio)

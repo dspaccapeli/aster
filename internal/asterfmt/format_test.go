@@ -1,0 +1,280 @@
+package asterfmt
+
+import (
+	"bytes"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"aster-lang/internal/diag"
+	"aster-lang/internal/lexer"
+	"aster-lang/internal/parser"
+)
+
+func TestFormatCanonical(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "spacing and indentation",
+			in: `import   "std/io"
+struct   Point{
+x:i32,
+  y:   i32
+}
+fn   add( a:i32,b:i32 )->i32{
+return   a+b*2
+}
+`,
+			want: `import "std/io"
+
+struct Point {
+    x: i32,
+    y: i32,
+}
+
+fn add(a: i32, b: i32) -> i32 {
+    return a + b * 2
+}
+`,
+		},
+		{
+			name: "preserves single line struct and block",
+			in: `struct Point { x: i32, y: i32 }
+
+fn id(x: i32) -> i32 { return x }
+`,
+			want: `struct Point { x: i32, y: i32 }
+
+fn id(x: i32) -> i32 { return x }
+`,
+		},
+		{
+			name: "preserves comments and trailing comments",
+			in: `// File header comment.
+
+import "std/io" // import comment
+
+// A point in 2D space.
+struct Point {
+    // horizontal
+    x: i32, // x coord
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2 } // inline
+    // end of block
+}
+// trailing EOF comment
+`,
+			want: `// File header comment.
+
+import "std/io" // import comment
+
+// A point in 2D space.
+struct Point {
+    // horizontal
+    x: i32, // x coord
+    y: i32,
+}
+
+fn main() {
+    let p = Point { x: 1, y: 2 } // inline
+    // end of block
+}
+// trailing EOF comment
+`,
+		},
+		{
+			name: "preserves literals and precedence",
+			in: `fn lit() -> i32 {
+    let hex = 0xFF
+    let big = 1_000_000
+    let ch = 'a'
+    let x = (1 + 2) * (3 - 4)
+    return hex + big + ch + x
+}
+`,
+			want: `fn lit() -> i32 {
+    let hex = 0xFF
+    let big = 1_000_000
+    let ch = 'a'
+    let x = (1 + 2) * (3 - 4)
+    return hex + big + ch + x
+}
+`,
+		},
+		{
+			name: "struct literal in a statement header",
+			in: `fn f() {
+    if (Point { x: 1 }).x == 1 { return }
+}
+`,
+			want: `fn f() {
+    if (Point { x: 1 }).x == 1 { return }
+}
+`,
+		},
+		{
+			name: "comments on call arguments",
+			in: `fn f() {
+    foo(
+        1, // first
+        2, // second
+    )
+    bar()
+}
+`,
+			want: `fn f() {
+    foo(
+        1, // first
+        2, // second
+    )
+    bar()
+}
+`,
+		},
+		{
+			name: "callable types and modes",
+			in: `fn run(f: fn((inout fn())), g: fn(sink (sink fn())), h: @sendable sink fn(inout i32) -> bool) {}
+`,
+			want: `fn run(f: fn((inout fn())), g: fn(sink (sink fn())), h: @sendable sink fn(inout i32) -> bool) {}
+`,
+		},
+		{
+			name: "match and borrow accessor",
+			in: `impl Box {
+    borrow [i: usize](inout self) -> i32 {
+        return self.x
+    }
+}
+
+fn pick(sink o: Option<i32>) -> i32 {
+    match sink o {
+        Option.Some(v) => { return v }
+        Option.None => { return 0 }
+    }
+}
+`,
+			want: `impl Box {
+    borrow [i: usize](inout self) -> i32 {
+        return self.x
+    }
+}
+
+fn pick(sink o: Option<i32>) -> i32 {
+    match sink o {
+        Option.Some(v) => { return v }
+        Option.None => { return 0 }
+    }
+}
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Format([]byte(tc.in))
+			if err != nil {
+				t.Fatalf("Format error: %v", err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("Format mismatch:\n--- got ---\n%s--- want ---\n%s", string(got), tc.want)
+			}
+			// Idempotence check.
+			got2, err := Format(got)
+			if err != nil {
+				t.Fatalf("second Format error: %v", err)
+			}
+			if !bytes.Equal(got, got2) {
+				t.Fatalf("Format not idempotent:\n--- first ---\n%s--- second ---\n%s", string(got), string(got2))
+			}
+		})
+	}
+}
+
+func TestFormatSyntaxErrorReturnsError(t *testing.T) {
+	_, err := Format([]byte("fn main( {\n"))
+	if err == nil {
+		t.Fatal("expected error on invalid syntax, got nil")
+	}
+}
+
+func TestFormatRepoCorpusIdempotentAndLossless(t *testing.T) {
+	root := filepath.Join("..", "..")
+	dirs := []string{"std", "examples", "internal/parser/testdata", "tests", "bench"}
+	var count int
+	for _, d := range dirs {
+		base := filepath.Join(root, d)
+		if _, err := os.Stat(base); err != nil {
+			continue
+		}
+		err := filepath.WalkDir(base, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() || !strings.HasSuffix(path, ".aster") {
+				return nil
+			}
+			src, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			// Only test files that parse cleanly to begin with.
+			fs0 := diag.NewFileSet()
+			d0 := &diag.Bag{}
+			f0 := fs0.AddFile(path, src)
+			parser.Parse(f0.ID, lexer.Scan(f0, d0), d0)
+			if d0.HasErrors() {
+				return nil
+			}
+
+			count++
+			formatted, err := FormatFile(path, src)
+			if err != nil {
+				t.Errorf("%s: FormatFile failed: %v", path, err)
+				return nil
+			}
+
+			// Verify formatted output parses cleanly.
+			fs1 := diag.NewFileSet()
+			d1 := &diag.Bag{}
+			f1 := fs1.AddFile(path, formatted)
+			parser.Parse(f1.ID, lexer.Scan(f1, d1), d1)
+			if d1.HasErrors() {
+				t.Errorf("%s: formatted output failed to parse:\n%s\n--- formatted ---\n%s", path, d1.Format(fs1), string(formatted))
+				return nil
+			}
+
+			// Verify idempotence.
+			formatted2, err := FormatFile(path, formatted)
+			if err != nil {
+				t.Errorf("%s: second FormatFile failed: %v", path, err)
+				return nil
+			}
+			if !bytes.Equal(formatted, formatted2) {
+				t.Errorf("%s: FormatFile is not idempotent", path)
+			}
+
+			// Verify comment count is preserved.
+			origComments := scanComments(src)
+			newComments := scanComments(formatted)
+			if len(origComments) != len(newComments) {
+				t.Errorf("%s: comment count changed: orig=%d formatted=%d", path, len(origComments), len(newComments))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", base, err)
+		}
+	}
+	if count == 0 {
+		t.Fatal("expected to format at least one .aster file in repo corpus")
+	}
+	t.Logf("formatted and verified %d .aster corpus files", count)
+}
