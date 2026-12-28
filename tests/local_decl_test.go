@@ -212,6 +212,86 @@ fn main() -> i32 {
 	}
 }
 
+func TestGenericDeclUsesDeclarationScope(t *testing.T) {
+	t.Parallel()
+	src := `
+const SIZE: usize = 2
+struct Item { val: i32 }
+struct Global<T> { item: Item, values: [T; SIZE] }
+
+fn make_item() -> Item { return Item { val: 7 } }
+
+fn main() -> i32 {
+    const SIZE: usize = 3
+    struct Local<T> { item: Item, values: [T; SIZE] }
+    struct Item { val: bool }
+    {
+        const SIZE: usize = 4
+        let a = Global<i32> { item: make_item(), values: [1, 2] }
+        let b = Local<i32> { item: make_item(), values: [1, 2, 3] }
+        if a.item.val != b.item.val || b.values[2] != 3 { return 1 }
+    }
+    return 0
+}
+`
+	code, out := runSanitized(t, sanitizedProgram(t, src, "undefined"))
+	if code != 0 {
+		t.Fatalf("exit %d, out:\n%s", code, out)
+	}
+}
+
+func TestLocalDeclTypeIdentityInDevAndRelease(t *testing.T) {
+	t.Parallel()
+	runInEveryMode(t, map[string]string{
+		"lib/lib.aster": `
+@copy
+struct Item { val: i32 }
+@copy
+struct Item_L0_1 { val: i32 }
+struct Pair<A, B> { first: A, second: B }
+struct Box<T> { val: T }
+
+fn global_item() -> Item { return Item { val: 7 } }
+fn pair<A, B>(sink first: A, sink second: B) -> Pair<A, B> {
+    return Pair<A, B> { first: first, second: second }
+}
+
+pub fn shadowed_types() -> i32 {
+    @copy
+    struct Item { val: bool }
+    let named = Item_L0_1 { val: 8 }
+    let local = Item { val: true }
+    let global = global_item()
+    let a = pair(global, local)
+    let b = pair(local, global)
+    if !a.second.val || !b.first.val || a.first.val != 7 || b.second.val != 7 { return 1 }
+    if named != named || local != local { return 2 }
+    return 0
+}
+
+pub fn generic_layout<T: Clone>(sink first: T, sink second: T) -> i32 {
+    let a = Box<T> { val: first }
+    struct Box<T> { marker: i32, val: T }
+    fn pass<U>(sink x: U) -> U { return x }
+    let b = Box<T> { marker: 13, val: pass(sink second) }
+    let _ = a
+    let copy = b.clone()
+    if b.marker != 13 || copy.marker != 13 { return 3 }
+    return 0
+}
+`,
+		"app/main.aster": `
+import "lib"
+
+fn main() -> i32 {
+    let first = lib.shadowed_types()
+    if first != 0 { return first }
+    return lib.generic_layout("first", "second")
+}
+`,
+	}, "")
+}
+
 func TestLocalDeclRejections(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -377,6 +457,18 @@ fn main() -> i32 {
 }
 `,
 			want: `undefined function "hidden"`,
+		},
+		{
+			name: "shadowed_generic_type_does_not_unify",
+			src: `
+struct Box<T> { val: T }
+fn take<T>(value: Box<T>) -> i32 { return 0 }
+fn main() -> i32 {
+    struct Box<T> { val: T }
+    return take(Box<i32> { val: 0 })
+}
+`,
+			want: `argument 1 to "take" has type`,
 		},
 		{
 			name: "local_struct_cannot_escape_closure_inferred_return",

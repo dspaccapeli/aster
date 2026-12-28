@@ -697,7 +697,7 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 		return got.Kind == KindPtr && c.unify(pt.Elem, got.Elem, bindings)
 	case KindStruct, KindEnum:
 		if pt.InstArgs != nil && ContainsTypeParam(pt) {
-			if got.InstArgs == nil || got.BaseName != pt.BaseName || got.OriginPkg != pt.OriginPkg {
+			if got.InstArgs == nil || got.BaseName != pt.BaseName || got.OriginPkg != pt.OriginPkg || got.OriginLocalID != pt.OriginLocalID {
 				return false
 			}
 			for i, a := range pt.InstArgs {

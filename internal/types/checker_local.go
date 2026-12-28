@@ -1,6 +1,8 @@
 package types
 
 import (
+	"maps"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 )
@@ -161,19 +163,27 @@ func (c *Checker) checkLocalTemplate(did ast.DeclID, d ast.Decl) {
 		top.templates = make(map[string]*Template)
 	}
 	top.templates[d.Name] = tm
+	// Keep the bindings visible here, including the template itself for recursion.
+	// Later declarations can extend the live scopes before the template is instantiated.
+	tm.scopes = make([]map[string]*localVar, len(c.scopes))
+	tm.typeScopes = make([]typeScope, len(c.typeScopes))
+	for i, scope := range c.scopes {
+		tm.scopes[i] = maps.Clone(scope)
+		tm.typeScopes[i] = typeScope{
+			types:     maps.Clone(c.typeScopes[i].types),
+			templates: maps.Clone(c.typeScopes[i].templates),
+		}
+	}
 	c.localTmpls[tm.LocalID] = tm
 	c.checked.Templates = append(c.checked.Templates, tm)
 
-	savedTP, savedSelf := c.typeParams, c.curSelf
-	c.typeParams, c.curSelf = nil, nil
 	c.registerGeneric(tm)
-	c.typeParams, c.curSelf = savedTP, savedSelf
 
 	if tm.Self != nil {
 		c.checked.LocalTypes[did] = tm.Self
 		c.localDepth[tm.Self] = len(c.scopes) - 1
 		if d.Kind == ast.DeclStruct {
-			c.evalDefaultsFor(tm.Self, tm, d)
+			c.inTemplate(tm, nil, func() { c.evalDefaultsFor(tm.Self, tm, d) })
 		}
 	}
 	for _, tr := range c.structural {

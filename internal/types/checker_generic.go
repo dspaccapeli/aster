@@ -41,10 +41,12 @@ type Template struct {
 	pkgPath  string
 	home     *importedPkg // the package that declares it, or nil for the one being checked
 	// inferred gives, for an imported type, the bounds of each inferred impl's type parameters, by trait key.
-	inferred map[string][]*TraitInfo
-	state    int     // 0: impls not registered yet, 1: being registered, 2: registered
-	waiting  []*Type // instances created while its impls were being registered
-	LocalID  int     // non-zero for a function-local generic struct or enum
+	inferred   map[string][]*TraitInfo
+	state      int                    // 0: impls not registered yet, 1: being registered, 2: registered
+	waiting    []*Type                // instances created while its impls were being registered
+	LocalID    int                    // non-zero for a function-local generic struct or enum
+	scopes     []map[string]*localVar // lexical bindings at a local template's declaration
+	typeScopes []typeScope
 }
 
 // GenericImpl is one impl block of a generic struct, such as `impl<T: Eq> Eq for Vec<T>`.
@@ -62,9 +64,15 @@ type GenericImpl struct {
 // impl's), and the rest is looked up in the package that declares it.
 func (c *Checker) inTemplate(tm *Template, bindings map[string]*Type, f func()) {
 	savedTP, savedHome, savedFile := c.typeParams, c.home, c.file
+	savedScopes, savedTypeScopes := c.scopes, c.typeScopes
+	savedSelf := c.curSelf
 	c.typeParams, c.home, c.file = bindings, tm.home, tm.src
+	c.scopes, c.typeScopes = tm.scopes, tm.typeScopes
+	c.curSelf = nil
 	f()
 	c.typeParams, c.home, c.file = savedTP, savedHome, savedFile
+	c.scopes, c.typeScopes = savedScopes, savedTypeScopes
+	c.curSelf = savedSelf
 }
 
 func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {

@@ -443,9 +443,9 @@ func (e *Emitter) symbolOf(sig *types.FnSig) string {
 		if sig.OwnerType.OriginLocalID > 0 {
 			base = fmt.Sprintf("LO%d_%s", sig.OwnerType.OriginLocalID, base)
 		}
-		return mangleMethod(pkg, base, traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
+		return mangleMethod(pkg, base, traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name, sig.OwnerType.OriginLocalID > 0)
 	}
-	return mangleMethod(pkg, targetSym(pkg, sig.OwnerType), traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
+	return mangleMethod(pkg, targetSym(pkg, sig.OwnerType), traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name, types.HasLocalType(sig.OwnerType))
 }
 
 func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {

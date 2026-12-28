@@ -586,12 +586,14 @@ func HasLocalType(t *Type) bool {
 // structs or enums (empty when t contains no local types).
 func LocalTypeKey(t *Type) string {
 	var sb strings.Builder
+	position := 0
 	walkType(t, func(x *Type) {
 		if x.LocalID > 0 {
-			fmt.Fprintf(&sb, "_L%d", x.LocalID)
+			fmt.Fprintf(&sb, "_L%d_%d", position, x.LocalID)
 		} else if x.OriginLocalID > 0 {
-			fmt.Fprintf(&sb, "_LO%d", x.OriginLocalID)
+			fmt.Fprintf(&sb, "_LO%d_%d", position, x.OriginLocalID)
 		}
+		position++
 	})
 	return sb.String()
 }
@@ -606,16 +608,18 @@ func (s *FnSig) HasSelf() bool {
 // It is empty for types without type parameters or local types.
 func typeParamKey(ts ...*Type) string {
 	var sb strings.Builder
+	position := 0
 	for _, t := range ts {
 		walkType(t, func(x *Type) {
 			if x.Kind == KindTypeParam {
-				fmt.Fprintf(&sb, "@%p", x)
+				fmt.Fprintf(&sb, "@%d:%p", position, x)
 			}
 			if x.LocalID > 0 {
-				fmt.Fprintf(&sb, "#L%d", x.LocalID)
+				fmt.Fprintf(&sb, "#L%d:%d", position, x.LocalID)
 			} else if x.OriginLocalID > 0 {
-				fmt.Fprintf(&sb, "#LO%d", x.OriginLocalID)
+				fmt.Fprintf(&sb, "#LO%d:%d", position, x.OriginLocalID)
 			}
+			position++
 		})
 	}
 	return sb.String()
