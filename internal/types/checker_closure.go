@@ -71,16 +71,16 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 	case expected == Invalid:
 		return Invalid
 	case expected == nil || expected.Kind == KindTypeParam:
-		c.diags.Add(e.Span, "the type of this closure is not known here: pass it where a parameter has a callable type, or write the type, as in `let f: fn(i32) -> i32 = ...`")
+		c.diags.Add(e.Span, "the type of this closure is not known here: pass it where a parameter has a callable type, or write the type, as in `let f: fn(i32) -> i32 = ...`").WithCode(diag.CannotInfer)
 		return Invalid
 	case expected.Kind == KindCFn:
 		c.diags.Add(e.Span, "%s is a bare C function pointer, which a closure cannot become: pass the name of a function", expected)
 		return Invalid
 	case !expected.isCallable():
-		c.diags.Add(e.Span, "a %s is expected here, not a closure", expected)
+		c.diags.Add(e.Span, "a %s is expected here, not a closure", expected).WithCode(diag.TypeMismatch)
 		return Invalid
 	case len(e.LParams) != len(expected.FnParams):
-		c.diags.Add(e.Span, "closure takes %d parameter(s), but the expected type %s has %d", len(e.LParams), expected, len(expected.FnParams))
+		c.diags.Add(e.Span, "closure takes %d parameter(s), but the expected type %s has %d", len(e.LParams), expected, len(expected.FnParams)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
 
@@ -100,7 +100,7 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 			continue
 		}
 		if ctx.byName[lc.Name] != nil {
-			c.diags.Add(lc.Span, "%q is listed twice", lc.Name)
+			c.diags.Add(lc.Span, "%q is listed twice", lc.Name).WithCode(diag.DuplicateName)
 			valid = false
 			continue
 		}
@@ -127,7 +127,7 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 			c.noteCapture(cp.Name, v, idx, &CaptureUse{}, cp.Span)
 		}
 		if cp.Written && expected.Invoke == ast.ModeLet {
-			c.diags.Add(cp.WrittenAt, "this closure is called as a `fn`, which only reads what it captured, but here it changes %q; only an `inout fn` can", cp.Name)
+			c.diags.Add(cp.WrittenAt, "this closure is called as a `fn`, which only reads what it captured, but here it changes %q; only an `inout fn` can", cp.Name).WithCode(diag.Immutable)
 			valid = false
 		}
 		if expected.Sendable {
@@ -152,7 +152,7 @@ func (c *Checker) unknownCapture(lc ast.LambdaCapture) {
 		c.diags.Add(lc.Span, "%q is not a variable, so a closure uses it without capturing it: leave it out of the list", lc.Name)
 		return
 	}
-	c.diags.Add(lc.Span, "undefined variable %q in capture list", lc.Name)
+	c.diags.Add(lc.Span, "undefined variable %q in capture list", lc.Name).WithCode(diag.UndefinedName)
 }
 
 // checkCapture reports a variable of type t that a closure of type `as` cannot capture the way lc says.
@@ -160,11 +160,11 @@ func (c *Checker) checkCapture(lc ast.LambdaCapture, t, as *Type) bool {
 	owner := as.Kind == KindFnOwned
 	switch {
 	case t.Kind == KindSlice && (owner || lc.Sink):
-		c.diags.Add(lc.Span, "a closure cannot own the slice %q: a slice only borrows its elements", lc.Name)
+		c.diags.Add(lc.Span, "a closure cannot own the slice %q: a slice only borrows its elements", lc.Name).WithCode(diag.BorrowEscapes)
 	case t.Kind == KindFnLent && (owner || lc.Sink):
-		c.diags.Add(lc.Span, "a closure cannot own %q: it is only lent to this function, for the call", lc.Name)
+		c.diags.Add(lc.Span, "a closure cannot own %q: it is only lent to this function, for the call", lc.Name).WithCode(diag.BorrowEscapes)
 	case owner && !lc.Sink:
-		c.diags.Add(lc.Span, "`[%s]` only borrows %q, but this closure is kept as %s and must own what it captures: write `[sink %s]`", lc.Name, lc.Name, as, lc.Name)
+		c.diags.Add(lc.Span, "`[%s]` only borrows %q, but this closure is kept as %s and must own what it captures: write `[sink %s]`", lc.Name, lc.Name, as, lc.Name).WithCode(diag.BorrowEscapes)
 	default:
 		return true
 	}
@@ -197,7 +197,7 @@ func (c *Checker) missingCaptures(e ast.Expr, expected *Type, ctx *lambdaCtx) {
 	if last > 0 {
 		names = []string{strings.Join(names[:last], ", "), names[last]}
 	}
-	c.diags.Add(e.Span, "this closure uses %s without capturing it: write `[%s] |...|` (%s)", strings.Join(names, " and "), strings.Join(list, ", "), how)
+	c.diags.Add(e.Span, "this closure uses %s without capturing it: write `[%s] |...|` (%s)", strings.Join(names, " and "), strings.Join(list, ", "), how).WithCode(diag.MissingCapture)
 }
 
 // checkLambdaBody checks a closure's parameters and body against the type expected of it, with the captures in ctx, and
@@ -234,7 +234,7 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 		if lp.Type != ast.NoType {
 			// Written `f: fn()`, f may also be one that the caller owns, for a callback type fn(T) with T = fn().
 			if got := c.resolveParamType(lp.Type, want.Mode); got != Invalid && got != c.checked.asParam(want.Mode, want.Type) {
-				c.diags.Add(lp.Span, "closure parameter %q has type %s, but the expected type %s has %s", lp.Name, got, expected, want.Type)
+				c.diags.Add(lp.Span, "closure parameter %q has type %s, but the expected type %s has %s", lp.Name, got, expected, want.Type).WithCode(diag.TypeMismatch)
 			}
 		}
 		info.Params = append(info.Params, ParamInfo{Mode: want.Mode, Name: lp.Name, Type: want.Type, Span: lp.Span})
@@ -256,14 +256,14 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 			c.curFn.InferReturn = false
 		}
 		if ret != Unit && ret != Invalid && !c.cannotFallThrough(e.Body) {
-			c.diags.Add(e.Span, "closure returns %s, but it can reach its end without returning: add a `return` or `panic`", ret)
+			c.diags.Add(e.Span, "closure returns %s, but it can reach its end without returning: add a `return` or `panic`", ret).WithCode(diag.MissingReturn)
 		}
 	} else if inferRet {
 		ret = c.checkExpr(e.RHS, nil)
 	} else {
 		bt := c.checkExpr(e.RHS, ret)
 		if ret != Unit && ret != Invalid && bt != Invalid && bt != ret {
-			c.diags.Add(c.file.Exprs[e.RHS].Span, "closure body has type %s, but the expected type %s returns %s", bt, expected, ret)
+			c.diags.Add(c.file.Exprs[e.RHS].Span, "closure body has type %s, but the expected type %s returns %s", bt, expected, ret).WithCode(diag.TypeMismatch)
 		}
 	}
 	if inferRet {
@@ -289,7 +289,7 @@ func (c *Checker) namedFn(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type
 		return own
 	}
 	if c.checked.InternFn(KindFnOwned, ast.ModeLet, false, expected.FnParams, expected.FnReturn) != own {
-		c.diags.Add(e.Span, "function %q is %s, but %s is expected", e.Text, own, expected)
+		c.diags.Add(e.Span, "function %q is %s, but %s is expected", e.Text, own, expected).WithCode(diag.TypeMismatch)
 		return Invalid
 	}
 	if expected.Kind == KindCFn {
@@ -333,12 +333,12 @@ func (c *Checker) lend(a ast.ExprID, i int, callMode ast.ParamMode, got, pt *Typ
 	}
 	if unchanged == "" {
 		if c.checkExclusive(a) && callMode != ast.ModeInout {
-			c.diags.Add(arg.Span, "argument %d to %q requires 'inout' at call site: calling it may change what it captured", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q requires 'inout' at call site: calling it may change what it captured", i+1, fnName).WithCode(diag.ArgumentMode)
 		}
 	} else if callMode == ast.ModeInout {
-		c.diags.Add(arg.Span, "argument %d to %q is %s: write it without 'inout'", i+1, fnName, unchanged)
+		c.diags.Add(arg.Span, "argument %d to %q is %s: write it without 'inout'", i+1, fnName, unchanged).WithCode(diag.ArgumentMode)
 	} else if callMode == ast.ModeSink {
-		c.diags.Add(arg.Span, "argument %d to %q is only lent for the call: write it without 'sink'", i+1, fnName)
+		c.diags.Add(arg.Span, "argument %d to %q is only lent for the call: write it without 'sink'", i+1, fnName).WithCode(diag.ArgumentMode)
 	}
 	return c.checked.InternFn(KindFnLent, pt.Invoke, pt.Sendable, got.FnParams, got.FnReturn)
 }
@@ -416,6 +416,6 @@ func (c *Checker) inferReturn(s ast.Stmt) {
 	case ctx.returned == nil:
 		ctx.returned = got
 	case ctx.returned != got && ctx.returned != Invalid:
-		c.diags.Add(s.Span, "this return gives %s, but an earlier one in the closure gives %s", got, ctx.returned)
+		c.diags.Add(s.Span, "this return gives %s, but an earlier one in the closure gives %s", got, ctx.returned).WithCode(diag.TypeMismatch)
 	}
 }

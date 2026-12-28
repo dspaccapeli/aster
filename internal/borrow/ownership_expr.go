@@ -2,6 +2,7 @@ package borrow
 
 import (
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 	"aster-lang/internal/types"
 )
@@ -26,7 +27,7 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 		case ast.ExprField:
 			_, isVariant := c.checked.VariantExprs[eid]
 			if !isVariant && c.checked.NamedCallables[eid] == nil {
-				c.diags.Add(e.Span, "partial move out of struct field %q is not allowed", e.Text)
+				c.diags.Add(e.Span, "partial move out of struct field %q is not allowed", e.Text).WithCode(diag.MoveOutOfBorrow)
 				return
 			}
 		case ast.ExprIndex:
@@ -35,12 +36,12 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 				if rt := c.checked.ExprTypes[e.LHS]; rt != nil && rt.Kind == types.KindArray {
 					what = "array"
 				}
-				c.diags.Add(e.Span, "cannot move non-@copy value out of %s index", what)
+				c.diags.Add(e.Span, "cannot move non-@copy value out of %s index", what).WithCode(diag.MoveOutOfBorrow)
 				return
 			}
 		case ast.ExprCall:
 			if sig := c.checked.PlaceCall(eid); sig != nil {
-				c.diags.Add(e.Span, "cannot move out of %s(): it gives a place in the value it is called on; take a copy with clone()", sig.Name)
+				c.diags.Add(e.Span, "cannot move out of %s(): it gives a place in the value it is called on; take a copy with clone()", sig.Name).WithCode(diag.MoveOutOfBorrow)
 				return
 			}
 		case ast.ExprTry:
@@ -57,27 +58,27 @@ func (c *checker) moveIdent(e ast.Expr) {
 		return
 	}
 	if sIdx < c.fnBase {
-		c.diags.Add(e.Span, "cannot move %q out of a closure that only borrows it; `[sink %s]` gives it to the closure", e.Text, e.Text)
+		c.diags.Add(e.Span, "cannot move %q out of a closure that only borrows it; `[sink %s]` gives it to the closure", e.Text, e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if sl.element {
-		c.diags.Add(e.Span, "cannot move %q out of the container it belongs to; take a copy with clone(), or remove it from the container", e.Text)
+		c.diags.Add(e.Span, "cannot move %q out of the container it belongs to; take a copy with clone(), or remove it from the container", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if sl.kept {
-		c.diags.Add(e.Span, "cannot move %q out of this closure: it can be called again and needs it then; only a sink fn may use up what it captured", e.Text)
+		c.diags.Add(e.Span, "cannot move %q out of this closure: it can be called again and needs it then; only a sink fn may use up what it captured", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if sl.payload {
-		c.diags.Add(e.Span, "cannot move %q: it borrows from the value being matched; write `match sink` to give that value to the match", e.Text)
+		c.diags.Add(e.Span, "cannot move %q: it borrows from the value being matched; write `match sink` to give that value to the match", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if !sl.owned {
-		c.diags.Add(e.Span, "cannot move out of borrowed parameter %q", e.Text)
+		c.diags.Add(e.Span, "cannot move out of borrowed parameter %q", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if sl.moved {
-		c.diags.Add(e.Span, "use of moved value %q", e.Text).
+		c.diags.Add(e.Span, "use of moved value %q", e.Text).WithCode(diag.UseAfterMove).
 			Label(sl.movedAt, "value moved here")
 		return
 	}
@@ -105,7 +106,7 @@ func (c *checker) visit(eid ast.ExprID) {
 	switch e.Kind {
 	case ast.ExprIdent:
 		if sl, _ := c.lookup(e.Text); sl != nil && sl.moved {
-			c.diags.Add(e.Span, "use of moved value %q", e.Text).
+			c.diags.Add(e.Span, "use of moved value %q", e.Text).WithCode(diag.UseAfterMove).
 				Label(sl.movedAt, "value moved here")
 		}
 
@@ -190,7 +191,7 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 	}
 	for _, cp := range info.Captures {
 		if sl, _ := c.lookup(cp.Name); sl != nil && sl.moved && (!cp.Sink || copied(cp.Type)) {
-			c.diags.Add(cp.Span, "closure captures %q, which has been moved", cp.Name).
+			c.diags.Add(cp.Span, "closure captures %q, which has been moved", cp.Name).WithCode(diag.UseAfterMove).
 				Label(sl.movedAt, "value moved here")
 		}
 	}
@@ -422,15 +423,15 @@ func (c *checker) checkSinkMark(e ast.Expr, i int, fnName string) {
 	switch {
 	case t.IsCopy:
 		if marked {
-			c.diags.Add(arg.Span, "argument %d to %q is copied, not moved: write it without 'sink'", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q is copied, not moved: write it without 'sink'", i+1, fnName).WithCode(diag.ArgumentMode)
 		}
 	case c.isTextPlace(a):
 		if marked {
-			c.diags.Add(arg.Span, "argument %d to %q shares its text and is not moved: write it without 'sink'", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q shares its text and is not moved: write it without 'sink'", i+1, fnName).WithCode(diag.ArgumentMode)
 		}
 	case sl == nil:
 		if marked {
-			c.diags.Add(arg.Span, "argument %d to %q is a new value, not a variable: write it without 'sink'", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q is a new value, not a variable: write it without 'sink'", i+1, fnName).WithCode(diag.ArgumentMode)
 		}
 	case !marked && sl.moved && arg.Span.Start <= sl.movedAt.Start && sl.movedAt.End <= arg.Span.End:
 		write := "sink " + path.root
@@ -440,7 +441,7 @@ func (c *checker) checkSinkMark(e ast.Expr, i int, fnName string) {
 		if len(e.Args) == 1 {
 			write = fnName + "(" + write + ")"
 		}
-		c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q takes %q, which cannot be used after this call: write `%s`", i+1, fnName, path.root, write)
+		c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q takes %q, which cannot be used after this call: write `%s`", i+1, fnName, path.root, write).WithCode(diag.ArgumentMode)
 	}
 }
 

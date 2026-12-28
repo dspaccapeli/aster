@@ -131,6 +131,7 @@ func (e *Emitter) emitMainEntry(tracer, sourceRoot string, isTestPkg bool) {
 			}
 		}
 		e.emitMainHeader(tracer, sourceRoot)
+		e.line("aster_test_report_start();")
 		e.line("if (argc == 2 && strcmp(argv[1], \"--list\") == 0) {")
 		e.indent++
 		for _, t := range tests {

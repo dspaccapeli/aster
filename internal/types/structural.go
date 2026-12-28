@@ -467,7 +467,7 @@ func (c *Checker) askForImpl(span diag.Span, tr *TraitInfo, target *Type, gi *Ge
 	}
 	if gi == nil {
 		if c.checked.LookupTraitImpl(tr.Key(), target) != nil {
-			c.diags.Add(span, "duplicate impl of trait %q for %q", tr.Name, target.Name)
+			c.diags.Add(span, "duplicate impl of trait %q for %q", tr.Name, target.Name).WithCode(diag.DuplicateName)
 			return
 		}
 		c.registerSynthesizedImpl(tr, target, span)
@@ -489,7 +489,7 @@ func (c *Checker) checkAsked() {
 				return
 			}
 			if ok, why := c.has(t, a.trait); !ok {
-				c.diags.Add(a.span, "cannot write %s for %s: its %s %q of type %s does not implement %s%s", a.trait.Name, a.target, what, name, t, a.trait.Name, because(why))
+				c.diags.Add(a.span, "cannot write %s for %s: its %s %q of type %s does not implement %s%s", a.trait.Name, a.target, what, name, t, a.trait.Name, because(why)).WithCode(diag.NotImplemented)
 			}
 		}
 		a.target.forEachMember(func(what, name string, _ diag.Span, typ **Type) bool {

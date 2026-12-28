@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 )
 
@@ -190,7 +191,7 @@ fn main() {
 	opts.Output = filepath.Join(t.TempDir(), "app")
 	for _, build := range []string{"first", "cached"} {
 		var warnings bytes.Buffer
-		opts.WarnWriter = &warnings
+		opts.Warn = func(m diag.Message) { warnings.WriteString(m.Rendered) }
 		if _, err := driver.BuildProject(root, "app", opts); err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +211,8 @@ fn main() {
 
 	// A release build only has the errors.
 	var warnings bytes.Buffer
-	opts.WarnWriter, opts.Release = &warnings, true
+	opts.Warn = func(m diag.Message) { warnings.WriteString(m.Rendered) }
+	opts.Release = true
 	if _, err := driver.BuildProject(root, "app", opts); err == nil || warnings.Len() > 0 {
 		t.Errorf("release build: error %v, warnings:\n%s", err, warnings.String())
 	}

@@ -5,28 +5,115 @@
 #include "runtime.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#include <sys/uio.h>
+
+/* --- Test reports ---
+   The main function of a test program asks for them. Other programs write none.
+   Each record has a kind and two lengths on a line, then two length-prefixed fields.
+   Write it in one operation so concurrent threads cannot interleave their records.
+   internal/driver/testreport.go reads it. */
+static char* test_report; /* the file, or NULL */
+
+void aster_test_report_start(void) {
+    const char* path = getenv("ASTER_TEST_REPORT");
+    if (!path) return;
+    test_report = strdup(path);
+    unsetenv("ASTER_TEST_REPORT"); /* a program that the test runs does not report for it */
+}
+
+static void write_test_report(const char* kind, size_t a_len, size_t b_len, struct iovec* parts, int count) {
+    if (!test_report) return;
+    int fd = open(test_report, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) return;
+    char head[64];
+    int n = snprintf(head, sizeof head, "%s %zu %zu\n", kind, a_len, b_len);
+    if (n > 0 && (size_t)n < sizeof head) {
+        parts[0] = (struct iovec){ head, (size_t)n };
+        ssize_t written = writev(fd, parts, count);
+        (void)written;
+    }
+    close(fd);
+}
+
+void aster_test_report(AsterStr kind, AsterStr a, AsterStr b) {
+    struct iovec parts[] = {
+        { NULL, 0 },
+        { (void*)(uintptr_t)aster_str_ptr(&a), aster_str_len(&a) },
+        { (void*)(uintptr_t)aster_str_ptr(&b), aster_str_len(&b) },
+    };
+    write_test_report(aster_str_ptr(&kind), aster_str_len(&a), aster_str_len(&b), parts, 3);
+}
 
 /* --- Panics --- */
 
-_Noreturn void aster_panic_in(AsterStr msg, const char* file, int line, const char* in_file, int in_line) {
-    if (!file) aster_panic_str(msg, in_file, in_line);
+static void report_panic(const char* prefix, const char* msg, size_t len, const char* file, int line, const char* in_file, int in_line) {
+    /* The second field is file:line, with a NUL and another file:line when there is a caller. */
+    char at[32], in[32];
+    size_t at_len = (size_t)snprintf(at, sizeof at, ":%d", line);
+    size_t in_len = in_file ? (size_t)snprintf(in, sizeof in, ":%d", in_line) : 0;
+    size_t file_len = strlen(file);
+    size_t in_file_len = in_file ? strlen(in_file) : 0;
+    size_t prefix_len = strlen(prefix);
+    struct iovec parts[] = {
+        { NULL, 0 },
+        { (void*)(uintptr_t)prefix, prefix_len },
+        { (void*)(uintptr_t)msg, len },
+        { (void*)(uintptr_t)file, file_len },
+        { at, at_len + (in_file != NULL) },
+        { (void*)(uintptr_t)in_file, in_file_len },
+        { in, in_len },
+    };
+    write_test_report("panic", prefix_len + len, file_len + at_len + (in_file != NULL) + in_file_len + in_len, parts, in_file ? 7 : 5);
+}
+
+static _Noreturn void panic_message(const char* prefix, const char* msg, size_t len, const char* file, int line, const char* in_file, int in_line) {
     fflush(stdout);
-    fprintf(stderr, "panic at %s:%d: %s\n  in %s:%d\n", file, line, aster_str_ptr(&msg), in_file, in_line);
+    report_panic(prefix, msg, len, file, line, in_file, in_line);
+    if (in_file) {
+        fprintf(stderr, "panic at %s:%d: %s%s\n  in %s:%d\n", file, line, prefix, msg, in_file, in_line);
+    } else {
+        fprintf(stderr, "panic at %s:%d: %s%s\n", file, line, prefix, msg);
+    }
     aster_abort(file, line);
 }
 
+_Noreturn void aster_panic(const char* msg, const char* file, int line) {
+    panic_message("", msg, strlen(msg), file, line, NULL, 0);
+}
+
+_Noreturn void aster_panic_str(AsterStr msg, const char* file, int line) {
+    panic_message("", aster_str_ptr(&msg), aster_str_len(&msg), file, line, NULL, 0);
+}
+
+_Noreturn void aster_panic_in(AsterStr msg, const char* file, int line, const char* in_file, int in_line) {
+    if (!file) aster_panic_str(msg, in_file, in_line);
+    panic_message("", aster_str_ptr(&msg), aster_str_len(&msg), file, line, in_file, in_line);
+}
+
+_Noreturn void aster_index_panic(size_t idx, size_t len, const char* file, int line) {
+    char msg[128];
+    snprintf(msg, sizeof msg, "index %zu out of bounds (len %zu)", idx, len);
+    aster_panic(msg, file, line);
+}
+
+_Noreturn void aster_slice_panic(size_t lo, size_t hi, size_t len, const char* file, int line) {
+    char msg[128];
+    snprintf(msg, sizeof msg, "slice bounds %zu..%zu out of range for length %zu", lo, hi, len);
+    aster_panic(msg, file, line);
+}
+
 _Noreturn void aster_todo(AsterStr msg, const char* file, int line) {
-    fflush(stdout);
-    fprintf(stderr, "panic at %s:%d: not yet implemented%s%s\n", file, line, ASTER_STR_LEN(msg) ? ": " : "", aster_str_ptr(&msg));
-    aster_abort(file, line);
+    size_t len = aster_str_len(&msg);
+    panic_message(len ? "not yet implemented: " : "not yet implemented", aster_str_ptr(&msg), len, file, line, NULL, 0);
 }
 
 /* --- Integer overflow --- */
 
 _Noreturn void aster_overflow(const char* op, const char* file, int line) {
-    fflush(stdout);
-    fprintf(stderr, "panic at %s:%d: integer overflow in %s\n", file, line, op);
-    aster_abort(file, line);
+    char msg[64];
+    snprintf(msg, sizeof msg, "integer overflow in %s", op);
+    aster_panic(msg, file, line);
 }
 
 /* The compiled copies of the checked operators, for code that does not inline them. */

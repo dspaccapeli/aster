@@ -117,11 +117,11 @@ func TestCLITestHelpAndFlags(t *testing.T) {
 
 // --timings belongs to build and run, and is left alone after "--", where it is the program's argument.
 func TestParseArgsTimings(t *testing.T) {
-	target, opts, on, err := parseArgs("run", []string{"--timings", "a.aster", "--", "--timings"})
-	if err != nil || !on || target != "a.aster" || strings.Join(opts.Args, " ") != "--timings" {
-		t.Fatalf("run: target %q, args %v, timings %v, err %v", target, opts.Args, on, err)
+	target, opts, flags, err := parseArgs("run", []string{"--timings", "a.aster", "--", "--timings"})
+	if err != nil || !flags.timings || target != "a.aster" || strings.Join(opts.Args, " ") != "--timings" {
+		t.Fatalf("run: target %q, args %v, timings %v, err %v", target, opts.Args, flags.timings, err)
 	}
-	if _, _, on, _ := parseArgs("build", []string{"a.aster"}); on {
+	if _, _, flags, _ := parseArgs("build", []string{"a.aster"}); flags.timings {
 		t.Fatal("timings on without the flag")
 	}
 	if _, _, _, err := parseArgs("check", []string{"--timings", "a.aster"}); err == nil {

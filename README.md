@@ -77,6 +77,7 @@ Generics compile once per package in dev builds (and specialize per type in `--r
 
 - **[Learn Aster in 30 minutes](https://dspaccapeli.github.io/aster/book/learn/index.html)** — Primer, project layout, C interop, and guides for [Go](https://dspaccapeli.github.io/aster/book/learn/coming-from-go.html) and [Rust](https://dspaccapeli.github.io/aster/book/learn/coming-from-rust.html) developers.
 - **[examples/](examples)** — Small runnable programs (`pipeline`, `closures`, `generics_traits`, `c_interop`, `parallel_workers`).
+- **[docs/JSON.md](docs/JSON.md)** — The `--json` output of `aster check`, `build` and `test`, for editors, scripts and coding agents.
 - **[SPEC.md](SPEC.md)** & **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — Full language specification and design decisions (**P1–P7**, **D1–D21**).
 - **[std/README.md](std/README.md)** & **[bench/README.md](bench/README.md)** — Portable standard library and benchmarks vs. C, Go, and Rust.
 

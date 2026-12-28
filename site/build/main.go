@@ -13,7 +13,7 @@
 //	_site/install.sh               the root install.sh
 //	_site/book/                    site/book/, built by mdBook
 //
-// The book's reference pages include SPEC.md, std/README.md and docs/PRINCIPLES.md from where they are. Their links are
+// The book's reference pages include SPEC.md, std/README.md, docs/JSON.md and docs/PRINCIPLES.md from where they are. Their links are
 // relative to the repository, so the build points them at the page of the book or else at the file on GitHub.
 package main
 

@@ -80,7 +80,18 @@ type DiscoverOptions struct {
 	Lockfile       *Lockfile
 	GlobalCacheDir string
 	IncludeTests   bool // include *_test.aster files in the entry package
+	// Scanned keeps the imports of the files that were read, for the next call with the same map. It may be nil.
+	Scanned map[string][]ImportRef
 }
+
+// DiscoveryError identifies the packages that caused discovery to fail.
+type DiscoveryError struct {
+	Dirs []string
+	Err  error
+}
+
+func (e *DiscoveryError) Error() string { return e.Err.Error() }
+func (e *DiscoveryError) Unwrap() error { return e.Err }
 
 // Discover walks the package dependency graph starting at entryPkg, rejects import cycles,
 // and returns all reachable packages in topological order (dependencies before dependents).
@@ -284,7 +295,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	}
 
 	var visit func(impPath string) error
-	visit = func(impPath string) error {
+	visit = func(impPath string) (err error) {
 		switch state[impPath] {
 		case 2:
 			return nil
@@ -297,17 +308,25 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 					break
 				}
 			}
-			return fmt.Errorf("import cycle detected: %s", strings.Join(cycle, " -> "))
+			var dirs []string
+			for _, name := range cycle[:len(cycle)-1] {
+				dirs = append(dirs, pkgs[name].Dir)
+			}
+			return &DiscoveryError{Dirs: dirs, Err: fmt.Errorf("import cycle detected: %s", strings.Join(cycle, " -> "))}
 		}
 
 		var res resolved
+		defer func() {
+			if _, attributed := err.(*DiscoveryError); err != nil && !attributed && res.dir != "" {
+				err = &DiscoveryError{Dirs: []string{res.dir}, Err: err}
+			}
+		}()
 		var files []string
 		var cFiles []string
 		var hFiles []string
 		if impPath == opts.EntryPkg && opts.EntryFile != "" {
 			res.dir, files = filepath.Dir(opts.EntryFile), []string{opts.EntryFile}
 		} else {
-			var err error
 			if res, err = resolveDir(impPath); err != nil {
 				return err
 			}
@@ -351,11 +370,18 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		impSet := make(map[string]bool)
 		var imports []string
 		for _, fpath := range files {
-			src, err := os.ReadFile(fpath)
-			if err != nil {
-				return err
+			refs, scanned := opts.Scanned[fpath]
+			if !scanned {
+				src, err := os.ReadFile(fpath)
+				if err != nil {
+					return err
+				}
+				refs = ScanImports(fpath, src)
+				if opts.Scanned != nil {
+					opts.Scanned[fpath] = refs
+				}
 			}
-			for _, ref := range ScanImports(fpath, src) {
+			for _, ref := range refs {
 				imp := ref.Path
 				if !impSet[imp] {
 					if _, err := resolveDir(imp); err != nil && state[imp] == 0 && imp != opts.EntryPkg {
@@ -423,9 +449,9 @@ type ImportRef struct {
 }
 
 func (r ImportRef) errorf(format string, args ...any) error {
-	diags := &diag.Bag{}
+	diags := &diag.Bag{Stage: diag.Import}
 	diags.Add(r.span, format, args...)
-	return errors.New(diags.Format(r.fs))
+	return diags.Err(r.fs)
 }
 
 // ScanImports extracts the leading `import "..."` lines of a source file using the lexer.

@@ -3,6 +3,10 @@
 import "std/core"
 import "std/io"
 
+// Tells `aster test --json` about a failure, besides what is printed for people: got and want of "eq" or "ne", or a "value"
+// that a property was given and how it was made.
+extern "C" fn aster_test_report(kind: str, a: str, b: str)
+
 pub fn fail(msg: str) {
     panic(msg)
 }
@@ -15,22 +19,25 @@ pub fn assert(cond: bool, msg: str) {
 
 pub fn eq<T: Eq + core.Display>(got: T, want: T) {
     if !got.eq(want) {
-        show(got, ", want ", want)
+        show("eq", got, ", want ", want)
         panic("test.eq failed")
     }
 }
 
 pub fn ne<T: Eq + core.Display>(got: T, not_want: T) {
     if got.eq(not_want) {
-        show(got, ", expected != ", not_want)
+        show("ne", got, ", expected != ", not_want)
         panic("test.ne failed")
     }
 }
 
-fn show<T: core.Display>(got: T, relation: str, other: T) {
+fn show<T: core.Display>(kind: str, got: T, relation: str, other: T) {
+    let got_text = core.to_str(got)
+    let other_text = core.to_str(other)
     io.print("assertion failed: got ")
-    io.print(got)
+    io.print(got_text)
     io.print(relation)
-    io.println(other)
+    io.println(other_text)
     io.flush()
+    unsafe { aster_test_report(kind, got_text, other_text) }
 }

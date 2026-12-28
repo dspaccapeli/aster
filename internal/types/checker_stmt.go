@@ -34,7 +34,7 @@ func (c *Checker) popScope() {
 		return a.span.Start - b.span.Start
 	})
 	for _, v := range unused {
-		c.diags.Warn(v.span, "unused variable %q", v.name)
+		c.diags.Warn(v.span, "unused variable %q", v.name).WithCode(diag.UnusedVariable)
 	}
 }
 
@@ -44,7 +44,7 @@ func (c *Checker) defineVar(name string, v localVar) {
 	}
 	top := c.scopes[len(c.scopes)-1]
 	if prev, exists := top[name]; exists {
-		c.diags.Add(v.span, "redefinition of variable %q in the same scope", name).
+		c.diags.Add(v.span, "redefinition of variable %q in the same scope", name).WithCode(diag.DuplicateName).
 			Label(prev.span, "previous definition of %q here", name)
 		return
 	}
@@ -81,7 +81,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 	}
 	c.checkStmt(d.Body)
 	if sig.Return != Unit && sig.Return != Invalid && !c.cannotFallThrough(d.Body) {
-		c.diags.Add(d.Span, "function %q returns %s, but it can reach its end without returning: add a `return` or `panic`", d.Name, sig.Return)
+		c.diags.Add(d.Span, "function %q returns %s, but it can reach its end without returning: add a `return` or `panic`", d.Name, sig.Return).WithCode(diag.MissingReturn)
 	}
 	c.popScope()
 	c.typeParams, c.home = nil, nil
@@ -115,7 +115,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		rhsType := c.checkExpr(s.Expr, expected)
 		c.checkNotKept(s.Expr, rhsType)
 		if expected != nil && expected != Invalid && rhsType != Invalid && expected != rhsType {
-			c.diags.Add(s.Span, "cannot initialize %q of type %s with value of type %s", s.Name, expected, rhsType)
+			c.diags.Add(s.Span, "cannot initialize %q of type %s with value of type %s", s.Name, expected, rhsType).WithCode(diag.TypeMismatch)
 		}
 		finalType := rhsType
 		if expected != nil && expected != Invalid {
@@ -156,7 +156,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		lhsType := c.checkExpr(s.Target, nil)
 		c.checkAssignable(s.Target)
 		if lhsType.Kind == KindSlice {
-			c.diags.Add(s.Span, "a slice parameter cannot be replaced: it borrows its elements; assign the elements themselves")
+			c.diags.Add(s.Span, "a slice parameter cannot be replaced: it borrows its elements; assign the elements themselves").WithCode(diag.BorrowEscapes)
 			return
 		}
 		if s.Op == lexer.ShlEq || s.Op == lexer.ShrEq {
@@ -168,18 +168,18 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			switch s.Op {
 			case lexer.PlusEq, lexer.MinusEq, lexer.StarEq, lexer.SlashEq:
 				if !lhsType.IsNumeric() {
-					c.diags.Add(s.Span, "compound assignment %s requires a number, got %s", s.Op, lhsType)
+					c.diags.Add(s.Span, "compound assignment %s requires a number, got %s", s.Op, lhsType).WithCode(diag.TypeMismatch)
 				}
 			case lexer.PercentEq, lexer.AmpEq, lexer.PipeEq, lexer.CaretEq:
 				if !lhsType.IsInt() {
-					c.diags.Add(s.Span, "compound assignment %s requires integer type, got %s", s.Op, lhsType)
+					c.diags.Add(s.Span, "compound assignment %s requires integer type, got %s", s.Op, lhsType).WithCode(diag.TypeMismatch)
 				}
 			}
 			if s.Op == lexer.SlashEq || s.Op == lexer.PercentEq {
 				c.checkDivisor(s.Expr)
 			}
 			if lhsType != rhsType {
-				c.diags.Add(s.Span, "cannot assign value of type %s to target of type %s", rhsType, lhsType)
+				c.diags.Add(s.Span, "cannot assign value of type %s to target of type %s", rhsType, lhsType).WithCode(diag.TypeMismatch)
 			}
 		}
 
@@ -190,7 +190,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		}
 		if s.Expr == ast.NoExpr {
 			if c.curFn.Return != Unit && c.curFn.Return != Invalid {
-				c.diags.Add(s.Span, "missing return value of type %s", c.curFn.Return)
+				c.diags.Add(s.Span, "missing return value of type %s", c.curFn.Return).WithCode(diag.MissingReturn)
 			}
 			return
 		}
@@ -207,15 +207,15 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		if c.curFn.Borrow && valType == c.curFn.PlaceType && valType != Invalid {
 			c.checked.PlaceReturns[sid] = true
 		} else if c.curFn.Borrow && valType != Invalid && valType != c.curFn.Return {
-			c.diags.Add(s.Span, "this accessor gives a place of type %s, but this is %s: return a field or element of self, or a Ptr to one", c.curFn.PlaceType, valType)
+			c.diags.Add(s.Span, "this accessor gives a place of type %s, but this is %s: return a field or element of self, or a Ptr to one", c.curFn.PlaceType, valType).WithCode(diag.TypeMismatch)
 		} else if c.curFn.Return != Invalid && valType != Invalid && valType != c.curFn.Return {
-			c.diags.Add(s.Span, "cannot return value of type %s from function returning %s", valType, c.curFn.Return)
+			c.diags.Add(s.Span, "cannot return value of type %s from function returning %s", valType, c.curFn.Return).WithCode(diag.TypeMismatch)
 		}
 
 	case ast.StmtIf:
 		condType := c.checkExpr(s.Expr, Bool)
 		if condType != Invalid && condType != Bool {
-			c.diags.Add(c.file.Exprs[s.Expr].Span, "if condition must be bool, got %s", condType)
+			c.diags.Add(c.file.Exprs[s.Expr].Span, "if condition must be bool, got %s", condType).WithCode(diag.TypeMismatch)
 		}
 		c.checkStmt(s.Body)
 		if s.ElseBody != ast.NoStmt {
@@ -225,7 +225,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 	case ast.StmtWhile:
 		condType := c.checkExpr(s.Expr, Bool)
 		if condType != Invalid && condType != Bool {
-			c.diags.Add(c.file.Exprs[s.Expr].Span, "while condition must be bool, got %s", condType)
+			c.diags.Add(c.file.Exprs[s.Expr].Span, "while condition must be bool, got %s", condType).WithCode(diag.TypeMismatch)
 		}
 		c.loopDepth++
 		c.checkStmt(s.Body)
@@ -247,7 +247,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		}
 		if startT != Invalid && endT != Invalid {
 			if !startT.IsInt() || startT != endT {
-				c.diags.Add(iterExpr.Span, "range bounds must be matching integer types, got %s and %s", startT, endT)
+				c.diags.Add(iterExpr.Span, "range bounds must be matching integer types, got %s and %s", startT, endT).WithCode(diag.TypeMismatch)
 			}
 		}
 		c.checked.StmtTypes[sid] = startT
@@ -317,11 +317,11 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 		}
 		if ok && !lent && !v.mutable && v.owned == nil { // what a closure owns is judged by how the closure is called
 			if calling && e.Text == "self" {
-				c.diags.Add(e.Span, "calling an inout fn changes what it captured, but this method only reads self: declare it with `inout self`")
+				c.diags.Add(e.Span, "calling an inout fn changes what it captured, but this method only reads self: declare it with `inout self`").WithCode(diag.Immutable)
 			} else if calling {
-				c.diags.Add(e.Span, "calling an inout fn changes what it captured, but %q cannot change: keep the callable in a `var`", e.Text)
+				c.diags.Add(e.Span, "calling an inout fn changes what it captured, but %q cannot change: keep the callable in a `var`", e.Text).WithCode(diag.Immutable)
 			} else {
-				c.diags.Add(e.Span, "cannot assign to immutable variable %q (declared with let)", e.Text).
+				c.diags.Add(e.Span, "cannot assign to immutable variable %q (declared with let)", e.Text).WithCode(diag.Immutable).
 					Label(v.span, "declared as immutable here")
 			}
 		}
@@ -339,7 +339,7 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 	case ast.ExprIndex:
 		recvT := c.checked.ExprTypes[e.LHS]
 		if recvT == Str {
-			c.diags.Add(e.Span, "cannot mutate bytes of immutable str")
+			c.diags.Add(e.Span, "cannot mutate bytes of immutable str").WithCode(diag.Immutable)
 			return
 		}
 		c.checkAssignableAt(e.LHS, nil, calling) // the fields are the element's
@@ -348,7 +348,7 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 		// A Ptr's view is unchecked, like every Ptr operation.
 		if sig := c.checked.MethodCalls[target]; sig != nil && sig.View {
 			if sig.Params[0].Mode != ast.ModeInout {
-				c.diags.Add(e.Span, "cannot mutate through read-only borrow accessor %q", sig.Name)
+				c.diags.Add(e.Span, "cannot mutate through read-only borrow accessor %q", sig.Name).WithCode(diag.Immutable)
 				return
 			}
 			c.checkAssignableAt(c.file.Exprs[e.LHS].LHS, nil, calling)
@@ -393,7 +393,7 @@ func (c *Checker) readOnlyAccessor(eid ast.ExprID) *FnSig {
 
 func (c *Checker) badTarget(span diag.Span, calling bool) {
 	if calling {
-		c.diags.Add(span, "calling an inout fn changes what it captured, so it must be in a variable or field that can change: give this one a name with `var`")
+		c.diags.Add(span, "calling an inout fn changes what it captured, so it must be in a variable or field that can change: give this one a name with `var`").WithCode(diag.Immutable)
 		return
 	}
 	c.diags.Add(span, "invalid assignment target")
@@ -404,7 +404,7 @@ func (c *Checker) notAssignable(target ast.ExprID, name string) {
 	if c.checked.ConstExprs[target] != nil {
 		what = "constant"
 	}
-	c.diags.Add(c.file.Exprs[target].Span, "cannot change %s %q", what, name)
+	c.diags.Add(c.file.Exprs[target].Span, "cannot change %s %q", what, name).WithCode(diag.Immutable)
 }
 
 // immutablePlace reports whether eid names a variable that cannot be assigned (let, a parameter that is not inout, a
@@ -444,7 +444,7 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 				continue
 			}
 			if key := patternKey(m, scrutT); seen[key] {
-				c.diags.Add(pat.Span, "duplicate pattern %s", key)
+				c.diags.Add(pat.Span, "duplicate pattern %s", key).WithCode(diag.DuplicateName)
 			} else {
 				seen[key] = true
 			}
@@ -476,15 +476,15 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	case scrutT.Kind == KindEnum:
 		for i, v := range scrutT.Variants {
 			if !seen[patternKey(MatchedPattern{Variant: i}, scrutT)] {
-				c.diags.Add(s.Span, "non-exhaustive match on %s: missing variant %q", scrutT, v.Name)
+				c.diags.Add(s.Span, "non-exhaustive match on %s: missing variant %q", scrutT, v.Name).WithCode(diag.NonExhaustiveMatch)
 			}
 		}
 	case scrutT == Bool:
 		if !seen["true"] || !seen["false"] {
-			c.diags.Add(s.Span, "non-exhaustive match on bool")
+			c.diags.Add(s.Span, "non-exhaustive match on bool").WithCode(diag.NonExhaustiveMatch)
 		}
 	default:
-		c.diags.Add(s.Span, "non-exhaustive match on %s: wildcard '_' arm required", scrutT)
+		c.diags.Add(s.Span, "non-exhaustive match on %s: wildcard '_' arm required", scrutT).WithCode(diag.NonExhaustiveMatch)
 	}
 }
 
@@ -550,7 +550,7 @@ func (c *Checker) checkPattern(pat ast.Pattern, t *Type) (m MatchedPattern, ok b
 				ok = isPkg && ip.path == t.PkgPath
 			}
 			if !ok {
-				c.diags.Add(pat.Span, "pattern enum %q does not match scrutinee type %s", strings.Join(q, "."), t)
+				c.diags.Add(pat.Span, "pattern enum %q does not match scrutinee type %s", strings.Join(q, "."), t).WithCode(diag.TypeMismatch)
 			}
 		}
 		v, vIdx := t.VariantByName(pat.Name)
@@ -588,7 +588,7 @@ func (c *Checker) patternConst(pat ast.Pattern, t *Type) (k *Constant, ok bool) 
 		c.diags.Add(pat.Span, "%q is not a constant, and nothing else can be a pattern for %s by name", name, t)
 	case k == nil: // its own error has been reported
 	case k.Type != t:
-		c.diags.Add(pat.Span, "constant %s is of type %s and cannot match %s", name, k.Type, t)
+		c.diags.Add(pat.Span, "constant %s is of type %s and cannot match %s", name, k.Type, t).WithCode(diag.TypeMismatch)
 	default:
 		return k, true
 	}
