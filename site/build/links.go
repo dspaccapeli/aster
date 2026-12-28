@@ -17,6 +17,7 @@ import (
 // reference/, where stageBook writes them.
 var included = map[string]string{
 	"SPEC.md":            "spec.md",
+	"docs/JSON.md":       "json.md",
 	"std/README.md":      "std.md",
 	"docs/PRINCIPLES.md": "principles.md",
 }

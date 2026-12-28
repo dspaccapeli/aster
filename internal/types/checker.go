@@ -256,7 +256,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 				alias = pkg.ImportAlias(imp.Path)
 			}
 			if !c.usedImports[alias] && c.imported[alias] != nil {
-				c.diags.Warn(imp.Span, "unused import %q", imp.Path)
+				c.diags.Warn(imp.Span, "unused import %q", imp.Path).WithCode(diag.UnusedImport)
 			}
 		}
 	}

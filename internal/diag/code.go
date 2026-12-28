@@ -1,0 +1,54 @@
+package diag
+
+// Code names the kind of mistake that a diagnostic is about, for programs that read `--json` output. Unlike the message, it
+// does not change when the wording does. A diagnostic without a code of its own has its stage's: Syntax, Type or Ownership.
+type Code string
+
+const (
+	// The stages.
+	Syntax    Code = "syntax"
+	Type      Code = "type"
+	Ownership Code = "ownership"
+
+	// Names.
+	UndefinedName Code = "undefined-name"
+	NotExported   Code = "not-exported"
+	NoSuchMember  Code = "no-such-member"
+	DuplicateName Code = "duplicate-name"
+
+	// Types.
+	TypeMismatch       Code = "type-mismatch"
+	ArgumentCount      Code = "argument-count"
+	ArgumentMode       Code = "argument-mode"
+	CannotInfer        Code = "cannot-infer"
+	NotImplemented     Code = "not-implemented"
+	ImplMismatch       Code = "impl-mismatch"
+	Coherence          Code = "coherence"
+	MissingField       Code = "missing-field"
+	MissingReturn      Code = "missing-return"
+	MissingCapture     Code = "missing-capture"
+	OutOfRange         Code = "out-of-range"
+	NonExhaustiveMatch Code = "non-exhaustive-match"
+	Immutable          Code = "immutable"
+	NeedsUnsafe        Code = "needs-unsafe"
+	NotSendable        Code = "not-sendable"
+
+	// Ownership.
+	UseAfterMove    Code = "use-after-move"
+	ConditionalMove Code = "conditional-move"
+	MoveOutOfBorrow Code = "move-out-of-borrow"
+	Aliasing        Code = "aliasing"
+	BorrowEscapes   Code = "borrow-escapes"
+
+	// Warnings.
+	UnusedImport   Code = "unused-import"
+	UnusedVariable Code = "unused-variable"
+
+	// What goes wrong around the source files. These have no position, except for an import that is not found.
+	Import           Code = "import"
+	Manifest         Code = "manifest"
+	UnsafeNotAllowed Code = "unsafe-not-allowed"
+	CCompiler        Code = "c-compiler"
+	Linker           Code = "linker"
+	Other            Code = "other"
+)

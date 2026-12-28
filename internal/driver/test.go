@@ -3,12 +3,10 @@ package driver
 import (
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +31,11 @@ type TestCaseResult struct {
 	TimedOut bool
 	Duration time.Duration
 	Output   string
+
+	// What is known about a failure besides its output, or nil.
+	Assertion      *Assertion
+	Counterexample *Counterexample
+	Panic          *Panic
 }
 
 // TestSummary aggregates all test results across discovered targets.
@@ -76,6 +79,7 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 
 	startAll := time.Now()
 	summary := &TestSummary{}
+	defer func() { summary.Duration = time.Since(startAll) }()
 
 	for _, tgt := range targets {
 		tmpDir, err := os.MkdirTemp("", "aster-test-*")
@@ -91,10 +95,11 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 		bopts.TestMode = true
 		bopts.Output = binPath
 
+		var rep *BuildReport
 		if tgt.isFile {
-			_, err = BuildFile(tgt.filePath, bopts)
+			rep, err = BuildFileReport(tgt.filePath, bopts)
 		} else {
-			_, err = BuildProject(tgt.rootDir, tgt.entryPkg, bopts)
+			rep, err = BuildProject(tgt.rootDir, tgt.entryPkg, bopts)
 		}
 		if err != nil {
 			_ = os.RemoveAll(tmpDir)
@@ -118,6 +123,7 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 		_ = os.RemoveAll(tmpDir)
 
 		for _, r := range results {
+			r.Panic.locate(rep.Sources)
 			summary.Results = append(summary.Results, r)
 			if r.Passed {
 				summary.Passed++
@@ -142,13 +148,13 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 		}
 	}
 
-	summary.Duration = time.Since(startAll)
+	took := formatTestDuration(time.Since(startAll))
 	if summary.Passed == 0 && summary.Failed == 0 {
 		fmt.Fprintf(opts.Stdout, "no tests matched\n")
 	} else if summary.Failed == 0 {
-		fmt.Fprintf(opts.Stdout, "ok    %d passed (%s)\n", summary.Passed, formatTestDuration(summary.Duration))
+		fmt.Fprintf(opts.Stdout, "ok    %d passed (%s)\n", summary.Passed, took)
 	} else {
-		fmt.Fprintf(opts.Stdout, "FAIL  %d passed, %d failed (%s)\n", summary.Passed, summary.Failed, formatTestDuration(summary.Duration))
+		fmt.Fprintf(opts.Stdout, "FAIL  %d passed, %d failed (%s)\n", summary.Passed, summary.Failed, took)
 	}
 	return summary, nil
 }
@@ -157,19 +163,7 @@ func discoverTestTargets(target string) ([]testTarget, error) {
 	if target == "" {
 		target = "."
 	}
-	recursive := false
-	base := target
-	if target == "./..." || target == "..." {
-		recursive = true
-		base = "."
-	} else if strings.HasSuffix(target, "/...") || strings.HasSuffix(target, string(filepath.Separator)+"...") {
-		recursive = true
-		base = strings.TrimSuffix(strings.TrimSuffix(target, "/..."), string(filepath.Separator)+"...")
-		if base == "" {
-			base = "."
-		}
-	}
-
+	base, recursive := splitRecursive(target)
 	absBase, err := filepath.Abs(base)
 	if err != nil {
 		return nil, err
@@ -200,26 +194,9 @@ func discoverTestTargets(target string) ([]testTarget, error) {
 			return nil, fmt.Errorf("no *_test.aster files in %s (use ./... to search subdirectories)", target)
 		}
 	} else {
-		err = filepath.WalkDir(absBase, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if !d.IsDir() {
-				return nil
-			}
-			name := d.Name()
-			if path != absBase && (strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "target") {
-				return filepath.SkipDir
-			}
-			if hasTestFiles(path) {
-				dirs = append(dirs, path)
-			}
-			return nil
-		})
-		if err != nil {
+		if dirs, err = packageDirs(absBase, hasTestFiles); err != nil {
 			return nil, err
 		}
-		sort.Strings(dirs)
 		if len(dirs) == 0 {
 			return nil, fmt.Errorf("no *_test.aster files found under %s", target)
 		}
@@ -227,30 +204,13 @@ func discoverTestTargets(target string) ([]testTarget, error) {
 
 	targets := make([]testTarget, 0, len(dirs))
 	for _, dir := range dirs {
-		rel, err := filepath.Rel(absBase, dir)
-		if err != nil || rel == "." {
-			rel = filepath.Base(dir)
-		}
 		targets = append(targets, testTarget{
-			label:    filepath.ToSlash(rel),
+			label:    packageLabel(absBase, dir),
 			rootDir:  filepath.Dir(dir),
 			entryPkg: filepath.Base(dir),
 		})
 	}
 	return targets, nil
-}
-
-func hasTestFiles(dir string) bool {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return false
-	}
-	for _, e := range entries {
-		if !e.IsDir() && strings.HasSuffix(e.Name(), "_test.aster") {
-			return true
-		}
-	}
-	return false
 }
 
 func listTestBinary(binPath string) ([]string, error) {

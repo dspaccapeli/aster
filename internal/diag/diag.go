@@ -201,10 +201,17 @@ type Label struct {
 // Diag represents a single compiler diagnostic with optional secondary labels and notes.
 type Diag struct {
 	Severity Severity
+	Code     Code
 	Span     Span
 	Msg      string
 	Labels   []Label
 	Notes    []string
+}
+
+// WithCode replaces the stage's code by one that says more.
+func (d *Diag) WithCode(code Code) *Diag {
+	d.Code = code
+	return d
 }
 
 // Label attaches a secondary source span to d. A zero span is ignored.
@@ -227,6 +234,7 @@ func (d *Diag) Note(format string, args ...any) *Diag {
 // Bag collects diagnostics across compiler stages.
 type Bag struct {
 	Diags []Diag
+	Stage Code // the code of the diagnostics to come that get none of their own
 }
 
 // Add appends an error diagnostic and returns a pointer to it for chaining Label/Note calls.
@@ -234,6 +242,7 @@ type Bag struct {
 func (b *Bag) Add(sp Span, format string, args ...any) *Diag {
 	b.Diags = append(b.Diags, Diag{
 		Severity: SeverityError,
+		Code:     b.Stage,
 		Span:     sp,
 		Msg:      fmt.Sprintf(format, args...),
 	})
@@ -245,6 +254,7 @@ func (b *Bag) Add(sp Span, format string, args ...any) *Diag {
 func (b *Bag) Warn(sp Span, format string, args ...any) *Diag {
 	b.Diags = append(b.Diags, Diag{
 		Severity: SeverityWarning,
+		Code:     b.Stage,
 		Span:     sp,
 		Msg:      fmt.Sprintf(format, args...),
 	})

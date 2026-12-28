@@ -68,6 +68,6 @@ func checkAllowUnsafe(p *pkg.Package, usesUnsafe bool, reason string, allowed ma
 	if allowed[p.DepName] {
 		return nil
 	}
-	return fmt.Errorf("external package %q (from %s) uses unsafe (%s), which is not allowed; add %q to allow_unsafe in %s",
-		p.ImportPath, p.DepName, reason, p.DepName, pkg.ManifestFile)
+	return diag.WithCode(diag.UnsafeNotAllowed, fmt.Errorf("external package %q (from %s) uses unsafe (%s), which is not allowed; add %q to allow_unsafe in %s",
+		p.ImportPath, p.DepName, reason, p.DepName, pkg.ManifestFile))
 }

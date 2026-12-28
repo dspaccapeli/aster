@@ -5,6 +5,7 @@
 
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/uio.h>
 
 static atomic_bool busy;
 static uint64_t* record;
@@ -42,4 +43,23 @@ void aster_test_leave(void) {
 void aster_test_done(void) {
     fflush(stdout);
     _exit(0);
+}
+
+/* Adds to the file that ASTER_TEST_REPORT names: the kind and the lengths of a and b on a line, then a and b. It is one write, so
+   that threads do not mix theirs. internal/driver/property.go reads it. */
+void aster_test_report(AsterStr kind, AsterStr a, AsterStr b) {
+    const char* path = getenv("ASTER_TEST_REPORT");
+    if (!path || !*path) return;
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) return;
+    char head[64];
+    int n = snprintf(head, sizeof head, "%s %zu %zu\n", aster_str_ptr(&kind), aster_str_len(&a), aster_str_len(&b));
+    struct iovec parts[] = {
+        { head, (size_t)n },
+        { (void*)(uintptr_t)aster_str_ptr(&a), aster_str_len(&a) },
+        { (void*)(uintptr_t)aster_str_ptr(&b), aster_str_len(&b) },
+    };
+    ssize_t written = writev(fd, parts, 3);
+    (void)written; /* the text for people has it too */
+    close(fd);
 }

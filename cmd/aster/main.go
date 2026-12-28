@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 	"aster-lang/internal/lsp"
 	"aster-lang/internal/pkg"
@@ -21,10 +22,10 @@ const cliVersion = "aster v" + version.Number
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
 	fmt.Fprintln(w, "  aster init   [name]")
-	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
 	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
-	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir]")
-	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir|./...] [--tests] [--json]")
+	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
 	fmt.Fprintln(w, "  aster fmt    [file.aster|dir|./...] [--check] [--list] [--stdout]")
 	fmt.Fprintln(w, "  aster clean  [project-dir] [--global]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
@@ -33,7 +34,11 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster env")
 	fmt.Fprintln(w, "  aster --help | --version")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "Build, run, check and test default to the current directory.")
+	fmt.Fprintln(w, "Build, run, check and test default to the current directory. For check and test, ./... is every package in it and below.")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "  --json         print the result on stdout as one JSON object: diagnostics with files, lines and columns, and")
+	fmt.Fprintln(w, "                 for test what happened in each test.")
+	fmt.Fprintln(w, "  --tests        with check: check the *_test.aster files of the packages too.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Build profiles (build, run and test):")
 	fmt.Fprintln(w, "  dev (default)  fast to build. Your packages: -O0 -g. std and dependencies, built once per machine")
@@ -124,57 +129,78 @@ func parseBuildFlag(args []string, i *int, opts *driver.Options) (ok bool, err e
 	return false, nil
 }
 
-func parseArgs(cmd string, args []string) (string, driver.Options, bool, error) {
+// outputFlags are the flags of build, run and check that do not change how a program is compiled.
+type outputFlags struct {
+	timings bool
+	json    bool
+	tests   bool // check the *_test.aster files too
+}
+
+func parseArgs(cmd string, args []string) (string, driver.Options, outputFlags, error) {
 	var target string
 	var opts driver.Options
-	var timings bool
+	var flags outputFlags
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
 			if cmd != "run" {
-				return "", opts, false, fmt.Errorf("\"--\" argument passthrough is only valid for \"run\"")
+				return "", opts, flags, fmt.Errorf("\"--\" argument passthrough is only valid for \"run\"")
 			}
 			opts.Args = append([]string(nil), args[i+1:]...)
 			break
 		}
 		if arg == "-h" || arg == "--help" {
-			return "", opts, false, errShowHelp
+			return "", opts, flags, errShowHelp
 		}
 		if arg == "--timings" {
 			if cmd != "build" && cmd != "run" {
-				return "", opts, false, fmt.Errorf("flag \"--timings\" is only valid for \"build\" and \"run\"")
+				return "", opts, flags, fmt.Errorf("flag \"--timings\" is only valid for \"build\" and \"run\"")
 			}
-			timings = true
+			flags.timings = true
+			continue
+		}
+		if arg == "--json" {
+			if cmd == "run" {
+				return "", opts, flags, fmt.Errorf("flag \"--json\" is only valid for \"build\", \"check\" and \"test\"")
+			}
+			flags.json = true
+			continue
+		}
+		if arg == "--tests" {
+			if cmd != "check" {
+				return "", opts, flags, fmt.Errorf("flag \"--tests\" is only valid for \"check\"")
+			}
+			flags.tests = true
 			continue
 		}
 		if ok, err := parseBuildFlag(args, &i, &opts); ok {
 			if cmd == "check" {
-				return "", opts, false, fmt.Errorf("flag %q is not valid for %q", arg, cmd)
+				return "", opts, flags, fmt.Errorf("flag %q is not valid for %q", arg, cmd)
 			}
 			if err != nil {
-				return "", opts, false, err
+				return "", opts, flags, err
 			}
 			continue
 		}
 		if out, ok, err := flagValue(args, &i, "-o"); ok {
 			if cmd != "build" {
-				return "", opts, false, fmt.Errorf("flag \"-o\" is only valid for \"build\"")
+				return "", opts, flags, fmt.Errorf("flag \"-o\" is only valid for \"build\"")
 			}
 			if err == nil && out == "" {
 				err = fmt.Errorf("-o requires a value")
 			}
 			if err != nil {
-				return "", opts, false, err
+				return "", opts, flags, err
 			}
 			opts.Output = out
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
-			return "", opts, false, fmt.Errorf("unknown flag %q", arg)
+			return "", opts, flags, fmt.Errorf("unknown flag %q", arg)
 		}
 		if target != "" {
-			return "", opts, false, fmt.Errorf("unexpected extra argument %q", arg)
+			return "", opts, flags, fmt.Errorf("unexpected extra argument %q", arg)
 		}
 		target = arg
 	}
@@ -182,7 +208,7 @@ func parseArgs(cmd string, args []string) (string, driver.Options, bool, error) 
 	if target == "" {
 		target = "."
 	}
-	return target, opts, timings, nil
+	return target, opts, flags, nil
 }
 
 var errShowHelp = fmt.Errorf("help")
@@ -227,7 +253,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	target, opts, timings, err := parseArgs(cmd, args[1:])
+	target, opts, flags, err := parseArgs(cmd, args[1:])
 	if err == errShowHelp {
 		usage(stdout)
 		return 0
@@ -237,46 +263,97 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	opts.Tracer = self
-	opts.WarnWriter = stderr
+	if cmd == "check" {
+		return runCheckCmd(target, opts, flags, stdout, stderr)
+	}
+	var msgs []diag.Message // for --json
+	opts.Warn = func(m diag.Message) {
+		if flags.json {
+			msgs = append(msgs, m)
+		} else {
+			fmt.Fprint(stderr, m.Rendered)
+		}
+	}
 
 	info, statErr := os.Stat(target)
 	isDir := statErr == nil && info.IsDir()
 
-	// A directory is a package, whose project is the directory it is in.
 	var rootDir, entryPkg string
 	if isDir {
-		absDir, err := filepath.Abs(target)
-		if err != nil {
+		if rootDir, entryPkg, err = packageAt(target); err != nil {
 			fmt.Fprintf(stderr, "error: %v\n", err)
 			return 1
 		}
-		rootDir, entryPkg = filepath.Dir(absDir), filepath.Base(absDir)
 	}
 
 	code := 0
 	var rep *driver.BuildReport
 	switch {
-	case cmd == "check" && isDir:
-		err = driver.CheckProject(rootDir, entryPkg, opts)
-	case cmd == "check":
-		err = driver.CheckFile(target, opts)
 	case cmd == "build" && isDir:
 		rep, err = driver.BuildProject(rootDir, entryPkg, opts)
 	case cmd == "build":
 		rep, err = driver.BuildFileReport(target, opts)
 	case isDir:
-		return runDir(rootDir, entryPkg, opts, timings, stderr)
+		return runDir(rootDir, entryPkg, opts, flags.timings, stderr)
 	default:
-		code, err = runFile(target, opts, timings, stderr)
+		code, err = runFile(target, opts, flags.timings, stderr)
 	}
-	if rep != nil {
-		reportBuild(stderr, rep, timings)
+	if flags.json {
+		writeJSON(stdout, buildResult(rep, append(msgs, diag.ErrorMessages(err)...), flags.timings))
+	} else if rep != nil {
+		reportBuild(stderr, rep, flags.timings)
+	} else if err != nil {
+		fmt.Fprintln(stderr, strings.TrimRight(err.Error(), "\n"))
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, strings.TrimRight(err.Error(), "\n"))
 		return 1
 	}
 	return code
+}
+
+// packageAt returns the project and the name of the package in dir. Its project is the directory it is in.
+func packageAt(dir string) (rootDir, entryPkg string, err error) {
+	abs, err := filepath.Abs(dir)
+	return filepath.Dir(abs), filepath.Base(abs), err
+}
+
+// runCheckCmd checks a file, a package, or all packages below a directory.
+func runCheckCmd(target string, opts driver.Options, flags outputFlags, stdout, stderr io.Writer) int {
+	sum := &driver.CheckSummary{}
+	info, err := os.Stat(target)
+	isDir := err == nil && info.IsDir()
+	switch {
+	case driver.IsRecursive(target) || isDir && flags.tests:
+		var all *driver.CheckSummary
+		if all, err = driver.CheckPackages(target, driver.CheckOptions{Build: opts, Tests: flags.tests}); all != nil {
+			sum = all
+		}
+	case isDir:
+		opts.Warn = func(m diag.Message) { sum.Diagnostics = append(sum.Diagnostics, m) }
+		var rootDir, entryPkg string
+		if rootDir, entryPkg, err = packageAt(target); err == nil {
+			err = driver.CheckProject(rootDir, entryPkg, opts)
+		}
+	default:
+		opts.Warn = func(m diag.Message) { sum.Diagnostics = append(sum.Diagnostics, m) }
+		err = driver.CheckFile(target, opts)
+	}
+	sum.Diagnostics = append(sum.Diagnostics, diag.ErrorMessages(err)...)
+
+	if flags.json {
+		writeJSON(stdout, checkJSON{OK: sum.OK(), Diagnostics: diagnosticsJSON(sum.Diagnostics), NotChecked: sum.NotChecked})
+	} else {
+		for _, m := range sum.Diagnostics {
+			fmt.Fprint(stderr, m.Rendered)
+		}
+		for _, dir := range sum.NotChecked {
+			fmt.Fprintf(stderr, "note: %s was not checked, since a package that it imports has errors\n", dir)
+		}
+	}
+	if !sum.OK() {
+		return 1
+	}
+	return 0
 }
 
 // runFile builds a file to the build cache and runs it, printing where the build's time went first if timings is set.
@@ -321,52 +398,54 @@ func runBinary(bin string, args []string, stderr io.Writer) int {
 	return 0
 }
 
-func parseTestArgs(args []string) (string, driver.TestOptions, error) {
-	var target string
-	var topts driver.TestOptions
+func parseTestArgs(args []string) (target string, topts driver.TestOptions, asJSON bool, err error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "-h" || arg == "--help" {
-			return "", topts, errShowHelp
+			return "", topts, asJSON, errShowHelp
 		}
 		if arg == "-v" || arg == "--verbose" {
 			topts.Verbose = true
 			continue
 		}
+		if arg == "--json" {
+			asJSON = true
+			continue
+		}
 		if ok, err := parseBuildFlag(args, &i, &topts.Build); err != nil {
-			return "", topts, err
+			return "", topts, asJSON, err
 		} else if ok {
 			continue
 		}
 		if filter, ok, err := flagValue(args, &i, "--filter"); err != nil {
-			return "", topts, err
+			return "", topts, asJSON, err
 		} else if ok {
 			topts.Filter = filter
 			continue
 		}
 		if timeout, ok, err := flagValue(args, &i, "--timeout"); err != nil {
-			return "", topts, err
+			return "", topts, asJSON, err
 		} else if ok {
 			d, err := time.ParseDuration(timeout)
 			if err != nil || d <= 0 {
-				return "", topts, fmt.Errorf("invalid --timeout %q", timeout)
+				return "", topts, asJSON, fmt.Errorf("invalid --timeout %q", timeout)
 			}
 			topts.Timeout = d
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {
-			return "", topts, fmt.Errorf("unknown flag %q", arg)
+			return "", topts, asJSON, fmt.Errorf("unknown flag %q", arg)
 		}
 		if target != "" {
-			return "", topts, fmt.Errorf("unexpected extra argument %q", arg)
+			return "", topts, asJSON, fmt.Errorf("unexpected extra argument %q", arg)
 		}
 		target = arg
 	}
-	return target, topts, nil
+	return target, topts, asJSON, nil
 }
 
 func runTestCmd(args []string, stdout, stderr io.Writer) int {
-	target, topts, err := parseTestArgs(args)
+	target, topts, asJSON, err := parseTestArgs(args)
 	if err == errShowHelp {
 		usage(stdout)
 		return 0
@@ -376,13 +455,17 @@ func runTestCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	topts.Stdout = stdout
+	if asJSON {
+		topts.Stdout = io.Discard
+	}
 	topts.Build.Tracer = self
 	summary, err := driver.RunTests(target, topts)
-	if err != nil {
+	if asJSON {
+		writeJSON(stdout, testsResult(summary, err, topts.Verbose))
+	} else if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
 	}
-	if summary.Failed > 0 {
+	if err != nil || summary.Failed > 0 {
 		return 1
 	}
 	return 0

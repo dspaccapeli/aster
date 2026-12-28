@@ -24,21 +24,21 @@ func (c *Checker) noElements(op string, span diag.Span) *Type {
 
 func (c *Checker) requireUnsafeOp(what string, span diag.Span) {
 	if c.unsafeDepth == 0 {
-		c.diags.Add(span, "%s is unsafe: wrap it in an `unsafe { }` block or call it from an `unsafe fn`", what)
+		c.diags.Add(span, "%s is unsafe: wrap it in an `unsafe { }` block or call it from an `unsafe fn`", what).WithCode(diag.NeedsUnsafe)
 	}
 }
 
 // checkPtrMut checks ptr_mut(inout x), whose element type is that of the place x.
 func (c *Checker) checkPtrMut(eid ast.ExprID, e ast.Expr, callee ast.Expr) *Type {
 	if len(e.Args) != 1 {
-		c.diags.Add(e.Span, "ptr_mut expects 1 argument, got %d", len(e.Args))
+		c.diags.Add(e.Span, "ptr_mut expects 1 argument, got %d", len(e.Args)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
 	c.requireUnsafeOp("ptr_mut", callee.Span)
 	arg := e.Args[0]
 	argSpan := c.file.Exprs[arg].Span
 	if len(e.ArgModes) == 0 || e.ArgModes[0] != ast.ModeInout {
-		c.diags.Add(argSpan, "argument 1 to \"ptr_mut\" requires 'inout' at call site")
+		c.diags.Add(argSpan, "argument 1 to \"ptr_mut\" requires 'inout' at call site").WithCode(diag.ArgumentMode)
 	}
 	c.checkAssignable(arg)
 	at := c.checkExpr(arg, nil)
@@ -114,7 +114,7 @@ func (c *Checker) checkPtrMethod(eid ast.ExprID, e ast.Expr, callee ast.Expr, pt
 	case "type_info":
 		ret = c.checked.InternPtr(Unit)
 	default:
-		c.diags.Add(callee.Span, "type %s has no method %q", pt, callee.Text)
+		c.diags.Add(callee.Span, "type %s has no method %q", pt, callee.Text).WithCode(diag.NoSuchMember)
 		return Invalid
 	}
 	if pt.isOpaquePtr() && callee.Text != "is_null" {

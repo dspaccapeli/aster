@@ -43,74 +43,89 @@ func shrinkTime(sanitizer string) time.Duration {
 // output is that of a last run with these.
 func runTest(binPath, name, record string, timeout, shrink time.Duration) TestCaseResult {
 	start := time.Now()
-	out, err, timedOut := runTestProcess(binPath, name, record, timeout)
-	if err != nil || timedOut {
+	run := runTestProcess(binPath, name, record, timeout)
+	res := TestCaseResult{Name: name, Passed: run.err == nil && !run.timedOut, TimedOut: run.timedOut}
+	if !res.Passed {
 		if rec, ok := readRecord(record); ok && rec[recActive] == 1 {
-			out = shrinkFailure(binPath, name, record, rec, out, err, timedOut, timeout, shrink)
+			run, res.Counterexample = shrinkFailure(binPath, name, record, rec, run, timeout, shrink)
 		}
+		res.Assertion = run.assertion()
+		res.Panic = parsePanic(run.out)
 	}
-	return TestCaseResult{
-		Name:     name,
-		Passed:   err == nil && !timedOut,
-		TimedOut: timedOut,
-		Duration: time.Since(start),
-		Output:   out,
-	}
+	res.Duration = time.Since(start)
+	res.Output = run.out
+	return res
 }
 
-func runTestProcess(binPath, name, record string, timeout time.Duration, env ...string) (out string, err error, timedOut bool) {
+// testRun is what a process that ran a test left behind.
+type testRun struct {
+	out      string
+	err      error
+	timedOut bool
+	report   []reportPart
+}
+
+func runTestProcess(binPath, name, record string, timeout time.Duration, env ...string) testRun {
+	report := record + ".report"
+	_ = os.Remove(report) // of the run before
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binPath, "--run", name)
-	cmd.Env = append(append(os.Environ(), "ASTER_TEST_RECORD="+record), env...)
+	cmd.Env = append(append(os.Environ(), "ASTER_TEST_RECORD="+record, "ASTER_TEST_REPORT="+report), env...)
 	b, err := cmd.CombinedOutput()
-	return string(b), err, errors.Is(ctx.Err(), context.DeadlineExceeded)
+	return testRun{string(b), err, errors.Is(ctx.Err(), context.DeadlineExceeded), readReport(report)}
 }
 
 // shrinkFailure starts the test again and again. Each process tries smaller lists of choices than the best one so far, and
-// ends when one fails, or when there are no more.
-func shrinkFailure(binPath, name, record string, rec []uint64, out string, err error, timedOut bool, timeout, shrink time.Duration) string {
-	check, run, best := rec[recCheck], rec[recRun], madeChoices(rec)
-	want := failureKind(out, err)
-	again := func(mode, attempt uint64, timeout time.Duration) (string, error, bool) {
+// ends when one fails, or when there are no more. It returns a last run with the best list.
+func shrinkFailure(binPath, name, record string, rec []uint64, first testRun, timeout, shrink time.Duration) (testRun, *Counterexample) {
+	check, best := rec[recCheck], madeChoices(rec)
+	found := &Counterexample{Run: int(rec[recRun])}
+	want := failureKind(first.out, first.err)
+	again := func(mode, attempt uint64, timeout time.Duration) testRun {
 		if err := writeRecord(record, mode, check, attempt, best); err != nil {
-			return "", nil, false
+			return testRun{}
 		}
 		if mode == modeShrink {
-			return runTestProcess(binPath, name, record, timeout, "ASTER_TRACE=0") // its output is not shown
+			return runTestProcess(binPath, name, record, timeout, "ASTER_TRACE=0", "ASTER_TEST_REPORT=") // its output is not shown
 		}
 		return runTestProcess(binPath, name, record, timeout)
 	}
 
 	// A property that does not end would take all the time for the first smaller list.
 	deadline := time.Now().Add(shrink)
-	for attempt := uint64(0); !timedOut; {
-		out, err, late := again(modeShrink, attempt, time.Until(deadline))
+	for attempt := uint64(0); !first.timedOut; {
+		run := again(modeShrink, attempt, time.Until(deadline))
 		rec, ok := readRecord(record)
-		if late || err == nil || !ok || rec[recActive] != 1 {
+		if run.timedOut || run.err == nil || !ok || rec[recActive] != 1 {
 			break
 		}
-		if failureKind(out, err) == want {
+		if failureKind(run.out, run.err) == want {
 			best, attempt = madeChoices(rec), 0
 		} else {
 			attempt = rec[recAttempt] + 1 // another mistake than the one to report
 		}
 	}
 
-	if timedOut {
+	if first.timedOut {
 		timeout = min(timeout, shrink)
 	}
-	last, err, late := again(modeShow, 0, timeout)
-	if err == nil && !late {
-		return out + fmt.Sprintf("test.check failed on run %d, but not when it ran again with the same values: the property depends on something else\n", run)
+	last := again(modeShow, 0, timeout)
+	if last.err == nil && !last.timedOut {
+		found.Flaky = true
+		first.out += fmt.Sprintf("test.check failed on run %d, but not when it ran again with the same values: the property depends on something else\n", found.Run)
+		return first, found
 	}
-	found := "The smallest values found:"
+	found.Shrunk = !first.timedOut
+	found.Values, found.Truncated = last.values()
+	what := "The smallest values found:"
 	if rec, ok := readRecord(record); ok && rec[recLen] == 0 {
-		found = "It made no values."
-	} else if timedOut {
-		found = "The values:"
+		what = "It made no values."
+	} else if first.timedOut {
+		what = "The values:"
 	}
-	return fmt.Sprintf("test.check failed on run %d. %s\n", run, found) + last
+	last.out = fmt.Sprintf("test.check failed on run %d. %s\n", found.Run, what) + last.out
+	return last, found
 }
 
 // failureKind tells apart the ways a test can fail, without the values that a message has: by the line of the program where it

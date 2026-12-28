@@ -29,10 +29,10 @@ func (c *Checker) registerConst(d ast.Decl) {
 	_, isType := c.checked.NamedTypes[d.Name]
 	switch {
 	case c.consts[d.Name] != nil:
-		c.diags.Add(d.Span, "duplicate constant %q", d.Name)
+		c.diags.Add(d.Span, "duplicate constant %q", d.Name).WithCode(diag.DuplicateName)
 		return
 	case isFn || isType || c.templates[d.Name] != nil || c.imported[d.Name] != nil || preludeNames[d.Name]:
-		c.diags.Add(d.Span, "constant %q has the same name as a function, type or import", d.Name)
+		c.diags.Add(d.Span, "constant %q has the same name as a function, type or import", d.Name).WithCode(diag.DuplicateName)
 		return
 	}
 	c.consts[d.Name] = &constDecl{decl: d}
@@ -135,7 +135,7 @@ func (c *Checker) evalArrayLen(expr ast.ExprID, span diag.Span) (int64, bool) {
 		return 0, false
 	}
 	if !k.Value.Int.IsInt64() || k.Value.Int.Sign() < 0 {
-		c.diags.Add(span, "array length %s is out of range", k.Value.Int)
+		c.diags.Add(span, "array length %s is out of range", k.Value.Int).WithCode(diag.OutOfRange)
 		return 0, false
 	}
 	return k.Value.Int.Int64(), true
@@ -172,14 +172,14 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 	}
 	if want != nil && t != want {
 		if name == "" {
-			c.diags.Add(span, "%s must be %s, got %s", what, want, t)
+			c.diags.Add(span, "%s must be %s, got %s", what, want, t).WithCode(diag.TypeMismatch)
 		} else {
-			c.diags.Add(span, "cannot initialize %q of type %s with value of type %s", name, want, t)
+			c.diags.Add(span, "cannot initialize %q of type %s with value of type %s", name, want, t).WithCode(diag.TypeMismatch)
 		}
 		return nil
 	}
 	if !t.isConst() {
-		c.diags.Add(span, "%s must be a number, bool or str, got %s", what, t)
+		c.diags.Add(span, "%s must be a number, bool or str, got %s", what, t).WithCode(diag.TypeMismatch)
 		return nil
 	}
 	v := c.eval(value)

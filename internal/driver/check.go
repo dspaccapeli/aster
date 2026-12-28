@@ -3,9 +3,10 @@ package driver
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -24,7 +25,7 @@ func CheckProject(rootDir, entryPkg string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	return checkPackages(pkgs, manifest, opts.WarnWriter)
+	return checkPackages(pkgs, manifest, opts.Warn)
 }
 
 // CheckFile checks a single file and everything it imports. Other files in its directory are not read,
@@ -37,33 +38,73 @@ func CheckFile(srcPath string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	return withSiblingHint(srcPath, checkPackages(pkgs, manifest, opts.WarnWriter))
+	return withSiblingHint(srcPath, checkPackages(pkgs, manifest, opts.Warn))
 }
 
-func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, warnWriter io.Writer) error {
+func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, warn func(diag.Message)) error {
+	_, err := make(packageChecks).checkAll(pkgs, manifest, warn)
+	return err
+}
+
+// packageChecks holds the packages checked so far, for a command that checks many with the same imports.
+type packageChecks map[packageCheckKey]*packageCheck
+
+// packageCheckKey tells apart packages by what their check depends on: the files, and what the import paths in them lead to.
+type packageCheckKey struct{ path, dir, files, imports string }
+
+// packageCheck is what is kept of a checked package. Its syntax tree is not.
+type packageCheck struct {
+	id           int
+	iface        *pkg.Interface
+	usesUnsafe   bool
+	unsafeReason string
+	warnings     []diag.Message
+	err          error
+}
+
+// checkAll checks packages listed dependencies first, up to the first one with errors. It returns that one with them.
+func (c packageChecks) checkAll(pkgs []*pkg.Package, manifest *pkg.Manifest, warn func(diag.Message)) (*pkg.Package, error) {
 	allowedUnsafe := manifest.AllowUnsafeSet()
 	ifaces := make(map[string]*pkg.Interface)
+	ids := make(map[string]int)
 	for _, p := range pkgs {
-		src, err := readPackage(p)
-		if err != nil {
-			return err
+		imports := make([]int, len(p.Imports))
+		for i, dep := range p.Imports {
+			imports[i] = ids[dep]
 		}
-		cp, err := checkPackage(p, src, ifaces)
-		if err != nil {
-			return err
+		key := packageCheckKey{p.ImportPath, p.Dir, strings.Join(p.Files, "\x00"), fmt.Sprint(imports)}
+		done := c[key]
+		if done == nil {
+			done = &packageCheck{id: len(c) + 1}
+			c[key] = done
+			if src, err := readPackage(p); err != nil {
+				done.err = err
+			} else if cp, err := checkPackage(p, src, ifaces); err != nil {
+				done.err = err
+			} else {
+				done.iface, done.warnings = cp.iface, cp.warnings
+				done.usesUnsafe, done.unsafeReason = cp.usesUnsafe, cp.unsafeReason
+			}
 		}
-		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
-			return err
+		if done.err != nil {
+			return p, done.err
 		}
-		writeWarnings(warnWriter, p, cp.warnings)
-		ifaces[p.ImportPath] = cp.iface
+		if err := checkAllowUnsafe(p, done.usesUnsafe, done.unsafeReason, allowedUnsafe); err != nil {
+			return p, err
+		}
+		reportWarnings(warn, p, done.warnings)
+		ifaces[p.ImportPath], ids[p.ImportPath] = done.iface, done.id
 	}
-	return nil
+	return nil, nil
 }
 
-func writeWarnings(w io.Writer, p *pkg.Package, warnings string) {
-	if w != nil && p.SourceBase == "" && warnings != "" {
-		_, _ = io.WriteString(w, warnings)
+// reportWarnings passes on the warnings about a package of the project. Those about std and dependencies are for others.
+func reportWarnings(warn func(diag.Message), p *pkg.Package, warnings []diag.Message) {
+	if warn == nil || p.SourceBase != "" {
+		return
+	}
+	for _, w := range warnings {
+		warn(w)
 	}
 }
 
@@ -125,14 +166,15 @@ func discoverFile(srcPath string, opts Options) ([]*pkg.Package, *pkg.Manifest, 
 func discover(entryDir string, opts Options, dopts pkg.DiscoverOptions) ([]*pkg.Package, *pkg.Manifest, string, error) {
 	manifest, lockfile, err := loadManifestAndLock(entryDir)
 	if err != nil {
-		return nil, nil, "", err
+		return nil, nil, "", diag.WithCode(diag.Manifest, err)
 	}
 	dopts.Manifest = manifest
 	dopts.Lockfile = lockfile
 	dopts.GlobalCacheDir = resolveGlobalCacheDir(opts)
 	dopts.IncludeTests = opts.TestMode
+	dopts.Scanned = opts.scanned
 	pkgs, err := pkg.DiscoverWithOptions(dopts)
-	return pkgs, manifest, dopts.EntryPkg, err
+	return pkgs, manifest, dopts.EntryPkg, diag.WithCode(diag.Import, err)
 }
 
 // stdDirFor is the std a build uses: the one opts name, or else the one findStdDir finds.
@@ -228,17 +270,17 @@ type checkedPackage struct {
 	iface        *pkg.Interface
 	usesUnsafe   bool
 	unsafeReason string
-	warnings     string
+	warnings     []diag.Message
 }
 
 // checkPackage parses, type-checks and borrow-checks a package against the interfaces of its imports, which
 // ifaces must already hold. Both `aster check` and `aster build` go through here, so they report the same errors.
 func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Interface) (*checkedPackage, error) {
-	diags := &diag.Bag{}
+	diags := &diag.Bag{Stage: diag.Syntax}
 	toks := lexer.Scan(src.file, diags)
 	astFile := parser.Parse(src.file.ID, toks, diags)
 	if diags.HasErrors() {
-		return nil, errors.New(diags.FormatErrors(src.fs))
+		return nil, diags.Err(src.fs)
 	}
 	usesUnsafe, unsafeReason := detectUnsafe(p, astFile, src.fs)
 
@@ -252,13 +294,15 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 		}
 		imports[pkg.ImportAlias(dep)] = ifaces[dep]
 	}
+	diags.Stage = diag.Type
 	checked := types.CheckWithImports(p.ImportPath, astFile, imports, src.fs, diags)
 	if diags.HasErrors() {
-		return nil, &checkError{msg: diags.FormatErrors(src.fs), undefined: checked.UndefinedNames}
+		return nil, &checkError{err: diags.Err(src.fs), undefined: checked.UndefinedNames}
 	}
+	diags.Stage = diag.Ownership
 	drops := borrow.Check(checked, diags)
 	if diags.HasErrors() {
-		return nil, errors.New(diags.FormatErrors(src.fs))
+		return nil, diags.Err(src.fs)
 	}
 	iface := types.BuildInterface(p.ImportPath, checked, src.fs)
 	setDeps(iface, ifaces)
@@ -268,7 +312,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 		iface:        iface,
 		usesUnsafe:   usesUnsafe,
 		unsafeReason: unsafeReason,
-		warnings:     diags.FormatWarnings(src.fs),
+		warnings:     diags.Messages(src.fs, diag.SeverityWarning),
 	}, nil
 }
 
@@ -352,11 +396,12 @@ var (
 // checkError is a front-end diagnostic error that also carries any unresolved names from type checking,
 // so single-file checks can suggest the enclosing package directory without parsing diagnostic text.
 type checkError struct {
-	msg       string
+	err       *diag.Error
 	undefined []string
 }
 
-func (e *checkError) Error() string { return e.msg }
+func (e *checkError) Error() string { return e.err.Error() }
+func (e *checkError) Unwrap() error { return e.err }
 
 // withSiblingHint adds a note to an error about a name that another file in the same directory declares: the
 // file is part of a package, and has to be checked or built together with it.
@@ -387,11 +432,22 @@ func withSiblingHint(srcPath string, err error) error {
 			switch toks[i].Kind {
 			case lexer.KwFn, lexer.KwStruct, lexer.KwEnum, lexer.KwTrait, lexer.KwConst:
 				if name := toks[i+1].Text; toks[i+1].Kind == lexer.Ident && missing[name] {
-					return fmt.Errorf("%s\nnote: %q is declared in %s. To use the whole package, pass its directory: %s",
-						strings.TrimRight(err.Error(), "\n"), name, sib, dir)
+					return noteAbout(ce.err, name, fmt.Sprintf("%q is declared in %s. To use the whole package, pass its directory: %s", name, sib, dir))
 				}
 			}
 		}
 	}
 	return err
+}
+
+// noteAbout returns err with a note on the first of its messages that mentions name, or else on the last.
+func noteAbout(err *diag.Error, name, note string) error {
+	msgs := slices.Clone(err.Messages)
+	i := slices.IndexFunc(msgs, func(m diag.Message) bool { return strings.Contains(m.Text, strconv.Quote(name)) })
+	if i < 0 {
+		i = len(msgs) - 1
+	}
+	msgs[i].Notes = append(slices.Clone(msgs[i].Notes), note)
+	msgs[i].Rendered += "note: " + note + "\n"
+	return &diag.Error{Messages: msgs}
 }

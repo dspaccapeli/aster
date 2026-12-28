@@ -77,11 +77,11 @@ func (c *Checker) inTemplate(tm *Template, bindings map[string]*Type, f func()) 
 
 func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
 	if _, dup := c.templates[d.Name]; dup {
-		c.diags.Add(d.Span, "duplicate type %q", d.Name)
+		c.diags.Add(d.Span, "duplicate type %q", d.Name).WithCode(diag.DuplicateName)
 		return
 	}
 	if _, dup := c.checked.NamedTypes[d.Name]; dup {
-		c.diags.Add(d.Span, "duplicate type %q", d.Name)
+		c.diags.Add(d.Span, "duplicate type %q", d.Name).WithCode(diag.DuplicateName)
 		return
 	}
 	seen := map[string]bool{}
@@ -91,7 +91,7 @@ func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
 	}
 	for _, tp := range d.TypeParams {
 		if seen[tp.Name] {
-			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
+			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name).WithCode(diag.DuplicateName)
 		}
 		if len(tp.Bounds()) > 0 {
 			c.diags.Add(tp.Span, "trait bounds belong on impl blocks, not on %s %q", what, d.Name)
@@ -118,14 +118,14 @@ func (tm *Template) what() string {
 // parameters, as `Vec<T>` does inside a generic function.
 func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type {
 	if len(args) != len(tm.params) {
-		c.diags.Add(span, "%s %s expects %d type argument(s), got %d", tm.what(), tm.Name, len(tm.params), len(args))
+		c.diags.Add(span, "%s %s expects %d type argument(s), got %d", tm.what(), tm.Name, len(tm.params), len(args)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
 	names := make([]string, len(args))
 	generic := false
 	for i, a := range args {
 		if a.Kind == KindFnLent {
-			c.diags.Add(span, "%s is only lent for a call here, so it cannot be a type argument", a)
+			c.diags.Add(span, "%s is only lent for a call here, so it cannot be a type argument", a).WithCode(diag.BorrowEscapes)
 			return Invalid
 		}
 		if c.noSlice(a, span, "be a type argument") == Invalid {
@@ -186,7 +186,7 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	c.inTemplate(tm, bindings, func() {
 		for _, v := range c.file.Decls[tm.decl].Variants {
 			if seen[v.Name] {
-				c.diags.Add(v.Span, "duplicate variant %q in enum %q", v.Name, tm.Name)
+				c.diags.Add(v.Span, "duplicate variant %q in enum %q", v.Name, tm.Name).WithCode(diag.DuplicateName)
 				continue
 			}
 			seen[v.Name] = true
@@ -201,13 +201,13 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		}
 		for _, f := range c.file.Decls[tm.decl].Fields {
 			if seen[f.Name] {
-				c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, tm.Name)
+				c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, tm.Name).WithCode(diag.DuplicateName)
 				continue
 			}
 			seen[f.Name] = true
 			ft := c.resolveType(f.Type)
 			if ft.Kind == KindSlice {
-				c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, tm.Name)
+				c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, tm.Name).WithCode(diag.BorrowEscapes)
 			}
 			if !ft.IsCopy {
 				inst.IsCopy = false // Pair<i32> is @copy, Pair<str> is not
@@ -276,7 +276,7 @@ func (c *Checker) registerGeneric(tm *Template) {
 			if gi.Trait != nil {
 				what = gi.Trait.Name
 			}
-			c.diags.Add(gi.Span, "duplicate impl of %s for %s", what, tm.Name)
+			c.diags.Add(gi.Span, "duplicate impl of %s for %s", what, tm.Name).WithCode(diag.DuplicateName)
 			continue
 		}
 		traits[gi.Trait] = gi.Trait != nil
@@ -292,7 +292,7 @@ func (c *Checker) registerGeneric(tm *Template) {
 					if m.Borrow {
 						what = "borrow accessor"
 					}
-					c.diags.Add(m.Span, "duplicate %s on type %q", what, tm.Name)
+					c.diags.Add(m.Span, "duplicate %s on type %q", what, tm.Name).WithCode(diag.DuplicateName)
 				}
 				inherent[m.Name] = true
 			}
@@ -714,7 +714,7 @@ func (c *Checker) genericInstanceFor(tm *Template, e ast.Expr, expected *Type) *
 	if expected != nil && (expected.Kind == KindStruct || expected.Kind == KindEnum) && expected.InstArgs != nil && c.templateOf(expected) == tm {
 		return expected
 	}
-	c.diags.Add(e.Span, "cannot tell which %s<...> this builds: write %s<Type> { ... } or use it where the type is known (a typed let, a return, an argument)", tm.Name, tm.Name)
+	c.diags.Add(e.Span, "cannot tell which %s<...> this builds: write %s<Type> { ... } or use it where the type is known (a typed let, a return, an argument)", tm.Name, tm.Name).WithCode(diag.CannotInfer)
 	return Invalid
 }
 
@@ -748,7 +748,7 @@ func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *
 		if expected != nil && expected.Kind == KindPtr {
 			return expected
 		}
-		c.diags.Add(recv.Span, "cannot tell which Ptr<...> this makes: write Ptr<Type>.%s(...) or use it where the type is known (a typed let, a return, an argument)", name)
+		c.diags.Add(recv.Span, "cannot tell which Ptr<...> this makes: write Ptr<Type>.%s(...) or use it where the type is known (a typed let, a return, an argument)", name).WithCode(diag.CannotInfer)
 		return Invalid
 	}
 	if recv.Kind == ast.ExprIdent {

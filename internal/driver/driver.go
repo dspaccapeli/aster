@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -45,8 +44,10 @@ type Options struct {
 	// Tracer is the compiler's own program. A dev build starts it as `aster trace` to print a stack trace when it panics, and
 	// prints none if this is "".
 	Tracer string
-	// WarnWriter receives formatted compiler warnings for local project packages when non-nil.
-	WarnWriter io.Writer
+	// Warn is called with each of the compiler's warnings about the project's own packages, unless it is nil.
+	Warn func(diag.Message)
+
+	scanned map[string][]pkg.ImportRef // see pkg.DiscoverOptions
 }
 
 // BuildReport says what a build did and where its time went.
@@ -70,6 +71,9 @@ type BuildReport struct {
 	// Linked is false when the program was up to date and was not linked again.
 	Linked bool
 	Total  time.Duration
+
+	// Sources says where the files are that a panic names: see pkg.Package.SourceName.
+	Sources map[string]string
 }
 
 type pkgMeta struct {
@@ -81,13 +85,13 @@ type pkgMeta struct {
 	IsTest         bool              `json:"is_test,omitempty"`
 	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
 	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
-	Warnings       string            `json:"warnings,omitempty"`
+	Warnings       []diag.Message    `json:"warnings,omitempty"`
 	CInputs        *cInputs          `json:"c_inputs,omitempty"`
 }
 
 // identity is what a package's objects were built from: its sources, its dependencies' interfaces and the toolchain.
 func (m pkgMeta) identity() string {
-	m.Warnings = ""           // Diagnostics are output, not inputs to the linker.
+	m.Warnings = nil          // Diagnostics are output, not inputs to the linker.
 	b, err := json.Marshal(m) // deterministic: struct fields in order, map keys sorted
 	if err != nil {
 		panic(err)
@@ -384,9 +388,14 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	var objFiles []linkInput
 	var jobs []compileJob
 	var metas []pendingMeta
-	report := &BuildReport{Profile: ccCfg.Describe()}
+	report := &BuildReport{Profile: ccCfg.Describe(), Sources: make(map[string]string)}
 
 	for i, p := range pkgs {
+		for _, file := range slices.Concat(p.Files, p.CFiles) {
+			if abs, err := filepath.Abs(file); err == nil {
+				report.Sources[p.SourceName(file)] = abs
+			}
+		}
 		isMain := p.ImportPath == entryPkg
 		prebuilt := p.Immutable && !isMain && !opts.DebugStd
 		stem := codegen.SanitizePkgName(p.ImportPath)
@@ -484,7 +493,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 					ifaceHashes[p.ImportPath] = meta.IfaceHash
 					objFiles = appendPkgObjects(objFiles, meta.identity(), objPath, cObjPaths)
 					report.Cached = append(report.Cached, p.ImportPath)
-					writeWarnings(opts.WarnWriter, p, meta.Warnings)
+					reportWarnings(opts.Warn, p, meta.Warnings)
 					continue
 				}
 			}
@@ -502,7 +511,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
 		}
-		writeWarnings(opts.WarnWriter, p, cp.warnings)
+		reportWarnings(opts.Warn, p, cp.warnings)
 
 		for _, t := range cp.iface.Templates {
 			for i := range t.Source {
@@ -661,7 +670,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		for i, err := range errs {
 			if err != nil {
 				if firstErr == nil {
-					firstErr = libs.withInstallHint(ccCfg, errorAt(err, compiled, toolchainSrc.found), withHeaderHint)
+					firstErr = diag.WithCode(diag.CCompiler, libs.withInstallHint(ccCfg, errorAt(err, compiled, toolchainSrc.found), withHeaderHint))
 				}
 				if jobs[i].pkgIdx >= 0 {
 					pkgFailed[jobs[i].pkgIdx] = true
@@ -726,7 +735,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	}
 	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, libFlags, outBin)
 	if err != nil {
-		return nil, libs.withInstallHint(ccCfg, err, withLinkHint)
+		return nil, diag.WithCode(diag.Linker, libs.withInstallHint(ccCfg, err, withLinkHint))
 	}
 	report.Link, report.Linked = time.Since(linkStart), linked
 	report.OutputBin = outBin

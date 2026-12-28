@@ -33,7 +33,7 @@ func TestStageBook(t *testing.T) {
 		t.Fatal(err)
 	}
 	for page, heading := range map[string]string{
-		"std.md": "# Standard library", "spec.md": "# Aster", "principles.md": "# Aster: Principles",
+		"std.md": "# Standard library", "spec.md": "# Aster", "json.md": "# JSON output", "principles.md": "# Aster: Principles",
 	} {
 		text, err := os.ReadFile(filepath.Join(staged, "src", "reference", page))
 		if err != nil {

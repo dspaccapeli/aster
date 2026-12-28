@@ -74,11 +74,11 @@ func (c *Checker) inferVariant(tm *Template, name string, arg ast.ExprID, span d
 	c.registerGeneric(tm)
 	v, _ := tm.Self.VariantByName(name)
 	if v == nil {
-		c.diags.Add(span, "enum %s has no variant %q", tm.Name, name)
+		c.diags.Add(span, "enum %s has no variant %q", tm.Name, name).WithCode(diag.NoSuchMember)
 		return Invalid
 	}
 	if v.Payload == nil || arg == ast.NoExpr {
-		c.diags.Add(span, "cannot tell which %s<...> this builds: write %s<Type>.%s or use it where the type is known (a typed let, a return, an argument)", tm.Name, tm.Name, name)
+		c.diags.Add(span, "cannot tell which %s<...> this builds: write %s<Type>.%s or use it where the type is known (a typed let, a return, an argument)", tm.Name, tm.Name, name).WithCode(diag.CannotInfer)
 		return Invalid
 	}
 	got := c.checkExpr(arg, nil)
@@ -87,12 +87,12 @@ func (c *Checker) inferVariant(tm *Template, name string, arg ast.ExprID, span d
 	}
 	bindings := make([]*Type, len(tm.params))
 	if !c.unify(v.Payload, got, bindings) {
-		c.diags.Add(c.file.Exprs[arg].Span, "variant %s.%s payload expects %s, got %s", tm.Name, name, v.Payload, got)
+		c.diags.Add(c.file.Exprs[arg].Span, "variant %s.%s payload expects %s, got %s", tm.Name, name, v.Payload, got).WithCode(diag.TypeMismatch)
 		return Invalid
 	}
 	for _, b := range bindings {
 		if b == nil {
-			c.diags.Add(span, "cannot tell which %s<...> this builds: write %s<Type>.%s(...)", tm.Name, tm.Name, name)
+			c.diags.Add(span, "cannot tell which %s<...> this builds: write %s<Type>.%s(...)", tm.Name, tm.Name, name).WithCode(diag.CannotInfer)
 			return Invalid
 		}
 	}
@@ -148,7 +148,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 					c.checked.CaptureIdents[eid] = cp
 				}
 				if t.Kind == KindFnLent && !opts.lentOK {
-					c.diags.Add(e.Span, "%q is only lent to this function for the call: it can be called or passed on as an argument, but not stored, returned, copied or replaced; to keep a callable, take it with `sink %s: %s`", e.Text, e.Text, t)
+					c.diags.Add(e.Span, "%q is only lent to this function for the call: it can be called or passed on as an argument, but not stored, returned, copied or replaced; to keep a callable, take it with `sink %s: %s`", e.Text, e.Text, t).WithCode(diag.BorrowEscapes)
 					t = Invalid
 				}
 			}
@@ -158,7 +158,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			t = c.namedFn(eid, e, sig, expected)
 		} else {
 			c.recordUndefined(e.Text)
-			c.diags.Add(e.Span, "undefined identifier %q", e.Text)
+			c.diags.Add(e.Span, "undefined identifier %q", e.Text).WithCode(diag.UndefinedName)
 			t = Invalid
 		}
 
@@ -168,7 +168,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		if e.Pkg != "" {
 			ip, hasPkg := c.lookupImport(e.Pkg)
 			if !hasPkg {
-				c.diags.Add(e.Span, "unknown imported package %q", e.Pkg)
+				c.diags.Add(e.Span, "unknown imported package %q", e.Pkg).WithCode(diag.UndefinedName)
 				t = Invalid
 				break
 			}
@@ -178,7 +178,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 					break
 				}
 			} else if st, ok = ip.types[e.Text]; !ok || st.Kind != KindStruct {
-				c.diags.Add(e.Span, "struct %q is not exported by package %q", e.Text, e.Pkg)
+				c.diags.Add(e.Span, "struct %q is not exported by package %q", e.Text, e.Pkg).WithCode(diag.NotExported)
 				t = Invalid
 				break
 			}
@@ -193,7 +193,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			st, ok = c.lookupNamedType(e.Text)
 			if !ok || st.Kind != KindStruct {
 				c.recordUndefined(e.Text)
-				c.diags.Add(e.Span, "unknown struct %q", e.Text)
+				c.diags.Add(e.Span, "unknown struct %q", e.Text).WithCode(diag.UndefinedName)
 				t = Invalid
 				break
 			}
@@ -201,22 +201,22 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		seen := make(map[string]bool)
 		for _, fi := range e.Fields {
 			if seen[fi.Name] {
-				c.diags.Add(fi.Span, "duplicate field %q in struct literal %s", fi.Name, st.Name)
+				c.diags.Add(fi.Span, "duplicate field %q in struct literal %s", fi.Name, st.Name).WithCode(diag.DuplicateName)
 				continue
 			}
 			seen[fi.Name] = true
 			fInfo, _ := st.FieldByName(fi.Name)
 			if fInfo == nil {
-				c.diags.Add(fi.Span, "struct %s has no field %q", st.Name, fi.Name)
+				c.diags.Add(fi.Span, "struct %s has no field %q", st.Name, fi.Name).WithCode(diag.NoSuchMember)
 				c.checkExpr(fi.Expr, nil)
 				continue
 			}
 			if !c.fieldVisible(st, fInfo) {
-				c.diags.Add(fi.Span, "field %q of struct %s.%s is private", fi.Name, c.declaringPkg(st), st.BaseName)
+				c.diags.Add(fi.Span, "field %q of struct %s.%s is private", fi.Name, c.declaringPkg(st), st.BaseName).WithCode(diag.NotExported)
 			}
 			vt := c.checkExpr(fi.Expr, fInfo.Type)
 			if vt != Invalid && fInfo.Type != Invalid && vt != fInfo.Type {
-				c.diags.Add(fi.Span, "field %q expects %s, got %s", fi.Name, fInfo.Type, vt)
+				c.diags.Add(fi.Span, "field %q expects %s, got %s", fi.Name, fInfo.Type, vt).WithCode(diag.TypeMismatch)
 			}
 		}
 		var defaulted []FieldDefault
@@ -227,11 +227,11 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			}
 			if !c.fieldVisible(st, fInfo) {
 				// Also if it has a default: whoever may leave a private field out can make a value that its package did not.
-				c.diags.Add(e.Span, "missing field %q in struct literal %s: it is private, so only package %s can write this literal", fInfo.Name, st.Name, c.declaringPkg(st))
+				c.diags.Add(e.Span, "missing field %q in struct literal %s: it is private, so only package %s can write this literal", fInfo.Name, st.Name, c.declaringPkg(st)).WithCode(diag.MissingField)
 			} else if v := c.fieldDefault(st, fInfo); v != nil {
 				defaulted = append(defaulted, FieldDefault{Name: fInfo.Name, Type: fInfo.Type, Value: v})
 			} else {
-				c.diags.Add(e.Span, "missing field %q in struct literal %s", fInfo.Name, st.Name)
+				c.diags.Add(e.Span, "missing field %q in struct literal %s", fInfo.Name, st.Name).WithCode(diag.MissingField)
 			}
 		}
 		if defaulted != nil {
@@ -242,12 +242,12 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 	case ast.ExprSliceLit:
 		if expected != nil && expected.Kind == KindArray {
 			if int64(len(e.Args)) != expected.ArrayLen {
-				c.diags.Add(e.Span, "array literal has %d element(s), expected %d for %s", len(e.Args), expected.ArrayLen, expected)
+				c.diags.Add(e.Span, "array literal has %d element(s), expected %d for %s", len(e.Args), expected.ArrayLen, expected).WithCode(diag.TypeMismatch)
 			}
 			for _, a := range e.Args {
 				at := c.checkExpr(a, expected.Elem)
 				if at != Invalid && expected.Elem != Invalid && at != expected.Elem {
-					c.diags.Add(c.file.Exprs[a].Span, "array element has type %s, expected %s", at, expected.Elem)
+					c.diags.Add(c.file.Exprs[a].Span, "array element has type %s, expected %s", at, expected.Elem).WithCode(diag.TypeMismatch)
 				}
 			}
 			t = expected
@@ -259,7 +259,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		}
 		if len(e.Args) == 0 {
 			if elemT == nil {
-				c.diags.Add(e.Span, "cannot infer element type of empty slice literal")
+				c.diags.Add(e.Span, "cannot infer element type of empty slice literal").WithCode(diag.CannotInfer)
 				t = Invalid
 				break
 			}
@@ -271,7 +271,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			if elemT == nil && at != Invalid {
 				elemT = at
 			} else if elemT != nil && at != Invalid && at != elemT {
-				c.diags.Add(c.file.Exprs[a].Span, "slice element has type %s, expected %s", at, elemT)
+				c.diags.Add(c.file.Exprs[a].Span, "slice element has type %s, expected %s", at, elemT).WithCode(diag.TypeMismatch)
 			}
 		}
 		if elemT == nil {
@@ -312,12 +312,12 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			}
 			v, vIdx := enumT.VariantByName(e.Text)
 			if v == nil {
-				c.diags.Add(e.Span, "enum %s has no variant %q", enumT, e.Text)
+				c.diags.Add(e.Span, "enum %s has no variant %q", enumT, e.Text).WithCode(diag.NoSuchMember)
 				t = Invalid
 				break
 			}
 			if v.Payload != nil {
-				c.diags.Add(e.Span, "variant %s.%s requires a payload of type %s", enumT, v.Name, v.Payload)
+				c.diags.Add(e.Span, "variant %s.%s requires a payload of type %s", enumT, v.Name, v.Payload).WithCode(diag.TypeMismatch)
 				t = Invalid
 				break
 			}
@@ -338,7 +338,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 						t = c.namedFn(eid, e, sig, expected)
 						break
 					}
-					c.diags.Add(e.Span, "package %q exports no constant or plain function %q", lhs.Text, e.Text)
+					c.diags.Add(e.Span, "package %q exports no constant or plain function %q", lhs.Text, e.Text).WithCode(diag.NotExported)
 					t = Invalid
 					break
 				}
@@ -357,12 +357,12 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		}
 		fInfo, _ := recvT.FieldByName(e.Text)
 		if fInfo == nil {
-			c.diags.Add(e.Span, "struct %s has no field %q", recvT, e.Text)
+			c.diags.Add(e.Span, "struct %s has no field %q", recvT, e.Text).WithCode(diag.NoSuchMember)
 			t = Invalid
 			break
 		}
 		if !c.fieldVisible(recvT, fInfo) {
-			c.diags.Add(e.Span, "field %q of struct %s.%s is private", e.Text, c.declaringPkg(recvT), recvT.BaseName)
+			c.diags.Add(e.Span, "field %q of struct %s.%s is private", e.Text, c.declaringPkg(recvT), recvT.BaseName).WithCode(diag.NotExported)
 		}
 		t = fInfo.Type
 
@@ -372,11 +372,11 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			rng := c.file.Exprs[e.RHS]
 			loT := c.checkExpr(rng.LHS, Usize)
 			if loT != Invalid && !loT.IsInt() {
-				c.diags.Add(c.file.Exprs[rng.LHS].Span, "range start must be integer type, got %s", loT)
+				c.diags.Add(c.file.Exprs[rng.LHS].Span, "range start must be integer type, got %s", loT).WithCode(diag.TypeMismatch)
 			}
 			hiT := c.checkExpr(rng.RHS, Usize)
 			if hiT != Invalid && !hiT.IsInt() {
-				c.diags.Add(c.file.Exprs[rng.RHS].Span, "range end must be integer type, got %s", hiT)
+				c.diags.Add(c.file.Exprs[rng.RHS].Span, "range end must be integer type, got %s", hiT).WithCode(diag.TypeMismatch)
 			}
 			if recvT == Invalid {
 				t = Invalid
@@ -396,7 +396,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			c.requireUnsafe(sig, e.Span)
 			idxT := c.checkExpr(e.RHS, sig.Params[1].Type)
 			if idxT != Invalid && idxT != sig.Params[1].Type {
-				c.diags.Add(c.file.Exprs[e.RHS].Span, "index of %s must be %s, got %s", recvT, sig.Params[1].Type, idxT)
+				c.diags.Add(c.file.Exprs[e.RHS].Span, "index of %s must be %s, got %s", recvT, sig.Params[1].Type, idxT).WithCode(diag.TypeMismatch)
 			}
 			c.checked.BorrowIndex[eid] = sig
 			t = sig.PlaceType
@@ -404,7 +404,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		}
 		idxT := c.checkExpr(e.RHS, Usize)
 		if idxT != Invalid && !idxT.IsInt() {
-			c.diags.Add(c.file.Exprs[e.RHS].Span, "index must be integer type, got %s", idxT)
+			c.diags.Add(c.file.Exprs[e.RHS].Span, "index must be integer type, got %s", idxT).WithCode(diag.TypeMismatch)
 		}
 		if recvT == Invalid {
 			t = Invalid
@@ -426,20 +426,20 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		switch {
 		case opT.IsOption:
 			if !c.curFn.Return.IsOption {
-				c.diags.Add(e.Span, "operator '?' on %s requires enclosing function to return Option<...>, got %s", opT, c.curFn.Return)
+				c.diags.Add(e.Span, "operator '?' on %s requires enclosing function to return Option<...>, got %s", opT, c.curFn.Return).WithCode(diag.TypeMismatch)
 				t = Invalid
 			} else {
 				t = opT.Elem
 			}
 		case opT.IsResult:
 			if !c.curFn.Return.IsResult || c.curFn.Return.ErrType != opT.ErrType {
-				c.diags.Add(e.Span, "operator '?' on %s requires enclosing function to return Result<..., %s>, got %s", opT, opT.ErrType, c.curFn.Return)
+				c.diags.Add(e.Span, "operator '?' on %s requires enclosing function to return Result<..., %s>, got %s", opT, opT.ErrType, c.curFn.Return).WithCode(diag.TypeMismatch)
 				t = Invalid
 			} else {
 				t = opT.Elem
 			}
 		default:
-			c.diags.Add(e.Span, "operator '?' requires Option or Result, got %s", opT)
+			c.diags.Add(e.Span, "operator '?' requires Option or Result, got %s", opT).WithCode(diag.TypeMismatch)
 			t = Invalid
 		}
 
@@ -454,12 +454,12 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			t = dstT // the variant's position, counted from 0
 			break
 		} else if srcT.Kind == KindEnum && dstT.IsInt() {
-			c.diags.Add(e.Span, "cannot cast from %s to %s: only an enum without payloads is a number, and its variant %s has one", srcT, dstT, v)
+			c.diags.Add(e.Span, "cannot cast from %s to %s: only an enum without payloads is a number, and its variant %s has one", srcT, dstT, v).WithCode(diag.TypeMismatch)
 			t = Invalid
 			break
 		}
 		if (!srcT.IsNumeric() && srcT != Bool) || !dstT.IsNumeric() {
-			c.diags.Add(e.Span, "cannot cast from %s to %s", srcT, dstT)
+			c.diags.Add(e.Span, "cannot cast from %s to %s", srcT, dstT).WithCode(diag.TypeMismatch)
 			t = Invalid
 			break
 		}
@@ -469,7 +469,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		lt := c.checkExpr(e.LHS, nil)
 		rt := c.checkExpr(e.RHS, lt)
 		if lt != Invalid && rt != Invalid && (!lt.IsInt() || lt != rt) {
-			c.diags.Add(e.Span, "range requires matching integer bounds, got %s and %s", lt, rt)
+			c.diags.Add(e.Span, "range requires matching integer bounds, got %s and %s", lt, rt).WithCode(diag.TypeMismatch)
 		}
 		t = lt
 
@@ -487,21 +487,21 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		switch e.Op {
 		case lexer.Minus:
 			if !opType.IsNumeric() {
-				c.diags.Add(e.Span, "unary '-' requires a number, got %s", opType)
+				c.diags.Add(e.Span, "unary '-' requires a number, got %s", opType).WithCode(diag.TypeMismatch)
 				t = Invalid
 			} else {
 				t = opType
 			}
 		case lexer.Caret:
 			if !opType.IsInt() {
-				c.diags.Add(e.Span, "unary '^' requires integer type, got %s", opType)
+				c.diags.Add(e.Span, "unary '^' requires integer type, got %s", opType).WithCode(diag.TypeMismatch)
 				t = Invalid
 			} else {
 				t = opType
 			}
 		case lexer.Bang:
 			if opType != Bool {
-				c.diags.Add(e.Span, "unary '!' requires bool, got %s", opType)
+				c.diags.Add(e.Span, "unary '!' requires bool, got %s", opType).WithCode(diag.TypeMismatch)
 				t = Invalid
 			} else {
 				t = Bool
@@ -556,7 +556,7 @@ func (c *Checker) noSlice(t *Type, span diag.Span, where string) *Type {
 	if t == nil || t.Kind != KindSlice {
 		return t
 	}
-	c.diags.Add(span, "%s cannot %s: a slice is a borrowed view, which can only be used or passed to a call", t, where)
+	c.diags.Add(span, "%s cannot %s: a slice is a borrowed view, which can only be used or passed to a call", t, where).WithCode(diag.BorrowEscapes)
 	return Invalid
 }
 
@@ -575,7 +575,7 @@ func (c *Checker) checkNotKept(value ast.ExprID, t *Type) {
 	}
 	e := c.file.Exprs[value]
 	if e.Kind != ast.ExprSliceLit {
-		c.diags.Add(e.Span, "a slice cannot be kept in a variable: it is a borrowed view, which can only be used or passed to a call; use the original, or copy the elements with `vec.from(...)`")
+		c.diags.Add(e.Span, "a slice cannot be kept in a variable: it is a borrowed view, which can only be used or passed to a call; use the original, or copy the elements with `vec.from(...)`").WithCode(diag.BorrowEscapes)
 		return
 	}
 	keep := "write `vec.from([...])`"
@@ -584,5 +584,5 @@ func (c *Checker) checkNotKept(value ast.ExprID, t *Type) {
 	} else if ok, _ := c.has(t.Elem, c.builtinTraits["Clone"]); !ok {
 		keep = fmt.Sprintf("start with `vec.Vec<%s>.new()` and add each with `.with(x)`", t.Elem)
 	}
-	c.diags.Add(e.Span, "a slice literal cannot be kept in a variable: it only lends its elements, to the call it is written in; to keep them, %s (std/vec)", keep)
+	c.diags.Add(e.Span, "a slice literal cannot be kept in a variable: it only lends its elements, to the call it is written in; to keep them, %s (std/vec)", keep).WithCode(diag.BorrowEscapes)
 }

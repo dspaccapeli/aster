@@ -80,6 +80,8 @@ type DiscoverOptions struct {
 	Lockfile       *Lockfile
 	GlobalCacheDir string
 	IncludeTests   bool // include *_test.aster files in the entry package
+	// Scanned keeps the imports of the files that were read, for the next call with the same map. It may be nil.
+	Scanned map[string][]ImportRef
 }
 
 // Discover walks the package dependency graph starting at entryPkg, rejects import cycles,
@@ -351,11 +353,18 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		impSet := make(map[string]bool)
 		var imports []string
 		for _, fpath := range files {
-			src, err := os.ReadFile(fpath)
-			if err != nil {
-				return err
+			refs, scanned := opts.Scanned[fpath]
+			if !scanned {
+				src, err := os.ReadFile(fpath)
+				if err != nil {
+					return err
+				}
+				refs = ScanImports(fpath, src)
+				if opts.Scanned != nil {
+					opts.Scanned[fpath] = refs
+				}
 			}
-			for _, ref := range ScanImports(fpath, src) {
+			for _, ref := range refs {
 				imp := ref.Path
 				if !impSet[imp] {
 					if _, err := resolveDir(imp); err != nil && state[imp] == 0 && imp != opts.EntryPkg {
@@ -423,9 +432,9 @@ type ImportRef struct {
 }
 
 func (r ImportRef) errorf(format string, args ...any) error {
-	diags := &diag.Bag{}
+	diags := &diag.Bag{Stage: diag.Import}
 	diags.Add(r.span, format, args...)
-	return errors.New(diags.Format(r.fs))
+	return diags.Err(r.fs)
 }
 
 // ScanImports extracts the leading `import "..."` lines of a source file using the lexer.
