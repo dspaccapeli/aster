@@ -499,7 +499,7 @@ func findLocalTypeInScope(cf *types.CheckedFile, name string, off int) *types.Ty
 }
 
 func findLocalTypeDeclID(file *ast.File, name string, off int) (ast.DeclID, bool) {
-	var best ast.DeclID = ast.NoDecl
+	best := ast.NoDecl
 	var found bool
 
 	var walkStmt func(sid ast.StmtID)
