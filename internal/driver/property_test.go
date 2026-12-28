@@ -14,64 +14,41 @@ func TestFailureKind(t *testing.T) {
 	t.Parallel()
 	fallbackErr := errors.New("exit status 1")
 	cases := []struct {
-		name string
-		out  string
-		err  error
-		want string
+		name   string
+		out    string
+		report []reportPart
+		err    error
+		want   string
 	}{
 		{
-			name: "simple panic",
-			out:  "panic at app/main.aster:42: division by zero\n",
-			err:  fallbackErr,
-			want: "app/main.aster:42",
+			name:   "simple panic",
+			report: []reportPart{{"panic", "division by zero", "app/main.aster:42"}},
+			err:    fallbackErr,
+			want:   "app/main.aster:42",
 		},
 		{
-			name: "property is false",
-			out:  "panic at std/test/property.aster:88: the property is false\n  in app/prop_test.aster:12\n",
-			err:  fallbackErr,
-			want: "false",
+			name:   "property is false",
+			report: []reportPart{{"panic", "the property is false", "std/test/property.aster:88\x00app/prop_test.aster:12"}},
+			err:    fallbackErr,
+			want:   "false",
 		},
 		{
-			name: "panic with user caller line",
-			out:  "panic at app/helper.aster:10: index out of bounds\n  in app/main.aster:25\n",
-			err:  fallbackErr,
-			want: "app/main.aster:25",
+			name:   "panic with user caller line",
+			report: []reportPart{{"panic", "index out of bounds", "app/helper.aster:10\x00app/main.aster:25"}},
+			err:    fallbackErr,
+			want:   "app/main.aster:25",
 		},
 		{
-			name: "panic with std caller line",
-			out:  "panic at app/main.aster:14: unwrap on None\n  in std/core/option.aster:33\n",
-			err:  fallbackErr,
-			want: "app/main.aster:14 in std/core/option.aster:33",
+			name:   "panic with std caller line",
+			report: []reportPart{{"panic", "unwrap on None", "app/main.aster:14\x00std/core/option.aster:33"}},
+			err:    fallbackErr,
+			want:   "app/main.aster:14 in std/core/option.aster:33",
 		},
 		{
-			name: "panic with dependency caller line",
-			out:  "panic at app/main.aster:14: bad input\n  in @dep/lib.aster:7\n",
-			err:  fallbackErr,
-			want: "app/main.aster:14 in @dep/lib.aster:7",
-		},
-		{
-			name: "multiple panics uses last",
-			out:  "panic at a.aster:1: first\nlog line\npanic at b.aster:99: second\n",
-			err:  fallbackErr,
-			want: "b.aster:99",
-		},
-		{
-			name: "multiple in lines uses last",
-			out:  "panic at a.aster:1: boom\n  in mid.aster:2\n  in leaf.aster:3\n",
-			err:  fallbackErr,
-			want: "leaf.aster:3",
-		},
-		{
-			name: "panic path with colons",
-			out:  `panic at C:\src\main.aster:12: key: 99: bad value` + "\n",
-			err:  fallbackErr,
-			want: `C:\src\main.aster:12`,
-		},
-		{
-			name: "panic line with non-digit colon before real line",
-			out:  "panic at a:bc: d:7: oops\n",
-			err:  fallbackErr,
-			want: "a:bc: d:7",
+			name:   "panic with dependency caller line",
+			report: []reportPart{{"panic", "bad input", "app/main.aster:14\x00@dep/lib.aster:7"}},
+			err:    fallbackErr,
+			want:   "app/main.aster:14 in @dep/lib.aster:7",
 		},
 		{
 			name: "asan summary",
@@ -99,7 +76,7 @@ func TestFailureKind(t *testing.T) {
 		},
 		{
 			name: "no panic or summary falls back to err",
-			out:  "segmentation fault\n",
+			out:  "panic at a.aster:1: written by the test\n",
 			err:  errors.New("signal: segmentation fault"),
 			want: "signal: segmentation fault",
 		},
@@ -107,7 +84,8 @@ func TestFailureKind(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := failureKind(tc.out, tc.err); got != tc.want {
+			run := testRun{out: tc.out, err: tc.err, report: tc.report}
+			if got := run.failureKind(); got != tc.want {
 				t.Errorf("failureKind() = %q, want %q", got, tc.want)
 			}
 		})

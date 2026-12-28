@@ -50,7 +50,7 @@ func runTest(binPath, name, record string, timeout, shrink time.Duration) TestCa
 			run, res.Counterexample = shrinkFailure(binPath, name, record, rec, run, timeout, shrink)
 		}
 		res.Assertion = run.assertion()
-		res.Panic = parsePanic(run.out)
+		res.Panic = run.panicDetails()
 	}
 	res.Duration = time.Since(start)
 	res.Output = run.out
@@ -81,13 +81,13 @@ func runTestProcess(binPath, name, record string, timeout time.Duration, env ...
 func shrinkFailure(binPath, name, record string, rec []uint64, first testRun, timeout, shrink time.Duration) (testRun, *Counterexample) {
 	check, best := rec[recCheck], madeChoices(rec)
 	found := &Counterexample{Run: int(rec[recRun])}
-	want := failureKind(first.out, first.err)
+	want := first.failureKind()
 	again := func(mode, attempt uint64, timeout time.Duration) testRun {
 		if err := writeRecord(record, mode, check, attempt, best); err != nil {
 			return testRun{}
 		}
 		if mode == modeShrink {
-			return runTestProcess(binPath, name, record, timeout, "ASTER_TRACE=0", "ASTER_TEST_REPORT=") // its output is not shown
+			return runTestProcess(binPath, name, record, timeout, "ASTER_TRACE=0") // its output is not shown
 		}
 		return runTestProcess(binPath, name, record, timeout)
 	}
@@ -100,7 +100,7 @@ func shrinkFailure(binPath, name, record string, rec []uint64, first testRun, ti
 		if run.timedOut || run.err == nil || !ok || rec[recActive] != 1 {
 			break
 		}
-		if failureKind(run.out, run.err) == want {
+		if run.failureKind() == want {
 			best, attempt = madeChoices(rec), 0
 		} else {
 			attempt = rec[recAttempt] + 1 // another mistake than the one to report
@@ -130,103 +130,28 @@ func shrinkFailure(binPath, name, record string, rec []uint64, first testRun, ti
 
 // failureKind tells apart the ways a test can fail, without the values that a message has: by the line of the program where it
 // panicked, or else by what the sanitizer or the system says.
-func failureKind(out string, err error) string {
-	if place, msg, ok := lastPanicPlace(out); ok {
-		if strings.HasPrefix(msg, "the property is false\n") { // std/test/property.aster says so at several lines
+func (r testRun) failureKind() string {
+	if p := r.panicDetails(); p != nil {
+		if p.Message == "the property is false" { // std/test/property.aster says so at several lines
 			return "false"
 		}
-		in, hasIn := lastPanicIn(msg)
-		if !hasIn {
-			return place
+		if p.In == nil {
+			return fmt.Sprintf("%s:%d", p.At.File, p.At.Line)
 		}
-		if strings.HasPrefix(in, "std/") || strings.HasPrefix(in, "@") {
-			return place + " in " + in // each call of a library's function, such as unwrap, can be a mistake of its own
+		in := fmt.Sprintf("%s:%d", p.In.File, p.In.Line)
+		if strings.HasPrefix(p.In.File, "std/") || strings.HasPrefix(p.In.File, "@") {
+			return fmt.Sprintf("%s:%d in %s", p.At.File, p.At.Line, in)
 		}
-		return in // the same mistake, whichever call led there
+		return in
 	}
-	if s := firstSanSummary(out); s != "" {
+	if s := firstSanSummary(r.out); s != "" {
 		return s
 	}
-	return fmt.Sprint(err)
-}
-
-func isDigits(s string) bool {
-	if len(s) == 0 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			return false
-		}
-	}
-	return true
+	return fmt.Sprint(r.err)
 }
 
 func isASCIIWhitespace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
-}
-
-// parsePanicLine matches a line of the form "panic at <file>:<line>: <msg>" and returns
-// "<file>:<line>" and the index in line where <msg> starts.
-func parsePanicLine(line string) (place string, msgStart int, ok bool) {
-	const prefix = "panic at "
-	if !strings.HasPrefix(line, prefix) {
-		return "", 0, false
-	}
-	rest := line[len(prefix):]
-	for search := 0; ; {
-		sep := strings.Index(rest[search:], ": ")
-		if sep < 0 {
-			return "", 0, false
-		}
-		sep += search
-		cand := rest[:sep]
-		if colon := strings.LastIndexByte(cand, ':'); colon >= 0 && isDigits(cand[colon+1:]) {
-			return cand, len(prefix) + sep + 2, true
-		}
-		search = sep + 2
-	}
-}
-
-func lastPanicPlace(out string) (place, msg string, ok bool) {
-	for start := 0; start <= len(out); {
-		end := strings.IndexByte(out[start:], '\n')
-		var line string
-		var next int
-		if end < 0 {
-			line = out[start:]
-			next = len(out) + 1
-		} else {
-			line = out[start : start+end]
-			next = start + end + 1
-		}
-		if p, off, matched := parsePanicLine(line); matched {
-			place = p
-			msg = out[start+off:]
-			ok = true
-		}
-		start = next
-	}
-	return place, msg, ok
-}
-
-// lastPanicIn finds the last "  in <file>:<line>" line in msg (the line after the panic message,
-// if the first one names a call).
-func lastPanicIn(msg string) (string, bool) {
-	const prefix = "  in "
-	var last string
-	found := false
-	for line := range strings.SplitSeq(msg, "\n") {
-		if !strings.HasPrefix(line, prefix) {
-			continue
-		}
-		cand := line[len(prefix):]
-		if colon := strings.LastIndexByte(cand, ':'); colon >= 0 && isDigits(cand[colon+1:]) {
-			last = cand
-			found = true
-		}
-	}
-	return last, found
 }
 
 // firstSanSummary finds the first "SUMMARY: <tool> <kind>" prefix in sanitizer output.

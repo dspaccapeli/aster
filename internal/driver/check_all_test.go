@@ -106,6 +106,27 @@ func TestCheckPackages(t *testing.T) {
 			notChecked: []string{"app"},
 		},
 		{
+			name: "an import cycle blocks its importers",
+			files: map[string]string{
+				"app/main.aster": "import \"a\"\nfn main() {}\n",
+				"a/a.aster":      "import \"b\"\npub fn a() {}\n",
+				"b/b.aster":      "import \"a\"\npub fn b() {}\n",
+				"ok/ok.aster":    "fn f() { let x = 1 }\n",
+			},
+			diags:      []string{"- import", "- import", "ok/ok.aster:1 unused-variable"},
+			notChecked: []string{"app"},
+		},
+		{
+			name:  "an imported package with only test files",
+			tests: true,
+			files: map[string]string{
+				"app/main.aster":       "import \"only\"\nfn main() {}\n",
+				"only/only_test.aster": "@test\nfn works() {}\n",
+			},
+			diags:      []string{"- import"},
+			notChecked: []string{"app"},
+		},
+		{
 			name:  "other people's packages are left out",
 			files: map[string]string{"app/main.aster": "fn main() {}\n", "vendor/@a/b/b.aster": "nonsense", ".hidden/x.aster": "nonsense"},
 		},

@@ -55,38 +55,36 @@ func (p *Panic) locate(sources map[string]string) {
 	}
 }
 
-// parsePanic finds the last panic in a test's output, or returns nil. After the message comes the place in the function that
-// was called, if that is known, and then a stack trace, if there is one.
-func parsePanic(out string) *Panic {
-	place, msg, ok := lastPanicPlace(out)
-	if !ok {
-		return nil
-	}
-	p := &Panic{At: parsePlace(place)}
-	var lines []string
-	for line := range strings.SplitSeq(msg, "\n") {
-		if in, ok := lastPanicIn(line); ok {
-			at := parsePlace(in)
-			p.In = &at
-			break
-		}
-		if line == "called from:" {
-			break
-		}
-		lines = append(lines, line)
-	}
-	p.Message = strings.TrimRight(strings.Join(lines, "\n"), "\n")
-	return p
-}
-
-// parsePlace takes apart file:line.
-func parsePlace(s string) Place {
+// parsePlace takes apart file:line. A file name may itself contain colons.
+func parsePlace(s string) (Place, bool) {
 	colon := strings.LastIndexByte(s, ':')
-	line, _ := strconv.Atoi(s[colon+1:])
-	return Place{File: s[:colon], Line: line}
+	if colon <= 0 {
+		return Place{}, false
+	}
+	line, err := strconv.Atoi(s[colon+1:])
+	return Place{File: s[:colon], Line: line}, err == nil && line > 0
 }
 
-// reportPart is what one call of aster_test_report (std/test/test.c) says.
+func (r testRun) panicDetails() *Panic {
+	for _, part := range r.report {
+		if part.kind != "panic" {
+			continue
+		}
+		at, in, _ := strings.Cut(part.b, "\x00")
+		place, ok := parsePlace(at)
+		if !ok {
+			continue
+		}
+		p := &Panic{Message: part.a, At: place}
+		if inside, ok := parsePlace(in); ok {
+			p.In = &inside
+		}
+		return p
+	}
+	return nil
+}
+
+// reportPart is one record from the runtime test report.
 type reportPart struct{ kind, a, b string }
 
 // readReport reads the file that a test's process may have written. If it did not finish the last part, that is left out.

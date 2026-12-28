@@ -84,6 +84,15 @@ type DiscoverOptions struct {
 	Scanned map[string][]ImportRef
 }
 
+// DiscoveryError identifies the packages that caused discovery to fail.
+type DiscoveryError struct {
+	Dirs []string
+	Err  error
+}
+
+func (e *DiscoveryError) Error() string { return e.Err.Error() }
+func (e *DiscoveryError) Unwrap() error { return e.Err }
+
 // Discover walks the package dependency graph starting at entryPkg, rejects import cycles,
 // and returns all reachable packages in topological order (dependencies before dependents).
 func Discover(rootDir, stdDir, entryPkg string) ([]*Package, error) {
@@ -286,7 +295,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	}
 
 	var visit func(impPath string) error
-	visit = func(impPath string) error {
+	visit = func(impPath string) (err error) {
 		switch state[impPath] {
 		case 2:
 			return nil
@@ -299,17 +308,25 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 					break
 				}
 			}
-			return fmt.Errorf("import cycle detected: %s", strings.Join(cycle, " -> "))
+			var dirs []string
+			for _, name := range cycle[:len(cycle)-1] {
+				dirs = append(dirs, pkgs[name].Dir)
+			}
+			return &DiscoveryError{Dirs: dirs, Err: fmt.Errorf("import cycle detected: %s", strings.Join(cycle, " -> "))}
 		}
 
 		var res resolved
+		defer func() {
+			if _, attributed := err.(*DiscoveryError); err != nil && !attributed && res.dir != "" {
+				err = &DiscoveryError{Dirs: []string{res.dir}, Err: err}
+			}
+		}()
 		var files []string
 		var cFiles []string
 		var hFiles []string
 		if impPath == opts.EntryPkg && opts.EntryFile != "" {
 			res.dir, files = filepath.Dir(opts.EntryFile), []string{opts.EntryFile}
 		} else {
-			var err error
 			if res, err = resolveDir(impPath); err != nil {
 				return err
 			}

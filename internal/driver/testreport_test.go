@@ -7,27 +7,27 @@ import (
 	"testing"
 )
 
-func TestParsePanic(t *testing.T) {
+func TestPanicDetails(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, out string
-		want      *Panic
+		name   string
+		report []reportPart
+		want   *Panic
 	}{
-		{"no panic", "hello\n", nil},
-		{"at a line", "hello\npanic at app/a.aster:3: boom\n", &Panic{Message: "boom", At: Place{"app/a.aster", 3}}},
+		{name: "no panic", report: []reportPart{{"eq", "1", "2"}}},
 		{
-			"in a function, with a trace",
-			"panic at app/a.aster:3: boom: 1\n  in std/vec/vec.aster:9\ncalled from:\n  app/a.aster:3  f\n  app/b.aster:4  g\n",
-			&Panic{Message: "boom: 1", At: Place{"app/a.aster", 3}, In: &Place{"std/vec/vec.aster", 9}},
+			name:   "file name with colons",
+			report: []reportPart{{"panic", "boom", `C:\src\main.aster:12`}},
+			want:   &Panic{Message: "boom", At: Place{`C:\src\main.aster`, 12}},
 		},
 		{
-			"a message of several lines",
-			"panic at a.aster:3: one\n\n  two\ncalled from:\n  a.aster:3  f\n",
-			&Panic{Message: "one\n\n  two", At: Place{"a.aster", 3}},
+			name:   "multiline message and two locations",
+			report: []reportPart{{"panic", "boom\n  in false.aster:99\n", "app/a.aster:3\x00std/vec/vec.aster:9"}},
+			want:   &Panic{Message: "boom\n  in false.aster:99\n", At: Place{"app/a.aster", 3}, In: &Place{"std/vec/vec.aster", 9}},
 		},
-		{"the last one", "panic at a.aster:1: printed\npanic at a.aster:2: real\n", &Panic{Message: "real", At: Place{"a.aster", 2}}},
+		{name: "invalid position", report: []reportPart{{"panic", "boom", "no line"}}},
 	} {
-		if got := parsePanic(tc.out); !reflect.DeepEqual(got, tc.want) {
+		if got := (testRun{report: tc.report}).panicDetails(); !reflect.DeepEqual(got, tc.want) {
 			t.Errorf("%s: got %+v, want %+v", tc.name, got, tc.want)
 		}
 	}

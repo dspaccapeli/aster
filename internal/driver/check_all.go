@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,7 +64,7 @@ func CheckPackages(target string, opts CheckOptions) (*CheckSummary, error) {
 	for _, dir := range dirs {
 		tests, others := asterFiles(dir)
 		ok := true
-		if others || !opts.Tests {
+		if others || !tests || !opts.Tests {
 			ok = c.check(dir, false)
 		}
 		if ok && tests && opts.Tests { // after the package on its own, which must not need what the tests declare
@@ -110,7 +111,6 @@ func (c *checkRun) check(dir string, tests bool) bool {
 
 // isAbout reports whether an error in finding packages is about the one in dir, and not about a package that it imports.
 func isAbout(err error, dir string) bool {
-	return !slices.ContainsFunc(diag.ErrorMessages(err), func(m diag.Message) bool {
-		return m.Range != nil && filepath.Dir(m.File) != dir
-	})
+	var discovery *pkg.DiscoveryError
+	return !errors.As(err, &discovery) || slices.Contains(discovery.Dirs, dir)
 }

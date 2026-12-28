@@ -103,6 +103,23 @@ func TestCheckJSON(t *testing.T) {
 	}
 }
 
+func TestCheckJSONEmptyDirectoryWithTests(t *testing.T) {
+	root := jsonProject(t, map[string]string{
+		"empty/README":         "No sources here.",
+		"only/only_test.aster": "@test\nfn works() {}\n",
+	})
+	empty, only := filepath.Join(root, "empty"), filepath.Join(root, "only")
+	var got checkJSON
+	if code := runJSON(t, &got, "check", empty, "--tests"); code != 1 || got.OK ||
+		len(got.Diagnostics) != 1 || got.Diagnostics[0].Code != diag.Import ||
+		!strings.Contains(got.Diagnostics[0].Text, "no .aster files") || len(got.NotChecked) != 0 {
+		t.Errorf("empty directory: exit %d with %+v", code, got)
+	}
+	if code := runJSON(t, &got, "check", only, "--tests"); code != 0 || !got.OK || len(got.Diagnostics) != 0 {
+		t.Errorf("directory with only test files: exit %d with %+v", code, got)
+	}
+}
+
 func TestBuildJSON(t *testing.T) {
 	needCC(t)
 	root := jsonProject(t, map[string]string{

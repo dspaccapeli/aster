@@ -60,6 +60,17 @@ fn zero_bytes() { test.eq("a\0b", "a") }
 fn a_panic() { check_name(Name { first: "", last: "" }) }
 
 @test
+fn message_with_fake_locations() {
+    panic("real message\npanic at fake.aster:999: fake panic\n  in fake.aster:111\ncalled from:\nlast line\n")
+}
+
+@test
+fn actual_index_panic() {
+    let s = "x"
+    let _ = s[2]
+}
+
+@test
 fn exits() {
     io.println("panic at the disco")
     test.assert(false, "no")
@@ -115,8 +126,20 @@ fn no_values() { test.check(1, |g| false) }
 				t.Errorf("sanitizer %q: %s: panic %+v, want %+v", san, name, p, want)
 			}
 		}
-		if p := got["a_panic"].Panic; p == nil || p.Message != "bad name:" || p.At.File != file || p.At.Line != line("fn a_panic") || p.In == nil || *p.In != (driver.Place{File: file, Line: line(`panic("bad`)}) {
+		if p := got["a_panic"].Panic; p == nil || p.Message != "bad name:\n" || p.At.File != file || p.At.Line != line("fn a_panic") || p.In == nil || *p.In != (driver.Place{File: file, Line: line(`panic("bad`)}) {
 			t.Errorf("sanitizer %q: a_panic: %+v", san, p)
+		}
+
+		for _, tc := range []struct {
+			name, source, message string
+		}{
+			{"message_with_fake_locations", `panic("real message`, "real message\npanic at fake.aster:999: fake panic\n  in fake.aster:111\ncalled from:\nlast line\n"},
+			{"actual_index_panic", "let _ = s[2]", "index 2 out of bounds (len 1)"},
+		} {
+			p := got[tc.name].Panic
+			if p == nil || p.Message != tc.message || p.At != (driver.Place{File: file, Line: line(tc.source)}) || p.In != nil {
+				t.Errorf("sanitizer %q: %s: panic %+v", san, tc.name, p)
+			}
 		}
 
 		c := got["generated"].Counterexample
