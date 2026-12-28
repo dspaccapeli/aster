@@ -153,6 +153,9 @@ void aster_trace_with(const char* aster, const char* root);
 #define aster_abort(file, line) abort()
 #endif
 
+/* The main function of a test program calls this, so that `aster test` learns why a test failed (core.c). */
+void aster_test_report_start(void);
+
 _Noreturn void aster_panic(const char* msg, const char* file, int line);
 _Noreturn void aster_index_panic(size_t idx, size_t len, const char* file, int line);
 _Noreturn void aster_slice_panic(size_t lo, size_t hi, size_t len, const char* file, int line);

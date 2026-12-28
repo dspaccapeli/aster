@@ -9,13 +9,22 @@
 #include <sys/uio.h>
 
 /* --- Test reports ---
+   The main function of a test program asks for them. Other programs write none.
    Each record has a kind and two lengths on a line, then two length-prefixed fields.
    Write it in one operation so concurrent threads cannot interleave their records.
    internal/driver/testreport.go reads it. */
-static void write_test_report(const char* kind, size_t a_len, size_t b_len, struct iovec* parts, int count) {
+static char* test_report; /* the file, or NULL */
+
+void aster_test_report_start(void) {
     const char* path = getenv("ASTER_TEST_REPORT");
-    if (!path || !*path) return;
-    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (!path) return;
+    test_report = strdup(path);
+    unsetenv("ASTER_TEST_REPORT"); /* a program that the test runs does not report for it */
+}
+
+static void write_test_report(const char* kind, size_t a_len, size_t b_len, struct iovec* parts, int count) {
+    if (!test_report) return;
+    int fd = open(test_report, O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (fd < 0) return;
     char head[64];
     int n = snprintf(head, sizeof head, "%s %zu %zu\n", kind, a_len, b_len);

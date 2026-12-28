@@ -1,6 +1,8 @@
 package tests
 
 import (
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -199,5 +201,76 @@ fn fails_once() {
 	// What the run said that did fail is not lost.
 	if a := r.Assertion; a == nil || *a != (driver.Assertion{Op: "eq", Got: "7", Want: "8"}) || r.Panic == nil || r.Panic.Message != "test.eq failed" {
 		t.Errorf("assertion %+v, panic %+v", a, r.Panic)
+	}
+}
+
+// A test may run a program that panics, as this one runs itself. That is not the panic of the test.
+func TestFailureDetailsWithoutThoseOfOtherPrograms(t *testing.T) {
+	t.Parallel()
+	const src = `import "std/os"
+import "std/test"
+
+fn run_child() -> bool {
+    var c = os.Command.new(os.executable().unwrap())
+    c.args(["--run", "child"])
+    return c.output().unwrap().exit.is_ok()
+}
+
+@test
+fn child() { test.eq("of the child", "") }
+
+@test
+fn runs_it() { test.eq(run_child(), true) }
+
+@test
+fn runs_it_and_ends() {
+    let _ = run_child()
+    os.exit(3)
+}
+
+@test
+fn runs_it_for_a_property() {
+    test.check(50, |g| {
+        let _ = run_child()
+        let n = g.between(0, 9)
+        if n > 6 { panic("another mistake") }
+        return n < 5
+    })
+}
+`
+	got, file := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, "")})
+	line := strings.Count(src[:strings.Index(src, "fn runs_it()")], "\n") + 1
+	r := got["runs_it"]
+	if r.Assertion == nil || *r.Assertion != (driver.Assertion{Op: "eq", Got: "false", Want: "true"}) || r.Panic == nil || r.Panic.At != (driver.Place{File: file, Line: line}) {
+		t.Errorf("runs_it: assertion %+v, panic %+v", r.Assertion, r.Panic)
+	}
+	if r := got["runs_it_and_ends"]; r.Passed || r.Assertion != nil || r.Panic != nil {
+		t.Errorf("runs_it_and_ends: %+v", r)
+	}
+	// Both mistakes come after the same panic of the child, but the smallest values are for the one found first.
+	r = got["runs_it_for_a_property"]
+	want := map[string]string{"the property is false": "5", "another mistake": "7"}
+	if c := r.Counterexample; r.Panic == nil || c == nil || len(c.Values) != 1 || c.Values[0].Value != want[r.Panic.Message] {
+		t.Errorf("runs_it_for_a_property: panic %+v, counterexample %+v", r.Panic, c)
+	}
+}
+
+// Only a test that `aster test` runs writes a report.
+func TestOtherProgramsWriteNoTestReport(t *testing.T) {
+	t.Parallel()
+	dir := writeProject(t, map[string]string{"p/main.aster": "import \"std/test\"\nfn main() { test.eq(1, 2) }\n"})
+	opts := testBuildOpts(t, "")
+	opts.Output = filepath.Join(dir, "p.bin")
+	if _, err := driver.BuildProject(dir, "p", opts); err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(dir, "report")
+	cmd := exec.Command(opts.Output)
+	cmd.Env = append(os.Environ(), "ASTER_TEST_REPORT="+report)
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "test.eq failed") {
+		t.Fatalf("got %v with %s", err, out)
+	}
+	if _, err := os.Stat(report); !os.IsNotExist(err) {
+		t.Errorf("the program wrote a report: %v", err)
 	}
 }

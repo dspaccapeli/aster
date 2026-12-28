@@ -1269,6 +1269,8 @@ So `std/sync/chan.c` is part of a program that imports `std/sync`, and external 
   the stack trace before that (§5.3). There, C's `main` first calls `aster_trace_with(aster, root)`, with the compiler's
   program and the project's directory. `trace.c` passes the addresses of the calls to `aster trace`, which is not for people
   to run.
+- `aster_test_report_start()`, which `main` calls in a program of `aster test` only. The panics, values and texts of a test
+  then also go to a file that `aster test` reads, for `--json` and to compare failures.
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
 - `aster_add_i32(a, b, file, line)` and the like for every integer type, which panic on overflow (§3.1). They are C99 inline
   functions with one compiled copy in `core.c`: optimized code inlines them, and `-O0` code calls that copy, which makes a dev
