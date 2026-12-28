@@ -39,7 +39,7 @@ func (c *Checker) checkNoPubFields(d ast.Decl) {
 func (c *Checker) checkDuplicateLocalType(d ast.Decl) bool {
 	top := &c.typeScopes[len(c.typeScopes)-1]
 	if top.types[d.Name] != nil || top.templates[d.Name] != nil {
-		c.diags.Add(d.Span, "duplicate type %q in the same scope", d.Name)
+		c.diags.Add(d.Span, "duplicate type %q in the same scope", d.Name).WithCode(diag.DuplicateName)
 		return true
 	}
 	return false
@@ -140,7 +140,7 @@ func (c *Checker) checkLocalTemplate(did ast.DeclID, d ast.Decl) {
 	}
 	for _, tp := range d.TypeParams {
 		if seen[tp.Name] {
-			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
+			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name).WithCode(diag.DuplicateName)
 		}
 		if len(tp.Bounds()) > 0 {
 			c.diags.Add(tp.Span, "trait bounds belong on impl blocks, not on %s %q", what, d.Name)
@@ -271,7 +271,7 @@ func (c *Checker) checkLocalFn(did ast.DeclID, d ast.Decl) {
 	}
 	c.checkStmt(d.Body)
 	if sig.Return != Unit && sig.Return != Invalid && !c.cannotFallThrough(d.Body) {
-		c.diags.Add(d.Span, "function %q returns %s, but it can reach its end without returning: add a `return` or `panic`", d.Name, sig.Return)
+		c.diags.Add(d.Span, "function %q returns %s, but it can reach its end without returning: add a `return` or `panic`", d.Name, sig.Return).WithCode(diag.MissingReturn)
 	}
 	c.popScope()
 
