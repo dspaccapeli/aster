@@ -35,6 +35,15 @@ fn length(s: Slice<i64>) -> usize { return s.len() }
 fn call(f: fn(i64) -> i64) -> i64 { return f(1) }
 fn call_owned(sink f: sink fn(i64) -> i64) -> i64 { return f(1) }
 fn both(a: bool) -> bool { return a && todo("lazy") }
+fn consume(sink r: Res) {}
+fn branch(a: bool) -> i64 {
+    let r = Res { name: "a", n: 1 }
+    if a {
+        consume(sink r)
+        todo("branch")
+    }
+    return r.n
+}
 
 fn main() {
     let args = os.args()
@@ -60,6 +69,7 @@ fn main() {
     }
     if which == "option" { let o: Option<Res> = Option.Some(todo("option")) }
     if which == "condition" { while todo("condition") {} }
+    if which == "branch" { io.println(branch(false)); branch(true) }
     if which == "lazy" {
         io.println(both(false))
         io.println(both(true))
@@ -95,6 +105,7 @@ func TestTodoPanicsWhenReached(t *testing.T) {
 		{"assign", "", "not yet implemented: assign"},
 		{"option", "", "not yet implemented: option"},
 		{"condition", "", "not yet implemented: condition"},
+		{"branch", "dropped\n1\ndropped\n", "not yet implemented: branch"},
 		{"lazy", "false\n", "not yet implemented: lazy"},
 	} {
 		t.Run(tc.arg, func(t *testing.T) {
