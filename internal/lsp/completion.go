@@ -281,6 +281,11 @@ func completeTypeMembers(cf *types.CheckedFile, t *types.Type) []CompletionItem 
 			CompletionItem{Label: "get", Kind: CompletionKindMethod, Detail: "fn get(self, i: usize) -> Option<T>"},
 			CompletionItem{Label: "as_ptr", Kind: CompletionKindMethod, Detail: "unsafe fn as_ptr(self) -> Ptr<T>"},
 		)
+	case types.KindArray:
+		items = append(items,
+			CompletionItem{Label: "len", Kind: CompletionKindMethod, Detail: "fn len(self) -> usize"},
+			CompletionItem{Label: "as_slice", Kind: CompletionKindMethod, Detail: "fn as_slice(self) -> Slice<T>"},
+		)
 	case types.KindStr:
 		items = append(items,
 			CompletionItem{Label: "len", Kind: CompletionKindMethod, Detail: "fn len(self) -> usize"},

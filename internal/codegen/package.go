@@ -358,7 +358,7 @@ func (e *Emitter) collectPrivateSyms(inSource []*types.Type, imports, mentions [
 		}
 	}
 	for _, t := range inSource {
-		if t.Kind == types.KindCFn || t.Kind == types.KindSlice {
+		if t.Kind == types.KindCFn || t.Kind == types.KindSlice || t.Kind == types.KindArray {
 			e.privateSyms = append(e.privateSyms, e.cType(t, false))
 		}
 		if t.PkgPath == e.pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !t.Pub && t.Name != "" {

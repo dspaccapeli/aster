@@ -350,6 +350,10 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 			c.checkAssignableAt(c.file.Exprs[e.LHS].LHS, nil, calling)
 			return
 		}
+		if c.checked.BuiltinMethods[target] == "array.as_slice" {
+			c.checkAssignableAt(c.file.Exprs[e.LHS].LHS, nil, calling)
+			return
+		}
 		if c.checked.BuiltinMethods[target] == "ptr.as_slice" {
 			return
 		}
@@ -595,7 +599,7 @@ func (c *Checker) checkForEach(sid ast.StmtID, s ast.Stmt) {
 	switch {
 	case t == Invalid:
 		elem = Invalid
-	case t.Kind == KindSlice:
+	case t.Kind == KindSlice || t.Kind == KindArray:
 		elem = t.Elem
 		c.checked.ForEach[sid] = nil
 	case t.Kind == KindStruct && t.Methods["as_slice"] != nil && t.Methods["as_slice"].Return.Kind == KindSlice && t.Methods["as_slice"].View && len(t.Methods["as_slice"].Params) == 1:

@@ -140,6 +140,12 @@ func mangleSliceType(elemC string) string {
 	return "aster_Slice_" + sanitizeIdent(elemC)
 }
 
+// mangleArrayType names the C struct for a fixed-size array by its length and element's C type alone,
+// so every package that mentions [T; N] agrees on one type.
+func mangleArrayType(elemC string, length int64) string {
+	return fmt.Sprintf("aster_Arr_%d_%s", length, sanitizeIdent(elemC))
+}
+
 // mangleGenericInst names the C struct of an instance of a generic type by the C types of
 // its arguments, independent of the package that mentions it.
 func mangleGenericInst(base string, argsC ...string) string {

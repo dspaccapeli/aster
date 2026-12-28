@@ -130,7 +130,7 @@ func (e *Emitter) hidesAny(ts []*types.Type) bool {
 // nameable reports whether every package can name t.
 func nameable(t *types.Type) bool {
 	switch t.Kind {
-	case types.KindSlice, types.KindPtr:
+	case types.KindSlice, types.KindPtr, types.KindArray:
 		return nameable(t.Elem)
 	case types.KindStruct, types.KindEnum:
 		return t.Pub && !slices.ContainsFunc(t.InstArgs, func(a *types.Type) bool { return !nameable(a) })
@@ -297,6 +297,9 @@ func (e *Emitter) eachGenericSig(f func(sig *types.FnSig)) {
 				visit(g)
 			}
 		}
+	}
+	for _, gi := range e.checked.ArrayImpls {
+		visit(gi.Methods[0])
 	}
 }
 

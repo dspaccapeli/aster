@@ -240,6 +240,19 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		t = st
 
 	case ast.ExprSliceLit:
+		if expected != nil && expected.Kind == KindArray {
+			if int64(len(e.Args)) != expected.ArrayLen {
+				c.diags.Add(e.Span, "array literal has %d element(s), expected %d for %s", len(e.Args), expected.ArrayLen, expected)
+			}
+			for _, a := range e.Args {
+				at := c.checkExpr(a, expected.Elem)
+				if at != Invalid && expected.Elem != Invalid && at != expected.Elem {
+					c.diags.Add(c.file.Exprs[a].Span, "array element has type %s, expected %s", at, expected.Elem)
+				}
+			}
+			t = expected
+			break
+		}
 		var elemT *Type
 		if expected != nil && expected.Kind == KindSlice {
 			elemT = expected.Elem
@@ -266,6 +279,24 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		} else {
 			t = c.sliceLitType(e, elemT)
 		}
+
+	case ast.ExprArrayRepeat:
+		length, ok := c.evalArrayLen(e.RHS, e.Span)
+		var elemWant *Type
+		if expected != nil && expected.Kind == KindArray {
+			elemWant = expected.Elem
+		}
+		elemT := c.noSlice(c.checkExpr(e.LHS, elemWant), e.Span, "be an array element")
+		if !ok || elemT == Invalid {
+			t = Invalid
+			break
+		}
+		if length > 1 && !elemT.CopyOnUse() {
+			c.diags.Add(e.Span, "repeat literal [%s; %d] requires a @copy or str element type when length > 1", elemT, length)
+			t = Invalid
+			break
+		}
+		t = c.checked.InternArray(elemT, length)
 
 	case ast.ExprField:
 		c.noteFieldChain(eid)
@@ -351,8 +382,10 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 				t = Invalid
 			} else if recvT == Str || recvT.Kind == KindSlice {
 				t = recvT
+			} else if recvT.Kind == KindArray {
+				t = c.checked.InternSlice(recvT.Elem)
 			} else {
-				c.diags.Add(e.Span, "cannot sub-slice type %s (only Slice<T> and str support s[a..b])", recvT)
+				c.diags.Add(e.Span, "cannot sub-slice type %s (only [T; N], Slice<T> and str support s[a..b])", recvT)
 				t = Invalid
 			}
 			break
@@ -375,7 +408,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		}
 		if recvT == Invalid {
 			t = Invalid
-		} else if recvT.Kind == KindSlice {
+		} else if recvT.Kind == KindSlice || recvT.Kind == KindArray {
 			t = recvT.Elem
 		} else if recvT == Str {
 			t = U8

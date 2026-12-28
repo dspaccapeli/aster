@@ -13,7 +13,7 @@ func (f *File) AnyExpr(id ExprID, pred func(ExprID, Expr) bool) bool {
 	switch e.Kind {
 	case ExprUnary, ExprTry, ExprField, ExprCast:
 		return f.AnyExpr(e.LHS, pred)
-	case ExprBinary, ExprIndex, ExprRange:
+	case ExprBinary, ExprIndex, ExprRange, ExprArrayRepeat:
 		return f.AnyExpr(e.LHS, pred) || f.AnyExpr(e.RHS, pred)
 	case ExprCall:
 		if f.AnyExpr(e.LHS, pred) {

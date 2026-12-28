@@ -31,7 +31,8 @@ const (
 	KindStruct
 	KindEnum
 	KindSlice
-	KindCFn // extern "C" fn(...) -> R: a bare C function pointer, copied and compared like any pointer
+	KindArray // [T; N]: value-type fixed-size array with compile-time constant length ArrayLen
+	KindCFn   // extern "C" fn(...) -> R: a bare C function pointer, copied and compared like any pointer
 	KindTypeParam
 	KindSelf
 	KindPtr // Ptr<T>: unchecked typed pointer; its operations are unsafe
@@ -74,7 +75,8 @@ type Type struct {
 	BaseName       string // unparameterized name for enums/structs (e.g. "Option", "Result")
 	Fields         []FieldInfo
 	Variants       []VariantInfo
-	Elem           *Type // for KindSlice, KindPtr, Option<T> (Elem=T), Result<T,E> (Elem=T)
+	Elem           *Type // for KindSlice, KindArray, KindPtr, Option<T> (Elem=T), Result<T,E> (Elem=T)
+	ArrayLen       int64 // for KindArray: compile-time constant length N >= 0
 	ErrType        *Type // for Result<T,E> (ErrType=E)
 	IsOption       bool
 	IsResult       bool
@@ -130,6 +132,9 @@ func (t *Type) NeedsDrop() bool {
 func (t *Type) partsNeedDrop() bool {
 	if t.DropsParts {
 		return true
+	}
+	if t.Kind == KindArray {
+		return t.ArrayLen > 0 && t.Elem.NeedsDrop()
 	}
 	found := false
 	t.forEachMember(func(_, _ string, _ diag.Span, typ **Type) bool {
@@ -385,8 +390,9 @@ type CheckedFile struct {
 	File             *ast.File
 	Fns              map[string]*FnSig
 	NamedTypes       map[string]*Type
-	Templates        []*Template // generic structs declared here, in source order
-	TypeOrder        []*Type     // user and instantiated generic/slice types in C emission order
+	Templates        []*Template    // generic structs declared here, in source order
+	ArrayImpls       []*GenericImpl // one generic structural/Encode impl per (trait, array length), in order of first use
+	TypeOrder        []*Type        // user and instantiated generic/slice types in C emission order
 	Traits           map[string]*TraitInfo
 	TraitOrder       []*TraitInfo
 	TraitImpls       map[TraitImplKey]*TraitImpl
@@ -478,6 +484,28 @@ func (cf *CheckedFile) InternSlice(elem *Type) *Type {
 	return t
 }
 
+// InternArray returns the canonical [elem; length] fixed-size array type.
+func (cf *CheckedFile) InternArray(elem *Type, length int64) *Type {
+	name := fmt.Sprintf("[%s; %d]", elem, length)
+	key := name + typeParamKey(elem)
+	if existing, ok := cf.NamedTypes[key]; ok {
+		return existing
+	}
+	t := &Type{
+		Kind:     KindArray,
+		Name:     name,
+		BaseName: "Array",
+		Elem:     elem,
+		ArrayLen: length,
+		IsCopy:   elem.IsCopy,
+	}
+	cf.NamedTypes[key] = t
+	if !ContainsTypeParam(t) {
+		cf.TypeOrder = append(cf.TypeOrder, t)
+	}
+	return t
+}
+
 // InternPtr returns the canonical Ptr<elem> type. Pointers are plain copyable values.
 func (cf *CheckedFile) InternPtr(elem *Type) *Type {
 	name := fmt.Sprintf("Ptr<%s>", elem)
@@ -497,7 +525,7 @@ func walkType(t *Type, visit func(*Type)) {
 	}
 	visit(t)
 	switch t.Kind {
-	case KindSlice, KindPtr:
+	case KindSlice, KindPtr, KindArray:
 		walkType(t.Elem, visit)
 	case KindEnum, KindStruct:
 		for _, a := range t.InstArgs {
@@ -520,7 +548,7 @@ func anyType(t *Type, pred func(*Type) bool) bool {
 		return true
 	}
 	switch t.Kind {
-	case KindSlice, KindPtr:
+	case KindSlice, KindPtr, KindArray:
 		return anyType(t.Elem, pred)
 	case KindEnum, KindStruct:
 		for _, a := range t.InstArgs {
@@ -606,6 +634,11 @@ func (cf *CheckedFile) mapType(t *Type, fn func(*Type) *Type) *Type {
 		elem := cf.mapType(t.Elem, fn)
 		if elem != t.Elem {
 			return cf.InternSlice(elem)
+		}
+	case KindArray:
+		elem := cf.mapType(t.Elem, fn)
+		if elem != t.Elem {
+			return cf.InternArray(elem, t.ArrayLen)
 		}
 	case KindPtr:
 		elem := cf.mapType(t.Elem, fn)

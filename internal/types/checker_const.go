@@ -117,6 +117,30 @@ func (c *Checker) fieldDefault(t *Type, f *FieldInfo) *pkg.ConstValue {
 // isConst reports whether a constant can have type t.
 func (t *Type) isConst() bool { return t.IsNumeric() || t == Bool || t == Str }
 
+// evalArrayLen evaluates a compile-time constant array length expression as usize (N >= 0).
+func (c *Checker) evalArrayLen(expr ast.ExprID, span diag.Span) (int64, bool) {
+	if expr == ast.NoExpr {
+		return 0, false
+	}
+	if c.file != c.checked.File {
+		savedExprs, savedConsts := c.checked.ExprTypes, c.checked.ConstExprs
+		c.checked.ExprTypes = make([]*Type, len(c.file.Exprs))
+		c.checked.ConstExprs = make(map[ast.ExprID]*pkg.ConstValue)
+		defer func() {
+			c.checked.ExprTypes, c.checked.ConstExprs = savedExprs, savedConsts
+		}()
+	}
+	k := c.evalConstExpr("an array length", "", expr, Usize, span)
+	if k == nil || k.Value == nil || k.Value.Int == nil {
+		return 0, false
+	}
+	if !k.Value.Int.IsInt64() || k.Value.Int.Sign() < 0 {
+		c.diags.Add(span, "array length %s is out of range", k.Value.Int)
+		return 0, false
+	}
+	return k.Value.Int.Int64(), true
+}
+
 // evalConstExpr evaluates the value of name, which what describes, as the constant that it has to be. want is the type
 // that it is declared with, or nil. The result is nil if there is an error, which has then been reported.
 func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type, span diag.Span) *Constant {
@@ -147,7 +171,11 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 		return nil
 	}
 	if want != nil && t != want {
-		c.diags.Add(span, "cannot initialize %q of type %s with value of type %s", name, want, t)
+		if name == "" {
+			c.diags.Add(span, "%s must be %s, got %s", what, want, t)
+		} else {
+			c.diags.Add(span, "cannot initialize %q of type %s with value of type %s", name, want, t)
+		}
 		return nil
 	}
 	if !t.isConst() {

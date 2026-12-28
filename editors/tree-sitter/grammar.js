@@ -266,10 +266,19 @@ module.exports = grammar({
 
     _type: $ => choice(
       $.self_type,
+      $.array_type,
       $.function_type,
       $.c_function_type,
       $.parenthesized_type,
       $.named_type,
+    ),
+
+    array_type: $ => seq(
+      '[',
+      field('element', $._type),
+      ';',
+      field('length', $._expression),
+      ']',
     ),
 
     self_type: _ => 'Self',
@@ -479,6 +488,7 @@ module.exports = grammar({
       $.index_expression,
       $.struct_literal,
       $.slice_literal,
+      $.array_repeat_literal,
       $.closure_expression,
     ),
 
@@ -578,6 +588,14 @@ module.exports = grammar({
     slice_literal: $ => seq(
       '[',
       commaSep($._expression),
+      ']',
+    ),
+
+    array_repeat_literal: $ => seq(
+      '[',
+      field('value', $._expression),
+      ';',
+      field('length', $._expression),
       ']',
     ),
 

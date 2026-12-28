@@ -460,7 +460,7 @@ func (c *Checker) addInstanceImpl(gi *GenericImpl, inst *Type, bindings []*Type)
 	if c.checked.TraitImpls[key] != nil {
 		return
 	}
-	c.checked.addImpl(key, &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span})
+	c.checked.addImpl(key, &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span, IsBuiltin: inst.Kind == KindArray})
 }
 
 // instanceSig is generic method g as a method of inst: its signature with the arguments substituted.
@@ -515,6 +515,16 @@ func (c *Checker) checkExportable(tm *Template) {
 		}
 		if te.Kind == ast.TypeFn || te.Kind == ast.TypeCFn {
 			checkType(te.ReturnType, locals)
+		}
+		if te.Kind == ast.TypeArray && te.LenExpr != ast.NoExpr {
+			tm.src.AnyExpr(te.LenExpr, func(_ ast.ExprID, e ast.Expr) bool {
+				if e.Kind == ast.ExprIdent {
+					if cd := c.consts[e.Text]; cd != nil && !cd.decl.Pub {
+						report(e.Span, "constant", e.Text)
+					}
+				}
+				return false
+			})
 		}
 	}
 	checkBounds := func(tps []ast.TypeParam, locals map[string]bool) {

@@ -329,7 +329,7 @@ func findLocalBinding(fs *diag.FileSet, file *ast.File, name string, off int) (d
 			return
 		}
 		switch e.Kind {
-		case ast.ExprBinary, ast.ExprRange, ast.ExprIndex:
+		case ast.ExprBinary, ast.ExprRange, ast.ExprIndex, ast.ExprArrayRepeat:
 			walkExpr(e.LHS)
 			walkExpr(e.RHS)
 		case ast.ExprUnary, ast.ExprTry, ast.ExprCast, ast.ExprField:
