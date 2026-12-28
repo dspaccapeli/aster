@@ -272,16 +272,32 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	}, nil
 }
 
-// rejectTodos reports every todo() of a package: a release build must not have code that is still to be written.
-func rejectTodos(checked *types.CheckedFile, fs *diag.FileSet) error {
+func formatReleaseTodos(checked *types.CheckedFile, fs *diag.FileSet) string {
 	diags := &diag.Bag{}
 	for _, t := range checked.Todos {
 		diags.Add(t.Span, "a release build cannot have a todo(): %s", t.Missing())
 	}
-	if diags.HasErrors() {
-		return errors.New(diags.Format(fs))
+	return diags.Format(fs)
+}
+
+// rejectReleaseTodos checks the remaining packages after a release build has found its first todo(),
+// so all placeholders can be reported without compiling a program that cannot be shipped.
+func rejectReleaseTodos(first string, remaining []*pkg.Package, ifaces map[string]*pkg.Interface) error {
+	var diagnostics strings.Builder
+	diagnostics.WriteString(first)
+	for _, p := range remaining {
+		src, err := readPackage(p)
+		if err != nil {
+			return fmt.Errorf("%s%w", diagnostics.String(), err)
+		}
+		cp, err := checkPackage(p, src, ifaces)
+		if err != nil {
+			return fmt.Errorf("%s%w", diagnostics.String(), err)
+		}
+		diagnostics.WriteString(formatReleaseTodos(cp.checked, src.fs))
+		ifaces[p.ImportPath] = cp.iface
 	}
-	return nil
+	return errors.New(diagnostics.String())
 }
 
 // setDeps gives iface the interfaces of the packages that it mentions, which ifaces must already hold.

@@ -386,7 +386,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	var metas []pendingMeta
 	report := &BuildReport{Profile: ccCfg.Describe()}
 
-	for _, p := range pkgs {
+	for i, p := range pkgs {
 		isMain := p.ImportPath == entryPkg
 		prebuilt := p.Immutable && !isMain && !opts.DebugStd
 		stem := codegen.SanitizePkgName(p.ImportPath)
@@ -495,10 +495,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err != nil {
 			return nil, err
 		}
-		if opts.Release {
-			if err := rejectTodos(cp.checked, src.fs); err != nil {
-				return nil, err
-			}
+		if opts.Release && len(cp.checked.Todos) != 0 {
+			ifaces[p.ImportPath] = cp.iface
+			return nil, rejectReleaseTodos(formatReleaseTodos(cp.checked, src.fs), pkgs[i+1:], ifaces)
 		}
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err

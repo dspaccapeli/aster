@@ -19,6 +19,7 @@ import "std/vec"
 enum AuthError { Bad(str), Expired }
 struct Res { name: str, n: i64 }
 impl Drop for Res { fn drop(inout self) { io.println("dropped") } }
+impl Res { borrow numbers(self) -> Slice<i64> { return todo("borrowed view") } }
 struct Big { v: vec.Vec<i64>, r: Res }
 
 fn number() -> i64 { return todo() }
@@ -47,6 +48,7 @@ fn main() {
     if which == "generic" { let s = keep(which) }
     if which == "argument" { io.println(two(noisy(), todo("argument"))) }
     if which == "slice" { io.println(length(todo("slice"))) }
+    if which == "borrowed view" { let r = Res { name: "a", n: 1 }; r.numbers() }
     if which == "lent" { io.println(call(todo("lent"))) }
     if which == "sink" { io.println(call_owned(todo("sink"))) }
     if which == "closure" { io.println(call(|x| todo("closure"))) }
@@ -84,6 +86,7 @@ func TestTodoPanicsWhenReached(t *testing.T) {
 		{"generic", "", "not yet implemented: generic"},
 		{"argument", "first\n", "not yet implemented: argument"},
 		{"slice", "", "not yet implemented: slice"},
+		{"borrowed view", "", "not yet implemented: borrowed view"},
 		{"lent", "", "not yet implemented: lent"},
 		{"sink", "", "not yet implemented: sink"},
 		{"closure", "", "not yet implemented: closure"},
@@ -119,16 +122,16 @@ func TestTodoRejectedInRelease(t *testing.T) {
 	t.Parallel()
 	const app = "import \"lib\"\n\nfn main() { lib.f() }\n"
 	for _, tc := range []struct {
-		name, lib string
-		want      []string
+		name, lib, appTail string
+		want               []string
 	}{
-		{"value", "pub fn f() -> i64 { return todo() }\n", []string{"lib.aster:1:", "a value of type i64 goes here"}},
-		{"statement", "pub fn f() { todo(\"later\") }\n", []string{"this code is still to be written"}},
-		{"every one", "pub fn f() -> i64 { return todo() }\nfn g() -> str { return todo() }\n", []string{"type i64", "type str"}},
+		{"value", "pub fn f() -> i64 { return todo() }\n", "", []string{"lib.aster:1:", "a value of type i64 goes here"}},
+		{"statement", "pub fn f() { todo(\"later\") }\n", "", []string{"this code is still to be written"}},
+		{"every one", "pub fn f() -> i64 { return todo() }\nfn g() -> str { return todo() }\n", "fn h() -> bool { return todo() }\n", []string{"type i64", "type str", "main.aster:4:", "type bool"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			root := writeProject(t, map[string]string{"lib/lib.aster": tc.lib, "app/main.aster": app})
+			root := writeProject(t, map[string]string{"lib/lib.aster": tc.lib, "app/main.aster": app + tc.appTail})
 			opts := packageOptions(t)
 			opts.Output = filepath.Join(t.TempDir(), "app")
 			if _, err := driver.BuildProject(root, "app", opts); err != nil {
