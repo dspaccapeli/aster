@@ -161,6 +161,10 @@ func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 		c.diags.Add(d.Span, "duplicate function %q", d.Name)
 		return
 	}
+	if c.consts[d.Name] != nil {
+		c.diags.Add(c.consts[d.Name].decl.Span, "constant %q has the same name as a function, type or import", d.Name)
+		delete(c.consts, d.Name)
+	}
 	tparams := c.declareTypeParams(d.TypeParams)
 	foreign := d.Kind == ast.DeclExternFn && !IsRuntimeSymbol(d.Name)
 	if foreign && len(tparams) > 0 {
@@ -600,6 +604,14 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if te.Kind == ast.TypeFn || te.Kind == ast.TypeCFn {
 		return c.resolveFnType(te)
 	}
+	if te.Kind == ast.TypeArray {
+		elem := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be an array element")
+		length, ok := c.evalArrayLen(te.LenExpr, te.Span)
+		if elem == Invalid || !ok {
+			return Invalid
+		}
+		return c.checked.InternArray(elem, length)
+	}
 	switch te.Name {
 	case "Slice":
 		if len(te.Args) != 1 {
@@ -751,7 +763,7 @@ func hasCType(t *Type) bool {
 		return true // already reported
 	}
 	switch t.Kind {
-	case KindEnum, KindSlice:
+	case KindEnum, KindSlice, KindArray:
 		return false
 	case KindStruct:
 		if !t.IsCopy || t.InstArgs != nil || len(t.Fields) == 0 {
@@ -799,7 +811,16 @@ func (c *Checker) checkLayout(t *Type) {
 }
 
 func (c *Checker) walkLayout(t *Type, path []layoutStep) {
-	if t == nil || (t.Kind != KindStruct && t.Kind != KindEnum) || c.layoutDone[t] {
+	if t == nil || c.layoutDone[t] {
+		return
+	}
+	if t.Kind == KindArray {
+		if t.ArrayLen > 0 {
+			c.walkLayout(t.Elem, path)
+		}
+		return
+	}
+	if t.Kind != KindStruct && t.Kind != KindEnum {
 		return
 	}
 	for i := range path {

@@ -151,6 +151,13 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	cf.instantiate = func(t *Type, args []*Type) *Type { return c.instantiate(c.templateOf(t), args, diag.Span{}) }
 	cf.Try = c.try
 
+	// Register constants before Pass 1b so array lengths `[T; N]` in struct/enum/fn types can name them.
+	for _, did := range file.Top {
+		if d := file.Decls[did]; d.Kind == ast.DeclConst {
+			c.registerConst(d)
+		}
+	}
+
 	// Pass 1b: resolve struct fields, enum variant payloads, and trait definitions.
 	for _, did := range file.Top {
 		d := file.Decls[did]
@@ -189,11 +196,6 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		}
 	}
 
-	for _, did := range file.Top {
-		if d := file.Decls[did]; d.Kind == ast.DeclConst {
-			c.registerConst(d)
-		}
-	}
 	for _, did := range file.Top {
 		if d := file.Decls[did]; d.Kind == ast.DeclConst && c.consts[d.Name] != nil {
 			c.constant(d.Name, d.Span)

@@ -204,6 +204,12 @@ Outside functions, a constant may also be `pub` (other packages use it as `pkg.N
 Inside a function or block, `const NAME = expr` (with no `pub` or attributes) is in scope in that block from its declaration onward, shadows any outer name (constant, parameter, or variable) as `let` does, can be used in `match` patterns, and is used by closures without being captured (§3.5). Its initializer still follows the same compile-time rules and cannot refer to variables (`let`, `var`, or parameters).
 
 ### 3.2 Built-in Compound Types
+- **`[T; N]`**: Value-type fixed-size array of `N` inline elements of type `T`, where `N` is a compile-time constant `usize` expression (`N >= 0`, including `const` identifiers and constant arithmetic; there are no const generics).
+  - Stored inline by value (lowers in C11 to `struct { T data[N]; }`, or `struct { uint8_t _empty; }` when `N == 0`). Can be stored in structs, enums, `Option`, `Result`, returned from functions, and passed to generic functions.
+  - `@copy` when `T` is `@copy`; `Sendable` when `T` is `Sendable`; structural `Eq`, `Hash`, `Clone`, `core.Display` (formatted as `[e0, e1, ...]`), and `core.Encode` (encoded as `Event.List(N)` ... `Event.EndList`) when `T` implements them.
+  - When `!T.CopyOnUse()`, elements are dropped deterministically in reverse order when the array is dropped. Partial moves out of array elements (`arr[i]`) are forbidden.
+  - Construction: repeat literal `[val; N]` (requires `T` to be `@copy` or `str` when `N > 1`; any `T` is allowed when `N <= 1`), or array literal `[e1, e2, ...]` when the expected type is `[T; N]` with matching length `N` (standalone `[e1, e2, ...]` without `[T; N]` expected type remains a borrowed `Slice<T>`).
+  - Operations: `.len() -> usize`, `.as_slice() -> Slice<T>` (borrowed view, writable when the array is mutable), bounds-checked `arr[i]` indexing (read/write), `arr[a..b]` sub-slicing returning `Slice<T>`, and `for x in arr` iteration.
 - **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` and sub-slicing `slice[a..b]` (both panic on out-of-bounds or inverted ranges).
   - A `Slice<T>` is always a borrow, so the rule of §4.3 for borrowed values holds: it can be used (`s[i]`, `s[a..b]`, `s.len()`, `for x in s`) or passed to a call, never kept. It cannot be put in a variable, returned, taken with `sink`, or stored in a struct, enum, `Option`, `Result`, `Ptr` or another slice, and it cannot be bound to a type parameter (so it cannot be sent to a thread).
   - So a name for a slice is always a parameter, no slice outlives its elements, and only read-only parameters can share elements.
@@ -1182,6 +1188,7 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 | :--- | :--- |
 | `i32`, `u64`, `bool`, `f64` | `int32_t`, `uint64_t`, `bool`, `double` |
 | `unit` | `AsterUnit`, a `uint8_t`, wherever a value is stored; C's `void` as a function's return type |
+| `[T; N]` | `typedef struct { T data[N]; } aster_Arr_<N>_<T>;` (or `struct { uint8_t _empty; }` when `N == 0`), guarded so every package header can emit it. |
 | `Slice<T>` | `typedef struct { T* ptr; size_t len; } aster_Slice_<T>;`, one shared definition per element type, guarded so every package header can emit it (and `Option`/`Result` likewise). Generic code sees `aster_Slice_void`, the same layout with an untyped pointer. |
 | `Ptr<T>` | `T*` (`void*` in generic code) |
 | `Ptr<unit>` | `void*` |

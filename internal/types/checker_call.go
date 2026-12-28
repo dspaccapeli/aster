@@ -261,13 +261,21 @@ func (c *Checker) checkEnumPayloadCall(eid ast.ExprID, e, callee ast.Expr, enumT
 }
 
 func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, recvT *Type) (*Type, bool) {
-	// Built-in `.len()` method on Slice<T> and str.
-	if (recvT.Kind == KindSlice || recvT == Str) && callee.Text == "len" {
+	// Built-in `.len()` method on Slice<T>, [T; N], and str.
+	if (recvT.Kind == KindSlice || recvT.Kind == KindArray || recvT == Str) && callee.Text == "len" {
 		if len(e.Args) != 0 {
 			c.diags.Add(e.Span, "len() takes no arguments, got %d", len(e.Args))
 		}
 		c.checked.BuiltinMethods[eid] = "len"
 		return Usize, true
+	}
+	// Built-in `.as_slice()` method on [T; N], returning a borrowed Slice<T> view.
+	if recvT.Kind == KindArray && callee.Text == "as_slice" {
+		if len(e.Args) != 0 {
+			c.diags.Add(e.Span, "as_slice() takes no arguments, got %d", len(e.Args))
+		}
+		c.checked.BuiltinMethods[eid] = "array.as_slice"
+		return c.checked.InternSlice(recvT.Elem), true
 	}
 	// `a.wrapping_add(b)` and `a.checked_add(b)`, also for sub and mul.
 	if recvT.IsInt() {
@@ -421,6 +429,16 @@ func (c *Checker) checkReceiverMethodCall(eid ast.ExprID, e, callee ast.Expr, re
 	var unseen *TraitImpl
 	// Concrete trait method call (e.g. score.cmp(other), score.eq(other), score.clone()).
 	if recvT != nil && recvT != Invalid {
+		if recvT.Kind == KindArray {
+			for _, tr := range c.structural {
+				if tr.MethodByName(callee.Text) != nil {
+					c.has(recvT, tr)
+				}
+			}
+			if enc := c.preludeTrait("Encode"); enc != nil && enc.MethodByName(callee.Text) != nil {
+				c.has(recvT, enc)
+			}
+		}
 		var impl *TraitImpl
 		for _, other := range c.checked.implsOf[recvT] {
 			if other.Methods[callee.Text] == nil {
@@ -715,6 +733,8 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 		return bindings[idx] == Invalid || bindings[idx] == got
 	case KindSlice:
 		return got.Kind == KindSlice && c.unify(pt.Elem, got.Elem, bindings)
+	case KindArray:
+		return got.Kind == KindArray && pt.ArrayLen == got.ArrayLen && c.unify(pt.Elem, got.Elem, bindings)
 	case KindPtr:
 		return got.Kind == KindPtr && c.unify(pt.Elem, got.Elem, bindings)
 	case KindStruct, KindEnum:

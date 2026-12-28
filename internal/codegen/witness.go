@@ -115,7 +115,7 @@ func witnessOpaque(t *types.Type) bool {
 	if t.Kind == types.KindSelf {
 		return true
 	}
-	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct) && types.ContainsSelf(t)
+	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct || t.Kind == types.KindArray) && types.ContainsSelf(t)
 }
 
 // witnessSig builds the C return type and parameter list of a witness table entry for trait method m.
@@ -293,7 +293,7 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 // trait declares as decl, emitting it on first use. It takes the table and reads back the descriptors and witnesses that
 // g needs. Every package that uses it has its own.
 func (e *Emitter) adapter(tr *types.TraitInfo, decl, g *types.FnSig) string {
-	name := "aster_" + SanitizePkgName(g.PkgPath) + "_WA_" + sanitizeIdent(g.OwnerType.BaseName) + "_" + traitSym(g.PkgPath, g.TraitPkg, g.TraitName) + "_" + sanitizeIdent(g.Name)
+	name := "aster_WA_" + e.symbolOf(g)
 	if e.wrappers[name] {
 		return name
 	}

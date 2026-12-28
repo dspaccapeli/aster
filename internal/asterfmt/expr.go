@@ -317,6 +317,12 @@ func (p *printer) formatExpr(eid ast.ExprID, parentPrec int) {
 		p.writeByte(')')
 	case ast.ExprSliceLit:
 		p.formatSliceLit(e)
+	case ast.ExprArrayRepeat:
+		p.writeByte('[')
+		p.formatExpr(e.LHS, 0)
+		p.writeString("; ")
+		p.formatExpr(e.RHS, 0)
+		p.writeByte(']')
 	case ast.ExprStructLit:
 		p.formatStructLit(e)
 	case ast.ExprLambda:
