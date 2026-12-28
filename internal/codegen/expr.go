@@ -515,6 +515,27 @@ func (e *Emitter) renderIntMethod(eid, a, b ast.ExprID, method string) string {
 	return fmt.Sprintf("(%s ? (%s){ .tag = 1 } : (%s){ .tag = 0, .%s = %s })", bad, oct, oct, mangleField("Some"), r)
 }
 
+// renderTodo renders todo(), which never returns. C still needs a value where one is expected: a variable that is never
+// read, since the panic comes before it.
+func (e *Emitter) renderTodo(eid ast.ExprID, ex ast.Expr) string {
+	msg := `aster_str_lit("", 0)`
+	if len(ex.Args) == 1 {
+		msg = e.renderExpr(ex.Args[0])
+	}
+	call := fmt.Sprintf("aster_todo(%s, %s)", msg, e.lineOf(eid))
+	t := e.checked.ExprTypes[eid]
+	if t == types.Unit {
+		return call
+	}
+	tmp := e.freshTmp("todo")
+	decl := fmt.Sprintf("%s %s;", e.valCType(t), tmp)
+	if opaque(t) {
+		decl = e.opaqueStorage(t, tmp)
+	}
+	e.preStmts = append(e.preStmts, call+";", decl)
+	return tmp
+}
+
 func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr, consumed bool) string {
 	callee := e.file.Exprs[ex.LHS]
 	if sig := e.checked.PlaceCall(eid); sig != nil {
@@ -539,6 +560,9 @@ func (e *Emitter) renderCall(eid ast.ExprID, ex ast.Expr, consumed bool) string 
 			return fmt.Sprintf("aster_panic_in(%s, _file, _line, %s)", argStr, e.lineOf(eid))
 		}
 		return fmt.Sprintf("aster_panic_str(%s, %s)", argStr, e.panicLoc(eid))
+	}
+	if e.checked.BuiltinMethods[eid] == "todo" {
+		return e.renderTodo(eid, ex)
 	}
 	if method, ok := strings.CutPrefix(e.checked.BuiltinMethods[eid], "int."); ok {
 		return e.renderIntMethod(eid, callee.LHS, ex.Args[0], method)

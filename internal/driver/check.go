@@ -272,6 +272,22 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	}, nil
 }
 
+// rejectTodos reports every todo() of a package: a release build must not have code that is still to be written.
+func rejectTodos(checked *types.CheckedFile, fs *diag.FileSet) error {
+	diags := &diag.Bag{}
+	for _, t := range checked.Todos {
+		if t.Type == types.Unit {
+			diags.Add(t.Span, "a release build cannot have a todo(): this code is still to be written")
+		} else {
+			diags.Add(t.Span, "a release build cannot have a todo(): a value of type %s goes here", t.Type)
+		}
+	}
+	if diags.HasErrors() {
+		return errors.New(diags.Format(fs))
+	}
+	return nil
+}
+
 // setDeps gives iface the interfaces of the packages that it mentions, which ifaces must already hold.
 func setDeps(iface *pkg.Interface, ifaces map[string]*pkg.Interface) {
 	iface.Deps = nil

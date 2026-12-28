@@ -495,6 +495,11 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err != nil {
 			return nil, err
 		}
+		if opts.Release {
+			if err := rejectTodos(cp.checked, src.fs); err != nil {
+				return nil, err
+			}
+		}
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
 		}
