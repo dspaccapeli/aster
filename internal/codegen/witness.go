@@ -115,7 +115,7 @@ func witnessOpaque(t *types.Type) bool {
 	if t.Kind == types.KindSelf {
 		return true
 	}
-	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct) && types.ContainsSelf(t)
+	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct || t.Kind == types.KindArray) && types.ContainsSelf(t)
 }
 
 // witnessSig builds the C return type and parameter list of a witness table entry for trait method m.

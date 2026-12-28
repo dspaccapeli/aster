@@ -298,7 +298,7 @@ func (e *Emitter) eachGenericSig(f func(sig *types.FnSig)) {
 			}
 		}
 	}
-	for _, gi := range e.checked.ArrayEq {
+	for _, gi := range e.checked.ArrayImpls {
 		visit(gi.Methods[0])
 	}
 }

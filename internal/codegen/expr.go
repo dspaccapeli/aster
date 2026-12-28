@@ -267,11 +267,16 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 			}
 			if opaque(slT) {
 				ti := e.typeInfoExpr(slT.Elem)
-				elems := e.renderOrdered(ex.Args, func(i int) (string, string) { return e.renderExpr(ex.Args[i]), "void*" })
+				elemCT := e.valCType(slT.Elem)
+				elems := e.renderOrdered(ex.Args, func(i int) (string, string) { return e.renderExpr(ex.Args[i]), elemCT })
 				buf := e.freshTmp("arr")
 				e.preStmts = append(e.preStmts, e.opaqueStorage(slT, buf))
 				for i, el := range elems {
-					e.preStmts = append(e.preStmts, fmt.Sprintf("memcpy(%s + %d * %s->size, %s, %s->size);", buf, i, ti, el, ti))
+					src := el
+					if !opaque(slT.Elem) {
+						src = fmt.Sprintf("&(%s){ %s }", elemCT, el)
+					}
+					e.preStmts = append(e.preStmts, fmt.Sprintf("memcpy(%s + %d * %s->size, %s, %s->size);", buf, i, ti, src, ti))
 				}
 				return buf
 			}
@@ -311,9 +316,26 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 			return fmt.Sprintf("((%s){ 0 })", e.cType(arrT, false))
 		}
 		if opaque(arrT) {
+			ti := e.typeInfoExpr(arrT.Elem)
 			val := e.renderExpr(ex.LHS)
 			buf := e.freshTmp("arr")
-			e.preStmts = append(e.preStmts, e.opaqueStorage(arrT, buf), fmt.Sprintf("memcpy(%s, %s, %s->size);", buf, val, e.typeInfoExpr(arrT.Elem)))
+			e.preStmts = append(e.preStmts, e.opaqueStorage(arrT, buf))
+			var src string
+			if opaque(arrT.Elem) {
+				rep := e.freshTmp("rep")
+				e.preStmts = append(e.preStmts, fmt.Sprintf("const void* %s = %s;", rep, val))
+				src = rep
+			} else {
+				rep := e.freshTmp("rep")
+				e.preStmts = append(e.preStmts, fmt.Sprintf("%s %s = %s;", e.cType(arrT.Elem, false), rep, val))
+				src = "&" + rep
+			}
+			if arrT.ArrayLen == 1 {
+				e.preStmts = append(e.preStmts, fmt.Sprintf("memcpy(%s, %s, %s->size);", buf, src, ti))
+			} else {
+				idx := e.freshTmp("i")
+				e.preStmts = append(e.preStmts, fmt.Sprintf("for (size_t %s = 0; %s < %dULL; %s++) { memcpy(%s + %s * %s->size, %s, %s->size); }", idx, idx, arrT.ArrayLen, idx, buf, idx, ti, src, ti))
+			}
 			return buf
 		}
 		ct := e.cType(arrT, false)
@@ -450,7 +472,11 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 			}
 			checked := fmt.Sprintf("aster_bounds_check((size_t)(%s), %dULL, %s)", idxStr, recvT.ArrayLen, e.panicLoc(eid))
 			if opaque(recvT) {
-				return fmt.Sprintf("((void*)((char*)(%s) + %s * %s->size))", recvStr, checked, e.typeInfoExpr(recvT.Elem))
+				ptr := fmt.Sprintf("((void*)((char*)(%s) + %s * %s->size))", recvStr, checked, e.typeInfoExpr(recvT.Elem))
+				if opaque(recvT.Elem) {
+					return ptr
+				}
+				return fmt.Sprintf("(*(%s*)%s)", e.cType(recvT.Elem, false), ptr)
 			}
 			if !e.isPlace(ex.LHS) {
 				tmp := e.freshTmp("recv")

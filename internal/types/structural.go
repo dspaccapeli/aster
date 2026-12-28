@@ -375,14 +375,11 @@ func (c *Checker) ensureArrayImpl(t *Type, tr *TraitInfo) {
 		c.registerSynthesizedImpl(tr, t, diag.Span{}).IsBuiltin = true
 		return
 	}
-	if tr != c.builtinTraits["Eq"] {
-		return
-	}
 
-	// All [T; N] of a given length share one method, taking T's descriptor
-	// and Eq witness just like the inferred methods of a generic struct.
-	for _, gi := range c.checked.ArrayEq {
-		if gi.Target.ArrayLen == t.ArrayLen {
+	// All [T; N] of a given trait and length share one method, taking T's descriptor
+	// and trait witness just like the inferred methods of a generic struct.
+	for _, gi := range c.checked.ArrayImpls {
+		if gi.Trait == tr && gi.Target.ArrayLen == t.ArrayLen {
 			c.addInstanceImpl(gi, t, []*Type{t.Elem})
 			return
 		}
@@ -392,7 +389,7 @@ func (c *Checker) ensureArrayImpl(t *Type, tr *TraitInfo) {
 	g := c.synthesizedSig(tr, tr.Methods[0], target, diag.Span{})
 	g.PkgPath, g.TypeParams = c.pkgPath, []*Type{elem}
 	gi := &GenericImpl{Trait: tr, Target: target, Params: g.TypeParams, Methods: []*FnSig{g}}
-	c.checked.ArrayEq = append(c.checked.ArrayEq, gi)
+	c.checked.ArrayImpls = append(c.checked.ArrayImpls, gi)
 	c.addInstanceImpl(gi, t, []*Type{t.Elem})
 }
 

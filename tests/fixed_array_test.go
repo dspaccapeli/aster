@@ -496,6 +496,16 @@ fn main() {}
 `,
 			want: "contains itself",
 		},
+		{
+			name: "private_const_in_pub_generic_array",
+			src: `const SECRET: usize = 4
+pub struct Buf<T> {
+    pub data: [T; SECRET],
+}
+fn main() {}
+`,
+			want: "cannot use the private constant \"SECRET\"",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -504,5 +514,115 @@ fn main() {}
 				"app/main.aster": tc.src,
 			}, tc.want)
 		})
+	}
+}
+
+func TestFixedArrayGenericTraitsAndEdgeCases(t *testing.T) {
+	files := map[string]string{
+		"aster.pkg": "name = \"app\"\n",
+		"lib/lib.aster": `import "std/core"
+import "std/json"
+
+pub trait Pairable {
+    fn pair(self) -> [Self; 2]
+}
+
+pub fn make_pair<T: Pairable>(x: T) -> [T; 2] {
+    return x.pair()
+}
+
+fn via_clone<U: Clone>(x: U) -> U { return x.clone() }
+fn via_hash<U: Hash>(x: U) -> u64 { return x.hash() }
+fn via_display<U: core.Display>(x: U) -> str {
+    var b = core.Builder.new()
+    x.write(inout b)
+    return b.to_str()
+}
+fn via_encode<U: core.Encode>(x: U) -> str { return json.encode(x) }
+
+pub fn check_generic_traits<T: Eq + Clone + Hash + core.Display + core.Encode>(a: [T; 2]) -> str {
+    let c1 = a.clone()
+    let c2 = via_clone(a)
+    if c1 != a || c2 != a { panic("generic clone") }
+    if a.hash() != via_hash(c1) { panic("generic hash") }
+    var b = core.Builder.new()
+    a.write(inout b)
+    let d1 = b.to_str()
+    let d2 = via_display(a)
+    if d1 != d2 { panic("generic display") }
+    if d1 != "[10, 20]" { panic(d1) }
+    return via_encode(a)
+}
+
+pub fn check_empty_generic_traits<T: Eq + Clone + Hash + core.Display + core.Encode>(a: [T; 0]) -> str {
+    let c = via_clone(a)
+    if c != a { panic("empty clone") }
+    if via_hash(c) != via_hash(a) { panic("empty hash") }
+    if via_display(a) != "[]" { panic("empty display") }
+    return via_encode(a)
+}
+
+pub fn ptr_array_ops<T>(p1: Ptr<T>, p2: Ptr<T>) -> bool {
+    var rep: [Ptr<T>; 3] = [p1; 3]
+    if rep[0] != p1 || rep[1] != p1 || rep[2] != p1 { return false }
+    rep[1] = p2
+    if rep[1] != p2 { return false }
+    let lit: [Ptr<T>; 2] = [p1, p2]
+    var count: i32 = 0
+    for p in lit {
+        if count == 0 && p != p1 { return false }
+        if count == 1 && p != p2 { return false }
+        count += 1
+    }
+    return count == 2
+}
+`,
+		"app/main.aster": `import "std/io"
+import "lib"
+
+struct Num {
+    v: i32,
+}
+
+impl lib.Pairable for Num {
+    fn pair(self) -> [Num; 2] {
+        return [Num { v: self.v }, Num { v: self.v + 1 }]
+    }
+}
+
+struct Node {
+    val: i32,
+    next: Ptr<[Node; 2]>,
+}
+
+fn main() {
+    let a: [i32; 2] = [10, 20]
+    let out = lib.check_generic_traits(a)
+    if out != "[10,20]" && out != "[10, 20]" { panic(out) }
+
+    let empty: [i32; 0] = []
+    if lib.check_empty_generic_traits(empty) != "[]" { panic("empty encode") }
+
+    let pair = lib.make_pair(Num { v: 7 })
+    if pair[0].v != 7 || pair[1].v != 8 { panic("pairable") }
+
+    let p1: Ptr<i32> = Ptr.null()
+    unsafe {
+        let p2: Ptr<i32> = a.as_slice().as_ptr()
+        if !lib.ptr_array_ops(p1, p2) { panic("ptr array ops") }
+    }
+
+    let n = Node { val: 1, next: Ptr.null() }
+    if n.val != 1 { panic("node") }
+
+    io.println("ok")
+}
+`,
+	}
+	for _, rel := range []bool{false, true} {
+		code, out := runFixedArrayProject(t, files, rel)
+		if code != 0 || strings.TrimSpace(out) != "ok" {
+			t.Fatalf("release=%v: exit=%d out=%q", rel, code, out)
+		}
 	}
 }

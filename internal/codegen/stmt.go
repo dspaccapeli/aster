@@ -553,6 +553,9 @@ func (e *Emitter) emitForEachArray(sid ast.StmtID, s ast.Stmt, arrT *types.Type)
 		defer e.local(s.Name)()
 		if opaque(elem) {
 			e.line("void* %s = (char*)%s + %s * %s->size;", mangleLocal(s.Name), xs, i, e.typeInfoExpr(elem))
+		} else if opaque(arrT) {
+			e.line("%s %s;", e.cType(elem, false), mangleLocal(s.Name))
+			e.line("memcpy(&%s, (const char*)%s + %s * sizeof(%s), sizeof(%s));", mangleLocal(s.Name), xs, i, mangleLocal(s.Name), mangleLocal(s.Name))
 		} else if e.isPlace(s.Expr) {
 			e.line("%s %s = %s->data[%s];", e.cType(elem, false), mangleLocal(s.Name), xs, i)
 		} else {

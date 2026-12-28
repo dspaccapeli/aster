@@ -419,24 +419,49 @@ func (w *displayWriter) value(t *types.Type, name, tag string, part func(i int) 
 	w.e.line("}")
 }
 
+func (e *Emitter) emitArrayDisplay(t *types.Type, w *displayWriter, writeElem func() string) {
+	w.text = "["
+	w.flush()
+	if t.ArrayLen > 0 {
+		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+		e.indent++
+		e.line("if (_i > 0) { %s(aster_str_lit(\", \", 2), %s); }", w.pushStr, w.builder)
+		e.line("%s;", writeElem())
+		e.indent--
+		e.line("}")
+	}
+	w.text = "]"
+	w.flush()
+}
+
+func (e *Emitter) emitArrayEncode(sig *types.FnSig, t *types.Type, encodeElem func(out string) string) {
+	out := mangleLocal(sig.Params[1].Name)
+	event := sig.Params[1].Type.FnParams[0].Type
+	ct := e.cType(event, false)
+	listIdx := slices.IndexFunc(event.Variants, func(v types.VariantInfo) bool { return v.Name == "List" })
+	endIdx := slices.IndexFunc(event.Variants, func(v types.VariantInfo) bool { return v.Name == "EndList" })
+	evList := fmt.Sprintf("&(%s){ .tag = %d, .%s = (size_t)%dULL }", ct, listIdx, mangleField("List"), t.ArrayLen)
+	e.line("%s;", closureCallExpr(out, []string{"void*"}, []string{evList}))
+	if t.ArrayLen > 0 {
+		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+		e.indent++
+		e.line("%s;", encodeElem(out))
+		e.indent--
+		e.line("}")
+	}
+	evEnd := fmt.Sprintf("&(%s){ .tag = %d }", ct, endIdx)
+	e.line("%s;", closureCallExpr(out, []string{"void*"}, []string{evEnd}))
+}
+
 func (e *Emitter) emitSynthDisplay(impl *types.TraitImpl, sig *types.FnSig) {
 	t := impl.Target
 	a := e.synthValAccess("self", t)
 	w := e.newDisplayWriter(impl.Trait, sig)
 	if t.Kind == types.KindArray {
-		w.text = "["
-		w.flush()
-		if t.ArrayLen > 0 {
+		e.emitArrayDisplay(t, w, func() string {
 			write := e.checked.LookupTraitImpl(impl.Trait.Key(), t.Elem).Methods[sig.Name]
-			e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
-			e.indent++
-			e.line("if (_i > 0) { %s(aster_str_lit(\", \", 2), %s); }", w.pushStr, w.builder)
-			e.line("%s(%s, %s);", e.fnCSymbol(write), e.concreteElemArg(a, t.Elem), w.builder)
-			e.indent--
-			e.line("}")
-		}
-		w.text = "]"
-		w.flush()
+			return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(write), e.concreteElemArg(a, t.Elem), w.builder)
+		})
 		return
 	}
 	w.value(t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int) string {
@@ -450,23 +475,10 @@ func (e *Emitter) emitSynthEncode(impl *types.TraitImpl, sig *types.FnSig) {
 	t := impl.Target
 	a := e.synthValAccess("self", t)
 	if t.Kind == types.KindArray {
-		out := mangleLocal(sig.Params[1].Name)
-		event := sig.Params[1].Type.FnParams[0].Type
-		ct := e.cType(event, false)
-		listIdx := slices.IndexFunc(event.Variants, func(v types.VariantInfo) bool { return v.Name == "List" })
-		endIdx := slices.IndexFunc(event.Variants, func(v types.VariantInfo) bool { return v.Name == "EndList" })
-		evList := fmt.Sprintf("&(%s){ .tag = %d, .%s = (size_t)%dULL }", ct, listIdx, mangleField("List"), t.ArrayLen)
-		e.line("%s;", closureCallExpr(out, []string{"void*"}, []string{evList}))
-		if t.ArrayLen > 0 {
+		e.emitArrayEncode(sig, t, func(out string) string {
 			enc := e.checked.LookupTraitImpl(impl.Trait.Key(), t.Elem).Methods[sig.Name]
-			e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
-			e.indent++
-			e.line("%s(%s, %s);", e.fnCSymbol(enc), e.concreteElemArg(a, t.Elem), out)
-			e.indent--
-			e.line("}")
-		}
-		evEnd := fmt.Sprintf("&(%s){ .tag = %d }", ct, endIdx)
-		e.line("%s;", closureCallExpr(out, []string{"void*"}, []string{evEnd}))
+			return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(enc), e.concreteElemArg(a, t.Elem), out)
+		})
 		return
 	}
 	e.encodeValue(sig, t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int, out string) string {
@@ -530,7 +542,7 @@ func (e *Emitter) emitInferredGeneric(header bool) {
 			e.emitInferredMethod(gi, g, "")
 		}
 	}
-	for _, gi := range e.checked.ArrayEq {
+	for _, gi := range e.checked.ArrayImpls {
 		emit(gi, gi.Methods[0])
 	}
 	for _, tm := range e.checked.Templates {
@@ -584,15 +596,48 @@ func (e *Emitter) inferredBody(gi *types.GenericImpl, g *types.FnSig) {
 	tag := func(base string) string { return fmt.Sprintf("(*(const uint32_t*)%s)", base) }
 	self, other := mangleLocal("self"), mangleLocal("other")
 
-	switch tr.Name {
-	case "Eq":
-		if t.Kind == types.KindArray {
+	if t.Kind == types.KindArray {
+		offset := " + _i * " + e.typeInfoExpr(t.Elem) + "->size"
+		switch tr.Name {
+		case "Eq":
 			e.emitArrayEq(t, func() string {
-				offset := " + _i * " + e.typeInfoExpr(t.Elem) + "->size"
 				return call(t.Elem, "(const uint8_t*)"+self+offset, "(const uint8_t*)"+other+offset)
 			})
-			return
+		case "Clone":
+			if t.ArrayLen == 0 {
+				e.line("*(uint8_t*)out_ret = 0;")
+			} else {
+				e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+				e.indent++
+				e.line("%s;", call(t.Elem, "(uint8_t*)out_ret"+offset, "(const uint8_t*)"+self+offset))
+				e.indent--
+				e.line("}")
+			}
+		case "Hash":
+			e.line("uint64_t h = aster_hash_u64(%d);", t.ArrayLen)
+			if t.ArrayLen > 0 {
+				e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
+				e.indent++
+				e.line("h = aster_hash_mix(h, %s);", call(t.Elem, "(const uint8_t*)"+self+offset))
+				e.indent--
+				e.line("}")
+			}
+			e.line("return h;")
+		case "Encode":
+			e.emitArrayEncode(g, t, func(out string) string {
+				return call(t.Elem, "(const uint8_t*)"+self+offset, out)
+			})
+		case "Display":
+			w := e.newDisplayWriter(tr, g)
+			e.emitArrayDisplay(t, w, func() string {
+				return call(t.Elem, "(const uint8_t*)"+self+offset, w.builder)
+			})
 		}
+		return
+	}
+
+	switch tr.Name {
+	case "Eq":
 		e.emitEqBody(t, tag(self), tag(other), func(i int) string {
 			pt, _ := partOf(t, i)
 			return call(pt, partAddr(self, i), partAddr(other, i))
