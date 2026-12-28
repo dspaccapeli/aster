@@ -26,6 +26,10 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		return Unit
 	}
 
+	if c.isTodoCall(eid) {
+		return c.checkTodo(eid, e, expected)
+	}
+
 	// Built-in `ptr_mut(inout x)`: the pointer to a place.
 	if callee.Kind == ast.ExprIdent && callee.Text == "ptr_mut" {
 		if _, user := c.lookupFn(callee.Text); !user {
@@ -37,6 +41,44 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		return c.checkFieldCall(eid, e, callee, expected)
 	}
 	return c.checkFreeCall(eid, e, callee)
+}
+
+// isTodoCall reports whether eid calls the built-in todo, and not a function or variable of the program with that name.
+func (c *Checker) isTodoCall(eid ast.ExprID) bool {
+	if eid == ast.NoExpr || c.file.Exprs[eid].Kind != ast.ExprCall {
+		return false
+	}
+	callee := c.file.Exprs[c.file.Exprs[eid].LHS]
+	if callee.Kind != ast.ExprIdent || callee.Text != "todo" {
+		return false
+	}
+	_, _, local := c.resolveLocal(callee.Text)
+	_, user := c.lookupFn(callee.Text)
+	return !local && !user
+}
+
+// checkTodo checks the built-in `todo()` or `todo(msg: str)`, code that is still to be written. It has whatever type is
+// expected, and panics when it is reached. It is a warning, and an error in a release build (see CheckedFile.Todos).
+func (c *Checker) checkTodo(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
+	c.checked.BuiltinMethods[eid] = "todo"
+	if len(e.Args) > 1 {
+		c.diags.Add(e.Span, "todo expects at most 1 argument (str), got %d", len(e.Args))
+		return Invalid
+	}
+	if len(e.Args) == 1 {
+		c.checkArgMode(e.Args[0], 0, argMode(e, 0), ast.ModeLet, "todo")
+		if at := c.checkExpr(e.Args[0], Str); at != Invalid && at != Str {
+			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "todo expects str, got %s", at)
+		}
+	}
+	if expected == nil {
+		c.diags.Add(e.Span, "cannot tell which type this todo() stands for: use it where the type is known, as in `let x: i64 = todo()`")
+		return Invalid
+	}
+	todo := Todo{Span: e.Span, Type: expected}
+	c.checked.Todos = append(c.checked.Todos, todo)
+	c.diags.Warn(e.Span, "not yet implemented: %s", todo.Missing())
+	return expected
 }
 
 func (c *Checker) checkFieldCall(eid ast.ExprID, e, callee ast.Expr, expected *Type) *Type {
