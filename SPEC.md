@@ -708,7 +708,7 @@ takes responsibility:
 A function or block closure with a return type must not be able to reach its end. Its last statement, or one before
 it, has to be one that cannot fall through:
 
-- `return`, or a call to `panic`
+- `return`, or a call to `panic` or `todo` (§5.4)
 - a block containing such a statement
 - an `if` with an `else` where neither branch can fall through
 - a `match` where no arm can fall through
@@ -799,6 +799,20 @@ called from:
   cache, which has the debug information there, it prints only the message.
 - A release build prints no trace and has nothing for it. Setting `ASTER_TRACE=0` turns it off.
 - The trace is for people to read. Its format may change.
+
+### 5.4 `todo()`
+`todo()`, or `todo(msg: str)`, stands for code that is still to be written, so that the rest of the program can be built and tested:
+```rust
+fn parse_token(raw: str) -> Result<i64, AuthError> {
+    return todo("parse the header")
+}
+```
+- It has whatever type is expected where it stands. Where none is known, as in `let x = todo()`, it is an error. As a statement it
+  has no value.
+- Reaching it is a panic at its own line: `not yet implemented`, or `not yet implemented: parse the header`.
+- In a dev build and in `aster check`, each one is a warning that says what type is expected there, for the packages of the project.
+- A release build rejects every `todo()` of the program and its packages, and says what type is expected there.
+- A function or variable named `todo` hides it.
 
 ---
 
@@ -1241,6 +1255,7 @@ So `std/sync/chan.c` is part of a program that imports `std/sync`, and external 
 - `aster_panic_in(msg, file, line, in_file, in_line)`, for a `panic(msg)` that names the call as well (§5.3). The function
   it is in has two more parameters in C, the file and line of the call, as an accessor that gives a place has. Where no
   line of Aster calls it, they are `NULL` and 0.
+- `aster_todo(msg, file, line)`, for a `todo()` (§5.4)
 - `aster_abort(file, line)`, for the end of every panic. It is `abort()`, and a dev build, which defines `ASTER_TRACE`, prints
   the stack trace before that (§5.3). There, C's `main` first calls `aster_trace_with(aster, root)`, with the compiler's
   program and the project's directory. `trace.c` passes the addresses of the calls to `aster trace`, which is not for people

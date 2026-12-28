@@ -123,5 +123,8 @@ You can ask for a panic too, when you are sure that something can't happen:
 | `option.unwrap()` | gives the value inside, and panics if there is none |
 | `option.expect("no players")` | the same, with a message of yours |
 | `panic("no players")` | always panics |
+| `todo("count the votes")` | stands for code you haven't written yet, and panics when the program gets there |
 
 `unwrap` and `expect` work on a `Result` as well. They are handy in a first draft and in tests. In a finished program, each one is a place where it may stop.
+
+`todo()` fits wherever a value is expected, so the rest of the program builds and can be tested. The compiler warns about each one and says which type goes there. A build with `--release` refuses it, so you can't ship one by accident.

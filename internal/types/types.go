@@ -381,8 +381,23 @@ type MatchedPattern struct {
 	Value   *pkg.ConstValue // a number, a bool or a text; nil for a variant and `_`
 }
 
+// Todo is a call of the built-in todo: code that is still to be written.
+type Todo struct {
+	Span diag.Span
+	Type *Type // of the value that goes there, or Unit for a statement
+}
+
+// Missing says what is still to be written.
+func (t Todo) Missing() string {
+	if t.Type == Unit {
+		return "this code is still to be written"
+	}
+	return fmt.Sprintf("a value of type %s goes here", t.Type)
+}
+
 // CheckedFile carries resolved types and metadata for an ast.File.
 type CheckedFile struct {
+	Todos            []Todo // the calls of todo, which a release build rejects
 	PkgPath          string
 	File             *ast.File
 	Fns              map[string]*FnSig

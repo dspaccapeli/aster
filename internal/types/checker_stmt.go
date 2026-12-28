@@ -193,7 +193,7 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			return
 		}
 		want := c.curFn.Return
-		if c.curFn.Borrow {
+		if c.curFn.Borrow && !c.isTodoCall(s.Expr) {
 			want = nil // a Ptr<T> to the element, or the element itself as a place in self
 		}
 		valType := c.checkExpr(s.Expr, want)
@@ -270,6 +270,10 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		c.checkMatch(sid, s)
 
 	case ast.StmtExpr:
+		if c.isTodoCall(s.Expr) {
+			c.checkExpr(s.Expr, Unit)
+			return
+		}
 		c.checkExpr(s.Expr, nil)
 	}
 }
@@ -627,7 +631,7 @@ func (c *Checker) cannotFallThrough(sid ast.StmtID) bool {
 	case ast.StmtReturn:
 		return true
 	case ast.StmtExpr:
-		return c.isPanicCall(s.Expr)
+		return c.isPanicCall(s.Expr) || c.checked.BuiltinMethods[s.Expr] == "todo"
 	case ast.StmtBlock:
 		for _, child := range s.Stmts {
 			if c.cannotFallThrough(child) {

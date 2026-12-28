@@ -205,7 +205,7 @@ func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
 	c.popScope()
 }
 
-// checkStmt returns true if the statement unconditionally exits (return/break/continue).
+// checkStmt returns true if the statement cannot fall through.
 func (c *checker) checkStmt(sid ast.StmtID) bool {
 	if sid == ast.NoStmt {
 		return false
@@ -419,7 +419,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 
 	case ast.StmtExpr:
 		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
-		return false
+		return c.checked.BuiltinMethods[s.Expr] == "todo"
 	}
 	return false
 }

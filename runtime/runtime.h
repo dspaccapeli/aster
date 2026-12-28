@@ -184,6 +184,9 @@ _Noreturn static inline void aster_panic_str(AsterStr msg, const char* file, int
 /* panic(msg) at line in_line of a function that was called from line, or from C if file is NULL. */
 _Noreturn void aster_panic_in(AsterStr msg, const char* file, int line, const char* in_file, int in_line);
 
+/* todo(msg) at line: code that is still to be written. msg is empty if there is none. */
+_Noreturn void aster_todo(AsterStr msg, const char* file, int line);
+
 /* Checks slice sub-range lo..hi against len, returning hi - lo. */
 static inline size_t aster_slice_range_check(size_t lo, size_t hi, size_t len, const char* file, int line) {
     if (lo > hi || hi > len) {

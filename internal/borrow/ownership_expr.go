@@ -560,7 +560,8 @@ func (c *checker) isInSelf(eid ast.ExprID) bool {
 
 // checkViewResult checks what a view accessor returns: something that lives as long as self does.
 func (c *checker) checkViewResult(eid ast.ExprID) {
-	if c.checked.BuiltinMethods[eid] == "ptr.as_slice" {
+	switch c.checked.BuiltinMethods[eid] {
+	case "ptr.as_slice", "todo":
 		c.checkRead(eid)
 		return
 	}

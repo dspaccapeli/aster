@@ -15,6 +15,12 @@ _Noreturn void aster_panic_in(AsterStr msg, const char* file, int line, const ch
     aster_abort(file, line);
 }
 
+_Noreturn void aster_todo(AsterStr msg, const char* file, int line) {
+    fflush(stdout);
+    fprintf(stderr, "panic at %s:%d: not yet implemented%s%s\n", file, line, ASTER_STR_LEN(msg) ? ": " : "", aster_str_ptr(&msg));
+    aster_abort(file, line);
+}
+
 /* --- Integer overflow --- */
 
 _Noreturn void aster_overflow(const char* op, const char* file, int line) {
