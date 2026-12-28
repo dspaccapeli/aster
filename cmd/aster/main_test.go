@@ -176,6 +176,44 @@ func TestCLIDiagnosticsOrderedAcrossPackages(t *testing.T) {
 	}
 }
 
+// The order must not depend on how the file's path is given, on the working directory, or on which of these an earlier
+// build cached.
+func TestCLISingleFileDiagnosticsOrder(t *testing.T) {
+	needCC(t)
+	repo, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ASTER_HOME", repo) // the working directory changes below
+	root := t.TempDir()
+	app := filepath.Join(root, "a_app")
+	src := filepath.Join(app, "main.aster")
+	writeFile(t, filepath.Join(root, "z_dep", "lib.aster"), "pub fn value() -> i32 { let unused_dep = 1; return 0 }\n")
+	writeFile(t, src, "import \"z_dep\"\nfn main() -> i32 { let unused_app = 1; return z_dep.value() }\n")
+
+	outPath := filepath.Join(root, "out")
+	for _, tc := range []struct{ dir, target string }{
+		{app, "main.aster"},
+		{app, "./main.aster"},
+		{root, "a_app/main.aster"},
+		{app, "../a_app/main.aster"},
+		{app, src},
+		{app, "main.aster"},
+	} {
+		t.Chdir(tc.dir)
+		for _, args := range [][]string{{"check", tc.target}, {"build", tc.target, "-o", outPath}} {
+			var out, stderr bytes.Buffer
+			if code := run(args, &out, &stderr); code != 0 {
+				t.Fatalf("aster %v exited %d:\n%s", args, code, stderr.String())
+			}
+			a, b := strings.Index(stderr.String(), "\"unused_app\""), strings.Index(stderr.String(), "\"unused_dep\"")
+			if a < 0 || b < 0 || a >= b {
+				t.Errorf("aster %v in %s: want unused_app before unused_dep:\n%s", args, tc.dir, stderr.String())
+			}
+		}
+	}
+}
+
 func TestParseTestArgsTimings(t *testing.T) {
 	if _, opts, err := parseTestArgs([]string{"--timings", "./..."}); err != nil || !opts.Timings {
 		t.Fatalf("parseTestArgs with --timings: opts=%+v, err=%v", opts, err)

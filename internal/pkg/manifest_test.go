@@ -114,6 +114,25 @@ func TestParseManifestErrors(t *testing.T) {
 	}
 }
 
+// An entry with several mistakes gives the same error each time, whatever order Go's maps come in.
+func TestParseManifestErrorIsStable(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"link", `link = [{ name = "z", foo = "a", bar = "b" }]`, `unknown link field "bar"`},
+		{"dependency values", "[deps]\n\"@a/b\" = { path = 1, git = 2, tag = 3 }\n", "git: expected quoted string"},
+		{"dependency fields", "[deps]\n\"@a/b\" = { foo = \"x\", bar = \"y\" }\n", `unknown dependency field "bar"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 100 {
+				_, err := ParseManifest([]byte(tc.src), "/proj")
+				if err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("want error containing %q, got %v", tc.want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestLockfileRoundTrip(t *testing.T) {
 	lf := &Lockfile{
 		Packages: map[string]LockedDep{

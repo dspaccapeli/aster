@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -348,10 +349,22 @@ func formatDiag(sb *strings.Builder, fs *FileSet, d Diag) {
 
 // Report is a rendered diagnostic with its primary location and message. It
 // retains the sort keys when diagnostics come from different filesets or a cache.
+// Pos is only for sorting and names the file by its absolute path; Text has the
+// path to show.
 type Report struct {
 	Pos     Pos
 	Message string
 	Text    string
+}
+
+// sortPosition returns the position of a span with an absolute file path, so that
+// the order does not depend on how the path was given or on the working directory.
+func sortPosition(fs *FileSet, sp Span) Pos {
+	pos := fs.Position(sp)
+	if abs, err := filepath.Abs(pos.File); err == nil {
+		pos.File = abs
+	}
+	return pos
 }
 
 func compareLocation(a Pos, aMsg string, b Pos, bMsg string) int {
@@ -397,7 +410,7 @@ func (b *Bag) Sorted(fs *FileSet) []Diag {
 	}
 	items := make([]located, len(b.Diags))
 	for i, d := range b.Diags {
-		items[i] = located{fs.Position(d.Span), d}
+		items[i] = located{sortPosition(fs, d.Span), d}
 	}
 	slices.SortFunc(items, func(a, b located) int {
 		if order := compareLocation(a.pos, a.diag.Msg, b.pos, b.diag.Msg); order != 0 {
@@ -416,7 +429,7 @@ func (b *Bag) reports(fs *FileSet, accept func(Diag) bool) []Report {
 	var reports []Report
 	for _, d := range b.Diags {
 		if accept(d) {
-			reports = append(reports, Report{fs.Position(d.Span), d.Msg, renderDiag(fs, d)})
+			reports = append(reports, Report{sortPosition(fs, d.Span), d.Msg, renderDiag(fs, d)})
 		}
 	}
 	return reports
