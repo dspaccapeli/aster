@@ -455,13 +455,15 @@ func runTestCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	topts.Stdout = stdout
+	var msgs []diag.Message
 	if asJSON {
 		topts.Stdout = io.Discard
+		topts.Build.Warn = func(m diag.Message) { msgs = append(msgs, m) }
 	}
 	topts.Build.Tracer = self
 	summary, err := driver.RunTests(target, topts)
 	if asJSON {
-		writeJSON(stdout, testsResult(summary, err, topts.Verbose))
+		writeJSON(stdout, testsResult(summary, err, msgs, topts.Verbose))
 	} else if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
 	}

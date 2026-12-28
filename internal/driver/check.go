@@ -316,32 +316,33 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	}, nil
 }
 
-func formatReleaseTodos(checked *types.CheckedFile, fs *diag.FileSet) string {
-	diags := &diag.Bag{}
+func releaseTodoMessages(checked *types.CheckedFile, fs *diag.FileSet) []diag.Message {
+	diags := &diag.Bag{Stage: diag.Todo}
 	for _, t := range checked.Todos {
 		diags.Add(t.Span, "a release build cannot have a todo(): %s", t.Missing())
 	}
-	return diags.Format(fs)
+	return diags.Messages(fs, diag.SeverityError)
 }
 
 // rejectReleaseTodos checks the remaining packages after a release build has found its first todo(),
 // so all placeholders can be reported without compiling a program that cannot be shipped.
-func rejectReleaseTodos(first string, remaining []*pkg.Package, ifaces map[string]*pkg.Interface) error {
-	var diagnostics strings.Builder
-	diagnostics.WriteString(first)
+func rejectReleaseTodos(first []diag.Message, remaining []*pkg.Package, ifaces map[string]*pkg.Interface) error {
+	diagnostics := &diag.Error{Messages: first}
 	for _, p := range remaining {
 		src, err := readPackage(p)
 		if err != nil {
-			return fmt.Errorf("%s%w", diagnostics.String(), err)
+			diagnostics.Messages = append(diagnostics.Messages, diag.ErrorMessages(err)...)
+			return diagnostics
 		}
 		cp, err := checkPackage(p, src, ifaces)
 		if err != nil {
-			return fmt.Errorf("%s%w", diagnostics.String(), err)
+			diagnostics.Messages = append(diagnostics.Messages, diag.ErrorMessages(err)...)
+			return diagnostics
 		}
-		diagnostics.WriteString(formatReleaseTodos(cp.checked, src.fs))
+		diagnostics.Messages = append(diagnostics.Messages, releaseTodoMessages(cp.checked, src.fs)...)
 		ifaces[p.ImportPath] = cp.iface
 	}
-	return errors.New(diagnostics.String())
+	return diagnostics
 }
 
 // setDeps gives iface the interfaces of the packages that it mentions, which ifaces must already hold.

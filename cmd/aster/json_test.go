@@ -154,6 +154,42 @@ func TestBuildJSON(t *testing.T) {
 	}
 }
 
+func TestReleaseTodoJSON(t *testing.T) {
+	needCC(t)
+	root := jsonProject(t, map[string]string{
+		"app/main.aster": "import \"lib\"\nfn main() { lib.pending(); todo() }\n",
+		"lib/lib.aster":  "pub fn pending() { todo() }\n",
+	})
+	var got buildJSON
+	if code := runJSON(t, &got, "build", filepath.Join(root, "app"), "--release"); code != 1 || got.OK || len(got.Diagnostics) != 2 {
+		t.Fatalf("release build: exit %d with %+v", code, got)
+	}
+	for i, file := range []string{"lib/lib.aster", "app/main.aster"} {
+		d := got.Diagnostics[i]
+		if d.Code != diag.Todo || d.Severity != "error" || d.Range == nil || d.File != filepath.Join(root, filepath.FromSlash(file)) {
+			t.Errorf("diagnostic for %s: %+v", file, d)
+		}
+	}
+}
+
+func TestTodoPanicJSON(t *testing.T) {
+	needCC(t)
+	root := jsonProject(t, map[string]string{
+		"app/main_test.aster": "@test\nfn pending() { todo(\"finish this\") }\n",
+	})
+	file := filepath.Join(root, "app", "main_test.aster")
+	var got testsJSON
+	if code := runJSON(t, &got, "test", file); code != 1 || got.OK || got.Failed != 1 || len(got.Tests) != 1 || len(got.Diagnostics) != 1 {
+		t.Fatalf("test: exit %d with %+v", code, got)
+	}
+	if d := got.Diagnostics[0]; d.Code != diag.Todo || d.Severity != "warning" || d.Range == nil || d.File != file || d.Start.Line != 2 {
+		t.Errorf("warning: %+v", d)
+	}
+	if p := got.Tests[0].Panic; p == nil || p.Message != "not yet implemented: finish this" || p.File != file || p.Line != 2 {
+		t.Errorf("panic: %+v", p)
+	}
+}
+
 func TestTestJSON(t *testing.T) {
 	needCC(t)
 	root := jsonProject(t, map[string]string{

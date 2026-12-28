@@ -506,7 +506,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		}
 		if opts.Release && len(cp.checked.Todos) != 0 {
 			ifaces[p.ImportPath] = cp.iface
-			return nil, rejectReleaseTodos(formatReleaseTodos(cp.checked, src.fs), pkgs[i+1:], ifaces)
+			return nil, rejectReleaseTodos(releaseTodoMessages(cp.checked, src.fs), pkgs[i+1:], ifaces)
 		}
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err

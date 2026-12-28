@@ -132,8 +132,8 @@ func buildResult(rep *driver.BuildReport, msgs []diag.Message, timings bool) bui
 
 // testsResult is what `aster test --json` prints. err is why the tests did not all run, and sum may be nil then. Like the text,
 // it has the output of tests that passed only if verbose is set.
-func testsResult(sum *driver.TestSummary, err error, verbose bool) testsJSON {
-	res := testsJSON{Diagnostics: diagnosticsJSON(diag.ErrorMessages(err)), Tests: []testJSON{}}
+func testsResult(sum *driver.TestSummary, err error, msgs []diag.Message, verbose bool) testsJSON {
+	res := testsJSON{Diagnostics: diagnosticsJSON(append(msgs, diag.ErrorMessages(err)...)), Tests: []testJSON{}}
 	if sum == nil {
 		return res
 	}

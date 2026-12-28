@@ -43,6 +43,7 @@ const (
 	// Warnings.
 	UnusedImport   Code = "unused-import"
 	UnusedVariable Code = "unused-variable"
+	Todo           Code = "todo"
 
 	// What goes wrong around the source files. These have no position, except for an import that is not found.
 	Import           Code = "import"

@@ -62,22 +62,22 @@ func (c *Checker) isTodoCall(eid ast.ExprID) bool {
 func (c *Checker) checkTodo(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	c.checked.BuiltinMethods[eid] = "todo"
 	if len(e.Args) > 1 {
-		c.diags.Add(e.Span, "todo expects at most 1 argument (str), got %d", len(e.Args))
+		c.diags.Add(e.Span, "todo expects at most 1 argument (str), got %d", len(e.Args)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
 	if len(e.Args) == 1 {
 		c.checkArgMode(e.Args[0], 0, argMode(e, 0), ast.ModeLet, "todo")
 		if at := c.checkExpr(e.Args[0], Str); at != Invalid && at != Str {
-			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "todo expects str, got %s", at)
+			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "todo expects str, got %s", at).WithCode(diag.TypeMismatch)
 		}
 	}
 	if expected == nil {
-		c.diags.Add(e.Span, "cannot tell which type this todo() stands for: use it where the type is known, as in `let x: i64 = todo()`")
+		c.diags.Add(e.Span, "cannot tell which type this todo() stands for: use it where the type is known, as in `let x: i64 = todo()`").WithCode(diag.CannotInfer)
 		return Invalid
 	}
 	todo := Todo{Span: e.Span, Type: expected}
 	c.checked.Todos = append(c.checked.Todos, todo)
-	c.diags.Warn(e.Span, "not yet implemented: %s", todo.Missing())
+	c.diags.Warn(e.Span, "not yet implemented: %s", todo.Missing()).WithCode(diag.Todo)
 	return expected
 }
 

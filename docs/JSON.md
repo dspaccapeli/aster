@@ -85,6 +85,7 @@ Every result has `ok` and `diagnostics`, a list that is empty if there is nothin
 | `borrow-escapes` | A slice or a lent callable is kept for longer than the call it is lent for |
 | `unused-import` | A warning: the import is not used |
 | `unused-variable` | A warning: the variable is not used |
+| `todo` | A placeholder still needs an implementation. It is a warning in development and an error in release builds |
 | `import` | A package is not found or not fetched, or packages import each other in a circle |
 | `manifest` | `aster.pkg` or `aster.lock` cannot be read |
 | `unsafe-not-allowed` | A dependency uses `unsafe` and is not in `allow_unsafe` |
@@ -111,7 +112,7 @@ their `*_test.aster` files. A package with errors does not keep the others from 
 
 ## `aster test`
 
-`diagnostics` has the errors if a package with tests does not compile. The packages after it are then not tested.
+`diagnostics` includes compiler warnings and errors. If a package with tests does not compile, the packages after it are not tested.
 
 | Field | Meaning |
 | :--- | :--- |
