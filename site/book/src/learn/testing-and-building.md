@@ -40,12 +40,12 @@ fn is_never_longer_than_the_line() {
 ```
 
 ```text
-PASS  hello :: finds_the_first_word (5.0ms)
-FAIL  hello :: is_never_longer_than_the_line (17.4ms)
+PASS  hello :: finds_the_first_word
+FAIL  hello :: is_never_longer_than_the_line
     test.check failed on run 1. The smallest values found:
       text ""
     panic at main.aster:3: index 0 out of bounds (len 0)
-FAIL  1 passed, 1 failed (1.10s)
+FAIL  1 passed, 1 failed
 ```
 
 It found a line that `first_word` can't handle: the empty one. A line without a space goes wrong in the same way. The loop has to stop at the end of the line too: `while end < line.len() && line[end] != ' '`.
@@ -58,10 +58,13 @@ A good rule often has two sides: what you save and load again is the same as bef
 
 ## Running some of the tests
 
+Results appear in package and test name order, even when tests finish out of order.
+
 ```sh
 aster test ./...                  # every package
 aster test ./... --filter=word    # only tests with "word" in their name
 aster test -v                     # with what the tests print
+aster test --timings              # show per-test and total durations
 aster test --timeout=5s           # stop a test after 5 seconds, not 30
 ```
 

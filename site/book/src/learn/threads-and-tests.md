@@ -116,9 +116,9 @@ fn ignores_extra_spaces() {
 `aster test` runs each test in a process of its own, so one that panics doesn't stop the others:
 
 ```text
-PASS  hello :: counts_words (1.2ms)
-PASS  hello :: ignores_extra_spaces (1.1ms)
-ok    2 passed (366.9ms)
+PASS  hello :: counts_words
+PASS  hello :: ignores_extra_spaces
+ok    2 passed
 ```
 
 ## Where to go next

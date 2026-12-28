@@ -8,7 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +19,7 @@ type TestOptions struct {
 	Build   Options
 	Filter  string        // optional substring filter on test name or "<pkg>/<name>"
 	Verbose bool          // print stdout/stderr for passing tests too
+	Timings bool          // include per-test and total durations in the output
 	Timeout time.Duration // per-test timeout (defaults to 30s)
 	Shrink  time.Duration // how long to look for smaller values that make a test fail (defaults to shrinkTime)
 	Jobs    int           // parallel test workers (defaults to runtime.NumCPU())
@@ -119,25 +120,22 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 
 		for _, r := range results {
 			summary.Results = append(summary.Results, r)
+			status := "PASS"
 			if r.Passed {
 				summary.Passed++
-				fmt.Fprintf(opts.Stdout, "PASS  %s :: %s (%s)\n", r.Pkg, r.Name, formatTestDuration(r.Duration))
-				if opts.Verbose && r.Output != "" {
-					writeIndented(opts.Stdout, r.Output)
-				}
 			} else {
 				summary.Failed++
-				status := "FAIL"
+				status = "FAIL"
 				if r.TimedOut {
 					status = "TIME"
 				}
-				fmt.Fprintf(opts.Stdout, "%s  %s :: %s (%s)\n", status, r.Pkg, r.Name, formatTestDuration(r.Duration))
-				if r.Output != "" {
-					writeIndented(opts.Stdout, r.Output)
-				}
-				if r.TimedOut {
-					fmt.Fprintf(opts.Stdout, "    timed out after %s\n", opts.Timeout)
-				}
+			}
+			fmt.Fprintf(opts.Stdout, "%s  %s :: %s%s\n", status, r.Pkg, r.Name, testTiming(r.Duration, opts.Timings))
+			if r.Output != "" && (!r.Passed || opts.Verbose) {
+				writeIndented(opts.Stdout, r.Output)
+			}
+			if r.TimedOut {
+				fmt.Fprintf(opts.Stdout, "    timed out after %s\n", opts.Timeout)
 			}
 		}
 	}
@@ -146,9 +144,9 @@ func RunTests(target string, opts TestOptions) (*TestSummary, error) {
 	if summary.Passed == 0 && summary.Failed == 0 {
 		fmt.Fprintf(opts.Stdout, "no tests matched\n")
 	} else if summary.Failed == 0 {
-		fmt.Fprintf(opts.Stdout, "ok    %d passed (%s)\n", summary.Passed, formatTestDuration(summary.Duration))
+		fmt.Fprintf(opts.Stdout, "ok    %d passed%s\n", summary.Passed, testTiming(summary.Duration, opts.Timings))
 	} else {
-		fmt.Fprintf(opts.Stdout, "FAIL  %d passed, %d failed (%s)\n", summary.Passed, summary.Failed, formatTestDuration(summary.Duration))
+		fmt.Fprintf(opts.Stdout, "FAIL  %d passed, %d failed%s\n", summary.Passed, summary.Failed, testTiming(summary.Duration, opts.Timings))
 	}
 	return summary, nil
 }
@@ -219,7 +217,6 @@ func discoverTestTargets(target string) ([]testTarget, error) {
 		if err != nil {
 			return nil, err
 		}
-		sort.Strings(dirs)
 		if len(dirs) == 0 {
 			return nil, fmt.Errorf("no *_test.aster files found under %s", target)
 		}
@@ -237,6 +234,12 @@ func discoverTestTargets(target string) ([]testTarget, error) {
 			entryPkg: filepath.Base(dir),
 		})
 	}
+	slices.SortFunc(targets, func(a, b testTarget) int {
+		if order := strings.Compare(a.label, b.label); order != 0 {
+			return order
+		}
+		return strings.Compare(a.rootDir, b.rootDir)
+	})
 	return targets, nil
 }
 
@@ -265,6 +268,7 @@ func listTestBinary(binPath string) ([]string, error) {
 			names = append(names, line)
 		}
 	}
+	slices.Sort(names)
 	return names, nil
 }
 
@@ -301,6 +305,13 @@ func writeIndented(w io.Writer, s string) {
 	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
 		fmt.Fprintf(w, "    %s\n", line)
 	}
+}
+
+func testTiming(d time.Duration, timings bool) string {
+	if !timings {
+		return ""
+	}
+	return " (" + formatTestDuration(d) + ")"
 }
 
 func formatTestDuration(d time.Duration) string {

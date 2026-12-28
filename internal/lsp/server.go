@@ -451,7 +451,7 @@ func (s *Server) analyzeAndPublish(doc *document) {
 	diags := make([]Diagnostic, 0)
 	targetClean := filepath.Clean(doc.path)
 	if res != nil && res.Diags != nil {
-		for _, d := range res.Diags.Diags {
+		for _, d := range res.Diags.Sorted(res.FileSet) {
 			fpath, rng := spanToLocation(res.FileSet, d.Span)
 			if fpath != "" && filepath.Clean(fpath) != targetClean {
 				continue

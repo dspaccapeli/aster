@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -115,7 +116,7 @@ func TestCLITestHelpAndFlags(t *testing.T) {
 	}
 }
 
-// --timings belongs to build and run, and is left alone after "--", where it is the program's argument.
+// The run parser leaves --timings alone after "--", where it is the program's argument.
 func TestParseArgsTimings(t *testing.T) {
 	target, opts, on, err := parseArgs("run", []string{"--timings", "a.aster", "--", "--timings"})
 	if err != nil || !on || target != "a.aster" || strings.Join(opts.Args, " ") != "--timings" {
@@ -126,5 +127,60 @@ func TestParseArgsTimings(t *testing.T) {
 	}
 	if _, _, _, err := parseArgs("check", []string{"--timings", "a.aster"}); err == nil {
 		t.Fatal("check accepted --timings")
+	}
+}
+
+func TestCLIDiagnosticsOrderedAcrossPackages(t *testing.T) {
+	needCC(t)
+	root := t.TempDir()
+	app := filepath.Join(root, "a_app")
+	src := filepath.Join(app, "main.aster")
+	writeFile(t, filepath.Join(root, "z_dep", "lib.aster"), "pub fn value() -> i32 { let unused_dep = 1; return 0 }\n")
+	writeFile(t, src, "import \"z_dep\"\nfn main() -> i32 { let unused_app = 1; return z_dep.value() }\n")
+
+	invoke := func(wantCode int, args ...string) string {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := run(args, &out, &stderr); code != wantCode {
+			t.Fatalf("aster %v exited %d, want %d:\n%s", args, code, wantCode, stderr.String())
+		}
+		return stderr.String()
+	}
+	ordered := func(output, first, second string) {
+		t.Helper()
+		a, b := strings.Index(output, first), strings.Index(output, second)
+		if a < 0 || b < 0 || a >= b {
+			t.Fatalf("want %q before %q:\n%s", first, second, output)
+		}
+	}
+
+	want := invoke(0, "check", app)
+	ordered(want, "warning: unused variable \"unused_app\"", "warning: unused variable \"unused_dep\"")
+	outPath := filepath.Join(root, "out")
+	for range 2 {
+		got := invoke(0, "build", app, "-o", outPath)
+		// The build summary includes the elapsed time, separate from diagnostics.
+		warnings, _, _ := strings.Cut(got, "\nbuilt ")
+		if warnings+"\n" != want {
+			t.Fatalf("cold/cached build diagnostics %q, want %q", warnings+"\n", want)
+		}
+	}
+
+	writeFile(t, src, "import \"z_dep\"\nfn main() -> i32 { return missing() + z_dep.value() }\n")
+	want = invoke(1, "check", app)
+	ordered(want, "error: undefined function \"missing\"", "warning: unused variable \"unused_dep\"")
+	for _, cmd := range []string{"check", "build", "run"} {
+		if got := invoke(1, cmd, app); got != want {
+			t.Fatalf("%s diagnostics %q, want %q", cmd, got, want)
+		}
+	}
+}
+
+func TestParseTestArgsTimings(t *testing.T) {
+	if _, opts, err := parseTestArgs([]string{"--timings", "./..."}); err != nil || !opts.Timings {
+		t.Fatalf("parseTestArgs with --timings: opts=%+v, err=%v", opts, err)
+	}
+	if _, opts, err := parseTestArgs(nil); err != nil || opts.Timings {
+		t.Fatalf("parseTestArgs without --timings: opts=%+v, err=%v", opts, err)
 	}
 }

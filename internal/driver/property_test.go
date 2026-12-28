@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"aster-lang/internal/diag"
 )
 
 func TestFailureKind(t *testing.T) {
@@ -127,7 +129,7 @@ func TestWithSiblingHintIgnoresDiagnosticWording(t *testing.T) {
 	}
 
 	err := withSiblingHint(src, &checkError{
-		msg:       "completely reworded diagnostic text",
+		reports:   []diag.Report{{Text: "completely reworded diagnostic text\n"}},
 		undefined: []string{"helper"},
 	})
 	if err == nil || !strings.Contains(err.Error(), `note: "helper" is declared in`) || !strings.Contains(err.Error(), sib) {

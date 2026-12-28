@@ -3,6 +3,7 @@ package diag
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"slices"
 	"sort"
@@ -345,32 +346,102 @@ func formatDiag(sb *strings.Builder, fs *FileSet, d Diag) {
 	}
 }
 
-func (b *Bag) Format(fs *FileSet) string {
+// Report is a rendered diagnostic with its primary location and message. It
+// retains the sort keys when diagnostics come from different filesets or a cache.
+type Report struct {
+	Pos     Pos
+	Message string
+	Text    string
+}
+
+func compareLocation(a Pos, aMsg string, b Pos, bMsg string) int {
+	if order := cmp.Compare(a.File, b.File); order != 0 {
+		return order
+	}
+	if order := cmp.Compare(a.Line, b.Line); order != 0 {
+		return order
+	}
+	if order := cmp.Compare(a.Col, b.Col); order != 0 {
+		return order
+	}
+	return cmp.Compare(aMsg, bMsg)
+}
+
+// FormatReports formats diagnostics in canonical order without changing the input.
+func FormatReports(reports []Report) string {
+	ordered := slices.SortedFunc(slices.Values(reports), func(a, b Report) int {
+		if order := compareLocation(a.Pos, a.Message, b.Pos, b.Message); order != 0 {
+			return order
+		}
+		// Identical primary diagnostics may have different notes or underlines.
+		return cmp.Compare(a.Text, b.Text)
+	})
 	var sb strings.Builder
-	for _, d := range b.Diags {
-		formatDiag(&sb, fs, d)
+	for _, report := range ordered {
+		sb.WriteString(report.Text)
 	}
 	return sb.String()
+}
+
+func renderDiag(fs *FileSet, d Diag) string {
+	var sb strings.Builder
+	formatDiag(&sb, fs, d)
+	return sb.String()
+}
+
+// Sorted returns the structured diagnostics in the same order as Format.
+func (b *Bag) Sorted(fs *FileSet) []Diag {
+	type located struct {
+		pos  Pos
+		diag Diag
+	}
+	items := make([]located, len(b.Diags))
+	for i, d := range b.Diags {
+		items[i] = located{fs.Position(d.Span), d}
+	}
+	slices.SortFunc(items, func(a, b located) int {
+		if order := compareLocation(a.pos, a.diag.Msg, b.pos, b.diag.Msg); order != 0 {
+			return order
+		}
+		return cmp.Compare(renderDiag(fs, a.diag), renderDiag(fs, b.diag))
+	})
+	ordered := make([]Diag, len(items))
+	for i, item := range items {
+		ordered[i] = item.diag
+	}
+	return ordered
+}
+
+func (b *Bag) reports(fs *FileSet, accept func(Diag) bool) []Report {
+	var reports []Report
+	for _, d := range b.Diags {
+		if accept(d) {
+			reports = append(reports, Report{fs.Position(d.Span), d.Msg, renderDiag(fs, d)})
+		}
+	}
+	return reports
+}
+
+func (b *Bag) Format(fs *FileSet) string {
+	return FormatReports(b.reports(fs, func(Diag) bool { return true }))
+}
+
+// ErrorReports returns rendered error diagnostics in the bag.
+func (b *Bag) ErrorReports(fs *FileSet) []Report {
+	return b.reports(fs, func(d Diag) bool { return d.Severity == SeverityError })
+}
+
+// WarningReports returns rendered warning diagnostics in the bag.
+func (b *Bag) WarningReports(fs *FileSet) []Report {
+	return b.reports(fs, func(d Diag) bool { return d.Severity == SeverityWarning })
 }
 
 // FormatErrors formats only error diagnostics in the bag.
 func (b *Bag) FormatErrors(fs *FileSet) string {
-	var sb strings.Builder
-	for _, d := range b.Diags {
-		if d.Severity == SeverityError {
-			formatDiag(&sb, fs, d)
-		}
-	}
-	return sb.String()
+	return FormatReports(b.ErrorReports(fs))
 }
 
 // FormatWarnings formats only warning diagnostics in the bag.
 func (b *Bag) FormatWarnings(fs *FileSet) string {
-	var sb strings.Builder
-	for _, d := range b.Diags {
-		if d.Severity == SeverityWarning {
-			formatDiag(&sb, fs, d)
-		}
-	}
-	return sb.String()
+	return FormatReports(b.WarningReports(fs))
 }

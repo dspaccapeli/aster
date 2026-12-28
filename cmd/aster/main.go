@@ -24,7 +24,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
 	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir]")
-	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
+	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timings] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined]")
 	fmt.Fprintln(w, "  aster fmt    [file.aster|dir|./...] [--check] [--list] [--stdout]")
 	fmt.Fprintln(w, "  aster clean  [project-dir] [--global]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
@@ -44,7 +44,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "                 for clang+lld/Apple ld64, full LTO without lld, gcc's LTO with gcc).")
 	fmt.Fprintln(w, "  --debug-std    dev, for work on std: compile std and dependencies like your packages, -O0 -g, from where their")
 	fmt.Fprintln(w, "                 files are and into the project's own cache. Debuggers then lead to the std you edit.")
-	fmt.Fprintln(w, "  --timings      print where the build's time went: Aster to C, C to objects, and linking.")
+	fmt.Fprintln(w, "  --timings      print build phase times for build/run, or per-test and total times for test.")
 }
 
 // reportBuild prints the line that says what a build made and how, and with timings where its time went.
@@ -237,7 +237,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	opts.Tracer = self
-	opts.WarnWriter = stderr
+	var diagnostics driver.Diagnostics
+	opts.Diagnostics = &diagnostics
+	opts.CacheOutput = cmd == "run"
 
 	info, statErr := os.Stat(target)
 	isDir := statErr == nil && info.IsDir()
@@ -253,57 +255,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 		rootDir, entryPkg = filepath.Dir(absDir), filepath.Base(absDir)
 	}
 
-	code := 0
 	var rep *driver.BuildReport
 	switch {
 	case cmd == "check" && isDir:
 		err = driver.CheckProject(rootDir, entryPkg, opts)
 	case cmd == "check":
 		err = driver.CheckFile(target, opts)
-	case cmd == "build" && isDir:
-		rep, err = driver.BuildProject(rootDir, entryPkg, opts)
-	case cmd == "build":
-		rep, err = driver.BuildFileReport(target, opts)
 	case isDir:
-		return runDir(rootDir, entryPkg, opts, timings, stderr)
+		rep, err = driver.BuildProject(rootDir, entryPkg, opts)
 	default:
-		code, err = runFile(target, opts, timings, stderr)
+		rep, err = driver.BuildFileReport(target, opts)
 	}
-	if rep != nil {
+	diagnostics.Print(stderr, err)
+	if err != nil {
+		return 1
+	}
+	if rep != nil && (cmd == "build" || timings) {
 		reportBuild(stderr, rep, timings)
 	}
-	if err != nil {
-		fmt.Fprintln(stderr, strings.TrimRight(err.Error(), "\n"))
-		return 1
+	if cmd == "run" {
+		return runBinary(rep.OutputBin, opts.Args, stderr)
 	}
-	return code
-}
-
-// runFile builds a file to the build cache and runs it, printing where the build's time went first if timings is set.
-func runFile(target string, opts driver.Options, timings bool, stderr io.Writer) (int, error) {
-	opts.CacheOutput = true
-	rep, err := driver.BuildFileReport(target, opts)
-	if err != nil {
-		return 1, err
-	}
-	if timings {
-		reportBuild(stderr, rep, true)
-	}
-	return runBinary(rep.OutputBin, opts.Args, stderr), nil
-}
-
-func runDir(rootDir, entryPkg string, opts driver.Options, timings bool, stderr io.Writer) int {
-	// The program goes in the build cache, so running it again unchanged does not link it again.
-	opts.CacheOutput = true
-	rep, err := driver.BuildProject(rootDir, entryPkg, opts)
-	if err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
-	}
-	if timings {
-		reportBuild(stderr, rep, true)
-	}
-	return runBinary(rep.OutputBin, opts.Args, stderr)
+	return 0
 }
 
 func runBinary(bin string, args []string, stderr io.Writer) int {
@@ -331,6 +304,10 @@ func parseTestArgs(args []string) (string, driver.TestOptions, error) {
 		}
 		if arg == "-v" || arg == "--verbose" {
 			topts.Verbose = true
+			continue
+		}
+		if arg == "--timings" {
+			topts.Timings = true
 			continue
 		}
 		if ok, err := parseBuildFlag(args, &i, &topts.Build); err != nil {

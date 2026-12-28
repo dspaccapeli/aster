@@ -3,7 +3,6 @@ package driver
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,7 +23,7 @@ func CheckProject(rootDir, entryPkg string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	return checkPackages(pkgs, manifest, opts.WarnWriter)
+	return checkPackages(pkgs, manifest, opts)
 }
 
 // CheckFile checks a single file and everything it imports. Other files in its directory are not read,
@@ -37,10 +36,12 @@ func CheckFile(srcPath string, opts Options) error {
 	if err != nil {
 		return err
 	}
-	return withSiblingHint(srcPath, checkPackages(pkgs, manifest, opts.WarnWriter))
+	return withSiblingHint(srcPath, checkPackages(pkgs, manifest, opts))
 }
 
-func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, warnWriter io.Writer) error {
+func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, opts Options) error {
+	var warnings []diag.Report
+	defer func() { opts.reportWarnings(warnings) }()
 	allowedUnsafe := manifest.AllowUnsafeSet()
 	ifaces := make(map[string]*pkg.Interface)
 	for _, p := range pkgs {
@@ -55,16 +56,10 @@ func checkPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, warnWriter io.Wr
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return err
 		}
-		writeWarnings(warnWriter, p, cp.warnings)
+		warnings = append(warnings, cp.warnings...)
 		ifaces[p.ImportPath] = cp.iface
 	}
 	return nil
-}
-
-func writeWarnings(w io.Writer, p *pkg.Package, warnings string) {
-	if w != nil && p.SourceBase == "" && warnings != "" {
-		_, _ = io.WriteString(w, warnings)
-	}
 }
 
 func resolveGlobalCacheDir(opts Options) string {
@@ -228,7 +223,7 @@ type checkedPackage struct {
 	iface        *pkg.Interface
 	usesUnsafe   bool
 	unsafeReason string
-	warnings     string
+	warnings     []diag.Report
 }
 
 // checkPackage parses, type-checks and borrow-checks a package against the interfaces of its imports, which
@@ -238,7 +233,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	toks := lexer.Scan(src.file, diags)
 	astFile := parser.Parse(src.file.ID, toks, diags)
 	if diags.HasErrors() {
-		return nil, errors.New(diags.FormatErrors(src.fs))
+		return nil, &checkError{reports: diags.ErrorReports(src.fs)}
 	}
 	usesUnsafe, unsafeReason := detectUnsafe(p, astFile, src.fs)
 
@@ -254,21 +249,25 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	}
 	checked := types.CheckWithImports(p.ImportPath, astFile, imports, src.fs, diags)
 	if diags.HasErrors() {
-		return nil, &checkError{msg: diags.FormatErrors(src.fs), undefined: checked.UndefinedNames}
+		return nil, &checkError{reports: diags.ErrorReports(src.fs), undefined: checked.UndefinedNames}
 	}
 	drops := borrow.Check(checked, diags)
 	if diags.HasErrors() {
-		return nil, errors.New(diags.FormatErrors(src.fs))
+		return nil, &checkError{reports: diags.ErrorReports(src.fs)}
 	}
 	iface := types.BuildInterface(p.ImportPath, checked, src.fs)
 	setDeps(iface, ifaces)
+	var warnings []diag.Report
+	if p.SourceBase == "" {
+		warnings = diags.WarningReports(src.fs)
+	}
 	return &checkedPackage{
 		checked:      checked,
 		drops:        drops,
 		iface:        iface,
 		usesUnsafe:   usesUnsafe,
 		unsafeReason: unsafeReason,
-		warnings:     diags.FormatWarnings(src.fs),
+		warnings:     warnings,
 	}, nil
 }
 
@@ -324,11 +323,12 @@ var (
 // checkError is a front-end diagnostic error that also carries any unresolved names from type checking,
 // so single-file checks can suggest the enclosing package directory without parsing diagnostic text.
 type checkError struct {
-	msg       string
+	reports   []diag.Report
 	undefined []string
+	hint      string
 }
 
-func (e *checkError) Error() string { return e.msg }
+func (e *checkError) Error() string { return diag.FormatReports(e.reports) + e.hint }
 
 // withSiblingHint adds a note to an error about a name that another file in the same directory declares: the
 // file is part of a package, and has to be checked or built together with it.
@@ -359,8 +359,10 @@ func withSiblingHint(srcPath string, err error) error {
 			switch toks[i].Kind {
 			case lexer.KwFn, lexer.KwStruct, lexer.KwEnum, lexer.KwTrait, lexer.KwConst:
 				if name := toks[i+1].Text; toks[i+1].Kind == lexer.Ident && missing[name] {
-					return fmt.Errorf("%s\nnote: %q is declared in %s. To use the whole package, pass its directory: %s",
-						strings.TrimRight(err.Error(), "\n"), name, sib, dir)
+					hinted := *ce
+					hinted.hint = fmt.Sprintf("note: %q is declared in %s. To use the whole package, pass its directory: %s",
+						name, sib, dir)
+					return &hinted
 				}
 			}
 		}
