@@ -85,6 +85,9 @@ func Check(checked *types.CheckedFile, diags *diag.Bag) *DropPlan {
 			}
 		}
 	}
+	for _, did := range checked.LocalFns {
+		c.checkFn(did, checked.File.Decls[did])
+	}
 	return c.plan
 }
 
@@ -236,7 +239,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		c.define(s.Name, t, true, false)
 		return false
 
-	case ast.StmtConst:
+	case ast.StmtConst, ast.StmtDecl:
 		return false
 
 	case ast.StmtAssign:

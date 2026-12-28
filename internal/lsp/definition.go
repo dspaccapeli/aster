@@ -94,13 +94,13 @@ func computeDefinition(res *driver.AnalysisResult, targetPath string, pos Positi
 		}
 		if d.TraitName != "" {
 			if sp := findIdentSpanIn(res.FileSet, d.Span, d.TraitName); spanContains(sp, off) {
-				if loc := r.defForTypeOrTraitName("", d.TraitName); loc != nil {
+				if loc := r.defForTypeOrTraitName("", d.TraitName, off); loc != nil {
 					return loc
 				}
 			}
 		}
 		if sp := findIdentSpanIn(res.FileSet, d.Span, d.Name); spanContains(sp, off) {
-			if loc := r.defForTypeOrTraitName("", d.Name); loc != nil {
+			if loc := r.defForTypeOrTraitName("", d.Name, off); loc != nil {
 				return loc
 			}
 		}
@@ -144,8 +144,8 @@ func (r *defResolver) defForExpr(eid ast.ExprID, off int) *Location {
 		if sp, found := findLocalDecl(res.FileSet, file, ast.DeclConst, e.Text); found {
 			return spanToLSPLocation(res.FileSet, sp)
 		}
-		// 4. Local struct/enum/trait (e.g., enum qualifier `Color.Red`).
-		if loc := r.defForTypeOrTraitName("", e.Text); loc != nil {
+		// 4. Local or top-level struct/enum/trait (e.g., enum qualifier `Color.Red`).
+		if loc := r.defForTypeOrTraitName("", e.Text, off); loc != nil {
 			return loc
 		}
 
@@ -189,7 +189,7 @@ func (r *defResolver) defForExpr(eid ast.ExprID, off int) *Location {
 				}
 			}
 		}
-		return r.defForTypeOrTraitName(e.Pkg, e.Text)
+		return r.defForTypeOrTraitName(e.Pkg, e.Text, off)
 
 	case ast.ExprLambda:
 		for _, lc := range e.Captures {
@@ -209,10 +209,10 @@ func (r *defResolver) defForTypeExpr(tid ast.TypeID) *Location {
 	if te.Kind != ast.TypeNamed {
 		return nil
 	}
-	return r.defForTypeOrTraitName(te.Pkg, te.Name)
+	return r.defForTypeOrTraitName(te.Pkg, te.Name, te.Span.Start)
 }
 
-func (r *defResolver) defForTypeOrTraitName(pkgAlias, name string) *Location {
+func (r *defResolver) defForTypeOrTraitName(pkgAlias, name string, off int) *Location {
 	res := r.res
 	file := res.Checked.File
 	if pkgAlias != "" {
@@ -220,6 +220,10 @@ func (r *defResolver) defForTypeOrTraitName(pkgAlias, name string) *Location {
 			return r.findCrossPkgSymbol(impPath, "", name)
 		}
 		return nil
+	}
+	if did, ok := findLocalTypeDeclID(file, name, off); ok {
+		d := file.Decls[did]
+		return spanToLSPLocation(res.FileSet, findIdentSpanIn(res.FileSet, d.Span, d.Name))
 	}
 	for _, kind := range []ast.DeclKind{ast.DeclStruct, ast.DeclEnum, ast.DeclTrait} {
 		if sp, found := findLocalDecl(res.FileSet, file, kind, name); found {
@@ -365,9 +369,27 @@ func findLocalBinding(fs *diag.FileSet, file *ast.File, name string, off int) (d
 					best = findIdentSpanIn(fs, cs.Span, cs.Name)
 					found = true
 				}
+				if cs.Kind == ast.StmtDecl {
+					d := file.Decls[cs.Decl]
+					if d.Kind == ast.DeclFn && d.Name == name {
+						best = findIdentSpanIn(fs, d.Span, d.Name)
+						found = true
+					}
+				}
 				if spanContains(cs.Span, off) {
 					walkStmt(child)
 				}
+			}
+		case ast.StmtDecl:
+			d := file.Decls[s.Decl]
+			if d.Kind == ast.DeclFn {
+				for _, p := range d.Params {
+					if p.Name == name {
+						best = findIdentSpanIn(fs, p.Span, p.Name)
+						found = true
+					}
+				}
+				walkStmt(d.Body)
 			}
 		case ast.StmtLet, ast.StmtVar, ast.StmtConst:
 			walkExpr(s.Expr)
@@ -467,4 +489,127 @@ func spanToLSPLocation(fs *diag.FileSet, sp diag.Span) *Location {
 		URI:   pathToURI(fpath),
 		Range: rng,
 	}
+}
+
+func findLocalTypeInScope(cf *types.CheckedFile, name string, off int) *types.Type {
+	if did, ok := findLocalTypeDeclID(cf.File, name, off); ok {
+		return cf.LocalTypes[did]
+	}
+	return nil
+}
+
+func findLocalTypeDeclID(file *ast.File, name string, off int) (ast.DeclID, bool) {
+	var best ast.DeclID = ast.NoDecl
+	var found bool
+
+	var walkStmt func(sid ast.StmtID)
+	var walkExpr func(eid ast.ExprID)
+
+	walkExpr = func(eid ast.ExprID) {
+		if eid == ast.NoExpr {
+			return
+		}
+		e := file.Exprs[eid]
+		if !spanContains(e.Span, off) {
+			return
+		}
+		if e.Kind == ast.ExprLambda {
+			if e.IsBlock {
+				walkStmt(e.Body)
+			} else {
+				walkExpr(e.RHS)
+			}
+			return
+		}
+		switch e.Kind {
+		case ast.ExprBinary, ast.ExprRange, ast.ExprIndex:
+			walkExpr(e.LHS)
+			walkExpr(e.RHS)
+		case ast.ExprUnary, ast.ExprTry, ast.ExprCast, ast.ExprField:
+			walkExpr(e.LHS)
+		case ast.ExprCall:
+			walkExpr(e.LHS)
+			for _, a := range e.Args {
+				walkExpr(a)
+			}
+		case ast.ExprSliceLit:
+			for _, a := range e.Args {
+				walkExpr(a)
+			}
+		case ast.ExprStructLit:
+			for _, fi := range e.Fields {
+				walkExpr(fi.Expr)
+			}
+		}
+	}
+
+	walkStmt = func(sid ast.StmtID) {
+		if sid == ast.NoStmt {
+			return
+		}
+		s := file.Stmts[sid]
+		if !spanContains(s.Span, off) {
+			return
+		}
+		switch s.Kind {
+		case ast.StmtBlock:
+			for _, child := range s.Stmts {
+				cs := file.Stmts[child]
+				if cs.Span.Start > off {
+					break
+				}
+				if cs.Kind == ast.StmtDecl {
+					d := file.Decls[cs.Decl]
+					if (d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum) && d.Name == name {
+						best = cs.Decl
+						found = true
+					}
+				}
+				if spanContains(cs.Span, off) {
+					walkStmt(child)
+				}
+			}
+		case ast.StmtDecl:
+			d := file.Decls[s.Decl]
+			if d.Kind == ast.DeclFn {
+				walkStmt(d.Body)
+			}
+		case ast.StmtLet, ast.StmtVar, ast.StmtConst, ast.StmtReturn, ast.StmtExpr:
+			walkExpr(s.Expr)
+		case ast.StmtAssign:
+			walkExpr(s.Target)
+			walkExpr(s.Expr)
+		case ast.StmtIf:
+			walkExpr(s.Expr)
+			walkStmt(s.Body)
+			walkStmt(s.ElseBody)
+		case ast.StmtWhile, ast.StmtFor:
+			walkExpr(s.Expr)
+			walkStmt(s.Body)
+		case ast.StmtMatch:
+			walkExpr(s.Expr)
+			for _, arm := range s.Arms {
+				walkStmt(arm.Body)
+			}
+		}
+	}
+
+	for _, did := range file.Top {
+		d := file.Decls[did]
+		if !spanContains(d.Span, off) {
+			continue
+		}
+		switch d.Kind {
+		case ast.DeclFn:
+			walkStmt(d.Body)
+		case ast.DeclImpl:
+			for _, mid := range d.Methods {
+				m := file.Decls[mid]
+				if spanContains(m.Span, off) {
+					walkStmt(m.Body)
+				}
+			}
+		}
+	}
+	return best, found
 }

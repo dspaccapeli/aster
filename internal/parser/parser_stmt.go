@@ -53,6 +53,9 @@ func (p *Parser) parseStmt() ast.StmtID {
 	case lexer.LBrace:
 		return p.parseBlock()
 	case lexer.KwUnsafe:
+		if p.peek(1).Kind == lexer.KwFn {
+			return p.parseLocalDecl()
+		}
 		p.advance()
 		b := p.parseBlock()
 		if b != ast.NoStmt {
@@ -61,6 +64,8 @@ func (p *Parser) parseStmt() ast.StmtID {
 		return b
 	case lexer.KwConst:
 		return p.parseBinding(ast.StmtConst)
+	case lexer.KwFn, lexer.KwStruct, lexer.KwEnum, lexer.At, lexer.KwPub:
+		return p.parseLocalDecl()
 	default:
 		lhs := p.parseExpr(0)
 		if lhs == ast.NoExpr {
@@ -89,6 +94,62 @@ func (p *Parser) parseStmt() ast.StmtID {
 			Expr: lhs,
 		})
 	}
+}
+
+func (p *Parser) parseLocalDecl() ast.StmtID {
+	attrs := p.parseAttrs()
+	if p.cur().Kind == lexer.KwPub {
+		pubTok := p.advance()
+		p.diags.Add(pubTok.Span, "'pub' is not allowed on local declarations")
+		if p.cur().Kind == lexer.KwConst {
+			if len(attrs) > 0 {
+				p.diags.Add(attrs[0].Span, "attributes are not supported on constants")
+			}
+			return p.parseBinding(ast.StmtConst)
+		}
+	}
+	unsafe := false
+	var unsafeTok lexer.Token
+	if p.cur().Kind == lexer.KwUnsafe {
+		unsafe = true
+		unsafeTok = p.advance()
+		if p.cur().Kind != lexer.KwFn {
+			p.diags.Add(p.cur().Span, "expected 'fn' after 'unsafe', got %s", p.cur().Kind)
+			return ast.NoStmt
+		}
+	}
+	var id ast.DeclID
+	switch p.cur().Kind {
+	case lexer.KwFn:
+		id = p.parseFnDecl(false, attrs)
+		if unsafe && id != ast.NoDecl {
+			d := &p.file.Decls[id]
+			d.Unsafe = true
+			d.Span = unsafeTok.Span.To(d.Span)
+		}
+	case lexer.KwStruct:
+		id = p.parseStructDecl(false, attrs)
+	case lexer.KwEnum:
+		id = p.parseEnumDecl(false, attrs)
+	default:
+		p.diags.Add(p.cur().Span, "expected 'fn', 'struct', or 'enum' in local declaration, got %s", p.cur().Kind)
+		if p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+			p.advance()
+		}
+		return ast.NoStmt
+	}
+	if id == ast.NoDecl {
+		return ast.NoStmt
+	}
+	span := p.file.Decls[id].Span
+	if len(attrs) > 0 {
+		span = attrs[0].Span.To(span)
+	}
+	return p.file.AddStmt(ast.Stmt{
+		Kind: ast.StmtDecl,
+		Span: span,
+		Decl: id,
+	})
 }
 
 func isAssignOp(k lexer.Kind) bool {

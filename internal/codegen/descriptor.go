@@ -94,7 +94,7 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	drop := "aster_drop_enum"
 	if t.DropFn != nil {
 		// Its own Drop needs the type arguments: they follow the payloads, which aster_drop_enum indexes by tag.
-		drop = dropGName(t.OriginPkg, t.BaseName)
+		drop = dropGName(t.OriginPkg, t.BaseName, t.OriginLocalID)
 		nparts += len(t.InstArgs)
 	}
 	n := len(e.descs.names)
@@ -128,7 +128,7 @@ func (e *Emitter) structDescriptor(t *types.Type) string {
 	nf := max(len(t.Fields), 1)
 	drop := "NULL"
 	if t.NeedsDrop() {
-		drop = dropGName(t.OriginPkg, t.BaseName)
+		drop = dropGName(t.OriginPkg, t.BaseName, t.OriginLocalID)
 	}
 	size, offs := "0, 0", ""
 	if fixed(t) {
@@ -225,7 +225,7 @@ func (e *Emitter) needTI(t *types.Type) string {
 	case types.KindUnit:
 		return "(&aster_ti_unit)"
 	}
-	name := mangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)
+	name := mangleTypeInfoType(e.pkgOf(t.PkgPath), t)
 	if t.PkgPath != "" && t.PkgPath != e.pkgName || e.tiDone[name] {
 		return "(&" + name + ")"
 	}
@@ -233,7 +233,7 @@ func (e *Emitter) needTI(t *types.Type) string {
 	ct := e.cType(t, false)
 	dropRef := "NULL"
 	if t.NeedsDrop() {
-		dt := mangleDropThunk(e.pkgName, t.Name)
+		dt := mangleDropThunkType(e.pkgName, t)
 		fmt.Fprintf(&e.tiDefs, "static void %s(const AsterTypeInfo* ti, void* p) { (void)ti; %s((%s*)p); }\n", dt, e.dropFn(t), ct)
 		dropRef = dt
 	}
@@ -246,7 +246,10 @@ func (e *Emitter) needTI(t *types.Type) string {
 }
 
 // dropGName names the function that drops any instance of generic struct base of package pkg, given its descriptor.
-func dropGName(pkg, base string) string {
+func dropGName(pkg, base string, localID int) string {
+	if localID > 0 {
+		return fmt.Sprintf("aster_%s_LDG_%d_%s", SanitizePkgName(pkg), localID, sanitizeIdent(base))
+	}
 	return "aster_" + SanitizePkgName(pkg) + "_DG_" + sanitizeIdent(base)
 }
 
@@ -263,7 +266,7 @@ func (e *Emitter) emitTemplateDrops(header, privProtos bool) {
 		if tm.Pub {
 			linkage = ""
 		}
-		proto := fmt.Sprintf("%svoid %s(const AsterTypeInfo* _ti, void* self)", linkage, dropGName(e.pkgName, tm.Name))
+		proto := fmt.Sprintf("%svoid %s(const AsterTypeInfo* _ti, void* self)", linkage, dropGName(e.pkgName, tm.Name, tm.LocalID))
 		if header {
 			if tm.Pub {
 				e.line("%s;", proto)

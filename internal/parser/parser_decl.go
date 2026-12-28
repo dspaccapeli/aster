@@ -383,6 +383,7 @@ func (p *Parser) parseFnAfterKeyword(start diag.Span, pub bool, attrs []ast.Attr
 	if !ok {
 		return ast.NoDecl
 	}
+	defer func(outer bool) { p.panics = outer }(p.panics)
 	p.panics = false
 	body := p.parseBlock()
 	end := start.End

@@ -660,6 +660,101 @@ func TestHoverAndDefinitionLocalConst(t *testing.T) {
 	}
 }
 
+func TestHoverAndDefinitionLocalDecls(t *testing.T) {
+	t.Parallel()
+	c := startTestServer(t)
+	defer c.shutdownAndExit()
+	c.initialize()
+
+	src := strings.Join([]string{
+		"struct Pair { top: i32 }",
+		"fn helper() -> i32 { return 0 }",
+		"fn f() -> i32 {",
+		"    struct Pair { a: i32, b: i32 }",
+		"    enum Kind { One, Two }",
+		"    fn helper(p: Pair) -> i32 { return p.a + p.b }",
+		"    let p: Pair = Pair { a: 1, b: 2 }",
+		"    let _k = Kind.One",
+		"    return helper(p)",
+		"}",
+		"",
+	}, "\n")
+	uri := pathToURI(filepath.Join(t.TempDir(), "local_decls.aster"))
+	c.sendNotification("textDocument/didOpen", DidOpenTextDocumentParams{
+		TextDocument: TextDocumentItem{URI: uri, LanguageID: "aster", Version: 1, Text: src},
+	})
+	if d := c.readDiagnostics(); len(d.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", d.Diagnostics)
+	}
+
+	hoverAt := func(line, char int) string {
+		c.sendRequest("textDocument/hover", TextDocumentPositionParams{
+			TextDocument: TextDocumentIdentifier{URI: uri},
+			Position:     Position{Line: line, Character: char},
+		})
+		_, _, raw, rpcErr := c.readResponse()
+		if rpcErr != nil {
+			t.Fatalf("hover(%d,%d) error: %+v", line, char, rpcErr)
+		}
+		if string(raw) == "null" {
+			return ""
+		}
+		var h Hover
+		if err := json.Unmarshal(raw, &h); err != nil {
+			t.Fatalf("unmarshal Hover: %v", err)
+		}
+		return h.Contents.Value
+	}
+
+	defAt := func(line, char int) *Location {
+		c.sendRequest("textDocument/definition", TextDocumentPositionParams{
+			TextDocument: TextDocumentIdentifier{URI: uri},
+			Position:     Position{Line: line, Character: char},
+		})
+		_, _, raw, rpcErr := c.readResponse()
+		if rpcErr != nil {
+			t.Fatalf("definition(%d,%d) error: %+v", line, char, rpcErr)
+		}
+		if string(raw) == "null" {
+			return nil
+		}
+		var loc Location
+		if err := json.Unmarshal(raw, &loc); err != nil {
+			t.Fatalf("unmarshal Location: %v", err)
+		}
+		return &loc
+	}
+
+	// Hover on local struct type annotation `Pair` (line 6, char 12).
+	if got := hoverAt(6, 12); !strings.Contains(got, "struct Pair") {
+		t.Fatalf("hover on local struct Pair: got %q, want struct Pair", got)
+	}
+	// Hover on local struct field `p.a` inside local fn `helper` (line 5, char 41).
+	if got := hoverAt(5, 41); !strings.Contains(got, "(field) a: i32") {
+		t.Fatalf("hover on local struct field a: got %q, want (field) a: i32", got)
+	}
+	// Hover on local enum `Kind` (line 7, char 14).
+	if got := hoverAt(7, 14); !strings.Contains(got, "enum Kind") {
+		t.Fatalf("hover on local enum Kind: got %q, want enum Kind", got)
+	}
+	// Hover on local fn call `helper` (line 8, char 13) -> local helper(p: Pair) -> i32.
+	if got := hoverAt(8, 13); !strings.Contains(got, "fn helper(p: Pair) -> i32") {
+		t.Fatalf("hover on local fn helper: got %q, want fn helper(p: Pair) -> i32", got)
+	}
+	// Go-to-definition on shadowed local struct `Pair` (line 6, char 12) -> line 3 (not line 0).
+	if loc := defAt(6, 12); loc == nil || loc.URI != uri || loc.Range.Start.Line != 3 {
+		t.Fatalf("def for local struct Pair: got %+v, want line 3", loc)
+	}
+	// Go-to-definition on local enum `Kind` (line 7, char 14) -> line 4.
+	if loc := defAt(7, 14); loc == nil || loc.URI != uri || loc.Range.Start.Line != 4 {
+		t.Fatalf("def for local enum Kind: got %+v, want line 4", loc)
+	}
+	// Go-to-definition on shadowed local fn `helper` (line 8, char 13) -> line 5 (not line 1).
+	if loc := defAt(8, 13); loc == nil || loc.URI != uri || loc.Range.Start.Line != 5 {
+		t.Fatalf("def for local fn helper: got %+v, want line 5", loc)
+	}
+}
+
 func TestLSPWarningsAndRelatedInformation(t *testing.T) {
 	c := startTestServer(t)
 	defer c.shutdownAndExit()

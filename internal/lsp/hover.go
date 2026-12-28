@@ -117,6 +117,9 @@ func hoverExpr(res *driver.AnalysisResult, eid ast.ExprID, off int) *Hover {
 		if sig := cf.Fns[e.Text]; sig != nil {
 			return makeHover(res.FileSet, e.Span, formatFnSig(sig))
 		}
+		if nt := findLocalTypeInScope(cf, e.Text, off); nt != nil {
+			return makeHover(res.FileSet, e.Span, formatTypeDecl(nt))
+		}
 		if nt := cf.NamedTypes[e.Text]; nt != nil {
 			return makeHover(res.FileSet, e.Span, formatTypeDecl(nt))
 		}
@@ -169,6 +172,11 @@ func hoverTypeExpr(res *driver.AnalysisResult, tid ast.TypeID) *Hover {
 	if te.Kind == ast.TypeNamed {
 		if prim := types.LookupPrimitive(te.Name); prim != nil {
 			return makeHover(res.FileSet, te.Span, prim.String())
+		}
+		if te.Pkg == "" {
+			if nt := findLocalTypeInScope(cf, te.Name, te.Span.Start); nt != nil {
+				return makeHover(res.FileSet, te.Span, formatTypeDecl(nt))
+			}
 		}
 		if nt := cf.NamedTypes[te.Name]; nt != nil {
 			return makeHover(res.FileSet, te.Span, formatTypeDecl(nt))
@@ -264,7 +272,10 @@ func hoverDecl(res *driver.AnalysisResult, off int) *Hover {
 				}
 			}
 		case ast.DeclStruct:
-			st := cf.NamedTypes[d.Name]
+			st := cf.LocalTypes[did]
+			if st == nil {
+				st = cf.NamedTypes[d.Name]
+			}
 			for _, f := range d.Fields {
 				if spanContains(f.Span, off) {
 					if st != nil {
@@ -281,7 +292,10 @@ func hoverDecl(res *driver.AnalysisResult, off int) *Hover {
 				return makeHover(res.FileSet, nameSp, "struct "+d.Name)
 			}
 		case ast.DeclEnum:
-			en := cf.NamedTypes[d.Name]
+			en := cf.LocalTypes[did]
+			if en == nil {
+				en = cf.NamedTypes[d.Name]
+			}
 			for _, v := range d.Variants {
 				if spanContains(v.Span, off) && en != nil {
 					if vi, _ := en.VariantByName(v.Name); vi != nil {

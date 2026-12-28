@@ -126,9 +126,10 @@ ClosureParam= Ident [ ":" Type ] ;
 
 Block       = "{" { Stmt } "}" ;                    (* no implicit result: a function returns with `return`, §5.0 *)
 
-Stmt        = LetStmt | VarStmt | ConstDecl | ReturnStmt | BreakStmt | ContinueStmt
+Stmt        = LetStmt | VarStmt | ConstDecl | LocalDecl | ReturnStmt | BreakStmt | ContinueStmt
             | IfStmt | MatchStmt | WhileStmt | ForStmt | UnsafeStmt | Block
             | AssignStmt | ExprStmt ;
+LocalDecl   = [ Attributes ] ( StructDecl | EnumDecl | FnDecl ) ; (* §5.0.2 *)
 
 LetStmt     = "let" Ident [ ":" Type ] "=" Expr ;
 VarStmt     = "var" Ident [ ":" Type ] "=" Expr ;
@@ -720,6 +721,14 @@ value whose type has an accessor `borrow as_slice(self) -> Slice<T>` (such as `V
 - `x` is read-only: a copy if `T` is `@copy`, otherwise borrowed from `v`, so it cannot be moved out. A `str` element can be
   kept, since keeping one copies it.
 - Inside the loop, `v` cannot be changed, assigned or moved. To change elements, loop over the indexes.
+
+### 5.0.2 Function-local declarations
+
+`fn` (including `unsafe fn`), `struct`, and `enum` declarations may appear inside a function body or block without `pub` (and without `pub` fields or `@test`):
+
+- Each declaration is scoped to its enclosing block from its declaration onward, shadowing outer declarations of the same name.
+- Local `fn` declarations do not capture outer runtime variables (`let`, `var`, parameters, or outer type parameters): they are plain functions with local visibility. They may refer to outer constants, local types, and local functions, may be recursive, may declare their own type parameters, and are used by closures without being captured (§3.5).
+- Local `struct` and `enum` types support `@copy`, field defaults, generic type parameters, and structural traits (`Eq`, `Hash`, `Clone`, `core.Display`) just like top-level types, and cannot escape their enclosing function's signature or a closure's inferred return type.
 
 ### 5.1 Shallow `match`
 `match` inspects a single enum, integer, `bool` or `str` (no nested patterns or guards in v0.1):

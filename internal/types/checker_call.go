@@ -429,11 +429,11 @@ func (c *Checker) checkFreeCall(eid ast.ExprID, e, callee ast.Expr) *Type {
 		// Any other expression that gives a function can be called too, as in fs[i](x) or choose()(x).
 		return c.checkValueCall(eid, e, "the value")
 	}
-	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && (v.typ.Kind == KindCFn || v.typ.isCallable()) {
+	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && v.fnSig == nil && (v.typ.Kind == KindCFn || v.typ.isCallable()) {
 		return c.checkValueCall(eid, e, callee.Text)
 	}
 	sig, ok := c.lookupFn(callee.Text)
-	if ok && c.home != nil {
+	if ok && (c.home != nil || sig.LocalID > 0) {
 		c.checked.PkgFnCalls[eid] = sig
 	}
 	if !ok {
@@ -774,7 +774,10 @@ func (c *Checker) lookupNamedFnExpr(eid ast.ExprID) *FnSig {
 	e := c.file.Exprs[eid]
 	switch e.Kind {
 	case ast.ExprIdent:
-		if _, _, ok := c.resolveLocal(e.Text); ok {
+		if v, _, ok := c.resolveLocal(e.Text); ok {
+			if v.fnSig != nil && len(v.fnSig.TypeParams) == 0 {
+				return v.fnSig
+			}
 			return nil
 		}
 		if (c.home != nil && c.home.consts[e.Text] != nil) || (c.home == nil && c.consts[e.Text] != nil) {

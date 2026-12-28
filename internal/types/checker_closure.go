@@ -89,8 +89,13 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 	valid := true
 	for _, lc := range e.Captures {
 		v, idx, found := c.resolveLocal(lc.Name)
-		if !found || v.isConst {
+		if !found || v.isConst || v.fnSig != nil {
 			c.unknownCapture(lc)
+			valid = false
+			continue
+		}
+		if idx < c.fnScopeBase {
+			c.reportOuterCapture(lc.Name, lc.Span)
 			valid = false
 			continue
 		}
@@ -143,7 +148,7 @@ func (c *Checker) checkLambda(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 func (c *Checker) unknownCapture(lc ast.LambdaCapture) {
 	_, isFn := c.lookupFn(lc.Name)
 	v, _, isLocal := c.resolveLocal(lc.Name)
-	if _, isConst := c.lookupConst(lc.Name, lc.Span); isFn || isConst || (isLocal && v.isConst) {
+	if _, isConst := c.lookupConst(lc.Name, lc.Span); isFn || isConst || (isLocal && (v.isConst || v.fnSig != nil)) {
 		c.diags.Add(lc.Span, "%q is not a variable, so a closure uses it without capturing it: leave it out of the list", lc.Name)
 		return
 	}
@@ -262,7 +267,7 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 		}
 	}
 	if inferRet {
-		if ret == Invalid {
+		if ret == Invalid || !c.checkNoEscape(ret, ctx.base, e.Span) {
 			return false
 		}
 		info.Type = c.checked.internLike(expected, expected.FnParams, ret)

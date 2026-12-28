@@ -281,7 +281,7 @@ func TestLocalConstErrors(t *testing.T) {
 		{
 			"pub_const_in_fn",
 			stmt("pub const X = 1"),
-			"expected",
+			"'pub' is not allowed on local declarations",
 		},
 		{
 			"attr_const_in_fn",

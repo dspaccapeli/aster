@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"fmt"
 	"strings"
 
 	"aster-lang/internal/types"
@@ -71,7 +72,14 @@ func (e *Emitter) cType(t *types.Type, isExtern bool) string {
 			for i, a := range t.InstArgs {
 				argsC[i] = e.cType(a, false)
 			}
-			return mangleGenericInst("Inst_"+SanitizePkgName(t.OriginPkg)+"_"+t.BaseName, argsC...)
+			base := "Inst_" + SanitizePkgName(t.OriginPkg) + "_" + t.BaseName
+			if t.OriginLocalID > 0 {
+				base = fmt.Sprintf("Inst_L%d_%s_%s", t.OriginLocalID, SanitizePkgName(t.OriginPkg), t.BaseName)
+			}
+			return mangleGenericInst(base, argsC...)
+		}
+		if t.LocalID > 0 {
+			return mangleLocalType(e.pkgOf(t.PkgPath), t.LocalID, t.Name)
 		}
 		return mangleType(e.pkgOf(t.PkgPath), t.Name)
 	default:

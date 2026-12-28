@@ -44,6 +44,7 @@ type Template struct {
 	inferred map[string][]*TraitInfo
 	state    int     // 0: impls not registered yet, 1: being registered, 2: registered
 	waiting  []*Type // instances created while its impls were being registered
+	LocalID  int     // non-zero for a function-local generic struct or enum
 }
 
 // GenericImpl is one impl block of a generic struct, such as `impl<T: Eq> Eq for Vec<T>`.
@@ -130,6 +131,9 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		name = tm.pkgPath + "." + name
 	}
 	key := name + typeParamKey(args...)
+	if tm.LocalID > 0 {
+		key = fmt.Sprintf("#LO%d:%s", tm.LocalID, key)
+	}
 	if t, ok := c.checked.NamedTypes[key]; ok {
 		return t
 	}
@@ -145,14 +149,15 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		kind = KindEnum
 	}
 	inst := &Type{
-		Kind:      kind,
-		OriginPkg: tm.pkgPath,
-		Pub:       tm.Pub,
-		Name:      name,
-		BaseName:  tm.Name,
-		InstArgs:  args,
-		IsCopy:    tm.Copy && !generic, // in generic code every T is move-only
-		Methods:   make(map[string]*FnSig),
+		Kind:          kind,
+		OriginPkg:     tm.pkgPath,
+		OriginLocalID: tm.LocalID,
+		Pub:           tm.Pub,
+		Name:          name,
+		BaseName:      tm.Name,
+		InstArgs:      args,
+		IsCopy:        tm.Copy && !generic, // in generic code every T is move-only
+		Methods:       make(map[string]*FnSig),
 	}
 	c.checked.NamedTypes[key] = inst
 	c.checked.TypeOrder = append(c.checked.TypeOrder, inst)
@@ -474,6 +479,9 @@ func (c *Checker) instanceSig(g *FnSig, inst *Type, bindings []*Type) *FnSig {
 }
 
 func (c *Checker) templateOf(t *Type) *Template {
+	if t.OriginLocalID > 0 {
+		return c.localTmpls[t.OriginLocalID]
+	}
 	if t.OriginPkg == c.pkgPath {
 		return c.templates[t.BaseName]
 	}
@@ -556,6 +564,15 @@ func (c *Checker) lookupTemplate(name string) *Template {
 	if c.home != nil {
 		tm = c.home.templates[name]
 	} else {
+		for i := len(c.typeScopes) - 1; i >= 0; i-- {
+			sc := c.typeScopes[i]
+			if lt := sc.templates[name]; lt != nil {
+				return lt
+			}
+			if sc.types[name] != nil {
+				return nil
+			}
+		}
 		tm = c.templates[name]
 	}
 	if tm == nil && preludeNames[name] && c.prelude != nil {
@@ -581,6 +598,15 @@ func (c *Checker) lookupNamedType(name string) (*Type, bool) {
 	if c.home != nil {
 		t, ok := c.home.types[name]
 		return t, ok
+	}
+	for i := len(c.typeScopes) - 1; i >= 0; i-- {
+		sc := c.typeScopes[i]
+		if t, ok := sc.types[name]; ok {
+			return t, true
+		}
+		if sc.templates[name] != nil {
+			return nil, false
+		}
 	}
 	t, ok := c.checked.NamedTypes[name]
 	return t, ok
@@ -613,6 +639,12 @@ func (c *Checker) lookupFn(name string) (*FnSig, bool) {
 	if c.home != nil {
 		sig, ok := c.home.fns[name]
 		return sig, ok
+	}
+	if v, _, ok := c.resolveLocal(name); ok {
+		if v.fnSig != nil {
+			return v.fnSig, true
+		}
+		return nil, false
 	}
 	sig, ok := c.checked.Fns[name]
 	return sig, ok

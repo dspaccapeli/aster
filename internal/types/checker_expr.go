@@ -132,6 +132,16 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		if v, idx, ok := c.resolveLocal(e.Text); ok {
 			if v.isConst {
 				t = c.useConst(eid, v.constant)
+			} else if v.fnSig != nil {
+				if len(v.fnSig.TypeParams) == 0 {
+					t = c.namedFn(eid, e, v.fnSig, expected)
+				} else {
+					c.diags.Add(e.Span, "generic function %q cannot be used as a value", e.Text)
+					t = Invalid
+				}
+			} else if idx < c.fnScopeBase {
+				c.reportOuterCapture(e.Text, e.Span)
+				t = Invalid
 			} else {
 				t = v.typ
 				if cp := c.noteCapture(e.Text, v, idx, &CaptureUse{Fields: c.identFields[eid]}, e.Span); cp != nil {
