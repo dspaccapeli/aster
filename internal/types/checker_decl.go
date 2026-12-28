@@ -88,7 +88,10 @@ func hasAttr(attrs []ast.Attr, name string) bool {
 }
 
 func (c *Checker) validateCopyAttr(d ast.Decl) {
-	t := c.checked.NamedTypes[d.Name]
+	c.validateCopyAttrFor(c.checked.NamedTypes[d.Name], d)
+}
+
+func (c *Checker) validateCopyAttrFor(t *Type, d ast.Decl) {
 	if t == nil || !t.IsCopy {
 		return
 	}
@@ -108,7 +111,10 @@ func (c *Checker) validateCopyAttr(d ast.Decl) {
 }
 
 func (c *Checker) resolveStructFields(d ast.Decl) {
-	t := c.checked.NamedTypes[d.Name]
+	c.resolveStructFieldsFor(c.checked.NamedTypes[d.Name], d)
+}
+
+func (c *Checker) resolveStructFieldsFor(t *Type, d ast.Decl) {
 	if t == nil {
 		return
 	}
@@ -133,7 +139,10 @@ func (c *Checker) resolveStructFields(d ast.Decl) {
 }
 
 func (c *Checker) resolveEnumVariants(d ast.Decl) {
-	t := c.checked.NamedTypes[d.Name]
+	c.resolveEnumVariantsFor(c.checked.NamedTypes[d.Name], d)
+}
+
+func (c *Checker) resolveEnumVariantsFor(t *Type, d ast.Decl) {
 	if t == nil {
 		return
 	}

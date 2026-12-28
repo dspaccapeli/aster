@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"aster-lang/internal/types"
 )
 
 func sanitizeIdent(s string) string {
@@ -46,12 +48,24 @@ func mangleFn(pkgName, fnName string) string {
 	return fmt.Sprintf("aster_%s_F_%s", SanitizePkgName(pkgName), sanitizeIdent(fnName))
 }
 
+func mangleLocalFn(pkgName string, localID int, fnName string) string {
+	return fmt.Sprintf("aster_%s_LF_%d_%s", SanitizePkgName(pkgName), localID, sanitizeIdent(fnName))
+}
+
 // mangleMethod produces a deterministic, C-safe symbol name for a method on a type.
-func mangleMethod(pkgName, typeName, traitName, methodName string) string {
+func mangleMethod(pkgName, typeName, traitName, methodName string, local bool) string {
+	kind := symbolKind("M", local)
 	if traitName != "" {
-		return fmt.Sprintf("aster_%s_M_%s_%s_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName), sanitizeIdent(traitName), sanitizeIdent(methodName))
+		return mangleTraitMember(pkgName, typeName, traitName, methodName, kind)
 	}
-	return fmt.Sprintf("aster_%s_M_%s_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName), sanitizeIdent(methodName))
+	return fmt.Sprintf("aster_%s_%s_%s_%s", SanitizePkgName(pkgName), kind, sanitizeIdent(typeName), sanitizeIdent(methodName))
+}
+
+func symbolKind(kind string, local bool) string {
+	if local {
+		return "L" + kind
+	}
+	return kind
 }
 
 // traitSym names a trait in the symbols of package pkg. A type may implement two traits of one name, such as its package's
@@ -68,29 +82,54 @@ func mangleDrop(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_drop_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName))
 }
 
+func mangleDropType(pkgName string, t *types.Type) string {
+	if types.HasLocalType(t) {
+		return fmt.Sprintf("aster_%s_Ldrop_%s%s", SanitizePkgName(pkgName), sanitizeIdent(t.Name), types.LocalTypeKey(t))
+	}
+	return mangleDrop(pkgName, t.Name)
+}
+
 func mangleTypeInfo(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_TI_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName))
+}
+
+func mangleTypeInfoType(pkgName string, t *types.Type) string {
+	if types.HasLocalType(t) {
+		return fmt.Sprintf("aster_%s_LTI_%s%s", SanitizePkgName(pkgName), sanitizeIdent(t.Name), types.LocalTypeKey(t))
+	}
+	return mangleTypeInfo(pkgName, t.Name)
 }
 
 func mangleDropThunk(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_DT_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName))
 }
 
+func mangleDropThunkType(pkgName string, t *types.Type) string {
+	if types.HasLocalType(t) {
+		return fmt.Sprintf("aster_%s_LDT_%s%s", SanitizePkgName(pkgName), sanitizeIdent(t.Name), types.LocalTypeKey(t))
+	}
+	return mangleDropThunk(pkgName, t.Name)
+}
+
 func mangleWitnessType(pkgName, traitName string) string {
 	return fmt.Sprintf("aster_%s_W_%s", SanitizePkgName(pkgName), sanitizeIdent(traitName))
 }
 
-func mangleWitnessInst(pkgName, typeName, traitName string) string {
-	return fmt.Sprintf("aster_%s_WI_%s_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName), sanitizeIdent(traitName))
+func mangleWitnessInst(pkgName, typeName, traitName string, local bool) string {
+	return fmt.Sprintf("aster_%s_%s_%s_%s", SanitizePkgName(pkgName), symbolKind("WI", local), sanitizeIdent(typeName), sanitizeIdent(traitName))
 }
 
-func mangleThunk(pkgName, typeName, traitName, methodName string) string {
-	return fmt.Sprintf("aster_%s_TH_%s_%s_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName), sanitizeIdent(traitName), sanitizeIdent(methodName))
+func mangleTraitMember(pkgName, typeName, traitName, methodName, kind string) string {
+	return fmt.Sprintf("aster_%s_%s_%s_%s_%s", SanitizePkgName(pkgName), kind, sanitizeIdent(typeName), sanitizeIdent(traitName), sanitizeIdent(methodName))
 }
 
 // mangleType produces a deterministic, C-safe typedef name for an Aster struct/enum/slice.
 func mangleType(pkgName, typeName string) string {
 	return fmt.Sprintf("aster_%s_T_%s", SanitizePkgName(pkgName), sanitizeIdent(typeName))
+}
+
+func mangleLocalType(pkgName string, localID int, typeName string) string {
+	return fmt.Sprintf("aster_%s_LT_%d_%s", SanitizePkgName(pkgName), localID, sanitizeIdent(typeName))
 }
 
 // mangleLocal prevents Aster local variable names from colliding with C keywords.
@@ -132,7 +171,7 @@ func ParseSymbol(symbol string) (pkgPath string, closure bool) {
 	if !ok {
 		return "", false
 	}
-	if pkgPath, rest := cutPkgName(s); strings.HasPrefix(rest, "_F_") || strings.HasPrefix(rest, "_M_") {
+	if pkgPath, rest := cutPkgName(s); strings.HasPrefix(rest, "_F_") || strings.HasPrefix(rest, "_LF_") || strings.HasPrefix(rest, "_M_") || strings.HasPrefix(rest, "_LM_") {
 		return pkgPath, false
 	}
 	if s, ok = strings.CutPrefix(s, "lam_"); ok {

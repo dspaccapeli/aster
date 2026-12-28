@@ -175,6 +175,29 @@ fn pick(sink o: Option<i32>) -> i32 {
 }
 `,
 		},
+		{
+			name: "local_decls",
+			in: `fn main()->i32{
+@copy
+struct Pair{a:i32,b:i32}
+enum Tag{A(i32),B}
+fn add(p:Pair)->i32{return p.a+p.b}
+unsafe fn raw(x:i32)->i32{return x}
+let p=Pair{a:1,b:2}
+return add(p)
+}
+`,
+			want: `fn main() -> i32 {
+    @copy
+    struct Pair { a: i32, b: i32 }
+    enum Tag { A(i32), B }
+    fn add(p: Pair) -> i32 { return p.a + p.b }
+    unsafe fn raw(x: i32) -> i32 { return x }
+    let p = Pair { a: 1, b: 2 }
+    return add(p)
+}
+`,
+		},
 	}
 
 	for _, tc := range cases {

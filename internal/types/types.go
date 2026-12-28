@@ -98,6 +98,8 @@ type Type struct {
 	NotSendable    string            // for an imported type: why it is not Sendable, or ""
 	DropsParts     bool              // for an imported type: something it holds needs to be dropped
 	Lacks          map[string]string // for a declared type: the structural traits it does not have, by trait key, and why
+	LocalID        int               // non-zero for a function-local struct or enum
+	OriginLocalID  int               // non-zero for an instance of a function-local generic struct or enum
 }
 
 // CopyOnUse reports whether reading a value of this type copies it without moving ownership:
@@ -347,6 +349,7 @@ type FnSig struct {
 	Params      []ParamInfo
 	Return      *Type
 	InferReturn bool // true for a closure whose return type is inferred from its body
+	LocalID     int  // non-zero for a function-local fn declaration
 	Span        diag.Span
 }
 
@@ -421,13 +424,15 @@ type CheckedFile struct {
 	PlaceReturns     map[ast.StmtID]bool   // `return self.f` in an accessor that gives a place: the place, not a Ptr to it
 	ForEach          map[ast.StmtID]*FnSig // `for x in v` over elements: v's as_slice accessor, or nil if v is a Slice
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
-	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
+	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package or local function call signatures
 	NamedCallables   map[ast.ExprID]*FnSig // a named function used as an Aster callable
 	CFnPointers      map[ast.ExprID]*FnSig // a named function used as an extern "C" fn pointer
 	Lent             map[ast.ExprID]bool   // an owned callable passed for a parameter that is lent one
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type            // concrete type args per generic function call
-	DeclSigs         map[ast.DeclID]*FnSig             // DeclID -> FnSig (for both top-level fns and impl methods)
+	DeclSigs         map[ast.DeclID]*FnSig             // DeclID -> FnSig (top-level fns, impl methods, and local fns)
+	LocalFns         []ast.DeclID                      // function-local fn declarations in encounter order
+	LocalTypes       map[ast.DeclID]*Type              // function-local struct/enum DeclID -> *Type
 	ArmPatterns      map[ast.StmtID][][]MatchedPattern // per StmtMatch, what each pattern of each arm matches
 	// FrozenScrutinee marks the StmtMatch whose scrutinee is a place no arm can change: a variable bound by let, a
 	// parameter that is not inout, or a field of one. Generic code then reads its tag and payload where they are.
@@ -587,20 +592,49 @@ func ContainsSelf(t *Type) bool {
 	return anyType(t, func(x *Type) bool { return x.Kind == KindSelf })
 }
 
+// HasLocalType reports whether t is or mentions a function-local struct or enum.
+func HasLocalType(t *Type) bool {
+	return anyType(t, func(x *Type) bool { return x.LocalID > 0 || x.OriginLocalID > 0 })
+}
+
+// LocalTypeKey returns a deterministic suffix distinguishing types that contain function-local
+// structs or enums (empty when t contains no local types).
+func LocalTypeKey(t *Type) string {
+	var sb strings.Builder
+	position := 0
+	walkType(t, func(x *Type) {
+		if x.LocalID > 0 {
+			fmt.Fprintf(&sb, "_L%d_%d", position, x.LocalID)
+		} else if x.OriginLocalID > 0 {
+			fmt.Fprintf(&sb, "_LO%d_%d", position, x.OriginLocalID)
+		}
+		position++
+	})
+	return sb.String()
+}
+
 // HasSelf reports whether the signature has a `self` receiver as its first parameter.
 func (s *FnSig) HasSelf() bool {
 	return s != nil && len(s.Params) > 0 && s.Params[0].IsSelf
 }
 
 // typeParamKey distinguishes interned types that mention different functions' type parameters, which
-// all have the same display name ("T"). It is empty for types without type parameters.
+// all have the same display name ("T"), or different function-local types with the same name.
+// It is empty for types without type parameters or local types.
 func typeParamKey(ts ...*Type) string {
 	var sb strings.Builder
+	position := 0
 	for _, t := range ts {
 		walkType(t, func(x *Type) {
 			if x.Kind == KindTypeParam {
-				fmt.Fprintf(&sb, "@%p", x)
+				fmt.Fprintf(&sb, "@%d:%p", position, x)
 			}
+			if x.LocalID > 0 {
+				fmt.Fprintf(&sb, "#L%d:%d", position, x.LocalID)
+			} else if x.OriginLocalID > 0 {
+				fmt.Fprintf(&sb, "#LO%d:%d", position, x.OriginLocalID)
+			}
+			position++
 		})
 	}
 	return sb.String()

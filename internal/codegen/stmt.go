@@ -59,7 +59,7 @@ func mentionsIdent(s, id string) bool {
 
 func (e *Emitter) emitStmt(sid ast.StmtID) {
 	s := e.file.Stmts[sid]
-	if s.Kind == ast.StmtConst {
+	if s.Kind == ast.StmtConst || s.Kind == ast.StmtDecl {
 		return
 	}
 	if s.Kind != ast.StmtBlock {

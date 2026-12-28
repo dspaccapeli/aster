@@ -81,9 +81,12 @@ func (e *Emitter) deferPrivate() {
 		for _, gi := range tm.Written() {
 			for _, g := range gi.Methods {
 				name := e.fnCSymbol(g)
+				if e.inlineStd && tm.LocalID > 0 {
+					e.privateSyms = append(e.privateSyms, name)
+				}
 				linkage := "static "
 				decl := linkage + e.fnProtoString(g, name, false) + ";\n"
-				if e.perType {
+				if e.perType && tm.LocalID == 0 {
 					linkage, decl = "", "" // the header declares it, for the versions that other packages make of what calls it
 				}
 				add(name, decl, func() { e.emitInferredMethod(gi, g, linkage) })

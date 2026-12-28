@@ -176,6 +176,7 @@ const (
 	StmtContinue
 	StmtMatch
 	StmtExpr
+	StmtDecl
 )
 
 type PatternKind int
@@ -225,6 +226,7 @@ type Stmt struct {
 	Unsafe   bool       // StmtBlock written `unsafe { ... }`
 	Sink     bool       // StmtMatch written `match sink x`: the match takes x and each arm owns what it matched
 	Arms     []MatchArm // StmtMatch arms
+	Decl     DeclID     // StmtDecl: function-local fn, struct, or enum
 }
 
 // --- Expressions ---

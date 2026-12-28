@@ -77,6 +77,10 @@ func (c *Checker) evalDefaults(did ast.DeclID, d ast.Decl) {
 		}
 		t = tm.Self
 	}
+	c.evalDefaultsFor(t, tm, d)
+}
+
+func (c *Checker) evalDefaultsFor(t *Type, tm *Template, d ast.Decl) {
 	if t == nil || t.Kind != KindStruct {
 		return
 	}

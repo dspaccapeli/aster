@@ -257,7 +257,7 @@ func (e *Emitter) dropFn(t *types.Type) string {
 	if t.Kind == types.KindFnOwned {
 		return "aster_owned_fn_drop"
 	}
-	return mangleDrop(e.pkgOf(t.PkgPath), t.Name)
+	return mangleDropType(e.pkgOf(t.PkgPath), t)
 }
 
 func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
@@ -270,7 +270,7 @@ func (e *Emitter) emitDropOps(ops []borrow.DropOp) {
 func (e *Emitter) dropProtos(ts []*types.Type) {
 	for _, t := range ts {
 		if t.NeedsDrop() && (!t.Pub || t.PkgPath != e.pkgName) && !types.ContainsTypeParam(t) && !types.ContainsSelf(t) {
-			e.line("static ASTER_UNUSED void %s(%s* self);", mangleDrop(e.pkgName, t.Name), e.cType(t, false))
+			e.line("static ASTER_UNUSED void %s(%s* self);", mangleDropType(e.pkgName, t), e.cType(t, false))
 		}
 	}
 }
@@ -284,7 +284,7 @@ func (e *Emitter) emitDropHelpers(ts []*types.Type, exportPub bool) {
 		if exportPub && t.Pub && t.PkgPath == e.pkgName {
 			linkage = ""
 		}
-		e.line("%svoid %s(%s* self) {", linkage, mangleDrop(e.pkgName, t.Name), e.cType(t, false))
+		e.line("%svoid %s(%s* self) {", linkage, mangleDropType(e.pkgName, t), e.cType(t, false))
 		e.indent++
 		e.line("(void)self;")
 		if t.HasDrop && t.DropFn != nil {
@@ -409,10 +409,14 @@ func sigParam(sig *types.FnSig, i int) types.ParamInfo {
 }
 
 func targetSym(pkg string, t *types.Type) string {
-	if t.PkgPath != "" && t.PkgPath != pkg {
-		return t.PkgPath + "_" + t.Name
+	name := t.Name
+	if types.HasLocalType(t) {
+		name += types.LocalTypeKey(t)
 	}
-	return t.Name
+	if t.PkgPath != "" && t.PkgPath != pkg {
+		return t.PkgPath + "_" + name
+	}
+	return name
 }
 
 func (e *Emitter) fnCSymbol(sig *types.FnSig) string {
@@ -430,11 +434,18 @@ func (e *Emitter) symbolOf(sig *types.FnSig) string {
 	pkg := e.pkgOf(sig.PkgPath)
 	switch {
 	case sig.OwnerType == nil:
+		if sig.LocalID > 0 {
+			return mangleLocalFn(pkg, sig.LocalID, sig.Name)
+		}
 		return mangleFn(pkg, sig.Name)
 	case sig.OwnerType.InstArgs != nil: // compiled once, for every instance
-		return mangleMethod(pkg, sig.OwnerType.BaseName, traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
+		base := sig.OwnerType.BaseName
+		if sig.OwnerType.OriginLocalID > 0 {
+			base = fmt.Sprintf("LO%d_%s", sig.OwnerType.OriginLocalID, base)
+		}
+		return mangleMethod(pkg, base, traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name, sig.OwnerType.OriginLocalID > 0)
 	}
-	return mangleMethod(pkg, targetSym(pkg, sig.OwnerType), traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name)
+	return mangleMethod(pkg, targetSym(pkg, sig.OwnerType), traitSym(pkg, sig.TraitPkg, sig.TraitName), sig.Name, types.HasLocalType(sig.OwnerType))
 }
 
 func (e *Emitter) emitFnProto(sig *types.FnSig, isExtern bool) {

@@ -14,11 +14,13 @@ import (
 
 func (c *Checker) pushScope() {
 	c.scopes = append(c.scopes, make(map[string]*localVar))
+	c.typeScopes = append(c.typeScopes, typeScope{})
 }
 
 func (c *Checker) popScope() {
 	top := c.scopes[len(c.scopes)-1]
 	c.scopes = c.scopes[:len(c.scopes)-1]
+	c.typeScopes = c.typeScopes[:len(c.typeScopes)-1]
 	if c.diags.HasErrors() {
 		return
 	}
@@ -275,6 +277,9 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			return
 		}
 		c.checkExpr(s.Expr, nil)
+
+	case ast.StmtDecl:
+		c.checkLocalDecl(s.Decl)
 	}
 }
 
@@ -297,11 +302,14 @@ func (c *Checker) checkAssignableAt(target ast.ExprID, fields []string, calling 
 	switch e.Kind {
 	case ast.ExprIdent:
 		v, idx, ok := c.resolveLocal(e.Text)
-		if ok && v.isConst {
+		if ok && (v.isConst || v.fnSig != nil) {
 			if c.checked.ExprTypes[target] != Invalid {
 				c.notAssignable(target, e.Text)
 			}
 			return
+		}
+		if ok && idx < c.fnScopeBase {
+			return // already reported as an illegal capture by a local function
 		}
 		lent := ok && v.typ.Kind == KindFnLent
 		if lent && !calling {
