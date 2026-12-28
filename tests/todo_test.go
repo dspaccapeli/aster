@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"bytes"
 	"fmt"
 	"os/exec"
 	"path/filepath"
@@ -145,6 +146,59 @@ func TestTodoRejectedInRelease(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Each todo is reported once, however often generic code is used, and again when the build is cached.
+func TestTodoWarnings(t *testing.T) {
+	t.Parallel()
+	root := writeProject(t, map[string]string{
+		"lib/lib.aster": `pub struct Box<T> { pub x: T }
+impl<T> Box<T> {
+    pub fn get(self) -> T { return todo("box") }
+}
+pub fn id<T>(sink x: T) -> T { return todo() }
+`,
+		"app/main.aster": `import "lib"
+
+fn later() { todo("later") }
+fn main() {
+    let a = lib.id(1)
+    let b = lib.id("s")
+    let c = lib.Box<i64> { x: 1 }.get()
+    let d = lib.Box<str> { x: "" }.get()
+    let f: fn(i64) -> i64 = |x| todo()
+    if a == 1 && b == "" && c == 1 && d == "" { f(1) }
+    later()
+}
+`})
+	opts := packageOptions(t)
+	opts.Output = filepath.Join(t.TempDir(), "app")
+	for _, build := range []string{"first", "cached"} {
+		var warnings bytes.Buffer
+		opts.WarnWriter = &warnings
+		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			t.Fatal(err)
+		}
+		got := warnings.String()
+		for want, n := range map[string]int{
+			"warning: ":                          4,
+			"a value of type T goes here":        2,
+			"a value of type i64 goes here":      1,
+			"this code is still to be written":   1,
+			"warning: not yet implemented: this": 1,
+		} {
+			if c := strings.Count(got, want); c != n {
+				t.Errorf("%s build: %q is there %d times, want %d:\n%s", build, want, c, n, got)
+			}
+		}
+	}
+
+	// A release build only has the errors.
+	var warnings bytes.Buffer
+	opts.WarnWriter, opts.Release = &warnings, true
+	if _, err := driver.BuildProject(root, "app", opts); err == nil || warnings.Len() > 0 {
+		t.Errorf("release build: error %v, warnings:\n%s", err, warnings.String())
 	}
 }
 

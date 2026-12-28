@@ -382,6 +382,14 @@ type Todo struct {
 	Type *Type // of the value that goes there, or Unit for a statement
 }
 
+// Missing says what is still to be written.
+func (t Todo) Missing() string {
+	if t.Type == Unit {
+		return "this code is still to be written"
+	}
+	return fmt.Sprintf("a value of type %s goes here", t.Type)
+}
+
 // CheckedFile carries resolved types and metadata for an ast.File.
 type CheckedFile struct {
 	Todos            []Todo // the calls of todo, which a release build rejects

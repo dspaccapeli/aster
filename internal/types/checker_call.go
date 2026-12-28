@@ -58,7 +58,7 @@ func (c *Checker) isTodoCall(eid ast.ExprID) bool {
 }
 
 // checkTodo checks the built-in `todo()` or `todo(msg: str)`, code that is still to be written. It has whatever type is
-// expected, and panics when it is reached. A release build rejects it (see CheckedFile.Todos).
+// expected, and panics when it is reached. It is a warning, and an error in a release build (see CheckedFile.Todos).
 func (c *Checker) checkTodo(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	c.checked.BuiltinMethods[eid] = "todo"
 	if len(e.Args) > 1 {
@@ -75,7 +75,9 @@ func (c *Checker) checkTodo(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 		c.diags.Add(e.Span, "cannot tell which type this todo() stands for: use it where the type is known, as in `let x: i64 = todo()`")
 		return Invalid
 	}
-	c.checked.Todos = append(c.checked.Todos, Todo{Span: e.Span, Type: expected})
+	todo := Todo{Span: e.Span, Type: expected}
+	c.checked.Todos = append(c.checked.Todos, todo)
+	c.diags.Warn(e.Span, "not yet implemented: %s", todo.Missing())
 	return expected
 }
 

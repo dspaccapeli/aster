@@ -276,11 +276,7 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 func rejectTodos(checked *types.CheckedFile, fs *diag.FileSet) error {
 	diags := &diag.Bag{}
 	for _, t := range checked.Todos {
-		if t.Type == types.Unit {
-			diags.Add(t.Span, "a release build cannot have a todo(): this code is still to be written")
-		} else {
-			diags.Add(t.Span, "a release build cannot have a todo(): a value of type %s goes here", t.Type)
-		}
+		diags.Add(t.Span, "a release build cannot have a todo(): %s", t.Missing())
 	}
 	if diags.HasErrors() {
 		return errors.New(diags.Format(fs))

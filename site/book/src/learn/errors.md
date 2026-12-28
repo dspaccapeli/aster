@@ -127,4 +127,4 @@ You can ask for a panic too, when you are sure that something can't happen:
 
 `unwrap` and `expect` work on a `Result` as well. They are handy in a first draft and in tests. In a finished program, each one is a place where it may stop.
 
-`todo()` fits wherever a value is expected, so the rest of the program builds and can be tested. A build with `--release` refuses it, so you can't ship one by accident.
+`todo()` fits wherever a value is expected, so the rest of the program builds and can be tested. The compiler warns about each one and says which type goes there. A build with `--release` refuses it, so you can't ship one by accident.

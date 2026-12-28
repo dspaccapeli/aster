@@ -804,6 +804,7 @@ fn parse_token(raw: str) -> Result<i64, AuthError> {
 - It has whatever type is expected where it stands. Where none is known, as in `let x = todo()`, it is an error. As a statement it
   has no value.
 - Reaching it is a panic at its own line: `not yet implemented`, or `not yet implemented: parse the header`.
+- In a dev build and in `aster check`, each one is a warning that says what type is expected there, for the packages of the project.
 - A release build rejects every `todo()` of the program and its packages, and says what type is expected there.
 - A function or variable named `todo` hides it.
 
