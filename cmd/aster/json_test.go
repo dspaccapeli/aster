@@ -172,6 +172,41 @@ func TestReleaseTodoJSON(t *testing.T) {
 	}
 }
 
+// The first other error comes after those about todo(), with the note that it has without them.
+func TestReleaseTodoJSONWithOtherError(t *testing.T) {
+	needCC(t)
+	root := jsonProject(t, map[string]string{
+		"app/main.aster":   "import \"lib\"\nfn main() { lib.pending(); helper() }\n",
+		"app/helper.aster": "fn helper() {}\n",
+		"lib/lib.aster":    "pub fn pending() { todo() }\n",
+	})
+	var got buildJSON
+	if code := runJSON(t, &got, "build", filepath.Join(root, "app", "main.aster"), "--release"); code != 1 || len(got.Diagnostics) != 2 {
+		t.Fatalf("release build: exit %d with %+v", code, got)
+	}
+	if d := got.Diagnostics[0]; d.Code != diag.Todo || len(d.Notes) != 0 {
+		t.Errorf("first: %+v", d)
+	}
+	if d := got.Diagnostics[1]; d.Code != diag.UndefinedName || len(d.Notes) != 1 || !strings.Contains(d.Notes[0], "helper.aster") {
+		t.Errorf("second: %+v", d)
+	}
+}
+
+// A package is built again for each one with tests that imports it, but its warnings are there once.
+func TestTestJSONHasEachWarningOnce(t *testing.T) {
+	needCC(t)
+	root := jsonProject(t, map[string]string{
+		"app/main.aster":      "import \"lib\"\nfn main() { lib.f() }\n",
+		"app/main_test.aster": "@test\nfn app_works() {}\n",
+		"lib/lib.aster":       "pub fn f() {\n    let x = 1\n}\n",
+		"lib/lib_test.aster":  "@test\nfn lib_works() {}\n",
+	})
+	var got testsJSON
+	if code := runJSON(t, &got, "test", root+"/..."); code != 0 || got.Passed != 2 || len(got.Diagnostics) != 1 || got.Diagnostics[0].Code != diag.UnusedVariable {
+		t.Errorf("exit %d with %+v", code, got)
+	}
+}
+
 func TestTodoPanicJSON(t *testing.T) {
 	needCC(t)
 	root := jsonProject(t, map[string]string{

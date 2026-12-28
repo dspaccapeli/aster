@@ -458,7 +458,13 @@ func runTestCmd(args []string, stdout, stderr io.Writer) int {
 	var msgs []diag.Message
 	if asJSON {
 		topts.Stdout = io.Discard
-		topts.Build.Warn = func(m diag.Message) { msgs = append(msgs, m) }
+		seen := make(map[string]bool) // since a package is built again for each one with tests that imports it
+		topts.Build.Warn = func(m diag.Message) {
+			if !seen[m.Rendered] {
+				seen[m.Rendered] = true
+				msgs = append(msgs, m)
+			}
+		}
 	}
 	topts.Build.Tracer = self
 	summary, err := driver.RunTests(target, topts)

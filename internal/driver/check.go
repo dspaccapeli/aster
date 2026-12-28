@@ -337,6 +337,10 @@ func rejectReleaseTodos(first []diag.Message, remaining []*pkg.Package, ifaces m
 		cp, err := checkPackage(p, src, ifaces)
 		if err != nil {
 			diagnostics.Messages = append(diagnostics.Messages, diag.ErrorMessages(err)...)
+			var ce *checkError
+			if errors.As(err, &ce) {
+				return &checkError{err: diagnostics, undefined: ce.undefined} // for withSiblingHint
+			}
 			return diagnostics
 		}
 		diagnostics.Messages = append(diagnostics.Messages, releaseTodoMessages(cp.checked, src.fs)...)
