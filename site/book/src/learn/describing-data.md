@@ -52,8 +52,10 @@ passed
 
 - The compiler works out the types of `name` and `points` from their values.
 - `1..7` counts from 1 up to 7, without the 7. `continue` goes on with the next round, and `break` leaves the loop. There is a `while` loop too.
+- Every path through a function that returns a value has to end in `return`; there is no implicit return of the last line.
 - `%` is the remainder of a division. `&&` means and, `||` means or, and `!` means not.
 - Types never change by themselves. `(a + b) as f64` turns the sum into an `f64`, a number with a fraction, so that it can be divided by `2.0`.
+- `const` is computed at compile time; [Numbers, constants and text](numbers-and-text.md#constants) covers its rules in full.
 
 ## Structs and enums
 

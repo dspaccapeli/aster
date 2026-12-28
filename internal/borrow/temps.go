@@ -69,7 +69,7 @@ func (c *checker) takeTemps(mark int) []DropOp {
 	top := c.scopes[len(c.scopes)-1]
 	var ops []DropOp
 	for i := len(top.slots) - 1; i >= mark; i-- {
-		if sl := top.slots[i]; sl.state == stateAlive {
+		if sl := top.slots[i]; !sl.moved {
 			ops = append(ops, DropOp{Name: sl.dropName(), Type: sl.typ})
 		}
 	}
@@ -143,7 +143,7 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 		pending = append(pending, c.addTemp(op.expr))
 	}
 	for _, p := range pending {
-		p.state = stateMoved
+		p.moved = true
 	}
 	if len(elements) > 0 {
 		kept := c.holds[:0:0]
@@ -203,7 +203,8 @@ func (c *checker) checkLazy(eid ast.ExprID, rhs ast.ExprID) {
 		c.plan.LazyDrops[eid] = ops
 	}
 	for _, sl := range c.disagreeing(before, c.snapshot()) {
-		c.diags.Add(c.file.Exprs[rhs].Span, "conditional move: variable %q is moved only if the right side of %s runs", sl.name, c.file.Exprs[eid].Op)
+		c.diags.Add(c.file.Exprs[rhs].Span, "conditional move: variable %q is moved only if the right side of %s runs", sl.name, c.file.Exprs[eid].Op).
+			Label(sl.movedAt, "value moved here")
 	}
 }
 

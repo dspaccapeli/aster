@@ -1,25 +1,46 @@
-# Packages
+# Packages and project layout
 
 *Real programs*
 
 A longer program is easier to follow in parts. In Aster, a part is a *package*: a folder with `.aster` files in it. Your `main.aster` is in a package already, the one in the project's own folder.
 
+## Project layout
+
+`aster init hello` creates a project folder with `aster.pkg` at its root. As a project grows, it usually looks like this:
+
+    hello/
+      aster.pkg          # project root: name, dependencies, allow_unsafe, link
+      aster.lock         # checksums of fetched dependencies (from aster fetch)
+      main.aster         # root package (runnable because it has fn main)
+      main_test.aster    # tests for the root package
+      money/             # subpackage: import "money"
+        money.aster
+        format.aster     # another file in the same package
+        money_test.aster
+      shop/
+        cart/            # nested package: import "shop/cart"
+          cart.aster
+      vendor/            # optional: local copy of dependencies (from aster vendor)
+      .aster-cache/      # build cache (ignored by git; safe to delete)
+
+- **`aster.pkg` marks the root of the project.** Local imports start from the folder that holds it. For a one-off script you don't need one: `aster run script.aster` builds and runs a single file on its own.
+- **One folder is one package.** All `.aster` files in the same folder share one namespace: they see each other's functions, types, and constants without an import, including private ones. File names don't affect how anything is named or imported, except `*_test.aster`, which is only compiled by `aster test`.
+- **Programs and libraries.** Any package with `fn main()` can be built and run as a program. A package without `main` is a library for other packages to import. A single project can hold several programs — for example `cmd/server/` and `cmd/cli/` sharing packages in the same project — and you build or run one by naming its folder: `aster run cmd/server`.
+
 ## A second package
 
-Make a folder `money` in your project, with the file `money/money.aster`:
+Make a folder `money` in your project, with two files: `money/money.aster` and `money/format.aster`:
 
     hello/
       aster.pkg
       main.aster
       money/
         money.aster
+        format.aster
 
-Put this in it:
+Put this in `money/money.aster`:
 
 ```rust,file=money/money.aster
-import "std/core"
-import "std/text"
-
 pub const CURRENCY = "EUR"
 
 pub struct Price {
@@ -35,6 +56,13 @@ impl Price {
         return Price { cents: self.cents * count }
     }
 }
+```
+
+And put the formatting in `money/format.aster`. Because both files are in `money/`, `format.aster` can use `Price` and its private `cents` field directly:
+
+```rust,file=money/format.aster
+import "std/core"
+import "std/text"
 
 impl core.Display for Price {
     fn write(self, inout b: core.Builder) {
@@ -52,7 +80,7 @@ fn two_digits(n: i64) -> str {
 }
 ```
 
-`main.aster` imports it by the name of its folder:
+`main.aster` imports the package by the path of its folder:
 
 ```rust
 import "money"
@@ -72,9 +100,24 @@ fn main() {
 EUR
 ```
 
-- `pub` lets other packages use something. Without it, a name is for its own package only, as `two_digits` is.
-- An import is the path from the folder with `aster.pkg` in it, and the last part of the path is the name you use. A package in `shop/cart` is `import "shop/cart"`, and then `cart.total()`.
-- All the files in one folder are one package. They see each other's names without an import, also the ones that are not `pub`.
+- `pub` lets other packages use a function, type, trait, method, field, or constant. Without it, a name is for its own package only, as `two_digits` is.
+- Imports are per file: `format.aster` imports `std/core` and `std/text`, while `money.aster` doesn't need them.
+
+## Three kinds of imports
+
+Every `import` is one of three kinds, and the last part of the path is the name you use in code:
+
+| Import | Where Aster looks | Name in code |
+| :--- | :--- | :--- |
+| `import "std/io"` | the standard library shipped with `aster` | `io` |
+| `import "shop/cart"` | the folder `shop/cart` inside your project (from `aster.pkg`) | `cart` |
+| `import "@aster/task"` | an external package listed in `aster.pkg` | `task` |
+
+External packages can have subpackages too: `import "@org/name/sub"` uses the `sub/` folder of `@org/name` and is available as `sub`.
+
+`Option` and `Result` from `std/core` are available in every package without an import. Everything else in `std/core` — such as `Display`, `Ord`, `Builder`, `swap`, and `drop` — needs `import "std/core"`.
+
+Two packages can each have a type with the same name, such as `a.Point` and `b.Point`. They are distinct types even if their fields are identical.
 
 ## Fields are private too
 

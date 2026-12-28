@@ -1,6 +1,5 @@
 // Command buildbench compares dev and release builds of one code base, and shows where each build's time goes:
-// turning Aster into C, compiling C into objects, and linking (which, in release builds, is also where link-time
-// optimization runs).
+// turning Aster into C, compiling C into objects, and linking.
 //
 // Usage (from the repository root):
 //
@@ -226,7 +225,7 @@ func main() {
 			program.Size()/1000, cBytes/1000, cFns, oBytes/1000, peakMB(syscall.RUSAGE_SELF), peakMB(syscall.RUSAGE_CHILDREN))
 	}
 	fmt.Println("Aster->C: finding, checking and emitting packages as C. C->obj: wall time of the C compiler runs, which run in")
-	fmt.Println("parallel (summed: their times added up). link: in release builds this includes link-time optimization.")
+	fmt.Println("parallel (summed: their times added up). link: time spent linking the objects into a program.")
 }
 
 // measure adds up the sizes of the files under dir with an extension, and counts the C functions defined in them.

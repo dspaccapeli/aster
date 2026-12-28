@@ -26,7 +26,8 @@ type lambdaCtx struct {
 func (c *Checker) resolveLocal(name string) (localVar, int, bool) {
 	for i := len(c.scopes) - 1; i >= 0; i-- {
 		if v, ok := c.scopes[i][name]; ok {
-			return v, i, true
+			v.used = true
+			return *v, i, true
 		}
 	}
 	return localVar{}, -1, false

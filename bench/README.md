@@ -24,7 +24,7 @@ go run ./bench/buildbench -project examples/parallel_workers -entry app
 - **Aster -> C**: finding packages, lexing, parsing, type- and borrow-checking them and emitting C. Packages run one
   after another; a cached package is only read.
 - **C -> obj**: the C compiler runs, one per package to compile, in parallel. *(summed)* adds their times up.
-- **link**: in release builds this is also where link-time optimization optimizes and generates code.
+- **link**: with `--release --lto` this includes link-time optimization and code generation.
 
 | Build | What changed |
 | :--- | :--- |
@@ -52,7 +52,7 @@ go run ./bench/buildbench -pkgs 20 -fns 150 -against -reps 5
 This writes the synthetic project in Go and in Rust as well, function by function, and times `aster build`, `go build` and
 `cargo build`, and the two that have one with `--release`. A full build finds the standard library built, but nothing of the
 project. The edit is to the body of a function in the package that all others depend on. Every time is new work: no two
-edits are the same, and ThinLTO's cache is emptied before a full build. Without `cargo` on the PATH, Rust is left out. The
+edits are the same. Without `cargo` on the PATH, Rust is left out. The
 caches are private here too.
 
 ### Driver benchmarks
@@ -371,6 +371,41 @@ incrementally but about 3× slower from cold, for the reason given above: `cargo
 across crates by default, so its functions keep their callers outside the crate and are not collapsed into one
 (Rust's `lto = "fat"` does optimize across crates, at a cost of its own). Rust's std is prebuilt, so its two cold
 columns are the same build.
+
+### Package-local `--release` (`-O2` without LTO, `--lto` opt-in) (Apple M-series, Apple clang 17, 2026-12-27)
+
+To make `--release` builds fast like Go (P1), `--release` now compiles each package with `-O2` and per-type generic
+specializations without LTO by default, and emits small `std/` helpers as `static inline` in `std/*.h` so hot
+`std/` operations still inline into callers without cross-TU LTO. Full cross-package ThinLTO remains available via
+`--release --lto`.
+
+`go run ./bench/buildbench -pkgs 20 -fns 150 -against -reps 3` (57,127 lines of Aster, medians of 3):
+
+| Build | ThinLTO (before) | Tuned ThinLTO (`-import-instr-limit=25`) | Plain `-O2` + `static inline` `std/` (now) | Go | Rust (`cargo build --release`) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `full` (std cached) | 4,753 ms | 4,812 ms | 2,396 ms | 1,232–1,310 ms | 4,305–4,473 ms |
+| `one function` (leaf edit) | 1,218 ms | 1,201 ms | 630 ms | 245–260 ms | 4,269–4,371 ms |
+
+`go run ./bench/runtimebench -runs 10` across all 11 kernels (best of 10):
+
+| Kernel | ThinLTO (before) | Plain `-O2` (no `std/` inline) | Plain `-O2` + `static inline` `std/` (now) |
+| :--- | ---: | ---: | ---: |
+| `fib` | 404.0 ms | 399.5 ms | 393.3 ms |
+| `lcg` | 582.5 ms | 582.9 ms | 581.6 ms |
+| `sharedtext` | 618.3 ms | 624.2 ms | 616.7 ms |
+| `wordcount` | 116.4 ms | 117.2 ms | 114.3 ms |
+| `unwrap` | 86.0 ms | 492.4 ms | 86.2 ms |
+| `stackpop` | 438.8 ms | 779.8 ms | 433.9 ms |
+| `sieve` | 204.3 ms | 495.9 ms | 213.8 ms |
+| `sort` | 239.4 ms | 1,647.1 ms | 277.6 ms |
+| `pipeline` | 263.6 ms | 330.1 ms | 330.1 ms |
+| `json` | 1,269.9 ms | 1,869.8 ms | 1,719.2 ms |
+| `intmap` | 193.3 ms | 404.7 ms | 468.8 ms |
+
+- Tuned ThinLTO (`-Wl,-mllvm,-import-instr-limit=25`) did not measurably speed up builds (4,812 ms full, 1,201 ms leaf edit).
+- Plain `-O2` cuts `--release` build time in half (2.0× faster full, 1.9× faster leaf edit; 1.8× faster than `cargo build --release` full and 6.8× faster on leaf edits).
+- Emitting small `std/` helpers as `static inline` in `std/*.h` eliminates the `unwrap` (492.4 → 86.2 ms) and `stackpop` (779.8 → 433.9 ms) regressions and cuts `sieve` (495.9 → 213.8 ms) and `sort` (1,647.1 → 277.6 ms) back close to ThinLTO, without emitting bodies in user package headers (preserving P1 separate compilation).
+- Kernels bottlenecked on larger or C-backed `std/` methods (`intmap`, `json`, `pipeline`) can opt in to `--release --lto`.
 
 ### Apple M-series (before the current build profiles)
 

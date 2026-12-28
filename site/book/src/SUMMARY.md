@@ -18,8 +18,8 @@
 
 # Real programs
 
-- [Packages](learn/packages.md)
-- [Numbers and text](learn/numbers-and-text.md)
+- [Packages and project layout](learn/packages.md)
+- [Numbers, constants and text](learn/numbers-and-text.md)
 - [Files, JSON and other programs](learn/files-and-json.md)
 - [Types that sort, compare and look up](learn/your-own-types.md)
 - [Using other people's packages](learn/dependencies.md)

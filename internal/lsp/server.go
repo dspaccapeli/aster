@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 
 	"aster-lang/internal/asterfmt"
+	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 	"aster-lang/internal/version"
 )
@@ -455,11 +456,32 @@ func (s *Server) analyzeAndPublish(doc *document) {
 			if fpath != "" && filepath.Clean(fpath) != targetClean {
 				continue
 			}
+			sev := SeverityError
+			if d.Severity == diag.SeverityWarning {
+				sev = SeverityWarning
+			}
+			var related []DiagnosticRelatedInformation
+			for _, lbl := range d.Labels {
+				lpath, lrng := spanToLocation(res.FileSet, lbl.Span)
+				uri := doc.uri
+				if lpath != "" {
+					uri = pathToURI(lpath)
+				}
+				related = append(related, DiagnosticRelatedInformation{
+					Location: Location{URI: uri, Range: lrng},
+					Message:  lbl.Msg,
+				})
+			}
+			msg := d.Msg
+			for _, note := range d.Notes {
+				msg += "\nnote: " + note
+			}
 			diags = append(diags, Diagnostic{
-				Range:    rng,
-				Severity: SeverityError,
-				Source:   "aster",
-				Message:  d.Msg,
+				Range:              rng,
+				Severity:           sev,
+				Source:             "aster",
+				Message:            msg,
+				RelatedInformation: related,
 			})
 		}
 	}

@@ -17,6 +17,7 @@ type CCConfig struct {
 	Compiler  string
 	Sysroot   string
 	Release   bool
+	LTO       bool
 	Sanitizer string // optional: "thread", "address", or "undefined"
 	// DebugStd says that std, dependencies and the runtime are compiled like the project's own packages (see Options).
 	DebugStd bool
@@ -96,8 +97,8 @@ func (cfg CCConfig) family() ccFamily {
 	return f
 }
 
-// LTO modes. Every release build links with link-time optimization: without it, generic std code such as Vec and Map
-// cannot be inlined into the packages that use it.
+// LTO modes. By default, release builds compile each package with -O2 and no LTO for fast builds (P1);
+// --lto opts in to link-time optimization across packages.
 const (
 	ltoNone = ""
 	// ltoThin is clang's ThinLTO with a cache: each module is optimized on its own, in parallel, and a module whose
@@ -188,7 +189,7 @@ func llvmMajor(versionOutput string) int {
 
 // lto returns the link-time optimization mode of the configuration.
 func (cfg CCConfig) lto() string {
-	if !cfg.Release {
+	if !cfg.Release || !cfg.LTO {
 		return ltoNone
 	}
 	if cfg.family() == "gcc" {

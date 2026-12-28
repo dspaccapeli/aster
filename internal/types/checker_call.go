@@ -510,8 +510,11 @@ func (c *Checker) implInSight(impl *TraitImpl) bool {
 	if !impl.Imported || impl.PkgPath == impl.Target.PkgPath || impl.PkgPath == pkg.Prelude {
 		return true
 	}
-	for _, ip := range c.imported {
+	for alias, ip := range c.imported {
 		if ip.path == impl.PkgPath {
+			if c.home == nil {
+				c.usedImports[alias] = true
+			}
 			return true
 		}
 	}
