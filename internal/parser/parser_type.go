@@ -13,6 +13,8 @@ func (p *Parser) parseType() ast.TypeID {
 		return p.parseSendableType()
 	case lexer.LParen:
 		return p.parseGroupedType()
+	case lexer.LBracket:
+		return p.parseArrayType()
 	case lexer.KwFn, lexer.KwInout, lexer.KwSink:
 		return p.parseFnType()
 	case lexer.KwExtern:
@@ -74,6 +76,35 @@ func (p *Parser) parseGroupedType() ast.TypeID {
 	}
 	p.file.Types[id].Span = lp.Span.To(rp.Span)
 	return id
+}
+
+// parseArrayType parses `[T; N]`: a fixed-size array of N elements of type T.
+func (p *Parser) parseArrayType() ast.TypeID {
+	lb := p.advance()
+	elem := p.parseType()
+	if elem == ast.NoType {
+		return ast.NoType
+	}
+	if _, ok := p.expect(lexer.Semi); !ok {
+		return ast.NoType
+	}
+	prev := p.allowStructLit
+	p.allowStructLit = false
+	lenExpr := p.parseExpr(0)
+	p.allowStructLit = prev
+	if lenExpr == ast.NoExpr {
+		return ast.NoType
+	}
+	rb, ok := p.expect(lexer.RBracket)
+	if !ok {
+		return ast.NoType
+	}
+	return p.file.AddType(ast.TypeExpr{
+		Kind:    ast.TypeArray,
+		Span:    lb.Span.To(rb.Span),
+		Args:    []ast.TypeID{elem},
+		LenExpr: lenExpr,
+	})
 }
 
 // parseFnType parses `fn(A) -> R`, `inout fn(A) -> R` or `sink fn(A) -> R`. In the parameter list a leading inout or

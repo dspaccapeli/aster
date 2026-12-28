@@ -19,7 +19,7 @@ func opaque(t *types.Type) bool {
 	if t.Kind == types.KindTypeParam {
 		return true
 	}
-	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct) && types.ContainsTypeParam(t)
+	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct || t.Kind == types.KindArray) && types.ContainsTypeParam(t)
 }
 
 // layoutDepends reports whether the size or the offsets of t's parts depend on a type parameter.
@@ -31,6 +31,8 @@ func layoutDepends(t *types.Type) bool {
 		return true
 	case t.Kind == types.KindEnum:
 		return types.ContainsTypeParam(t) // generic code knows an enum of T through its descriptor only
+	case t.Kind == types.KindArray:
+		return layoutDepends(t.Elem)
 	case t.Kind == types.KindStruct && t.InstArgs != nil:
 		for _, f := range t.Fields {
 			if layoutDepends(f.Type) {
@@ -87,6 +89,9 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	if t.Kind == types.KindStruct {
 		return e.structDescriptor(t)
 	}
+	if t.Kind == types.KindArray {
+		return e.arrayDescriptor(t)
+	}
 	if t.Kind != types.KindEnum {
 		panic(fmt.Sprintf("codegen: values of %s in generic code are not supported yet", t))
 	}
@@ -115,6 +120,29 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 		e.descriptorPart(n, i, t.InstArgs[i-len(t.Variants)])
 	}
 	fmt.Fprintf(c, "_gt%d.size = aster_layout_enum(_gp%d, %d, &_go%d[0], &_gt%d.align);\n", n, n, len(t.Variants), n, n)
+	return name
+}
+
+// arrayDescriptor computes the descriptor of [T; N] when T mentions a type parameter.
+func (e *Emitter) arrayDescriptor(t *types.Type) string {
+	n := len(e.descs.names)
+	name := fmt.Sprintf("ti_g%d", n)
+	e.descs.names[t.String()] = name
+	drop := "NULL"
+	if t.ArrayLen > 0 && t.Elem.NeedsDrop() {
+		drop = "aster_drop_array"
+	}
+	c := &e.descs.code
+	fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[1] = { NULL };\n", n)
+	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, NULL, _gp%d, 0, 1, false };\n", n, t.ArrayLen, n)
+	fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
+	fmt.Fprintf(c, "const AsterTypeInfo* %s = &_gt%d;\n", name, n)
+	e.descriptorPart(n, 0, t.Elem)
+	if t.ArrayLen == 0 {
+		fmt.Fprintf(c, "_gt%d.size = 1; _gt%d.align = 1;\n", n, n)
+	} else {
+		fmt.Fprintf(c, "_gt%d.size = %d * _gp%d[0]->size; _gt%d.align = _gp%d[0]->align;\n", n, t.ArrayLen, n, n, n)
+	}
 	return name
 }
 

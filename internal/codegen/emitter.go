@@ -298,6 +298,15 @@ func (e *Emitter) emitDropHelpers(ts []*types.Type, exportPub bool) {
 					e.line("%s", e.dropPlaceStmt(f.Type, "&self->"+mangleField(f.Name)))
 				}
 			}
+		case types.KindArray:
+			if t.ArrayLen > 0 && t.Elem.NeedsDrop() {
+				idx := e.freshTmp("i")
+				e.line("for (size_t %s = %d; %s > 0; %s--) {", idx, t.ArrayLen, idx, idx)
+				e.indent++
+				e.line("%s", e.dropPlaceStmt(t.Elem, fmt.Sprintf("&self->data[%s - 1]", idx)))
+				e.indent--
+				e.line("}")
+			}
 		case types.KindEnum:
 			if t.HasPayloads() {
 				e.line("switch (self->tag) {")
