@@ -66,6 +66,21 @@ func (c *Checker) evalConst(d ast.Decl) *Constant {
 	return c.evalConstExpr("a constant", d.Name, d.Value, want, d.Span)
 }
 
+func (c *Checker) checkConstAssert(d ast.Decl) {
+	span := c.file.Exprs[d.Value].Span
+	k := c.evalConstExpr("a compile-time assertion condition", "", d.Value, Bool, span)
+	if k == nil || k.Value.Bool {
+		return
+	}
+	message := "compile-time assertion failed"
+	if d.Message != ast.NoExpr {
+		if detail := c.file.Exprs[d.Message].Text; detail != "" {
+			message += ": " + detail
+		}
+	}
+	c.diags.Add(d.Span, "%s", message).WithCode(diag.ConstAssertFailed)
+}
+
 // evalDefaults evaluates the default values of the fields of struct declaration d. They follow the rules of constants, so
 // a struct literal that leaves a field out runs nothing, and other packages need only the value.
 func (c *Checker) evalDefaults(did ast.DeclID, d ast.Decl) {

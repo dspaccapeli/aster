@@ -20,6 +20,24 @@ func TestFormatCanonical(t *testing.T) {
 		want string
 	}{
 		{
+			name: "compile-time assertions",
+			in: `const   assert(1+1==2,)
+
+const assert(
+// Keep this comment with the condition.
+true,"",
+)
+`,
+			want: `const assert(1 + 1 == 2)
+
+const assert(
+    // Keep this comment with the condition.
+    true,
+    "",
+)
+`,
+		},
+		{
 			name: "spacing and indentation",
 			in: `import   "std/io"
 struct   Point{

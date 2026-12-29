@@ -64,6 +64,7 @@ Every result has `ok` and `diagnostics`. Diagnostics are sorted by file, line, c
 | `no-such-member` | A type has no such field, method or variant |
 | `duplicate-name` | Something is declared or listed twice |
 | `type-mismatch` | A value has another type than is needed there |
+| `const-assertion-failed` | A compile-time assertion evaluated to false |
 | `argument-count` | Too many or too few arguments, or type arguments |
 | `argument-mode` | An argument needs `inout` or `sink`, or has one that it must not have |
 | `cannot-infer` | A type has to be written, since nothing says what it is |

@@ -285,6 +285,16 @@ func (p *printer) formatDecl(d ast.Decl) {
 		p.writeString(" = ")
 		p.formatExpr(d.Value, 0)
 
+	case ast.DeclConstAssert:
+		p.writeString("const assert(")
+		args := []ast.ExprID{d.Value}
+		if d.Message != ast.NoExpr {
+			args = append(args, d.Message)
+		}
+		multiLine := hasNewline(p.src, d.Span.Start, d.Span.End) || p.hasCommentBetween(d.Span.Start, d.Span.End)
+		p.formatArgs(args, nil, d.Span.End, multiLine)
+		p.writeByte(')')
+
 	case ast.DeclStruct:
 		p.writeString("struct ")
 		p.writeString(d.Name)

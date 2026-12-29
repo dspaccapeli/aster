@@ -86,10 +86,11 @@ Compiler-recognized attributes use `@name` or `@name(...)`:
 File        = { ImportDecl } { TopDecl } ;
 ImportDecl  = "import" StringLit ;
 
-TopDecl     = [ Attributes ] [ "pub" ]
+TopDecl     = ConstAssert | [ Attributes ] [ "pub" ]
               ( StructDecl | EnumDecl | TraitDecl | ImplDecl | FnDecl | ExternFnDecl | ConstDecl ) ;
 
 ConstDecl   = "const" Ident [ ":" Type ] "=" Expr ;       (* §3.1.1 *)
+ConstAssert = "const" "assert" "(" Expr [ "," StringLit ] [ "," ] ")" ;  (* §3.1.1 *)
 
 Attributes  = { "@" Ident [ "(" ( StringLit | Ident { "," Ident } ) ")" ] } ;
 
@@ -203,6 +204,20 @@ computed at compile time from literals, operators, casts (also `Color.Red as i32
 Outside functions, a constant may also be `pub` (other packages use it as `pkg.NAME`), and top-level constants may refer to one another in any order of declaration.
 
 Inside a function or block, `const NAME = expr` (with no `pub` or attributes) is in scope in that block from its declaration onward, shadows any outer name (constant, parameter, or variable) as `let` does, can be used in `match` patterns, and is used by closures without being captured (§3.5). Its initializer still follows the same compile-time rules and cannot refer to variables (`let`, `var`, or parameters).
+
+At package scope, `const assert(condition)` checks a compile-time `bool` using the same expression rules as constants.
+It can refer to constants declared later in the package or public constants from imports. If the condition is false,
+compilation fails at the assertion. Write `const assert(condition, "message")` to add a string literal to the error.
+An assertion has no attributes or `pub` modifier, introduces no name, and emits no runtime code. `assert` remains an
+ordinary identifier in other contexts.
+
+~~~aster
+const CAPACITY: usize = 64
+const assert(
+    CAPACITY > 0 && (CAPACITY & (CAPACITY - 1)) == 0,
+    "ring buffer indexing requires a nonzero power-of-two capacity",
+)
+~~~
 
 ### 3.2 Built-in Compound Types
 - **`[T; N]`**: Value-type fixed-size array of `N` inline elements of type `T`, where `N` is a compile-time constant `usize` expression (`N >= 0`, including `const` identifiers and constant arithmetic; there are no const generics).

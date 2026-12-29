@@ -54,6 +54,12 @@ func (p *Parser) parseConstDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	if !ok {
 		return ast.NoDecl
 	}
+	if nameTok.Text == "assert" && p.accept(lexer.LParen) {
+		if pub {
+			p.diags.Add(start, "a compile-time assertion cannot be pub")
+		}
+		return p.parseConstAssert(start)
+	}
 	typ := ast.NoType
 	if p.accept(lexer.Colon) {
 		typ = p.parseType()
@@ -72,6 +78,33 @@ func (p *Parser) parseConstDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 		Name:  nameTok.Text,
 		Type:  typ,
 		Value: val,
+	})
+}
+
+// parseConstAssert parses the arguments after the opening parenthesis.
+func (p *Parser) parseConstAssert(start diag.Span) ast.DeclID {
+	condition := p.parseExpr(0)
+	if condition == ast.NoExpr {
+		return ast.NoDecl
+	}
+	message := ast.NoExpr
+	if p.accept(lexer.Comma) && p.cur().Kind != lexer.RParen {
+		tok, ok := p.expect(lexer.StrLit)
+		if !ok {
+			return ast.NoDecl
+		}
+		message = p.file.AddExpr(ast.Expr{Kind: ast.ExprStrLit, Span: tok.Span, Text: tok.Text})
+		p.accept(lexer.Comma)
+	}
+	end, ok := p.expect(lexer.RParen)
+	if !ok {
+		return ast.NoDecl
+	}
+	return p.file.AddDecl(ast.Decl{
+		Kind:    ast.DeclConstAssert,
+		Span:    start.To(end.Span),
+		Value:   condition,
+		Message: message,
 	})
 }
 

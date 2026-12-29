@@ -70,6 +70,7 @@ const (
 	DeclTrait
 	DeclImpl
 	DeclConst
+	DeclConstAssert
 )
 
 type TypeParam struct {
@@ -155,7 +156,8 @@ type Decl struct {
 	Variants   []VariantDecl
 	Methods    []DeclID // for DeclImpl and DeclTrait
 	Type       TypeID   // DeclConst: annotation, or NoType
-	Value      ExprID   // DeclConst
+	Value      ExprID   // DeclConst initializer or DeclConstAssert condition
+	Message    ExprID   // DeclConstAssert string literal, or NoExpr
 }
 
 // --- Statements ---
