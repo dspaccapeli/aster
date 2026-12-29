@@ -17,7 +17,7 @@ func (p *printer) formatBlock(s ast.Stmt) {
 		p.writeString("{}")
 		return
 	}
-	singleLine := len(s.Stmts) == 1 && p.file.Stmts[s.Stmts[0]].Kind != ast.StmtDecl && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
+	singleLine := len(s.Stmts) == 1 && !p.needsLines(p.file.Stmts[s.Stmts[0]]) && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
 	if singleLine {
 		p.writeString("{ ")
 		p.formatStmtInline(p.file.Stmts[s.Stmts[0]])
@@ -52,8 +52,20 @@ func (p *printer) formatBlock(s ast.Stmt) {
 	p.writeByte('}')
 }
 
+// needsLines reports whether s is a local function or type, which never shares a line with the braces around it.
+func (p *printer) needsLines(s ast.Stmt) bool {
+	return s.Kind == ast.StmtDecl && p.file.Decls[s.Decl].Kind != ast.DeclConstAssert
+}
+
 func (p *printer) formatStmtInline(s ast.Stmt) {
 	switch s.Kind {
+	case ast.StmtDecl: // as the only statement of a block on one line, or the body of a match arm
+		d := p.file.Decls[s.Decl]
+		for _, a := range d.Attrs {
+			p.formatAttr(a)
+			p.writeByte(' ')
+		}
+		p.formatDeclInline(d)
 	case ast.StmtBlock:
 		p.formatBlock(s)
 	case ast.StmtLet:
@@ -317,7 +329,7 @@ func (p *printer) formatExpr(eid ast.ExprID, parentPrec int) {
 		p.formatExpr(e.LHS, 10)
 		p.writeByte('(')
 		p.inHeader = false
-		p.formatArgs(e, p.hasCommentBetween(p.file.Exprs[e.LHS].Span.End, e.Span.End))
+		p.formatArgs(e.Args, e.ArgModes, e.Span.End, p.hasCommentBetween(p.file.Exprs[e.LHS].Span.End, e.Span.End))
 		p.writeByte(')')
 	case ast.ExprSliceLit:
 		p.formatSliceLit(e)
@@ -345,16 +357,16 @@ func (p *printer) formatSliceLit(e ast.Expr) {
 		multiLine = multiLine || hasNewline(p.src, p.file.Exprs[first].Span.Start, p.file.Exprs[last].Span.Start)
 	}
 	p.writeByte('[')
-	p.formatArgs(e, multiLine)
+	p.formatArgs(e.Args, e.ArgModes, e.Span.End, multiLine)
 	p.writeByte(']')
 }
 
-func (p *printer) formatArgs(e ast.Expr, multiLine bool) {
+func (p *printer) formatArgs(args []ast.ExprID, modes []ast.ParamMode, end int, multiLine bool) {
 	if multiLine {
 		p.newline()
 		p.indent++
 	}
-	for i, a := range e.Args {
+	for i, a := range args {
 		ae := p.file.Exprs[a]
 		if multiLine {
 			p.emitCommentsBefore(ae.Span.Start, i > 0)
@@ -362,8 +374,8 @@ func (p *printer) formatArgs(e ast.Expr, multiLine bool) {
 		} else if i > 0 {
 			p.writeString(", ")
 		}
-		if i < len(e.ArgModes) && e.ArgModes[i] != ast.ModeLet {
-			p.writeString(e.ArgModes[i].String())
+		if i < len(modes) && modes[i] != ast.ModeLet {
+			p.writeString(modes[i].String())
 			p.writeByte(' ')
 		}
 		p.formatExpr(a, 0)
@@ -378,7 +390,7 @@ func (p *printer) formatArgs(e ast.Expr, multiLine bool) {
 		}
 	}
 	if multiLine {
-		p.emitCommentsBefore(e.Span.End, len(e.Args) > 0)
+		p.emitCommentsBefore(end, len(args) > 0)
 		p.indent--
 		p.writeLineStart()
 	}

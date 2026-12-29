@@ -70,6 +70,7 @@ const (
 	DeclTrait
 	DeclImpl
 	DeclConst
+	DeclConstAssert
 )
 
 type TypeParam struct {
@@ -155,7 +156,8 @@ type Decl struct {
 	Variants   []VariantDecl
 	Methods    []DeclID // for DeclImpl and DeclTrait
 	Type       TypeID   // DeclConst: annotation, or NoType
-	Value      ExprID   // DeclConst
+	Value      ExprID   // DeclConst initializer or DeclConstAssert condition
+	Message    ExprID   // DeclConstAssert message, or NoExpr
 }
 
 // --- Statements ---
@@ -226,7 +228,7 @@ type Stmt struct {
 	Unsafe   bool       // StmtBlock written `unsafe { ... }`
 	Sink     bool       // StmtMatch written `match sink x`: the match takes x and each arm owns what it matched
 	Arms     []MatchArm // StmtMatch arms
-	Decl     DeclID     // StmtDecl: function-local fn, struct, or enum
+	Decl     DeclID     // StmtDecl: function-local fn, struct, enum, or compile-time assertion
 }
 
 // --- Expressions ---

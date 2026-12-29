@@ -63,6 +63,9 @@ func (p *Parser) parseStmt() ast.StmtID {
 		}
 		return b
 	case lexer.KwConst:
+		if p.atConstAssert() {
+			return p.parseLocalDecl()
+		}
 		return p.parseBinding(ast.StmtConst)
 	case lexer.KwFn, lexer.KwStruct, lexer.KwEnum, lexer.At, lexer.KwPub:
 		return p.parseLocalDecl()
@@ -101,7 +104,7 @@ func (p *Parser) parseLocalDecl() ast.StmtID {
 	if p.cur().Kind == lexer.KwPub {
 		pubTok := p.advance()
 		p.diags.Add(pubTok.Span, "'pub' is not allowed on local declarations")
-		if p.cur().Kind == lexer.KwConst {
+		if p.cur().Kind == lexer.KwConst && !p.atConstAssert() {
 			if len(attrs) > 0 {
 				p.diags.Add(attrs[0].Span, "attributes are not supported on constants")
 			}
@@ -119,18 +122,20 @@ func (p *Parser) parseLocalDecl() ast.StmtID {
 		}
 	}
 	var id ast.DeclID
-	switch p.cur().Kind {
-	case lexer.KwFn:
+	switch kind := p.cur().Kind; {
+	case kind == lexer.KwFn:
 		id = p.parseFnDecl(false, attrs)
 		if unsafe && id != ast.NoDecl {
 			d := &p.file.Decls[id]
 			d.Unsafe = true
 			d.Span = unsafeTok.Span.To(d.Span)
 		}
-	case lexer.KwStruct:
+	case kind == lexer.KwStruct:
 		id = p.parseStructDecl(false, attrs)
-	case lexer.KwEnum:
+	case kind == lexer.KwEnum:
 		id = p.parseEnumDecl(false, attrs)
+	case p.atConstAssert():
+		id = p.parseConstAssert(false, attrs)
 	default:
 		p.diags.Add(p.cur().Span, "expected 'fn', 'struct', or 'enum' in local declaration, got %s", p.cur().Kind)
 		if p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {

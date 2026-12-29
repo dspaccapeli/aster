@@ -33,6 +33,9 @@
   "borrow"
 ] @keyword
 
+(const_assertion
+  "assert" @keyword)
+
 "fn" @keyword.function
 
 [

@@ -86,10 +86,11 @@ Compiler-recognized attributes use `@name` or `@name(...)`:
 File        = { ImportDecl } { TopDecl } ;
 ImportDecl  = "import" StringLit ;
 
-TopDecl     = [ Attributes ] [ "pub" ]
+TopDecl     = ConstAssert | [ Attributes ] [ "pub" ]
               ( StructDecl | EnumDecl | TraitDecl | ImplDecl | FnDecl | ExternFnDecl | ConstDecl ) ;
 
 ConstDecl   = "const" Ident [ ":" Type ] "=" Expr ;       (* §3.1.1 *)
+ConstAssert = "const" "assert" "(" Expr [ "," Expr ] [ "," ] ")" ;  (* §3.1.1 *)
 
 Attributes  = { "@" Ident [ "(" ( StringLit | Ident { "," Ident } ) ")" ] } ;
 
@@ -126,7 +127,7 @@ ClosureParam= Ident [ ":" Type ] ;
 
 Block       = "{" { Stmt } "}" ;                    (* no implicit result: a function returns with `return`, §5.0 *)
 
-Stmt        = LetStmt | VarStmt | ConstDecl | LocalDecl | ReturnStmt | BreakStmt | ContinueStmt
+Stmt        = LetStmt | VarStmt | ConstDecl | ConstAssert | LocalDecl | ReturnStmt | BreakStmt | ContinueStmt
             | IfStmt | MatchStmt | WhileStmt | ForStmt | UnsafeStmt | Block
             | AssignStmt | ExprStmt ;
 LocalDecl   = [ Attributes ] ( StructDecl | EnumDecl | FnDecl ) ; (* §5.0.2 *)
@@ -203,6 +204,18 @@ computed at compile time from literals, operators, casts (also `Color.Red as i32
 Outside functions, a constant may also be `pub` (other packages use it as `pkg.NAME`), and top-level constants may refer to one another in any order of declaration.
 
 Inside a function or block, `const NAME = expr` (with no `pub` or attributes) is in scope in that block from its declaration onward, shadows any outer name (constant, parameter, or variable) as `let` does, can be used in `match` patterns, and is used by closures without being captured (§3.5). Its initializer still follows the same compile-time rules and cannot refer to variables (`let`, `var`, or parameters).
+
+As at run time, `&&` and `||` stop at the left side when it decides the result, so in `N > 0 && N - 1 < 8` the `usize` constant `N` may be 0. Only a constant zero divisor is an error wherever it stands (§3.1).
+
+`const assert(condition)` stops compilation if `condition` is false, and `const assert(condition, message)` adds `message` to the error. Both are constant expressions, a `bool` and a `str`, that follow the rules above. An assertion may stand wherever a `const` may, in a package or in a function or block, and sees the same names there: at the top level also constants declared later and `pub` constants of imports. In a function it is checked whether or not the code around it ever runs. It has no `pub` or attributes, introduces no name, and leaves nothing in the program. `assert` is not a keyword: anywhere else, also in `const assert = 1`, it is an ordinary name.
+
+```sway
+const CAPACITY: usize = 64
+const assert(
+    CAPACITY > 0 && CAPACITY & (CAPACITY - 1) == 0,
+    "ring buffer indexing requires a nonzero power-of-two capacity",
+)
+```
 
 ### 3.2 Built-in Compound Types
 - **`[T; N]`**: Value-type fixed-size array of `N` inline elements of type `T`, where `N` is a compile-time constant `usize` expression (`N >= 0`, including `const` identifiers and constant arithmetic; there are no const generics).
