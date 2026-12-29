@@ -335,6 +335,74 @@ func TestReferencesAndRename(t *testing.T) {
 	}
 }
 
+// A rename reaches the condition and the message of compile-time assertions, and an assertion has no place in the outline.
+func TestConstAssertRenameAndSymbols(t *testing.T) {
+	c := startTestServer(t)
+	defer c.shutdownAndExit()
+	c.initialize()
+
+	uri := pathToURI(filepath.Join(t.TempDir(), "assert.aster"))
+	src := strings.Join([]string{
+		"const CAP = 64",
+		"const WHY = \"why\"",
+		"const assert(CAP > 0, WHY)",
+		"fn f() {",
+		"    const CAP = 2",
+		"    const assert(CAP == 2, WHY)",
+		"}",
+	}, "\n") + "\n"
+	c.sendNotification("textDocument/didOpen", DidOpenTextDocumentParams{
+		TextDocument: TextDocumentItem{URI: uri, LanguageID: "aster", Version: 1, Text: src},
+	})
+	if d := c.readDiagnostics(); len(d.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", d.Diagnostics)
+	}
+
+	for _, tc := range []struct {
+		name string
+		at   Position
+		want []int // the lines that change
+	}{
+		{"top-level constant", Position{Line: 0, Character: 6}, []int{0, 2}},
+		{"local constant", Position{Line: 5, Character: 17}, []int{4, 5}},
+		{"message", Position{Line: 1, Character: 6}, []int{1, 2, 5}},
+	} {
+		c.sendRequest("textDocument/rename", RenameParams{
+			TextDocument: TextDocumentIdentifier{URI: uri},
+			Position:     tc.at,
+			NewName:      "RENAMED",
+		})
+		_, _, raw, rpcErr := c.readResponse()
+		if rpcErr != nil {
+			t.Fatalf("%s: rename error: %+v", tc.name, rpcErr)
+		}
+		var edit WorkspaceEdit
+		if err := json.Unmarshal(raw, &edit); err != nil {
+			t.Fatalf("%s: unmarshal rename: %v", tc.name, err)
+		}
+		var lines []int
+		for _, e := range edit.Changes[uri] {
+			lines = append(lines, e.Range.Start.Line)
+		}
+		if !slices.Equal(lines, tc.want) {
+			t.Errorf("%s: rename changed lines %v, want %v", tc.name, lines, tc.want)
+		}
+	}
+
+	c.sendRequest("textDocument/documentSymbol", DocumentSymbolParams{TextDocument: TextDocumentIdentifier{URI: uri}})
+	_, _, raw, rpcErr := c.readResponse()
+	if rpcErr != nil {
+		t.Fatalf("documentSymbol error: %+v", rpcErr)
+	}
+	var syms []DocumentSymbol
+	if err := json.Unmarshal(raw, &syms); err != nil {
+		t.Fatalf("unmarshal symbols: %v", err)
+	}
+	if len(syms) != 3 {
+		t.Errorf("expected CAP, WHY and f in the outline, got %+v", syms)
+	}
+}
+
 func TestDocumentFormatting(t *testing.T) {
 	c := startTestServer(t)
 	defer c.shutdownAndExit()

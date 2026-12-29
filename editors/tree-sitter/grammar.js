@@ -81,6 +81,7 @@ module.exports = grammar({
       $.trait_declaration,
       $.impl_declaration,
       $.const_declaration,
+      $.const_assertion,
       ';',
     ),
 
@@ -104,10 +105,23 @@ module.exports = grammar({
     const_declaration: $ => seq(
       optional($.visibility_modifier),
       'const',
-      field('name', $.identifier),
+      field('name', $._const_name),
       optional(seq(':', field('type', $._type))),
       '=',
       field('value', $._expression),
+    ),
+
+    // After `const`, `assert` starts an assertion only before a `(`. Otherwise it is the name of a constant.
+    _const_name: $ => choice($.identifier, alias('assert', $.identifier)),
+
+    const_assertion: $ => seq(
+      'const',
+      'assert',
+      '(',
+      field('condition', $._expression),
+      optional(seq(',', field('message', $._expression))),
+      optional(','),
+      ')',
     ),
 
     extern_function_declaration: $ => seq(
@@ -341,6 +355,7 @@ module.exports = grammar({
       $.let_statement,
       $.var_statement,
       $.const_statement,
+      $.const_assertion,
       $.function_declaration,
       $.struct_declaration,
       $.enum_declaration,
@@ -375,7 +390,7 @@ module.exports = grammar({
 
     const_statement: $ => seq(
       'const',
-      field('name', $.identifier),
+      field('name', $._const_name),
       optional(seq(':', field('type', $._type))),
       '=',
       field('value', $._expression),

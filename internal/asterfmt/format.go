@@ -182,7 +182,7 @@ func (p *printer) formatFile() {
 			}
 		} else if wroteAny {
 			// Preserve blank lines between top-level declarations, defaulting to a blank line
-			// unless consecutive const/extern decls were intentionally grouped without one.
+			// unless consecutive const (or const assert) or extern decls were intentionally grouped without one.
 			emitted := p.emitCommentsBefore(startPos, true)
 			if emitted {
 				if countNewlines(p.src, p.lastEnd, startPos) >= 2 {
@@ -190,7 +190,7 @@ func (p *printer) formatFile() {
 				}
 			} else if i > 0 {
 				prev := p.file.Decls[p.file.Top[i-1]]
-				sameTightGroup := (prev.Kind == ast.DeclConst && d.Kind == ast.DeclConst) ||
+				sameTightGroup := (isConst(prev) && isConst(d)) ||
 					(prev.Kind == ast.DeclExternFn && d.Kind == ast.DeclExternFn)
 				if !sameTightGroup || countNewlines(p.src, p.lastEnd, startPos) >= 2 {
 					p.newline()
@@ -215,6 +215,9 @@ func (p *printer) formatFile() {
 	p.emitCommentsBefore(len(p.src)+1, wroteAny)
 }
 
+// isConst reports whether d is a constant or a compile-time assertion, which can stand together without blank lines.
+func isConst(d ast.Decl) bool { return d.Kind == ast.DeclConst || d.Kind == ast.DeclConstAssert }
+
 func declStartPos(d ast.Decl) int {
 	pos := d.Span.Start
 	if len(d.Attrs) > 0 && d.Attrs[0].Span.Start < pos {
@@ -227,22 +230,26 @@ func declStartPos(d ast.Decl) int {
 func (p *printer) formatAttrs(attrs []ast.Attr, declStart int) {
 	for i, a := range attrs {
 		p.writeLineStart()
-		p.writeByte('@')
-		p.writeString(a.Name)
-		if a.Text != "" {
-			p.writeByte('(')
-			p.writeString(strconv.Quote(a.Text))
-			p.writeByte(')')
-		} else if len(a.Args) > 0 {
-			p.writeByte('(')
-			p.writeString(strings.Join(a.Args, ", "))
-			p.writeByte(')')
-		}
+		p.formatAttr(a)
 		p.emitTrailingComment(a.Span.End, nextStart(attrs, i, declStart, func(a ast.Attr) int { return a.Span.Start }))
 		p.newline()
 		if a.Span.End > p.lastEnd {
 			p.lastEnd = a.Span.End
 		}
+	}
+}
+
+func (p *printer) formatAttr(a ast.Attr) {
+	p.writeByte('@')
+	p.writeString(a.Name)
+	if a.Text != "" {
+		p.writeByte('(')
+		p.writeString(strconv.Quote(a.Text))
+		p.writeByte(')')
+	} else if len(a.Args) > 0 {
+		p.writeByte('(')
+		p.writeString(strings.Join(a.Args, ", "))
+		p.writeByte(')')
 	}
 }
 
@@ -282,6 +289,11 @@ func (p *printer) formatTypeArgs(args []ast.TypeID) {
 func (p *printer) formatDecl(d ast.Decl) {
 	p.formatAttrs(d.Attrs, d.Span.Start)
 	p.writeLineStart()
+	p.formatDeclInline(d)
+}
+
+// formatDeclInline writes d where the line already is, without its attributes.
+func (p *printer) formatDeclInline(d ast.Decl) {
 	if d.Pub {
 		p.writeString("pub ")
 	}
@@ -295,6 +307,17 @@ func (p *printer) formatDecl(d ast.Decl) {
 		}
 		p.writeString(" = ")
 		p.formatExpr(d.Value, 0)
+
+	case ast.DeclConstAssert:
+		p.writeString("const assert(")
+		args := []ast.ExprID{d.Value}
+		if d.Message != ast.NoExpr {
+			args = append(args, d.Message)
+		}
+		last := p.file.Exprs[args[len(args)-1]]
+		multiLine := hasNewline(p.src, d.Span.Start, last.Span.Start) || p.hasCommentBetween(d.Span.Start, d.Span.End)
+		p.formatArgs(args, nil, d.Span.End, multiLine)
+		p.writeByte(')')
 
 	case ast.DeclStruct:
 		p.writeString("struct ")

@@ -210,8 +210,14 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	}
 
 	for _, did := range file.Top {
-		if d := file.Decls[did]; d.Kind == ast.DeclConst && c.consts[d.Name] != nil {
-			c.constant(d.Name, d.Span)
+		d := file.Decls[did]
+		switch d.Kind {
+		case ast.DeclConst:
+			if c.consts[d.Name] != nil {
+				c.constant(d.Name, d.Span)
+			}
+		case ast.DeclConstAssert:
+			c.checkConstAssert(d)
 		}
 	}
 	for _, did := range file.Top {

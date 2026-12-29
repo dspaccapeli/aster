@@ -20,6 +20,72 @@ func TestFormatCanonical(t *testing.T) {
 		want string
 	}{
 		{
+			name: "compile-time assertions stay next to constants",
+			in: `const N = 1
+const assert(N==
+  1) // after
+const assert(
+  N == 1, WHY) 
+const WHY = "why"
+
+const assert(N > 0)
+fn f(a: i32) {
+  const M = 2
+  const assert(M==2)
+  const assert(M == 2,
+    "two")
+  match a {
+    1 => const assert(M == 2)
+    _ => @copy struct S { x: i32 }
+  }
+}
+fn g() { const assert(N == 1) }
+`,
+			want: `const N = 1
+const assert(N == 1) // after
+const assert(
+    N == 1,
+    WHY,
+)
+const WHY = "why"
+
+const assert(N > 0)
+
+fn f(a: i32) {
+    const M = 2
+    const assert(M == 2)
+    const assert(
+        M == 2,
+        "two",
+    )
+    match a {
+        1 => const assert(M == 2)
+        _ => @copy struct S { x: i32 }
+    }
+}
+
+fn g() { const assert(N == 1) }
+`,
+		},
+		{
+			name: "compile-time assertions",
+			in: `const   assert(1+1==2,)
+
+const assert(
+// Keep this comment with the condition.
+true,"",
+)
+`,
+			want: `const assert(1 + 1 == 2)
+
+const assert(
+    // Keep this comment with the condition.
+    true,
+    "",
+)
+`,
+		},
+		{
 			name: "spacing and indentation",
 			in: `import   "std/io"
 struct   Point{
@@ -387,6 +453,32 @@ pub struct Q {
 
 @copy // own
 struct V { x: i32 } // t3
+`,
+		},
+		{
+			name: "comments in and after a compile-time assertion",
+			in: `const assert(true /* why */, "m" /* msg */) // t
+
+fn main() {
+    const assert(true /* why */, "m") // t2
+    match a { 1 => const assert(true) /* one */ _ => @copy struct S { x: i32 } /* rest */ } // m
+}
+`,
+			want: `const assert(
+    true, /* why */
+    "m", /* msg */
+) // t
+
+fn main() {
+    const assert(
+        true, /* why */
+        "m",
+    ) // t2
+    match a {
+        1 => const assert(true) /* one */
+        _ => @copy struct S { x: i32 } /* rest */
+    } // m
+}
 `,
 		},
 		{

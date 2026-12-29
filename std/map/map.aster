@@ -14,6 +14,7 @@ import "std/vec"
 
 const INDEX_MASK: u64 = 0x0000FFFFFFFFFFFF
 const TAG_MASK: u64 = 0xFFFF000000000000
+const assert(TAG_MASK == ^INDEX_MASK, "the tag and the index of a slot must split its 64 bits")
 
 fn pack_slot(h: u64, p: usize) -> u64 {
     return (h & TAG_MASK) | (((p + 1) as u64) & INDEX_MASK)

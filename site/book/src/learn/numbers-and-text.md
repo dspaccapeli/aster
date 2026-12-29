@@ -88,6 +88,23 @@ high
 - **Top-level or local.** Outside functions, a constant can be `pub const` (other packages use it as `pkg.NAME`), and top-level constants can refer to each other in any order. Inside a function or block, `const` is local to that block (with no `pub`), can be used in `match` patterns, and can be used inside closures without listing it in `[...]`.
 - **Compile-time only.** A `const` can't read a `let`, `var`, or function parameter. Default values on struct fields (`points: i32 = 0`) follow the same rules: they must be compile-time numbers, `bool`, or `str`.
 
+When constants have to fit together, `const assert` says so, and the program doesn't compile if they stop doing so:
+
+```rust,error
+const SLOTS = 48
+const assert(SLOTS & (SLOTS - 1) == 0, "SLOTS must be a power of two")
+
+fn main() {}
+```
+
+```text
+main.aster:2:1: error: compile-time assertion failed: SLOTS must be a power of two
+ 2 | const assert(SLOTS & (SLOTS - 1) == 0, "SLOTS must be a power of two")
+   | ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+```
+
+The condition and the message, which you can leave out, follow the rules of constants. An assertion can stand wherever a `const` can, also inside a function, and nothing of it is left in the program.
+
 ## From one type to another
 
 `as` changes the type of a number. It never panics. If the number doesn't fit, only a part of it is left:

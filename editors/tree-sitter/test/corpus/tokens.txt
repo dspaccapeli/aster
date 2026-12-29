@@ -162,3 +162,56 @@ fn f() {
         (binary_expression
           (identifier)
           (integer_literal))))))
+
+================================================================================
+Compile-time assertions, and constants named assert
+================================================================================
+
+const assert(N > 0)
+const assert(N > 0, WHY)
+const assert(
+    N > 0,
+    "why",
+)
+const assert: bool = true
+
+fn f() {
+    const assert(assert)
+    const assert = 1
+    const M = assert
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (const_assertion
+    (binary_expression
+      (identifier)
+      (integer_literal)))
+  (const_assertion
+    (binary_expression
+      (identifier)
+      (integer_literal))
+    (identifier))
+  (const_assertion
+    (binary_expression
+      (identifier)
+      (integer_literal))
+    (string_literal))
+  (const_declaration
+    (identifier)
+    (named_type
+      (identifier))
+    (boolean_literal))
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (const_assertion
+        (identifier))
+      (const_statement
+        (identifier)
+        (integer_literal))
+      (const_statement
+        (identifier)
+        (identifier)))))
