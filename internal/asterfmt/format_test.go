@@ -267,6 +267,129 @@ fn g() {
 `,
 		},
 		{
+			name: "each argument on one line keeps its own comment",
+			in: `fn main() {
+    f(1 /* one */, 2 /* two */) // t
+    f(a /* a */, inout b /* b */)
+    f(a, /* about b */ b)
+    let xs = [1 /* one */, 2, 3 /* three */]
+}
+`,
+			want: `fn main() {
+    f(
+        1, /* one */
+        2, /* two */
+    ) // t
+    f(
+        a, /* a */
+        inout b, /* b */
+    )
+    f(
+        a, /* about b */
+        b,
+    )
+    let xs = [
+        1, /* one */
+        2,
+        3, /* three */
+    ]
+}
+`,
+		},
+		{
+			name: "each field, variant and method on one line keeps its own comment",
+			in: `struct P { x: i32 /* x */, pub y: i32 /* y */ }
+
+enum E { A /* a */, B(i32) /* b */ }
+
+trait T { fn a(self) -> i32 /* a */ fn b(self) -> i32 /* b */ }
+
+fn main() {
+    let p = P { x: 1 /* one */, y: 2 /* two */ }
+}
+`,
+			want: `struct P {
+    x: i32, /* x */
+    pub y: i32, /* y */
+}
+
+enum E {
+    A, /* a */
+    B(i32), /* b */
+}
+
+trait T {
+    fn a(self) -> i32 /* a */
+    fn b(self) -> i32 /* b */
+}
+
+fn main() {
+    let p = P {
+        x: 1, /* one */
+        y: 2, /* two */
+    }
+}
+`,
+		},
+		{
+			name: "each match arm and statement on one line keeps its own comment",
+			in: `fn main() {
+    match x { 1 => { b() /* w */ } /* u */ _ => c() /* v */ }
+    a() /* a */; b() /* b */
+    @copy struct S { x: i32 } /* s */ struct R { x: i32 } /* r */
+}
+`,
+			want: `fn main() {
+    match x {
+        1 => {
+            b() /* w */
+        } /* u */
+        _ => c() /* v */
+    }
+    a() /* a */
+    b() /* b */
+    @copy
+    struct S { x: i32 } /* s */
+    struct R { x: i32 } /* r */
+}
+`,
+		},
+		{
+			name: "each import and declaration on one line keeps its own comment",
+			in: `import "a" /* a */ import "b" /* b */ struct A { x: i32 } /* A */ struct B { x: i32 } /* B */
+`,
+			want: `import "a" /* a */
+import "b" /* b */
+
+struct A { x: i32 } /* A */
+
+struct B { x: i32 } /* B */
+`,
+		},
+		{
+			name: "comment after a declaration on the line of its attributes",
+			in: `@copy struct S { x: i32 } // t
+
+@copy /* 1 */ @repr(C) /* 2 */ pub struct Q { x: i32 /* x */, y: i32 } // t2
+
+@copy // own
+struct V { x: i32 } // t3
+`,
+			want: `@copy
+struct S { x: i32 } // t
+
+@copy /* 1 */
+@repr(C) /* 2 */
+pub struct Q {
+    x: i32, /* x */
+    y: i32,
+} // t2
+
+@copy // own
+struct V { x: i32 } // t3
+`,
+		},
+		{
 			name: "callable types and modes",
 			in: `fn run(f: fn((inout fn())), g: fn(sink (sink fn())), h: @sendable sink fn(inout i32) -> bool) {}
 `,
