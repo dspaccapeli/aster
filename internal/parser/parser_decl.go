@@ -75,6 +75,47 @@ func (p *Parser) parseConstDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	})
 }
 
+// atConstAssert reports whether `const assert(` comes next. Anywhere else assert is an ordinary name, also in
+// `const assert = 1`.
+func (p *Parser) atConstAssert() bool {
+	name := p.peek(1)
+	return p.cur().Kind == lexer.KwConst && name.Kind == lexer.Ident && name.Text == "assert" && p.peek(2).Kind == lexer.LParen
+}
+
+// parseConstAssert parses `const assert(condition)` or `const assert(condition, message)`, in a package or a function.
+func (p *Parser) parseConstAssert(pub bool, attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'const'
+	p.advance()               // 'assert'
+	p.advance()               // '('
+	if len(attrs) > 0 {
+		p.diags.Add(attrs[0].Span, "attributes are not supported on compile-time assertions")
+	}
+	if pub {
+		p.diags.Add(start, "a compile-time assertion cannot be pub")
+	}
+	condition := p.parseExpr(0)
+	if condition == ast.NoExpr {
+		return ast.NoDecl
+	}
+	message := ast.NoExpr
+	if p.accept(lexer.Comma) && p.cur().Kind != lexer.RParen {
+		if message = p.parseExpr(0); message == ast.NoExpr {
+			return ast.NoDecl
+		}
+		p.accept(lexer.Comma)
+	}
+	end, ok := p.expect(lexer.RParen)
+	if !ok {
+		return ast.NoDecl
+	}
+	return p.file.AddDecl(ast.Decl{
+		Kind:    ast.DeclConstAssert,
+		Span:    start.To(end.Span),
+		Value:   condition,
+		Message: message,
+	})
+}
+
 func (p *Parser) parseTraitDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	start := p.advance().Span // 'trait'
 	nameTok, ok := p.expect(lexer.Ident)

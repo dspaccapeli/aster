@@ -122,7 +122,11 @@ func (p *Parser) parseFile() {
 				d.Span = unsafeTok.Span.To(d.Span) // part of the interface of a generic type
 			}
 		case lexer.KwConst:
-			id = p.parseConstDecl(pub, attrs)
+			if p.atConstAssert() {
+				id = p.parseConstAssert(pub, attrs)
+			} else {
+				id = p.parseConstDecl(pub, attrs)
+			}
 		default:
 			p.diags.Add(p.cur().Span, "expected top-level declaration, got %s", p.cur().Kind)
 			p.advance()

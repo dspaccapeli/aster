@@ -32,6 +32,7 @@ const (
 	Immutable          Code = "immutable"
 	NeedsUnsafe        Code = "needs-unsafe"
 	NotSendable        Code = "not-sendable"
+	ConstAssertFailed  Code = "const-assertion-failed"
 
 	// Ownership.
 	UseAfterMove    Code = "use-after-move"

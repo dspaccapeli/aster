@@ -25,6 +25,8 @@ func (c *Checker) checkLocalDecl(did ast.DeclID) {
 		}
 	case ast.DeclFn:
 		c.checkLocalFn(did, d)
+	case ast.DeclConstAssert:
+		c.checkConstAssert(d)
 	}
 }
 

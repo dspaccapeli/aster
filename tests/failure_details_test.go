@@ -100,7 +100,7 @@ fn many_values() {
 fn no_values() { test.check(1, |g| false) }
 `
 	for _, san := range append([]string{""}, sanitizerModes()...) {
-		got, file := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, san)})
+		got, file := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, san), Shrink: 2 * time.Minute}) // the smallest values, on a slow machine too
 		for name, want := range map[string]*driver.Assertion{
 			"passes":                nil,
 			"text_like_the_message": {Op: "eq", Got: "1, want 2\nassertion failed: got 3", Want: ", want "},
@@ -238,7 +238,7 @@ fn runs_it_for_a_property() {
     })
 }
 `
-	got, file := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, "")})
+	got, file := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Shrink: 2 * time.Minute}) // as above
 	line := strings.Count(src[:strings.Index(src, "fn runs_it()")], "\n") + 1
 	r := got["runs_it"]
 	if r.Assertion == nil || *r.Assertion != (driver.Assertion{Op: "eq", Got: "false", Want: "true"}) || r.Panic == nil || r.Panic.At != (driver.Place{File: file, Line: line}) {
