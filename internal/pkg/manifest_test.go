@@ -16,6 +16,10 @@ allow_unsafe = [
     "@aster/task",
     "@aster/net",
 ]
+allow_fs = ["@acme/cfg"]
+allow_os = [
+    "@acme/runner",
+]
 link = [
     "sqlite3 >= 3.40",
     "gtk+-3.0",
@@ -41,6 +45,12 @@ link = [
 	}
 	if len(m.AllowUnsafe) != 2 || m.AllowUnsafe[0] != "@aster/task" || m.AllowUnsafe[1] != "@aster/net" {
 		t.Fatalf("AllowUnsafe = %v", m.AllowUnsafe)
+	}
+	if !reflect.DeepEqual(m.AllowFS, []string{"@acme/cfg"}) {
+		t.Fatalf("AllowFS = %v", m.AllowFS)
+	}
+	if !reflect.DeepEqual(m.AllowOS, []string{"@acme/runner"}) {
+		t.Fatalf("AllowOS = %v", m.AllowOS)
 	}
 	want := []CLibrary{
 		{Name: "sqlite3", MinVersion: "3.40"},
@@ -103,6 +113,8 @@ func TestParseManifestErrors(t *testing.T) {
 		{"unknown link field", `link = [{ name = "x", header = ["x.h"] }]`, "unknown"},
 		{"duplicate link field", `link = [{ name = "x", name = "y", headers = ["x.h"] }]`, "duplicate"},
 		{"bad allow_unsafe", "allow_unsafe = [\"std/io\"]\n", "must start with '@'"},
+		{"bad allow_fs", "allow_fs = [\"std/fs\"]\n", "must start with '@'"},
+		{"bad allow_os", "allow_os = [\"@org/..\"]\n", "invalid scoped dependency"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

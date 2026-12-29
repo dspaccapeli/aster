@@ -381,7 +381,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	if opts.Release {
 		tracer = ""
 	}
-	allowedUnsafe := manifest.AllowUnsafeSet()
+	allowed := newAllowedCapabilities(manifest)
 	libs := make(cLibs)
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
@@ -482,7 +482,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			maps.Equal(meta.DepIfaceHashes, depHashes) &&
 			meta.CInputs.unchanged(toolchainSrc.found) &&
 			allObjsExist && fileExists(ifacePath) && fileExists(headerPath) {
-			if err := checkAllowUnsafe(p, meta.UsesUnsafe, meta.UnsafeReason, allowedUnsafe); err != nil {
+			if err := checkCapabilities(p, meta.UsesUnsafe, meta.UnsafeReason, allowed); err != nil {
 				return nil, err
 			}
 			ifaceBytes, err := os.ReadFile(ifacePath)
@@ -508,7 +508,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			ifaces[p.ImportPath] = cp.iface
 			return nil, rejectReleaseTodos(releaseTodoMessages(cp.checked, src.fs), pkgs[i+1:], ifaces)
 		}
-		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
+		if err := checkCapabilities(p, cp.usesUnsafe, cp.unsafeReason, allowed); err != nil {
 			return nil, err
 		}
 		reportWarnings(opts.Warn, p, cp.warnings)

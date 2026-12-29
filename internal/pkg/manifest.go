@@ -25,6 +25,8 @@ type Manifest struct {
 	Dir         string             // directory containing aster.pkg
 	Deps        map[string]DepSpec // "@org/pkg" -> source spec
 	AllowUnsafe []string           // "@org/pkg" entries allowed to use unsafe / extern "C" / *.c / link
+	AllowFS     []string           // "@org/pkg" entries allowed to import std/fs
+	AllowOS     []string           // "@org/pkg" entries allowed to import std/os
 	Link        []CLibrary         // C libraries this project's packages call
 }
 
@@ -73,16 +75,36 @@ type LockedDep struct {
 	SHA256 string // deterministic directory tree SHA-256 (hex)
 }
 
+func sliceSet(items []string) map[string]bool {
+	out := make(map[string]bool, len(items))
+	for _, name := range items {
+		out[name] = true
+	}
+	return out
+}
+
 // AllowUnsafeSet returns the root manifest's allow_unsafe list as a lookup set.
 func (m *Manifest) AllowUnsafeSet() map[string]bool {
 	if m == nil {
 		return nil
 	}
-	out := make(map[string]bool, len(m.AllowUnsafe))
-	for _, name := range m.AllowUnsafe {
-		out[name] = true
+	return sliceSet(m.AllowUnsafe)
+}
+
+// AllowFSSet returns the root manifest's allow_fs list as a lookup set.
+func (m *Manifest) AllowFSSet() map[string]bool {
+	if m == nil {
+		return nil
 	}
-	return out
+	return sliceSet(m.AllowFS)
+}
+
+// AllowOSSet returns the root manifest's allow_os list as a lookup set.
+func (m *Manifest) AllowOSSet() map[string]bool {
+	if m == nil {
+		return nil
+	}
+	return sliceSet(m.AllowOS)
 }
 
 // ValidateScopedName checks that name has the form "@org/pkg" with safe identifier segments.
@@ -360,17 +382,24 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 					return nil, fmt.Errorf("aster.pkg:%d: name: %w", lineNo, err)
 				}
 				m.Name = v
-			case "allow_unsafe":
+			case "allow_unsafe", "allow_fs", "allow_os":
 				items, err := parseArray(rawVal, parseQuotedString)
 				if err != nil {
-					return nil, fmt.Errorf("aster.pkg:%d: allow_unsafe: %w", lineNo, err)
+					return nil, fmt.Errorf("aster.pkg:%d: %s: %w", lineNo, rawKey, err)
 				}
 				for _, item := range items {
 					if err := ValidateScopedName(item); err != nil {
-						return nil, fmt.Errorf("aster.pkg:%d: allow_unsafe: %w", lineNo, err)
+						return nil, fmt.Errorf("aster.pkg:%d: %s: %w", lineNo, rawKey, err)
 					}
 				}
-				m.AllowUnsafe = append(m.AllowUnsafe, items...)
+				switch rawKey {
+				case "allow_unsafe":
+					m.AllowUnsafe = append(m.AllowUnsafe, items...)
+				case "allow_fs":
+					m.AllowFS = append(m.AllowFS, items...)
+				case "allow_os":
+					m.AllowOS = append(m.AllowOS, items...)
+				}
 			case "link":
 				items, err := parseArray(rawVal, parseLinkEntry)
 				if err != nil {

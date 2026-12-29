@@ -33,9 +33,9 @@ From now on, `import "@aster/task"` makes the package available as `task`, like 
 
 ## `allow_unsafe`
 
-Aster's rules make most mistakes with memory impossible. A package that calls C, or that has `unsafe` code, can step outside these rules, so you have to name it in `allow_unsafe`. That goes for the packages that your dependencies use as well.
+Aster's rules make most mistakes with memory impossible. A package that calls C, or that has `unsafe` code, can step outside these rules, so you have to name it in `allow_unsafe`. Likewise, a package that imports `std/fs` must be listed in `allow_fs`, and one that imports `std/os` must be listed in `allow_os`. That goes for the packages that your dependencies use as well.
 
-So the list shows you which code you trust. If a package that formats dates suddenly has to be on it, ask why.
+Each list is checked on its own: `allow_unsafe` does not silently grant `allow_fs` or `allow_os` (though C and `unsafe` code can still call the OS directly). Together, these lists show which code you trust and with what. If a package that formats dates suddenly has to be on one of them, ask why.
 
 ## Where to find packages
 

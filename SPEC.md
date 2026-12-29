@@ -1058,6 +1058,8 @@ A project's root may hold a declarative `aster.pkg` (D15). It names external pac
 ```toml
 name = "myapp"
 allow_unsafe = ["@carol/tasks"]
+allow_fs = ["@dave/config"]
+allow_os = ["@dave/runner"]
 
 [deps]
 "@alice/json"  = { url = "https://example.com/json-1.2.0.tar.gz" }
@@ -1069,8 +1071,11 @@ allow_unsafe = ["@carol/tasks"]
 - `aster fetch` downloads `git` and `url` dependencies and pins each by SHA-256 in `aster.lock`; `aster vendor` copies the locked
   sources into `vendor/`. The hash covers every file, and the target of every symlink. Aster drops anything named `.git`,
   `.aster-cache` or `.DS_Store`. `build` and `check` never use the network, and no dependency can run code during a build.
-- An external package, direct or indirect, that uses `unsafe`, `extern "C"`, companion `.c` files or `link` is an error unless
-  the **root** `aster.pkg` lists it in `allow_unsafe`. `unsafe impl Sendable` counts too (§6.3).
+- An external package, direct or indirect, is an error unless the **root** `aster.pkg` lists it in the matching allow list:
+  - `allow_unsafe` — uses `unsafe`, `extern "C"`, companion `.c` files, `link`, or `unsafe impl Sendable` (§6.3).
+  - `allow_fs` — imports `std/fs`.
+  - `allow_os` — imports `std/os`.
+  Each list is checked independently: listing a dependency in `allow_unsafe` does not grant `allow_fs` or `allow_os` (though `unsafe` and C code can still call the OS directly). Listing `"@org/name"` covers its subpackages as well.
 - `link` names the C libraries that the project's packages call. A dependency names its libraries in its own `aster.pkg`.
   Programs that import it link them too. An entry can also specify the headers of an installed library (§7.2).
   - `link = ["sqlite3", "openssl"]` names installed libraries. Aster asks `pkg-config` how to compile the generated wrappers

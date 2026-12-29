@@ -3,6 +3,7 @@ package driver
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
@@ -59,15 +60,43 @@ func formatPos(fs *diag.FileSet, span diag.Span) string {
 	return fmt.Sprintf("%s:%d:%d", filepath.Base(pos.File), pos.Line, pos.Col)
 }
 
-// checkAllowUnsafe verifies that an external dependency using unsafe is explicitly listed in the
-// root aster.pkg's allow_unsafe list (dependency-level "@org/pkg" covers subpackages too).
-func checkAllowUnsafe(p *pkg.Package, usesUnsafe bool, reason string, allowed map[string]bool) error {
-	if p.DepName == "" || !usesUnsafe {
+type allowedCapabilities struct {
+	unsafe map[string]bool
+	fs     map[string]bool
+	os     map[string]bool
+}
+
+func newAllowedCapabilities(manifest *pkg.Manifest) allowedCapabilities {
+	return allowedCapabilities{
+		unsafe: manifest.AllowUnsafeSet(),
+		fs:     manifest.AllowFSSet(),
+		os:     manifest.AllowOSSet(),
+	}
+}
+
+// checkCapabilities verifies that an external dependency using unsafe or restricted stdlib
+// capabilities (std/fs, std/os) is explicitly listed in the root aster.pkg allow lists
+// (dependency-level "@org/pkg" covers subpackages too).
+func checkCapabilities(p *pkg.Package, usesUnsafe bool, reason string, allowed allowedCapabilities) error {
+	if p.DepName == "" {
 		return nil
 	}
-	if allowed[p.DepName] {
-		return nil
+	if usesUnsafe && !allowed.unsafe[p.DepName] {
+		return diag.WithCode(diag.CapabilityNotAllowed, fmt.Errorf("external package %q (from %s) uses unsafe (%s), which is not allowed; add %q to allow_unsafe in %s",
+			p.ImportPath, p.DepName, reason, p.DepName, pkg.ManifestFile))
 	}
-	return diag.WithCode(diag.UnsafeNotAllowed, fmt.Errorf("external package %q (from %s) uses unsafe (%s), which is not allowed; add %q to allow_unsafe in %s",
-		p.ImportPath, p.DepName, reason, p.DepName, pkg.ManifestFile))
+	for _, cap := range []struct {
+		imp     string
+		key     string
+		allowed map[string]bool
+	}{
+		{"std/fs", "allow_fs", allowed.fs},
+		{"std/os", "allow_os", allowed.os},
+	} {
+		if slices.Contains(p.Imports, cap.imp) && !cap.allowed[p.DepName] {
+			return diag.WithCode(diag.CapabilityNotAllowed, fmt.Errorf("external package %q (from %s) imports %q, which is not allowed; add %q to %s in %s",
+				p.ImportPath, p.DepName, cap.imp, p.DepName, cap.key, pkg.ManifestFile))
+		}
+	}
+	return nil
 }

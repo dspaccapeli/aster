@@ -64,7 +64,7 @@ type packageCheck struct {
 
 // checkAll checks packages listed dependencies first, up to the first one with errors. It returns that one with them.
 func (c packageChecks) checkAll(pkgs []*pkg.Package, manifest *pkg.Manifest, warn func(diag.Message)) (*pkg.Package, error) {
-	allowedUnsafe := manifest.AllowUnsafeSet()
+	allowed := newAllowedCapabilities(manifest)
 	ifaces := make(map[string]*pkg.Interface)
 	ids := make(map[string]int)
 	for _, p := range pkgs {
@@ -89,7 +89,7 @@ func (c packageChecks) checkAll(pkgs []*pkg.Package, manifest *pkg.Manifest, war
 		if done.err != nil {
 			return p, done.err
 		}
-		if err := checkAllowUnsafe(p, done.usesUnsafe, done.unsafeReason, allowedUnsafe); err != nil {
+		if err := checkCapabilities(p, done.usesUnsafe, done.unsafeReason, allowed); err != nil {
 			return p, err
 		}
 		reportWarnings(warn, p, done.warnings)

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 	"aster-lang/internal/pkg"
 )
@@ -510,4 +511,242 @@ fn main() -> i32 {
 	if code != 0 || strings.TrimSpace(out) != "77" {
 		t.Fatalf("gitapp: exit %d, output %q", code, out)
 	}
+}
+
+func assertCapabilityDenied(t *testing.T, err error, wantSubstr string) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected error containing %q, got nil", wantSubstr)
+	}
+	if !strings.Contains(err.Error(), wantSubstr) {
+		t.Fatalf("want error containing %q, got %v", wantSubstr, err)
+	}
+	msgs := diag.ErrorMessages(err)
+	if len(msgs) == 0 || msgs[0].Code != diag.CapabilityNotAllowed {
+		t.Fatalf("want diag code %q, got %+v", diag.CapabilityNotAllowed, msgs)
+	}
+}
+
+func TestCapabilityAuditing(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		depFiles  map[string]string
+		mainSrc   string
+		allowLine string
+		otherLine string // another allow_* key that must NOT grant this capability
+		wantErr   string
+		wantOut   string
+	}{
+		{
+			name: "std/fs requires allow_fs",
+			depFiles: map[string]string{
+				"lib.aster": `import "std/fs"
+pub fn clean_path() -> str { return fs.clean("a//b") }
+`,
+			},
+			mainSrc: `import "std/io"
+import "@acme/cap"
+fn main() -> i32 { io.println(cap.clean_path()); return 0 }
+`,
+			allowLine: `allow_fs = ["@acme/cap"]`,
+			otherLine: `allow_unsafe = ["@acme/cap"]`,
+			wantErr:   `allow_fs`,
+			wantOut:   "a/b",
+		},
+		{
+			name: "std/os requires allow_os",
+			depFiles: map[string]string{
+				"lib.aster": `import "std/os"
+pub fn has_home() -> bool {
+    match os.env("ASTER_CAP_TEST_UNSET_VAR") {
+        Some(_) => return true
+        None => return false
+    }
+}
+`,
+			},
+			mainSrc: `import "std/io"
+import "@acme/cap"
+fn main() -> i32 { io.println(cap.has_home()); return 0 }
+`,
+			allowLine: `allow_os = ["@acme/cap"]`,
+			otherLine: `allow_fs = ["@acme/cap"]`,
+			wantErr:   `allow_os`,
+			wantOut:   "false",
+		},
+		{
+			name: "subpackage covered by parent dep in allow_fs",
+			depFiles: map[string]string{
+				"lib.aster": `pub fn ok() -> i32 { return 1 }`,
+				"sub/sub.aster": `import "std/fs"
+pub fn base_name() -> str { return fs.base("x/y.txt") }
+`,
+			},
+			mainSrc: `import "std/io"
+import "@acme/cap/sub"
+fn main() -> i32 { io.println(sub.base_name()); return 0 }
+`,
+			allowLine: `allow_fs = ["@acme/cap"]`,
+			otherLine: `allow_os = ["@acme/cap"]`,
+			wantErr:   `imports "std/fs"`,
+			wantOut:   "y.txt",
+		},
+		{
+			name: "allow_unsafe does not imply allow_os",
+			depFiles: map[string]string{
+				"lib.aster": `import "std/os"
+pub fn check() -> i32 {
+    unsafe { let _ = 1 }
+    let _ = os.env("ASTER_CAP_TEST_UNSET_VAR")
+    return 9
+}
+`,
+			},
+			mainSrc: `import "std/io"
+import "@acme/cap"
+fn main() -> i32 { io.println(cap.check()); return 0 }
+`,
+			allowLine: "allow_unsafe = [\"@acme/cap\"]\nallow_os = [\"@acme/cap\"]",
+			otherLine: `allow_unsafe = ["@acme/cap"]`,
+			wantErr:   `allow_os`,
+			wantOut:   "9",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			depDir := filepath.Join(root, "deps", "cap")
+			for rel, content := range tc.depFiles {
+				writeFile(t, filepath.Join(depDir, filepath.FromSlash(rel)), content)
+			}
+			projDir := filepath.Join(root, "app_proj")
+			writeFile(t, filepath.Join(projDir, "app", "main.aster"), tc.mainSrc)
+
+			opts := packageOptions(t)
+			opts.GlobalCacheDir = t.TempDir()
+			opts.Output = filepath.Join(t.TempDir(), "bin")
+
+			// Rejected when only an unrelated allow_* key is present.
+			manifestWrong := fmt.Sprintf("name = \"app\"\n%s\n[deps]\n\"@acme/cap\" = { path = \"../deps/cap\" }\n", tc.otherLine)
+			writeFile(t, filepath.Join(projDir, "aster.pkg"), manifestWrong)
+			assertCapabilityDenied(t, driver.CheckProject(projDir, "app", opts), tc.wantErr)
+			_, err := driver.BuildProject(projDir, "app", opts)
+			assertCapabilityDenied(t, err, tc.wantErr)
+
+			// Allowed when the right allow_* key is present in root aster.pkg.
+			manifestAllow := fmt.Sprintf("name = \"app\"\n%s\n[deps]\n\"@acme/cap\" = { path = \"../deps/cap\" }\n", tc.allowLine)
+			writeFile(t, filepath.Join(projDir, "aster.pkg"), manifestAllow)
+			if err := driver.CheckProject(projDir, "app", opts); err != nil {
+				t.Fatalf("CheckProject with %s failed: %v", tc.allowLine, err)
+			}
+			rep, err := driver.BuildProject(projDir, "app", opts)
+			if err != nil {
+				t.Fatalf("BuildProject with %s failed: %v", tc.allowLine, err)
+			}
+			code, out := runSanitized(t, rep.OutputBin)
+			if code != 0 || strings.TrimSpace(out) != tc.wantOut {
+				t.Fatalf("exit %d, output %q, want %q", code, out, tc.wantOut)
+			}
+		})
+	}
+}
+
+func TestTransitiveCapabilitySmugglingRejected(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	evilDir := filepath.Join(root, "deps", "evil")
+	writeFile(t, filepath.Join(evilDir, "evil.aster"), `
+import "std/fs"
+pub fn name() -> str { return fs.base("a/b") }
+`)
+	wrapDir := filepath.Join(root, "deps", "wrap")
+	// Even if @acme/wrap lists @acme/evil in allow_fs, only root aster.pkg has authority.
+	writeFile(t, filepath.Join(wrapDir, "aster.pkg"), `
+name = "wrap"
+allow_fs = ["@acme/evil"]
+[deps]
+"@acme/evil" = { path = "../evil" }
+`)
+	writeFile(t, filepath.Join(wrapDir, "wrap.aster"), `
+import "@acme/evil"
+pub fn call() -> str { return evil.name() }
+`)
+
+	projDir := filepath.Join(root, "proj")
+	writeFile(t, filepath.Join(projDir, "aster.pkg"), `
+name = "proj"
+[deps]
+"@acme/wrap" = { path = "../deps/wrap" }
+`)
+	writeFile(t, filepath.Join(projDir, "app", "main.aster"), `
+import "@acme/wrap"
+fn main() -> i32 { let _ = wrap.call(); return 0 }
+`)
+
+	opts := packageOptions(t)
+	opts.GlobalCacheDir = t.TempDir()
+	assertCapabilityDenied(t, driver.CheckProject(projDir, "app", opts), "@acme/evil")
+}
+
+func TestCachedCapabilityStillAudited(t *testing.T) {
+	t.Parallel()
+	fsTar := makeTarGz(t, "fslib-1.0", map[string]string{
+		"fslib.aster": `import "std/fs"
+pub fn name() -> str { return fs.base("dir/file.txt") }
+`,
+	})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/fslib.tar.gz" {
+			_, _ = w.Write(fsTar)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	globalCache := t.TempDir()
+
+	// Project A builds @acme/fslib with allow_fs, populating the shared global cache.
+	projA := t.TempDir()
+	writeFile(t, filepath.Join(projA, "aster.pkg"), fmt.Sprintf(`
+name = "projA"
+allow_fs = ["@acme/fslib"]
+[deps]
+"@acme/fslib" = { url = "%s/fslib.tar.gz" }
+`, srv.URL))
+	writeFile(t, filepath.Join(projA, "app", "main.aster"), `
+import "@acme/fslib"
+fn main() -> i32 { let _ = fslib.name(); return 0 }
+`)
+	if _, err := pkg.Fetch(projA, globalCache); err != nil {
+		t.Fatalf("Fetch projA: %v", err)
+	}
+	optsA := packageOptions(t)
+	optsA.GlobalCacheDir = globalCache
+	optsA.Output = filepath.Join(t.TempDir(), "binA")
+	if _, err := driver.BuildProject(projA, "app", optsA); err != nil {
+		t.Fatalf("BuildProject projA: %v", err)
+	}
+
+	// Project B imports the already-cached @acme/fslib WITHOUT allow_fs -> must still fail!
+	projB := t.TempDir()
+	writeFile(t, filepath.Join(projB, "aster.pkg"), fmt.Sprintf(`
+name = "projB"
+[deps]
+"@acme/fslib" = { url = "%s/fslib.tar.gz" }
+`, srv.URL))
+	writeFile(t, filepath.Join(projB, "app", "main.aster"), `
+import "@acme/fslib"
+fn main() -> i32 { let _ = fslib.name(); return 0 }
+`)
+	if _, err := pkg.Fetch(projB, globalCache); err != nil {
+		t.Fatalf("Fetch projB: %v", err)
+	}
+	optsB := packageOptions(t)
+	optsB.GlobalCacheDir = globalCache
+	optsB.Output = filepath.Join(t.TempDir(), "binB")
+	_, err := driver.BuildProject(projB, "app", optsB)
+	assertCapabilityDenied(t, err, "allow_fs")
 }
