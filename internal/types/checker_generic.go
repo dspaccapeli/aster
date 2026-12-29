@@ -299,11 +299,7 @@ func (c *Checker) registerGeneric(tm *Template) {
 		}
 		tm.Impls = append(tm.Impls, gi)
 	}
-	self := make([]*Type, len(tm.params))
-	for i, tp := range tm.params {
-		self[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i}
-	}
-	tm.Self = c.instantiate(tm, self, diag.Span{})
+	c.templateSelf(tm)
 	tm.state = 2
 	for len(tm.waiting) > 0 {
 		inst := tm.waiting[0]
@@ -312,6 +308,19 @@ func (c *Checker) registerGeneric(tm *Template) {
 	}
 	c.registering--
 	c.flushIfSettled()
+}
+
+// templateSelf is the instance with the template's own unbound type parameters.
+func (c *Checker) templateSelf(tm *Template) *Type {
+	if tm.Self == nil {
+		tm.Self = Invalid // the template may need one of its own defaults while resolving a field type
+		args := make([]*Type, len(tm.params))
+		for i, tp := range tm.params {
+			args[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i}
+		}
+		tm.Self = c.instantiate(tm, args, diag.Span{})
+	}
+	return tm.Self
 }
 
 func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl {

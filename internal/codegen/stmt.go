@@ -368,14 +368,14 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 	}
 
 	patterns := e.checked.ArmPatterns[sid]
-	if generic {
+	if scrutT.Kind == types.KindStruct {
+		e.line("switch (%s) {", e.findStruct(sid, s, tmp, scrutT, patterns))
+	} else if generic {
 		e.line("switch (*(uint32_t*)%s) {", tmp)
 	} else if scrutT.Kind == types.KindEnum {
 		e.line("switch (%s%stag) {", tmp, member)
 	} else if scrutT == types.Str {
 		e.line("switch (%s) {", e.findText(tmp, patterns))
-	} else if scrutT.Kind == types.KindStruct {
-		e.line("switch (%s) {", e.findStruct(sid, s, tmp, scrutT, patterns))
 	} else {
 		e.line("switch (%s) {", tmp)
 	}
@@ -497,7 +497,11 @@ func (e *Emitter) findStruct(sid ast.StmtID, s ast.Stmt, name string, scrutT *ty
 			var call string
 			if e.callsGeneric(eqSig) {
 				cargs := e.hiddenArgs(eqSig.Generic.TypeParams, eqSig.TypeArgs)
-				cargs = append(cargs, "&"+name, "&"+patTmp)
+				lhsArg := name
+				if !opaque(scrutT) {
+					lhsArg = "&" + lhsArg
+				}
+				cargs = append(cargs, lhsArg, "&"+patTmp)
 				cargs = append(cargs, e.callLine(eqSig, s.Expr)...)
 				call = fmt.Sprintf("%s(%s)", e.fnCSymbol(eqSig.Generic), strings.Join(cargs, ", "))
 			} else {
@@ -505,7 +509,7 @@ func (e *Emitter) findStruct(sid ast.StmtID, s ast.Stmt, name string, scrutT *ty
 				if e.paramIsPtr(eqSig.Params[0], false) {
 					lhsArg = "&" + lhsArg
 				}
-				if e.paramIsPtr(eqSig.Params[1], false) {
+				if opaque(scrutT) || e.paramIsPtr(eqSig.Params[1], false) {
 					rhsArg = "&" + rhsArg
 				}
 				cargs := append([]string{lhsArg, rhsArg}, e.callLine(eqSig, s.Expr)...)
@@ -518,6 +522,9 @@ func (e *Emitter) findStruct(sid ast.StmtID, s ast.Stmt, name string, scrutT *ty
 			}
 			n++
 		}
+	}
+	if n == 0 {
+		e.line("(void)%s;", name)
 	}
 	return found
 }

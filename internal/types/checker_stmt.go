@@ -444,6 +444,7 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 
 	matched := make([][]MatchedPattern, len(s.Arms))
 	seen := make(map[string]bool) // the patterns so far, as patternKey writes them
+	structuralEq := scrutT.Kind == KindStruct && c.checked.hasConstEq(scrutT)
 	for i, arm := range s.Arms {
 		c.pushScope()
 		for _, pat := range arm.Patterns {
@@ -452,7 +453,8 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 			if !ok {
 				continue
 			}
-			if key := patternKey(m, scrutT); seen[key] {
+			key := patternKey(m, scrutT, structuralEq)
+			if seen[key] {
 				c.diags.Add(pat.Span, "duplicate pattern %s", key).WithCode(diag.DuplicateName)
 			} else {
 				seen[key] = true
@@ -484,7 +486,7 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	case seen["_"]:
 	case scrutT.Kind == KindEnum:
 		for i, v := range scrutT.Variants {
-			if !seen[patternKey(MatchedPattern{Variant: i}, scrutT)] {
+			if !seen[patternKey(MatchedPattern{Variant: i}, scrutT, false)] {
 				c.diags.Add(s.Span, "non-exhaustive match on %s: missing variant %q", scrutT, v.Name).WithCode(diag.NonExhaustiveMatch)
 			}
 		}
@@ -498,7 +500,7 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 }
 
 // patternKey writes what a pattern matches in a value of type t, the same for any two patterns that match the same.
-func patternKey(m MatchedPattern, t *Type) string {
+func patternKey(m MatchedPattern, t *Type, structuralEq bool) string {
 	switch {
 	case m.Variant >= 0:
 		return t.Variants[m.Variant].Name
@@ -509,7 +511,7 @@ func patternKey(m MatchedPattern, t *Type) string {
 	case t == Str:
 		return strconv.Quote(m.Value.Str)
 	case t.Kind == KindStruct:
-		return FormatConst(t, m.Value)
+		return formatConst(t, m.Value, structuralEq)
 	}
 	return m.Value.Int.String()
 }

@@ -68,10 +68,14 @@ type Checker struct {
 	verdicts      map[structuralKey]*verdict
 	deciding      []*decision // the verdicts being worked out, outermost first
 	consts        map[string]*constDecl
-	structDecls   map[*Type]ast.DeclID // top-level struct *Type (or template Self) -> DeclID, for lazy default eval
-	defaultsState map[*Type]int        // 0 = pending, 1 = evaluating, 2 = done
-	layoutDone    map[*Type]bool       // types known not to contain themselves
-	fieldsReady   bool                 // the fields of all declared types are resolved
+	layoutDone    map[*Type]bool // types known not to contain themselves
+	fieldsReady   bool           // the fields of all declared types are resolved
+
+	structDecls     map[*Type]ast.DeclID // non-generic structs, for lazy field and default resolution
+	structFields    map[*Type]bool       // true while a declaration's fields are being resolved, false once done
+	defaultsState   map[*FieldInfo]bool  // true while a field's default is being evaluated, false once done
+	earlyConstEq    map[*Type]diag.Span  // comparisons evaluated before structural Eq was inferred
+	earlyConstTypes map[*Type]diag.Span  // struct types used before Drop impls were registered
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
@@ -132,8 +136,6 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		diags:         diags,
 		checked:       cf,
 		consts:        make(map[string]*constDecl),
-		structDecls:   make(map[*Type]ast.DeclID),
-		defaultsState: make(map[*Type]int),
 		layoutDone:    make(map[*Type]bool),
 		usedImports:   make(map[string]bool),
 		localTmpls:    make(map[int]*Template),
@@ -141,6 +143,12 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		templates:     make(map[string]*Template),
 		builtinTraits: make(map[string]*TraitInfo),
 		verdicts:      make(map[structuralKey]*verdict),
+
+		structDecls:     make(map[*Type]ast.DeclID),
+		structFields:    make(map[*Type]bool),
+		defaultsState:   make(map[*FieldInfo]bool),
+		earlyConstEq:    make(map[*Type]diag.Span),
+		earlyConstTypes: make(map[*Type]diag.Span),
 	}
 
 	c.registerBuiltinTraits()
@@ -154,6 +162,11 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 			c.registerTemplate(did, d)
 		} else if d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
 			c.registerTypeName(d)
+			if t := c.checked.NamedTypes[d.Name]; d.Kind == ast.DeclStruct && t != nil && t.Kind == KindStruct {
+				if _, exists := c.structDecls[t]; !exists {
+					c.structDecls[t] = did
+				}
+			}
 		}
 	}
 	for _, did := range file.Top {
@@ -182,7 +195,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		switch d.Kind {
 		case ast.DeclStruct:
 			if len(d.TypeParams) == 0 {
-				c.resolveStructFields(d)
+				c.ensureStructFields(c.checked.NamedTypes[d.Name])
 			}
 		case ast.DeclEnum:
 			if len(d.TypeParams) == 0 {
@@ -214,13 +227,29 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		}
 	}
 
+	// Pass 1d: validate @copy constraints, and infer the structural traits now that every explicit impl is known.
 	for _, did := range file.Top {
-		if d := file.Decls[did]; d.Kind == ast.DeclStruct {
-			if tm := c.templates[d.Name]; tm != nil && tm.decl == did {
-				c.structDecls[tm.Self] = did
-			} else if t := c.checked.NamedTypes[d.Name]; t != nil && t.Kind == KindStruct {
-				c.structDecls[t] = did
-			}
+		d := file.Decls[did]
+		if d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
+			c.validateCopyAttr(d)
+		}
+	}
+	c.boundsReady = true
+	c.inferImpls()
+	c.checkAsked()
+	c.flushIfSettled()
+	c.checkVouches()
+	for _, name := range slices.Sorted(maps.Keys(c.templates)) {
+		c.checkExportable(c.templates[name])
+	}
+
+	// Length expressions can use struct constants before the impls are available.
+	for _, t := range cf.TypeOrder {
+		if span, ok := c.earlyConstTypes[t]; ok && !t.isConst() {
+			c.reportConstType("a constant", t, span)
+		}
+		if span, ok := c.earlyConstEq[t]; ok && !cf.hasConstEq(t) {
+			c.diags.Add(span, "cannot compare %s in a constant: structural Eq is required", t)
 		}
 	}
 	for _, did := range file.Top {
@@ -238,22 +267,6 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		if d := file.Decls[did]; d.Kind == ast.DeclStruct {
 			c.evalDefaults(did, d)
 		}
-	}
-
-	// Pass 1d: validate @copy constraints, and infer the structural traits now that every explicit impl is known.
-	for _, did := range file.Top {
-		d := file.Decls[did]
-		if d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
-			c.validateCopyAttr(d)
-		}
-	}
-	c.boundsReady = true
-	c.inferImpls()
-	c.checkAsked()
-	c.flushIfSettled()
-	c.checkVouches()
-	for _, name := range slices.Sorted(maps.Keys(c.templates)) {
-		c.checkExportable(c.templates[name])
 	}
 
 	// Pass 2: type-check function and method bodies, generic ones once.

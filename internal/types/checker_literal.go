@@ -210,6 +210,10 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		if lt == Bool || lt == Str || lt.Kind == KindPtr || lt.Kind == KindCFn {
 			return Bool
 		}
+		if !c.boundsReady && lt.Kind == KindStruct && !lt.Imported && c.constType(lt, e.Span) {
+			// Array lengths are checked before structural impls are registered.
+			return Bool
+		}
 		return c.checkComparison(eid, e, lt, c.builtinTraits["Eq"])
 	case lexer.AndAnd, lexer.OrOr:
 		if lt != Bool || rt != Bool {

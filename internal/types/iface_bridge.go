@@ -124,6 +124,9 @@ func (l *ifaceLoader) registerExports(iface *pkg.Interface) {
 			Lacks:       s.Lacks,
 			NotSendable: s.NotSendable,
 			Methods:     make(map[string]*FnSig),
+
+			ConstEligible:     s.ConstEligible,
+			ConstStructuralEq: s.ConstStructuralEq,
 		}
 	}
 	for _, en := range iface.Enums {
@@ -583,14 +586,19 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 	}
 	var encodeConst func(name string, t *Type, v *pkg.ConstValue) pkg.ConstIface
 	encodeConst = func(name string, t *Type, v *pkg.ConstValue) pkg.ConstIface {
-		if t.Kind == KindStruct {
-			fields := make([]pkg.ConstIface, len(t.Fields))
-			for i, f := range t.Fields {
-				fields[i] = encodeConst(f.Name, f.Type, v.Field(f.Name))
-			}
-			return pkg.ConstIface{Name: name, Type: typeRef(t), Fields: fields}
+		// A constant re-exported from another package may contain fields of types private to that package.
+		typ := v.Type
+		if t != Invalid {
+			typ = typeRef(t)
 		}
-		return pkg.EncodeConst(name, t.Name, v)
+		if v.Fields == nil {
+			return pkg.EncodeConst(name, typ, v)
+		}
+		fields := make([]pkg.ConstIface, len(v.Fields))
+		for i, f := range v.Fields {
+			fields[i] = encodeConst(f.Name, constFieldType(t, f.Name), f.Value)
+		}
+		return pkg.ConstIface{Name: name, Type: typ, Fields: fields}
 	}
 
 	for _, tm := range cf.Templates {
@@ -670,6 +678,9 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 				DropsParts:  t.partsNeedDrop(),
 				Lacks:       t.Lacks,
 				NotSendable: whyNotSendable(t),
+
+				ConstEligible:     t.isConst(),
+				ConstStructuralEq: cf.hasConstEq(t),
 			}
 			for _, f := range t.Fields {
 				fi := pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: typeRef(f.Type)}

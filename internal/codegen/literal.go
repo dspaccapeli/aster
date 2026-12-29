@@ -37,16 +37,34 @@ func (e *Emitter) renderConst(t *types.Type, v *pkg.ConstValue) string {
 		}
 		return s
 	case t.Kind == types.KindStruct:
-		if len(t.Fields) == 0 {
-			return fmt.Sprintf("((%s){ 0 })", e.cType(t, false))
-		}
-		parts := make([]string, len(t.Fields))
-		for i, f := range t.Fields {
-			parts[i] = fmt.Sprintf(".%s = %s", mangleField(f.Name), e.renderConst(f.Type, v.Field(f.Name)))
-		}
-		return fmt.Sprintf("((%s){ %s })", e.cType(t, false), strings.Join(parts, ", "))
+		return fmt.Sprintf("((%s)%s)", e.cType(t, false), e.renderConstFields(t, v))
 	}
 	return e.renderInt(t, v.Int)
+}
+
+// renderConstFields uses nested initializer lists so C can infer even private field types from the containing struct.
+func (e *Emitter) renderConstFields(t *types.Type, v *pkg.ConstValue) string {
+	if len(v.Fields) == 0 {
+		return "{ 0 }"
+	}
+	parts := make([]string, len(v.Fields))
+	for i, f := range v.Fields {
+		ft := types.Invalid
+		if field, _ := t.FieldByName(f.Name); field != nil {
+			ft = field.Type
+		}
+		var value string
+		if f.Value.Fields != nil {
+			value = e.renderConstFields(ft, f.Value)
+		} else {
+			if ft == types.Invalid {
+				ft = types.LookupPrimitive(f.Value.Type)
+			}
+			value = e.renderConst(ft, f.Value)
+		}
+		parts[i] = fmt.Sprintf(".%s = %s", mangleField(f.Name), value)
+	}
+	return "{ " + strings.Join(parts, ", ") + " }"
 }
 
 func (e *Emitter) renderInt(t *types.Type, v *big.Int) string {

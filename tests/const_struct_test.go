@@ -12,16 +12,19 @@ const constStructLib = `
 pub struct Port { pub v: u16 }
 
 @copy
-pub struct Span { ns: u64 }
+struct Nanos { value: u64 }
+
+@copy
+pub struct Span { ns: Nanos }
 
 impl Span {
-    pub fn nanos(self) -> u64 { return self.ns }
+    pub fn nanos(self) -> u64 { return self.ns.value }
 }
 
 pub const HTTP: Port = Port { v: 80 }
 pub const HTTPS: Port = Port { v: 443 }
-pub const ZERO: Span = Span { ns: 0 }
-pub const ONE_SEC: Span = Span { ns: 1000000000 }
+pub const ZERO: Span = Span { ns: Nanos { value: 0 } }
+pub const ONE_SEC: Span = Span { ns: Nanos { value: 1000000000 } }
 
 pub struct Endpoint {
     pub host: str = "localhost",
@@ -37,6 +40,7 @@ pub struct Tagged<T> {
 
 const constStructApp = `import "std/io"
 import "lib"
+import "reexport"
 
 @copy
 struct UserId { pub v: i64 }
@@ -54,6 +58,9 @@ struct Empty {}
 
 @copy
 struct Pair<A, B> { pub a: A, pub b: B }
+
+@copy
+struct Marker<T> { code: u8 }
 
 @copy
 struct ModKey { pub id: i32, pub meta: i32 }
@@ -75,6 +82,17 @@ const EMPTY: Empty = Empty {}
 const PAIR_ZERO: Pair<i32, i32> = Pair<i32, i32> { a: 0, b: 0 }
 const PAIR_ONE: Pair<i32, i32> = Pair<i32, i32> { a: 1, b: 2 }
 const KEY_A: ModKey = ModKey { id: 7, meta: 0 }
+const KEY_B: ModKey = ModKey { id: 7, meta: 1 }
+
+const TWICE = Pair<Point, Point> { a: ORIGIN, b: ORIGIN }
+const SAME = TWICE == Pair<Point, Point> { a: ORIGIN, b: ORIGIN }
+const assert(SAME)
+const assert(reexport.ONE_SEC == lib.ONE_SEC)
+
+struct Buffer { slots: [i32; SIZE.slots + (SAME as usize)] }
+struct Size { hint: usize = SIZE.slots, slots: usize = 7 }
+const SIZE = Size { hint: 4 }
+const assert(Size {}.hint == 7)
 
 fn classify_user(id: UserId) -> str {
     const ADMIN: UserId = UserId { v: 2 }
@@ -111,7 +129,16 @@ fn classify_pair(p: Pair<i32, i32>) -> str {
 fn classify_mod(k: ModKey) -> str {
     match k {
         KEY_A => return "matched",
+        KEY_B => return "shadowed",
         _ => return "other",
+    }
+}
+
+fn classify_marker<T: Eq>(value: Marker<T>) -> str {
+    const MARKED = Marker<T> { code: 1 }
+    match value {
+        MARKED => return "marked",
+        _ => return "unmarked",
     }
 }
 
@@ -146,7 +173,7 @@ fn main() -> i32 {
     io.println(classify_user(UserId { v: 99 }))
 
     io.println(classify_span(lib.ZERO))
-    io.println(classify_span(lib.ONE_SEC))
+    io.println(classify_span(reexport.ONE_SEC))
 
     io.println(classify_label(LONG_LABEL))
     io.println(classify_label(Label { text: "short" }))
@@ -158,6 +185,8 @@ fn main() -> i32 {
     // Custom Eq matches on id only (ignoring meta).
     io.println(classify_mod(ModKey { id: 7, meta: 999 }))
     io.println(classify_mod(ModKey { id: 8, meta: 0 }))
+    io.println(classify_marker(Marker<i32> { code: 1 }))
+    io.println(classify_marker(Marker<i32> { code: 0 }))
     return 0
 }
 `
@@ -189,11 +218,19 @@ one
 other
 matched
 other
+marked
+unmarked
 `
 
 func TestConstStructsAndMatch(t *testing.T) {
 	t.Parallel()
-	root := writeProject(t, map[string]string{"lib/lib.aster": constStructLib, "app/main.aster": constStructApp})
+	root := writeProject(t, map[string]string{
+		"lib/lib.aster": constStructLib,
+		"reexport/lib.aster": `import "lib"
+pub const ONE_SEC = lib.ONE_SEC
+`,
+		"app/main.aster": constStructApp,
+	})
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		if code, out := runSanitized(t, sanitizedPackage(t, root+"/app", san)); code != 0 || out != constStructWant {
 			t.Fatalf("%s: exit %d, output:\n%s", san, code, out)
@@ -235,8 +272,14 @@ func TestConstStructErrors(t *testing.T) {
 		},
 		{
 			"const cannot construct opaque imported struct",
-			`import "lib"` + "\nconst S: lib.Span = lib.Span { ns: 1 }",
+			`import "lib"` + "\nconst S: lib.Span = lib.Span {}",
 			"private",
+		},
+		{
+			"pub const with a private type",
+			`struct Hidden { n: i32 }
+pub const VALUE = Hidden { n: 1 }`,
+			"pub constant \"VALUE\" uses a private type",
 		},
 		{
 			"match on struct without Eq",
@@ -247,6 +290,46 @@ func TestConstStructErrors(t *testing.T) {
 			"duplicate struct match pattern",
 			"@copy\nstruct P { x: i32 }\nconst A: P = P { x: 1 }\nconst B: P = P { x: 1 }\nfn f(p: P) { match p { A => {}\n B => {}\n _ => {} } }",
 			"duplicate pattern P { x: 1 }",
+		},
+		{
+			"signed-zero patterns are duplicates",
+			`struct Key { value: f64 }
+const POSITIVE = Key { value: 0.0 }
+const NEGATIVE = Key { value: -0.0 }
+fn f(k: Key) {
+    match k {
+        POSITIVE => {},
+        NEGATIVE => {},
+        _ => {},
+    }
+}`,
+			"duplicate pattern Key",
+		},
+		{
+			"nested custom Eq cannot run at compile time",
+			`struct Key { value: i32 }
+impl Eq for Key {
+    fn eq(self, other: Self) -> bool { return self.value % 2 == other.value % 2 }
+}
+struct Wrapper { key: Key }
+const A = Wrapper { key: Key { value: 1 } }
+const B = Wrapper { key: Key { value: 3 } }
+const assert(A == B)`,
+			"custom Eq cannot run at compile time",
+		},
+		{
+			"cycle between a constant and a field default",
+			`struct S { x: i32 = CYCLIC.x }
+const CYCLIC = S {}`,
+			"defined in terms of itself",
+		},
+		{
+			"early array length still rejects a struct with Drop",
+			`struct Buffer { data: [i32; SIZE.n] }
+struct Size { n: usize }
+const SIZE = Size { n: 4 }
+impl Drop for Size { fn drop(inout self) {} }`,
+			"a constant must be a number, bool, str or struct of constants, got Size",
 		},
 		{
 			"non-exhaustive struct match",

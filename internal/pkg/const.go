@@ -13,6 +13,7 @@ type ConstField struct {
 
 // ConstValue is the value of a constant or literal. The field in use depends on its type.
 type ConstValue struct {
+	Type   string   // interface type name, used when a field's type is private to the exporting package
 	Int    *big.Int // integer types
 	Float  float64  // f32 and f64
 	Bool   bool
@@ -65,7 +66,7 @@ func (v *ConstValue) encode(typ string) string {
 
 // Decode returns the constant's value, or nil if it is malformed.
 func (c ConstIface) Decode() *ConstValue {
-	v := &ConstValue{}
+	v := &ConstValue{Type: c.Type}
 	var err error
 	ok := true
 	switch c.Type {
@@ -78,6 +79,9 @@ func (c ConstIface) Decode() *ConstValue {
 	case "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize":
 		v.Int, ok = new(big.Int).SetString(c.Value, 10)
 	default:
+		if c.Value != "" {
+			return nil
+		}
 		fields := make([]ConstField, 0, len(c.Fields))
 		for _, f := range c.Fields {
 			fv := f.Decode()

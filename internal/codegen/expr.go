@@ -182,7 +182,12 @@ func (e *Emitter) renderExprWith(eid ast.ExprID, consumed bool) string {
 func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 	ex := e.file.Exprs[eid]
 	if v := e.checked.ConstExprs[eid]; v != nil {
-		return e.renderConst(e.checked.ExprTypes[eid], v)
+		t := e.checked.ExprTypes[eid]
+		value := e.renderConst(t, v)
+		if opaque(t) {
+			return "&" + value // a const struct in generic code has a fixed layout
+		}
+		return value
 	}
 
 	// Enum unit or payload variant constructor.
