@@ -36,6 +36,15 @@ func (e *Emitter) renderConst(t *types.Type, v *pkg.ConstValue) string {
 			return "(" + s + ")"
 		}
 		return s
+	case t.Kind == types.KindStruct:
+		if len(t.Fields) == 0 {
+			return fmt.Sprintf("((%s){ 0 })", e.cType(t, false))
+		}
+		parts := make([]string, len(t.Fields))
+		for i, f := range t.Fields {
+			parts[i] = fmt.Sprintf(".%s = %s", mangleField(f.Name), e.renderConst(f.Type, v.Field(f.Name)))
+		}
+		return fmt.Sprintf("((%s){ %s })", e.cType(t, false), strings.Join(parts, ", "))
 	}
 	return e.renderInt(t, v.Int)
 }
@@ -92,7 +101,7 @@ func (e *Emitter) isPlace(eid ast.ExprID) bool {
 		if e.file.Exprs[ex.LHS].Kind == ast.ExprCall && e.checked.PlaceCall(ex.LHS) == nil {
 			return e.drops.Temps[ex.LHS] != ""
 		}
-		return e.checked.ConstExprs[eid] == nil && (e.file.Exprs[ex.LHS].Kind != ast.ExprField || e.isPlace(ex.LHS))
+		return e.checked.ConstExprs[eid] == nil && e.isPlace(ex.LHS)
 	case ast.ExprIndex:
 		// A byte of a str is a value.
 		return e.file.Exprs[ex.RHS].Kind != ast.ExprRange && e.checked.ConstExprs[eid] == nil && e.checked.ExprTypes[ex.LHS] != types.Str

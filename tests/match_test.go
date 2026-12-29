@@ -249,13 +249,13 @@ fn f(n: i32, b: bool, s: str, k: K, p: P, x: f64) {
 		{"a character that does not fit", "200 does not fit in i8", `let c: i8 = 1
  match c { 'a' | 200 => {}
   _ => {} }`},
-		{"a float", "match works on enums, integers, bools and str, not f64", `match x { _ => {} }`},
+		{"a float", "match works on enums, structs with Eq, integers, bools and str, not f64", `match x { _ => {} }`},
 		{"a cast of an enum with a payload", "cannot cast from P to i32: only an enum without payloads is a number, and its variant Some has one", `let i = p as i32`},
 		{"an enum of another name", `pattern enum "P" does not match scrutinee type K`, `match k { P.A => {}
   _ => {} }`},
 		{"an enum of a package that is not there", `pattern enum "lib.K" does not match scrutinee type K`, `match k { lib.K.A => {}
   _ => {} }`},
-		{"a constant that is a variant", "a constant must be a number, bool or str, got K", "}\nconst FIRST = K.A\nfn g() {"},
+		{"a constant that is a variant", "a constant must be a number, bool, str or struct of constants, got K", "}\nconst FIRST = K.A\nfn g() {"},
 		{"a cast of an enum to a float", "cannot cast from K to f64", `let i = k as f64`},
 		{"a cast to an enum", "cannot cast from i32 to K", `let i = n as K`},
 	}

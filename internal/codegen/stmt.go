@@ -374,13 +374,15 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 		e.line("switch (%s%stag) {", tmp, member)
 	} else if scrutT == types.Str {
 		e.line("switch (%s) {", e.findText(tmp, patterns))
+	} else if scrutT.Kind == types.KindStruct {
+		e.line("switch (%s) {", e.findStruct(sid, s, tmp, scrutT, patterns))
 	} else {
 		e.line("switch (%s) {", tmp)
 	}
 	e.indent++
 
 	hasDefault := false
-	texts := 0 // the text patterns so far, which findText numbers
+	texts := 0 // the text or struct patterns so far, numbered by findText / findStruct
 	for i, arm := range s.Arms {
 		show := func() {}
 		var labels []string
@@ -393,7 +395,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 				labels = append(labels, "default:")
 			case scrutT == types.Bool:
 				labels = append(labels, fmt.Sprintf("case %t:", m.Value.Bool))
-			case scrutT == types.Str:
+			case scrutT == types.Str || scrutT.Kind == types.KindStruct:
 				labels = append(labels, fmt.Sprintf("case %d:", texts))
 				texts++
 			default:
@@ -474,6 +476,49 @@ func (e *Emitter) findText(name string, patterns [][]types.MatchedPattern) strin
 		e.line("case %d: %s break;", size, fmt.Sprintf(strings.Join(byLen[size], " else "), found))
 	}
 	e.line("}")
+	return found
+}
+
+// findStruct finds which of a match's struct constant patterns, counted from 0, the struct variable name equals
+// (using its Eq.eq method), and gives the variable with its number, or -1.
+func (e *Emitter) findStruct(sid ast.StmtID, s ast.Stmt, name string, scrutT *types.Type, patterns [][]types.MatchedPattern) string {
+	found := e.freshTmp("found")
+	e.line("int %s = -1;", found)
+	eqSig := e.checked.MatchEq[sid]
+	ct := e.cType(scrutT, false)
+	n := 0
+	for _, arm := range patterns {
+		for _, m := range arm {
+			if m.Value == nil {
+				continue
+			}
+			patTmp := e.freshTmp("pat")
+			e.line("%s %s = %s;", ct, patTmp, e.renderConst(scrutT, m.Value))
+			var call string
+			if e.callsGeneric(eqSig) {
+				cargs := e.hiddenArgs(eqSig.Generic.TypeParams, eqSig.TypeArgs)
+				cargs = append(cargs, "&"+name, "&"+patTmp)
+				cargs = append(cargs, e.callLine(eqSig, s.Expr)...)
+				call = fmt.Sprintf("%s(%s)", e.fnCSymbol(eqSig.Generic), strings.Join(cargs, ", "))
+			} else {
+				lhsArg, rhsArg := name, patTmp
+				if e.paramIsPtr(eqSig.Params[0], false) {
+					lhsArg = "&" + lhsArg
+				}
+				if e.paramIsPtr(eqSig.Params[1], false) {
+					rhsArg = "&" + rhsArg
+				}
+				cargs := append([]string{lhsArg, rhsArg}, e.callLine(eqSig, s.Expr)...)
+				call = fmt.Sprintf("%s(%s)", e.fnCSymbol(eqSig), strings.Join(cargs, ", "))
+			}
+			if n == 0 {
+				e.line("if (%s) { %s = %d; }", call, found, n)
+			} else {
+				e.line("if (%s < 0 && %s) { %s = %d; }", found, call, found, n)
+			}
+			n++
+		}
+	}
 	return found
 }
 

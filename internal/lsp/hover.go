@@ -8,7 +8,6 @@ import (
 	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 	"aster-lang/internal/lexer"
-	"aster-lang/internal/pkg"
 	"aster-lang/internal/types"
 )
 
@@ -473,7 +472,7 @@ func findIdentSpanIn(fs *diag.FileSet, container diag.Span, name string) diag.Sp
 func formatField(f *types.FieldInfo) string {
 	s := fmt.Sprintf("(field) %s: %s", f.Name, f.Type)
 	if f.Default != nil {
-		s += " = " + pkg.EncodeConst(f.Name, f.Type.Name, f.Default).Value
+		s += " = " + types.FormatConst(f.Type, f.Default)
 	}
 	return s
 }

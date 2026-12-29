@@ -5,27 +5,49 @@ import (
 	"strconv"
 )
 
+// ConstField is one field of a struct constant.
+type ConstField struct {
+	Name  string
+	Value *ConstValue
+}
+
 // ConstValue is the value of a constant or literal. The field in use depends on its type.
 type ConstValue struct {
-	Int   *big.Int // integer types
-	Float float64  // f32 and f64
-	Bool  bool
-	Str   string
+	Int    *big.Int // integer types
+	Float  float64  // f32 and f64
+	Bool   bool
+	Str    string
+	Fields []ConstField // struct types, in struct field order
+}
+
+// Field returns the constant value of the named field, or nil if absent.
+func (v *ConstValue) Field(name string) *ConstValue {
+	if v == nil {
+		return nil
+	}
+	for _, f := range v.Fields {
+		if f.Name == name {
+			return f.Value
+		}
+	}
+	return nil
 }
 
 // ConstIface is an exported constant. Importers use its value directly, so a changed value changes the
-// interface and rebuilds them. Value is a Go literal: strconv.Quote keeps strings that are not valid UTF-8.
+// interface and rebuilds them. Scalar values are Go literals (strconv.Quote keeps non-UTF-8 strings);
+// struct values populate Fields in declaration order.
 type ConstIface struct {
-	Name  string `json:"name"`
-	Type  string `json:"type"`
-	Value string `json:"value"`
+	Name   string       `json:"name"`
+	Type   string       `json:"type"`
+	Value  string       `json:"value,omitempty"`
+	Fields []ConstIface `json:"fields,omitempty"`
 }
 
 func EncodeConst(name, typ string, v *ConstValue) ConstIface {
 	return ConstIface{Name: name, Type: typ, Value: v.encode(typ)}
 }
 
-// encode writes the value of a constant of type typ as a Go literal.
+// encode writes the value of a scalar constant of type typ as a Go literal.
 func (v *ConstValue) encode(typ string) string {
 	var text string
 	switch typ {
@@ -53,8 +75,19 @@ func (c ConstIface) Decode() *ConstValue {
 		v.Str, err = strconv.Unquote(c.Value)
 	case "f32", "f64":
 		v.Float, err = strconv.ParseFloat(c.Value, 64)
-	default:
+	case "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize":
 		v.Int, ok = new(big.Int).SetString(c.Value, 10)
+	default:
+		fields := make([]ConstField, 0, len(c.Fields))
+		for _, f := range c.Fields {
+			fv := f.Decode()
+			if fv == nil {
+				return nil
+			}
+			fields = append(fields, ConstField{Name: f.Name, Value: fv})
+		}
+		v.Fields = fields
+		return v
 	}
 	if err != nil || !ok {
 		return nil

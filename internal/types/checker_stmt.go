@@ -425,8 +425,17 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	if scrutT == Invalid {
 		return
 	}
-	if scrutT.Kind != KindEnum && scrutT != Bool && scrutT != Str && !scrutT.IsInt() {
-		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, integers, bools and str, not %s; use if and ==", scrutT)
+	if scrutT.Kind == KindStruct {
+		eqTrait := c.builtinTraits["Eq"]
+		impl := c.checked.LookupTraitImpl(eqTrait.Key(), scrutT)
+		if impl == nil {
+			_, why := c.has(scrutT, eqTrait)
+			c.diags.Add(c.file.Exprs[s.Expr].Span, "match on %s requires Eq: type does not implement Eq%s", scrutT, because(why)).WithCode(diag.NotImplemented)
+			return
+		}
+		c.checked.MatchEq[sid] = impl.Methods["eq"]
+	} else if scrutT.Kind != KindEnum && scrutT != Bool && scrutT != Str && !scrutT.IsInt() {
+		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, structs with Eq, integers, bools and str, not %s; use if and ==", scrutT)
 		return
 	}
 	if s.Sink && c.file.Exprs[s.Expr].Kind != ast.ExprIdent {
@@ -499,6 +508,8 @@ func patternKey(m MatchedPattern, t *Type) string {
 		return strconv.FormatBool(m.Value.Bool)
 	case t == Str:
 		return strconv.Quote(m.Value.Str)
+	case t.Kind == KindStruct:
+		return FormatConst(t, m.Value)
 	}
 	return m.Value.Int.String()
 }

@@ -100,6 +100,10 @@ func (c *Checker) evalDefaultsFor(t *Type, tm *Template, d ast.Decl) {
 	if t == nil || t.Kind != KindStruct {
 		return
 	}
+	if c.defaultsState[t] != 0 {
+		return
+	}
+	c.defaultsState[t] = 1
 	for _, f := range d.Fields {
 		fi, _ := t.FieldByName(f.Name)
 		if f.Default == ast.NoExpr || fi == nil || fi.Type == Invalid {
@@ -107,7 +111,7 @@ func (c *Checker) evalDefaultsFor(t *Type, tm *Template, d ast.Decl) {
 		}
 		value := &pkg.ConstValue{} // if there is an error, literals may still leave the field out
 		if !fi.Type.isConst() {
-			c.diags.Add(c.file.Exprs[f.Default].Span, "field %q of type %s cannot have a default: a default is a constant, so the field must be a number, bool or str", f.Name, fi.Type)
+			c.diags.Add(c.file.Exprs[f.Default].Span, "field %q of type %s cannot have a default: a default is a constant, so the field must be a number, bool, str or struct of constants", f.Name, fi.Type)
 		} else if k := c.evalConstExpr("a default", f.Name, f.Default, fi.Type, f.Span); k != nil {
 			value = k.Value
 		}
@@ -120,10 +124,18 @@ func (c *Checker) evalDefaultsFor(t *Type, tm *Template, d ast.Decl) {
 		}
 		tm.defaults[f.Name] = value
 	}
+	c.defaultsState[t] = 2
 }
 
 // fieldDefault is the default of field f of struct t, or nil.
 func (c *Checker) fieldDefault(t *Type, f *FieldInfo) *pkg.ConstValue {
+	key := t
+	if t.InstArgs != nil {
+		key = c.templateOf(t).Self
+	}
+	if did, ok := c.structDecls[key]; ok && c.defaultsState[key] == 0 {
+		c.evalDefaults(did, c.file.Decls[did])
+	}
 	if t.InstArgs != nil {
 		return c.templateOf(t).defaults[f.Name]
 	}
@@ -131,7 +143,34 @@ func (c *Checker) fieldDefault(t *Type, f *FieldInfo) *pkg.ConstValue {
 }
 
 // isConst reports whether a constant can have type t.
-func (t *Type) isConst() bool { return t.IsNumeric() || t == Bool || t == Str }
+func (t *Type) isConst() bool {
+	return t.isConstVisited(nil)
+}
+
+func (t *Type) isConstVisited(seen map[*Type]bool) bool {
+	if t == nil {
+		return false
+	}
+	if t.IsNumeric() || t == Bool || t == Str {
+		return true
+	}
+	if t.Kind != KindStruct || t.HasDrop {
+		return false
+	}
+	if seen[t] {
+		return false
+	}
+	if seen == nil {
+		seen = make(map[*Type]bool)
+	}
+	seen[t] = true
+	for i := range t.Fields {
+		if !t.Fields[i].Type.isConstVisited(seen) {
+			return false
+		}
+	}
+	return true
+}
 
 // evalArrayLen evaluates a compile-time constant array length expression as usize (N >= 0).
 func (c *Checker) evalArrayLen(expr ast.ExprID, span diag.Span) (int64, bool) {
@@ -169,8 +208,9 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 				return true
 			}
 			return false
-		case ast.ExprIntLit, ast.ExprFloatLit, ast.ExprBoolLit, ast.ExprStrLit, ast.ExprUnary, ast.ExprBinary, ast.ExprCast,
-			ast.ExprField: // pkg.NAME, or Enum.Variant for `Enum.Variant as i32`; there is nothing else to take a field of
+		case ast.ExprIntLit, ast.ExprFloatLit, ast.ExprBoolLit, ast.ExprStrLit, ast.ExprStructLit,
+			ast.ExprUnary, ast.ExprBinary, ast.ExprCast,
+			ast.ExprField: // pkg.NAME, Enum.Variant, or constant struct field read
 			return false
 		}
 		bad = &e
@@ -195,7 +235,7 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 		return nil
 	}
 	if !t.isConst() {
-		c.diags.Add(span, "%s must be a number, bool or str, got %s", what, t).WithCode(diag.TypeMismatch)
+		c.diags.Add(span, "%s must be a number, bool, str or struct of constants, got %s", what, t).WithCode(diag.TypeMismatch)
 		return nil
 	}
 	v := c.eval(value)
@@ -255,8 +295,37 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 	case ast.ExprStrLit:
 		return &pkg.ConstValue{Str: e.Text}
 
+	case ast.ExprStructLit:
+		byName := make(map[string]*pkg.ConstValue, len(t.Fields))
+		for _, fi := range e.Fields {
+			fv := c.eval(fi.Expr)
+			if fv == nil {
+				return nil
+			}
+			byName[fi.Name] = fv
+		}
+		for _, d := range c.checked.Defaulted[eid] {
+			byName[d.Name] = d.Value
+		}
+		fields := make([]pkg.ConstField, len(t.Fields))
+		for i, f := range t.Fields {
+			fv := byName[f.Name]
+			if fv == nil {
+				return nil
+			}
+			fields[i] = pkg.ConstField{Name: f.Name, Value: fv}
+		}
+		return &pkg.ConstValue{Fields: fields}
+
 	case ast.ExprField:
-		return &pkg.ConstValue{Int: big.NewInt(int64(c.checked.VariantExprs[eid].VariantIdx))}
+		if vref, ok := c.checked.VariantExprs[eid]; ok {
+			return &pkg.ConstValue{Int: big.NewInt(int64(vref.VariantIdx))}
+		}
+		lhs := c.eval(e.LHS)
+		if lhs == nil {
+			return nil
+		}
+		return lhs.Field(e.Text)
 
 	case ast.ExprUnary:
 		x := c.eval(e.LHS)
@@ -348,6 +417,18 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 			return cmp(number(a.Bool) - number(b.Bool))
 		case opT == Str:
 			return cmp(strings.Compare(a.Str, b.Str)) // by bytes, as std/core's Ord for str does
+		case opT.Kind == KindStruct:
+			if e.Op != lexer.Eq && e.Op != lexer.NotEq {
+				return fail("cannot evaluate %s on %s in a constant", e.Op, opT)
+			}
+			if impl := c.checked.LookupTraitImpl(c.builtinTraits["Eq"].Key(), opT); impl == nil || !impl.Synthesized {
+				return fail("cannot evaluate %s on %s in a constant: custom Eq cannot run at compile time", e.Op, opT)
+			}
+			eq := constEqual(opT, a, b)
+			if e.Op == lexer.NotEq {
+				eq = !eq
+			}
+			return &pkg.ConstValue{Bool: eq}
 		case opT.IsFloat():
 			switch e.Op {
 			case lexer.Plus:
@@ -402,4 +483,54 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 		return cmp(a.Int.Cmp(b.Int))
 	}
 	return nil
+}
+
+// constEqual reports whether two constant values of type t are structurally equal.
+func constEqual(t *Type, a, b *pkg.ConstValue) bool {
+	switch {
+	case t == Bool:
+		return a.Bool == b.Bool
+	case t == Str:
+		return a.Str == b.Str
+	case t.IsFloat():
+		return a.Float == b.Float
+	case t.Kind == KindStruct:
+		for _, f := range t.Fields {
+			if !constEqual(f.Type, a.Field(f.Name), b.Field(f.Name)) {
+				return false
+			}
+		}
+		return true
+	default:
+		return a.Int.Cmp(b.Int) == 0
+	}
+}
+
+// FormatConst formats a constant value of type t in Aster source syntax.
+func FormatConst(t *Type, v *pkg.ConstValue) string {
+	if v == nil || t == nil {
+		return ""
+	}
+	switch {
+	case t == Bool:
+		return strconv.FormatBool(v.Bool)
+	case t == Str:
+		return strconv.Quote(v.Str)
+	case t.IsFloat():
+		return strconv.FormatFloat(v.Float, 'g', -1, 64)
+	case t.Kind == KindStruct:
+		if len(t.Fields) == 0 {
+			return t.Name + " {}"
+		}
+		parts := make([]string, len(t.Fields))
+		for i, f := range t.Fields {
+			parts[i] = f.Name + ": " + FormatConst(f.Type, v.Field(f.Name))
+		}
+		return t.Name + " { " + strings.Join(parts, ", ") + " }"
+	default:
+		if v.Int == nil {
+			return ""
+		}
+		return v.Int.String()
+	}
 }

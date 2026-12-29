@@ -68,8 +68,10 @@ type Checker struct {
 	verdicts      map[structuralKey]*verdict
 	deciding      []*decision // the verdicts being worked out, outermost first
 	consts        map[string]*constDecl
-	layoutDone    map[*Type]bool // types known not to contain themselves
-	fieldsReady   bool           // the fields of all declared types are resolved
+	structDecls   map[*Type]ast.DeclID // top-level struct *Type (or template Self) -> DeclID, for lazy default eval
+	defaultsState map[*Type]int        // 0 = pending, 1 = evaluating, 2 = done
+	layoutDone    map[*Type]bool       // types known not to contain themselves
+	fieldsReady   bool                 // the fields of all declared types are resolved
 }
 
 func Check(file *ast.File, diags *diag.Bag) *CheckedFile {
@@ -111,6 +113,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		DeclSigs:         make(map[ast.DeclID]*FnSig),
 		LocalTypes:       make(map[ast.DeclID]*Type),
 		ArmPatterns:      make(map[ast.StmtID][][]MatchedPattern),
+		MatchEq:          make(map[ast.StmtID]*FnSig),
 		FrozenScrutinee:  make(map[ast.StmtID]bool),
 		FnTypes:          make(map[string]*Type),
 		Lambdas:          make(map[ast.ExprID]*LambdaInfo),
@@ -129,6 +132,8 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		diags:         diags,
 		checked:       cf,
 		consts:        make(map[string]*constDecl),
+		structDecls:   make(map[*Type]ast.DeclID),
+		defaultsState: make(map[*Type]int),
 		layoutDone:    make(map[*Type]bool),
 		usedImports:   make(map[string]bool),
 		localTmpls:    make(map[int]*Template),
@@ -209,6 +214,15 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		}
 	}
 
+	for _, did := range file.Top {
+		if d := file.Decls[did]; d.Kind == ast.DeclStruct {
+			if tm := c.templates[d.Name]; tm != nil && tm.decl == did {
+				c.structDecls[tm.Self] = did
+			} else if t := c.checked.NamedTypes[d.Name]; t != nil && t.Kind == KindStruct {
+				c.structDecls[t] = did
+			}
+		}
+	}
 	for _, did := range file.Top {
 		d := file.Decls[did]
 		switch d.Kind {

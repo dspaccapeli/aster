@@ -434,6 +434,7 @@ type CheckedFile struct {
 	LocalFns         []ast.DeclID                      // function-local fn declarations in encounter order
 	LocalTypes       map[ast.DeclID]*Type              // function-local struct/enum DeclID -> *Type
 	ArmPatterns      map[ast.StmtID][][]MatchedPattern // per StmtMatch, what each pattern of each arm matches
+	MatchEq          map[ast.StmtID]*FnSig             // per StmtMatch on a struct, its Eq.eq method
 	// FrozenScrutinee marks the StmtMatch whose scrutinee is a place no arm can change: a variable bound by let, a
 	// parameter that is not inout, or a field of one. Generic code then reads its tag and payload where they are.
 	FrozenScrutinee map[ast.StmtID]bool

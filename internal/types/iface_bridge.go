@@ -371,7 +371,7 @@ func (l *ifaceLoader) resolvePackage(iface *pkg.Interface) {
 		ip.fns[f.Name] = l.decodeFn(iface, ip, f, nil, nil)
 	}
 	for _, k := range iface.Consts {
-		if t, v := LookupPrimitive(k.Type), k.Decode(); t != nil && v != nil {
+		if t, v := l.resolveType(ip, k.Type, nil), k.Decode(); t != nil && t != Invalid && v != nil {
 			ip.consts[k.Name] = &Constant{Type: t, Value: v}
 		}
 	}
@@ -581,6 +581,17 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		MentionType(iface, t)
 		return t.String()
 	}
+	var encodeConst func(name string, t *Type, v *pkg.ConstValue) pkg.ConstIface
+	encodeConst = func(name string, t *Type, v *pkg.ConstValue) pkg.ConstIface {
+		if t.Kind == KindStruct {
+			fields := make([]pkg.ConstIface, len(t.Fields))
+			for i, f := range t.Fields {
+				fields[i] = encodeConst(f.Name, f.Type, v.Field(f.Name))
+			}
+			return pkg.ConstIface{Name: name, Type: typeRef(t), Fields: fields}
+		}
+		return pkg.EncodeConst(name, t.Name, v)
+	}
 
 	for _, tm := range cf.Templates {
 		if !tm.Pub {
@@ -601,7 +612,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		}
 		for _, f := range tm.Self.Fields {
 			if v := tm.defaults[f.Name]; f.Pub && v != nil {
-				ti.Defaults = append(ti.Defaults, pkg.EncodeConst(f.Name, f.Type.Name, v))
+				ti.Defaults = append(ti.Defaults, encodeConst(f.Name, f.Type, v))
 			}
 		}
 		iface.Templates = append(iface.Templates, ti)
@@ -663,7 +674,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			for _, f := range t.Fields {
 				fi := pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: typeRef(f.Type)}
 				if f.Pub && f.Default != nil {
-					k := pkg.EncodeConst(f.Name, f.Type.Name, f.Default)
+					k := encodeConst(f.Name, f.Type, f.Default)
 					fi.Default = &k
 				}
 				si.Fields = append(si.Fields, fi)
@@ -705,7 +716,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 	for _, did := range cf.File.Top {
 		d := cf.File.Decls[did]
 		if k := cf.Consts[d.Name]; d.Kind == ast.DeclConst && d.Pub && k != nil {
-			iface.Consts = append(iface.Consts, pkg.EncodeConst(d.Name, k.Type.Name, k.Value))
+			iface.Consts = append(iface.Consts, encodeConst(d.Name, k.Type, k.Value))
 		}
 		if (d.Kind != ast.DeclFn && d.Kind != ast.DeclExternFn) || !d.Pub {
 			continue
