@@ -206,6 +206,282 @@ fn main() {
 `,
 		},
 		{
+			name: "comment after a call with a comment between its arguments",
+			in: `fn main() {
+    f(true /* why */, "m") // t2
+    f(g(1 /* one */, 2), 3) /* a */ // b
+}
+`,
+			want: `fn main() {
+    f(
+        true, /* why */
+        "m",
+    ) // t2
+    f(
+        g(
+            1, /* one */
+            2,
+        ),
+        3,
+    ) /* a */ // b
+}
+`,
+		},
+		{
+			name: "comment after a slice literal with a comment between its elements",
+			in: `fn main() {
+    let xs = [1 /* one */, 2] // t2
+}
+`,
+			want: `fn main() {
+    let xs = [
+        1, /* one */
+        2,
+    ] // t2
+}
+`,
+		},
+		{
+			name: "comment after a struct literal with a comment between its fields",
+			in: `fn main() {
+    let p = Point { x: 1 /* w */, y: 2 } // t
+    f(Point { x: 1 /* w */, y: 2 }, 3) // t2
+}
+`,
+			want: `fn main() {
+    let p = Point {
+        x: 1, /* w */
+        y: 2,
+    } // t
+    f(
+        Point {
+            x: 1, /* w */
+            y: 2,
+        },
+        3,
+    ) // t2
+}
+`,
+		},
+		{
+			name: "comment after a one-line declaration with a comment inside",
+			in: `struct Point { x: i32 /* w */, y: i32 } // struct
+
+enum E { A /* w */, B } // enum
+
+trait T { fn a(self) -> i32 /* w */ } // trait
+
+impl T for Point { fn a(self) -> i32 { return 1 } /* w */ } // impl
+
+fn g() { h() /* w */ } // fn
+`,
+			want: `struct Point {
+    x: i32, /* w */
+    y: i32,
+} // struct
+
+enum E {
+    A, /* w */
+    B,
+} // enum
+
+trait T {
+    fn a(self) -> i32 /* w */
+} // trait
+
+impl T for Point {
+    fn a(self) -> i32 { return 1 } /* w */
+} // impl
+
+fn g() {
+    h() /* w */
+} // fn
+`,
+		},
+		{
+			name: "comment after a one-line block with a comment inside",
+			in: `fn main() {
+    if a { b() /* w */ } // if
+    if a { b() /* w */ } else { c() } // else
+    unsafe { b() /* w */ } // unsafe
+    k(|| { b() /* w */ }) // lambda
+    match x { 1 => { b() /* w */ } _ => c() } // match
+}
+`,
+			want: `fn main() {
+    if a {
+        b() /* w */
+    } // if
+    if a {
+        b() /* w */
+    } else { c() } // else
+    unsafe {
+        b() /* w */
+    } // unsafe
+    k(
+        || {
+            b() /* w */
+        },
+    ) // lambda
+    match x {
+        1 => {
+            b() /* w */
+        }
+        _ => c()
+    } // match
+}
+`,
+		},
+		{
+			name: "each argument on one line keeps its own comment",
+			in: `fn main() {
+    f(1 /* one */, 2 /* two */) // t
+    f(a /* a */, inout b /* b */)
+    f(a, /* about b */ b)
+    let xs = [1 /* one */, 2, 3 /* three */]
+}
+`,
+			want: `fn main() {
+    f(
+        1, /* one */
+        2, /* two */
+    ) // t
+    f(
+        a, /* a */
+        inout b, /* b */
+    )
+    f(
+        a, /* about b */
+        b,
+    )
+    let xs = [
+        1, /* one */
+        2,
+        3, /* three */
+    ]
+}
+`,
+		},
+		{
+			name: "each field, variant and method on one line keeps its own comment",
+			in: `struct P { x: i32 /* x */, pub y: i32 /* y */ }
+
+enum E { A /* a */, B(i32) /* b */ }
+
+trait T { fn a(self) -> i32 /* a */ fn b(self) -> i32 /* b */ }
+
+fn main() {
+    let p = P { x: 1 /* one */, y: 2 /* two */ }
+}
+`,
+			want: `struct P {
+    x: i32, /* x */
+    pub y: i32, /* y */
+}
+
+enum E {
+    A, /* a */
+    B(i32), /* b */
+}
+
+trait T {
+    fn a(self) -> i32 /* a */
+    fn b(self) -> i32 /* b */
+}
+
+fn main() {
+    let p = P {
+        x: 1, /* one */
+        y: 2, /* two */
+    }
+}
+`,
+		},
+		{
+			name: "each match arm and statement on one line keeps its own comment",
+			in: `fn main() {
+    match x { 1 => { b() /* w */ } /* u */ _ => c() /* v */ }
+    a() /* a */; b() /* b */
+    @copy struct S { x: i32 } /* s */ struct R { x: i32 } /* r */
+}
+`,
+			want: `fn main() {
+    match x {
+        1 => {
+            b() /* w */
+        } /* u */
+        _ => c() /* v */
+    }
+    a() /* a */
+    b() /* b */
+    @copy
+    struct S { x: i32 } /* s */
+    struct R { x: i32 } /* r */
+}
+`,
+		},
+		{
+			name: "each import and declaration on one line keeps its own comment",
+			in: `import "a" /* a */ import "b" /* b */ struct A { x: i32 } /* A */ struct B { x: i32 } /* B */
+`,
+			want: `import "a" /* a */
+import "b" /* b */
+
+struct A { x: i32 } /* A */
+
+struct B { x: i32 } /* B */
+`,
+		},
+		{
+			name: "comment after a declaration on the line of its attributes",
+			in: `@copy struct S { x: i32 } // t
+
+@copy /* 1 */ @repr(C) /* 2 */ pub struct Q { x: i32 /* x */, y: i32 } // t2
+
+@copy // own
+struct V { x: i32 } // t3
+`,
+			want: `@copy
+struct S { x: i32 } // t
+
+@copy /* 1 */
+@repr(C) /* 2 */
+pub struct Q {
+    x: i32, /* x */
+    y: i32,
+} // t2
+
+@copy // own
+struct V { x: i32 } // t3
+`,
+		},
+		{
+			name: "comments in and after a compile-time assertion",
+			in: `const assert(true /* why */, "m" /* msg */) // t
+
+fn main() {
+    const assert(true /* why */, "m") // t2
+    match a { 1 => const assert(true) /* one */ _ => @copy struct S { x: i32 } /* rest */ } // m
+}
+`,
+			want: `const assert(
+    true, /* why */
+    "m", /* msg */
+) // t
+
+fn main() {
+    const assert(
+        true, /* why */
+        "m",
+    ) // t2
+    match a {
+        1 => const assert(true) /* one */
+        _ => @copy struct S { x: i32 } /* rest */
+    } // m
+}
+`,
+		},
+		{
 			name: "callable types and modes",
 			in: `fn run(f: fn((inout fn())), g: fn(sink (sink fn())), h: @sendable sink fn(inout i32) -> bool) {}
 `,
