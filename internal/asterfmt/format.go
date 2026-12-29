@@ -89,9 +89,10 @@ func (p *printer) hasCommentBetween(start, end int) bool {
 	return false
 }
 
-// emitTrailingComment emits a comment that starts on the same source line after endPos, if any.
-func (p *printer) emitTrailingComment(endPos int) {
-	for p.cidx < len(p.comments) {
+// emitTrailingComment emits the comments that start on the same source line after an item that ends at endPos, if any.
+// Comments from limit on belong to the next item or to whatever encloses the list, even on the same source line.
+func (p *printer) emitTrailingComment(endPos, limit int) {
+	for p.cidx < len(p.comments) && p.comments[p.cidx].start < limit {
 		c := p.comments[p.cidx]
 		if c.start < endPos {
 			// Already past? Emit inline.
@@ -118,6 +119,14 @@ func (p *printer) emitTrailingComment(endPos int) {
 	}
 }
 
+// nextStart returns the start of the item after items[i], or end if items[i] is the last one.
+func nextStart[T any](items []T, i, end int, start func(T) int) int {
+	if i+1 < len(items) {
+		return start(items[i+1])
+	}
+	return end
+}
+
 // emitCommentsBefore flushes all unemitted comments starting before pos.
 // It preserves blank lines between comments and before the upcoming item.
 // Returns true if at least one comment was emitted.
@@ -140,7 +149,9 @@ func (p *printer) emitCommentsBefore(pos int, allowLeadingBlank bool) bool {
 
 func (p *printer) formatFile() {
 	wroteAny := false
+	declStart := func(id ast.DeclID) int { return declStartPos(p.file.Decls[id]) }
 
+	importsEnd := nextStart(p.file.Top, -1, len(p.src), declStart)
 	for i, imp := range p.file.Imports {
 		emitted := p.emitCommentsBefore(imp.Span.Start, wroteAny)
 		if wroteAny && !emitted && countNewlines(p.src, p.lastEnd, imp.Span.Start) >= 2 {
@@ -150,13 +161,12 @@ func (p *printer) formatFile() {
 		}
 		p.writeString("import ")
 		p.writeString(strconv.Quote(imp.Path))
-		p.emitTrailingComment(imp.Span.End)
+		p.emitTrailingComment(imp.Span.End, nextStart(p.file.Imports, i, importsEnd, func(imp ast.ImportDecl) int { return imp.Span.Start }))
 		p.newline()
 		if imp.Span.End > p.lastEnd {
 			p.lastEnd = imp.Span.End
 		}
 		wroteAny = true
-		_ = i
 	}
 
 	for i, did := range p.file.Top {
@@ -193,7 +203,7 @@ func (p *printer) formatFile() {
 		}
 
 		p.formatDecl(d)
-		p.emitTrailingComment(d.Span.End)
+		p.emitTrailingComment(d.Span.End, nextStart(p.file.Top, i, len(p.src), declStart))
 		p.newline()
 		if d.Span.End > p.lastEnd {
 			p.lastEnd = d.Span.End
@@ -216,11 +226,12 @@ func declStartPos(d ast.Decl) int {
 	return pos
 }
 
-func (p *printer) formatAttrs(attrs []ast.Attr) {
-	for _, a := range attrs {
+// formatAttrs writes the attributes of a declaration that starts at declStart.
+func (p *printer) formatAttrs(attrs []ast.Attr, declStart int) {
+	for i, a := range attrs {
 		p.writeLineStart()
 		p.formatAttr(a)
-		p.emitTrailingComment(a.Span.End)
+		p.emitTrailingComment(a.Span.End, nextStart(attrs, i, declStart, func(a ast.Attr) int { return a.Span.Start }))
 		p.newline()
 		if a.Span.End > p.lastEnd {
 			p.lastEnd = a.Span.End
@@ -276,7 +287,7 @@ func (p *printer) formatTypeArgs(args []ast.TypeID) {
 }
 
 func (p *printer) formatDecl(d ast.Decl) {
-	p.formatAttrs(d.Attrs)
+	p.formatAttrs(d.Attrs, d.Span.Start)
 	p.writeLineStart()
 	p.formatDeclInline(d)
 }
@@ -423,7 +434,7 @@ func (p *printer) formatStructBody(d ast.Decl) {
 		p.writeLineStart()
 		p.formatFieldDecl(f)
 		p.writeByte(',')
-		p.emitTrailingComment(f.Span.End)
+		p.emitTrailingComment(f.Span.End, nextStart(d.Fields, i, d.Span.End, func(f ast.FieldDecl) int { return f.Span.Start }))
 		p.newline()
 		if f.Span.End > p.lastEnd {
 			p.lastEnd = f.Span.End
@@ -477,7 +488,7 @@ func (p *printer) formatEnumBody(d ast.Decl) {
 		p.writeLineStart()
 		p.formatVariantDecl(v)
 		p.writeByte(',')
-		p.emitTrailingComment(v.Span.End)
+		p.emitTrailingComment(v.Span.End, nextStart(d.Variants, i, d.Span.End, func(v ast.VariantDecl) int { return v.Span.Start }))
 		p.newline()
 		if v.Span.End > p.lastEnd {
 			p.lastEnd = v.Span.End
@@ -523,7 +534,7 @@ func (p *printer) formatMethodBlock(methods []ast.DeclID, span diag.Span) {
 			p.newline()
 		}
 		p.formatDecl(m)
-		p.emitTrailingComment(m.Span.End)
+		p.emitTrailingComment(m.Span.End, nextStart(methods, i, span.End, func(id ast.DeclID) int { return declStartPos(p.file.Decls[id]) }))
 		p.newline()
 		if m.Span.End > p.lastEnd {
 			p.lastEnd = m.Span.End
