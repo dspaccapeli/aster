@@ -4,6 +4,8 @@ The standard library (`std/`) is deliberately minimal and portable: 14 core pack
 
 Tasks and TCP are in two official packages, [`@aster/task`](https://github.com/dspaccapeli/aster-task) and [`@aster/net`](https://github.com/dspaccapeli/aster-net). They have their own repositories, which describe them, and a project adds them through `aster.pkg` like any external package (SPEC §7.1).
 
+`std/fs` and `std/os` are `restricted` in `std/aster.pkg`: an external package may import them only if the project allows it (SPEC §7.1).
+
 Some names you might expect to find here are built into the compiler instead:
 
 | Name | Where it lives |

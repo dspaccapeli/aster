@@ -101,15 +101,17 @@
   <p class="small">Measured on one Linux machine with 2 cores (clang 18, Go 1.27, Rust 1.100). Package-local <code>--release</code> builds also compile faster than <code>cargo build --release</code>, with <code>--lto</code> opt-in. <a href="https://github.com/dspaccapeli/aster/blob/master/bench/README.md">See all benchmarks and run them yourself</a>.</p>
 
   <h2>Auditable dependencies</h2>
-  <p>No central registry and no build scripts. Every remote dependency is pinned by SHA-256 in <code>aster.lock</code>, and any external package — direct or transitive — that uses <code>unsafe</code>, C files, or native libraries fails to build until you list it in <code>allow_unsafe</code>:</p>
+  <p>No central registry and no build scripts. Every remote dependency is pinned by SHA-256 in <code>aster.lock</code>, and any external package — direct or transitive — that uses <code>unsafe</code>, C files, or native libraries fails to build until you allow it. So does one that imports <code>std/fs</code> or <code>std/os</code>:</p>
 <pre><code>name = <span class="s">"myapp"</span>
-<b>allow_unsafe</b> = [<span class="s">"@acme/sqlite"</span>]
 
 [deps]
 <span class="s">"@acme/sqlite"</span> = { git = <span class="s">"https://example.com/sqlite.git"</span>, tag = <span class="s">"v1.0.0"</span> }
 <span class="s">"@acme/dates"</span>  = { git = <span class="s">"https://example.com/dates.git"</span>,  tag = <span class="s">"v1.2.0"</span> }
+
+<b>[allow]</b>
+<span class="s">"@acme/sqlite"</span> = [<span class="s">"unsafe"</span>]
 </code></pre>
-  <p class="small">If <code>@acme/dates</code> ever adds <code>unsafe</code> or a C file, the build stops and tells you why (<a href="book/learn/dependencies.html">dependencies</a>).</p>
+  <p class="small">If <code>@acme/dates</code> ever adds <code>unsafe</code>, a C file or an import of <code>std/os</code>, the build stops and tells you why (<a href="book/learn/dependencies.html">dependencies</a>).</p>
 
   <h2>What else comes in the box</h2>
   <ul>

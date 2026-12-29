@@ -124,7 +124,7 @@ A library can come from three places:
 
 With the first and the third, the people who use your package don't have to install anything. The [specification](../reference/spec.md#72-calling-c) has the details, such as versions and choosing headers.
 
-`link` goes above `[deps]`. A package that calls C has to be named in `allow_unsafe` by [everyone who uses it](dependencies.md#allow_unsafe).
+`link` goes above `[deps]`. A package that calls C needs `"unsafe"` under `[allow]` from [everyone who depends on it](dependencies.md#what-a-dependency-may-use).
 
 That was the last page of the tutorial. The [specification](../reference/spec.md) has every rule, and [Principles and decisions](../reference/principles.md) says why Aster is the way it is.
 

@@ -21,11 +21,12 @@ const (
 
 // Manifest is a parsed aster.pkg file.
 type Manifest struct {
-	Name        string
-	Dir         string             // directory containing aster.pkg
-	Deps        map[string]DepSpec // "@org/pkg" -> source spec
-	AllowUnsafe []string           // "@org/pkg" entries allowed to use unsafe / extern "C" / *.c / link
-	Link        []CLibrary         // C libraries this project's packages call
+	Name       string
+	Dir        string              // directory containing aster.pkg
+	Deps       map[string]DepSpec  // "@org/pkg" -> source spec
+	Allow      map[string][]string // "@org/pkg" -> what the dependency may use: Unsafe, and restricted packages
+	Restricted []string            // packages of this project that a dependency of another one may import only if [allow] there says so
+	Link       []CLibrary          // C libraries this project's packages call
 }
 
 // CLibrary is an entry of `link`: an installed C library, by its pkg-config or -l name, or one that comes with the
@@ -73,16 +74,22 @@ type LockedDep struct {
 	SHA256 string // deterministic directory tree SHA-256 (hex)
 }
 
-// AllowUnsafeSet returns the root manifest's allow_unsafe list as a lookup set.
-func (m *Manifest) AllowUnsafeSet() map[string]bool {
-	if m == nil {
-		return nil
+// Unsafe is what [allow] calls everything that Aster's rules do not cover: `unsafe`, `extern "C"`, C files and `link`.
+const Unsafe = "unsafe"
+
+// Allows reports whether [allow] lets a dependency use Unsafe or import a package. An entry covers the packages below it.
+func (m *Manifest) Allows(depName, use string) bool {
+	return m != nil && coveredBy(m.Allow[depName], use) != ""
+}
+
+// coveredBy returns the entry that is the package itself or one above it, or "" if there is none.
+func coveredBy(entries []string, impPath string) string {
+	for _, e := range entries {
+		if impPath == e || strings.HasPrefix(impPath, e+"/") {
+			return e
+		}
 	}
-	out := make(map[string]bool, len(m.AllowUnsafe))
-	for _, name := range m.AllowUnsafe {
-		out[name] = true
-	}
-	return out
+	return ""
 }
 
 // ValidateScopedName checks that name has the form "@org/pkg" with safe identifier segments.
@@ -307,8 +314,9 @@ func LoadManifest(dir string) (*Manifest, error) {
 // ParseManifest parses an aster.pkg file.
 func ParseManifest(data []byte, dir string) (*Manifest, error) {
 	m := &Manifest{
-		Dir:  dir,
-		Deps: make(map[string]DepSpec),
+		Dir:   dir,
+		Deps:  make(map[string]DepSpec),
+		Allow: make(map[string][]string),
 	}
 	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
 	section := ""
@@ -320,7 +328,7 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
 			section = strings.TrimSpace(line[1 : len(line)-1])
-			if section != "deps" {
+			if section != "deps" && section != "allow" {
 				return nil, fmt.Errorf("aster.pkg:%d: unknown section [%s]", lineNo, section)
 			}
 			continue
@@ -360,17 +368,12 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 					return nil, fmt.Errorf("aster.pkg:%d: name: %w", lineNo, err)
 				}
 				m.Name = v
-			case "allow_unsafe":
-				items, err := parseArray(rawVal, parseQuotedString)
+			case "restricted":
+				items, err := parseArray(rawVal, parsePackagePath)
 				if err != nil {
-					return nil, fmt.Errorf("aster.pkg:%d: allow_unsafe: %w", lineNo, err)
+					return nil, fmt.Errorf("aster.pkg:%d: restricted: %w", lineNo, err)
 				}
-				for _, item := range items {
-					if err := ValidateScopedName(item); err != nil {
-						return nil, fmt.Errorf("aster.pkg:%d: allow_unsafe: %w", lineNo, err)
-					}
-				}
-				m.AllowUnsafe = append(m.AllowUnsafe, items...)
+				m.Restricted = append(m.Restricted, items...)
 			case "link":
 				items, err := parseArray(rawVal, parseLinkEntry)
 				if err != nil {
@@ -380,13 +383,22 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 			default:
 				return nil, fmt.Errorf("aster.pkg:%d: unknown key %q", lineNo, rawKey)
 			}
-		case "deps":
+		case "deps", "allow":
 			depName, err := parseQuotedString(rawKey)
 			if err != nil {
 				return nil, fmt.Errorf("aster.pkg:%d: dependency name must be a quoted \"@org/pkg\" string: %w", lineNo, err)
 			}
 			if err := ValidateScopedName(depName); err != nil {
 				return nil, fmt.Errorf("aster.pkg:%d: %w", lineNo, err)
+			}
+			if section == "allow" {
+				if _, dup := m.Allow[depName]; dup {
+					return nil, fmt.Errorf("aster.pkg:%d: duplicate [allow] line for %q", lineNo, depName)
+				}
+				if m.Allow[depName], err = parseArray(rawVal, parseAllowEntry); err != nil {
+					return nil, fmt.Errorf("aster.pkg:%d: %s: %w", lineNo, depName, err)
+				}
+				continue
 			}
 			if _, dup := m.Deps[depName]; dup {
 				return nil, fmt.Errorf("aster.pkg:%d: duplicate dependency %q", lineNo, depName)
@@ -399,6 +411,27 @@ func ParseManifest(data []byte, dir string) (*Manifest, error) {
 		}
 	}
 	return m, nil
+}
+
+// parseAllowEntry parses what [allow] lets a dependency use.
+func parseAllowEntry(raw string) (string, error) {
+	if s, err := parseQuotedString(raw); err != nil || s == Unsafe {
+		return s, err
+	}
+	return parsePackagePath(raw)
+}
+
+// parsePackagePath parses the import path of a package that other projects can import too.
+func parsePackagePath(raw string) (string, error) {
+	s, err := parseQuotedString(raw)
+	if err != nil {
+		return "", err
+	}
+	name, inStd := strings.CutPrefix(s, "std/")
+	if _, _, scoped := SplitScopedImport(s); !scoped && (!inStd || !fs.ValidPath(name) || name == ".") {
+		return "", fmt.Errorf("%q is not the path of a package, like \"std/fs\" or \"@org/pkg\"", s)
+	}
+	return s, nil
 }
 
 func parseTable(raw string) (map[string]string, error) {

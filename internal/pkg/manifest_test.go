@@ -12,10 +12,7 @@ func TestParseManifest(t *testing.T) {
 	src := `
 # Example manifest
 name = "myapp"
-allow_unsafe = [
-    "@aster/task",
-    "@aster/net",
-]
+restricted = ["@me/myapp", "@me/myapp/admin"]
 link = [
     "sqlite3 >= 3.40",
     "gtk+-3.0",
@@ -31,6 +28,13 @@ link = [
 "@aster/net"  = { git = "https://example.com/net.git", rev = "abc1234" }
 "@alice/json" = { url = "https://example.com/json-1.0.tar.gz" }
 "@local/util" = { path = "../util" }
+
+[allow]
+"@aster/task" = ["unsafe"]
+"@acme/runner" = [
+    "std/fs", "std/os", # to run what it finds
+    "@aster/net/http",
+]
 `
 	m, err := ParseManifest([]byte(src), "/proj")
 	if err != nil {
@@ -39,8 +43,12 @@ link = [
 	if m.Name != "myapp" {
 		t.Fatalf("Name = %q, want myapp", m.Name)
 	}
-	if len(m.AllowUnsafe) != 2 || m.AllowUnsafe[0] != "@aster/task" || m.AllowUnsafe[1] != "@aster/net" {
-		t.Fatalf("AllowUnsafe = %v", m.AllowUnsafe)
+	if want := []string{"@me/myapp", "@me/myapp/admin"}; !reflect.DeepEqual(m.Restricted, want) {
+		t.Fatalf("Restricted = %q", m.Restricted)
+	}
+	allow := map[string][]string{"@aster/task": {"unsafe"}, "@acme/runner": {"std/fs", "std/os", "@aster/net/http"}}
+	if !reflect.DeepEqual(m.Allow, allow) {
+		t.Fatalf("Allow = %q", m.Allow)
 	}
 	want := []CLibrary{
 		{Name: "sqlite3", MinVersion: "3.40"},
@@ -102,7 +110,15 @@ func TestParseManifestErrors(t *testing.T) {
 		{"version of a library in the package", `link = [{ name = "x >= 1", path = "native" }]`, "cannot have version limits"},
 		{"unknown link field", `link = [{ name = "x", header = ["x.h"] }]`, "unknown"},
 		{"duplicate link field", `link = [{ name = "x", name = "y", headers = ["x.h"] }]`, "duplicate"},
-		{"bad allow_unsafe", "allow_unsafe = [\"std/io\"]\n", "must start with '@'"},
+		{"allow for a package that is no dependency", "[allow]\n\"std/fs\" = [\"unsafe\"]\n", "must start with '@'"},
+		{"allow for a subpackage", "[allow]\n\"@a/b/c\" = [\"unsafe\"]\n", "invalid scoped dependency"},
+		{"allow without an array", "[allow]\n\"@a/b\" = \"unsafe\"\n", "array"},
+		{"allow for one dependency twice", "[allow]\n\"@a/b\" = [\"unsafe\"]\n\"@a/b\" = [\"std/fs\"]\n", "duplicate"},
+		{"allow a short name", "[allow]\n\"@a/b\" = [\"fs\"]\n", "not the path of a package"},
+		{"allow all of std", "[allow]\n\"@a/b\" = [\"std\"]\n", "not the path of a package"},
+		{"allow another spelling", "[allow]\n\"@a/b\" = [\"std/./fs\"]\n", "not the path of a package"},
+		{"restricted local package", "restricted = [\"app/util\"]\n", "not the path of a package"},
+		{"restricted unsafe", "restricted = [\"unsafe\"]\n", "not the path of a package"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -111,6 +127,28 @@ func TestParseManifestErrors(t *testing.T) {
 				t.Fatalf("want error containing %q, got %v", tc.want, err)
 			}
 		})
+	}
+}
+
+// An entry covers the package it names and those below it.
+func TestManifestAllows(t *testing.T) {
+	m := &Manifest{Allow: map[string][]string{"@a/b": {"std/fs", "@aster/net/http"}}}
+	for _, tc := range []struct {
+		dep, use string
+		want     bool
+	}{
+		{"@a/b", "std/fs", true},
+		{"@a/b", "std/fs/watch", true},
+		{"@a/b", "std/fsx", false},
+		{"@a/b", "std/os", false},
+		{"@a/b", Unsafe, false},
+		{"@a/b", "@aster/net/http", true},
+		{"@a/b", "@aster/net", false},
+		{"@a/c", "std/fs", false},
+	} {
+		if got := m.Allows(tc.dep, tc.use); got != tc.want {
+			t.Errorf("Allows(%q, %q) = %v, want %v", tc.dep, tc.use, got, tc.want)
+		}
 	}
 }
 

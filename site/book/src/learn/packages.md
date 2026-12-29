@@ -9,7 +9,7 @@ A longer program is easier to follow in parts. In Aster, a part is a *package*: 
 `aster init hello` creates a project folder with `aster.pkg` at its root. As a project grows, it usually looks like this:
 
     hello/
-      aster.pkg          # project root: name, dependencies, allow_unsafe, link
+      aster.pkg          # project root: name, dependencies, what they may use, link
       aster.lock         # checksums of fetched dependencies (from aster fetch)
       main.aster         # root package (runnable because it has fn main)
       main_test.aster    # tests for the root package

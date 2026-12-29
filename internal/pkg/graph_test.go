@@ -21,6 +21,7 @@ func TestSourceName(t *testing.T) {
 		}
 	}
 	const empty = "fn f() {}\n"
+	file("aster/std/aster.pkg", "")
 	file("aster/std/core/core.aster", empty)
 	file("aster/std/vec/vec.aster", empty)
 	file("project/aster.pkg", "[deps]\n\"@acme/near\" = { path = \"../near\" }\n")

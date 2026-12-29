@@ -39,7 +39,7 @@ func buildArchive(t *testing.T, dir, name, body string) {
 func bundleProject(t *testing.T, name string) string {
 	t.Helper()
 	root := writeProject(t, map[string]string{
-		"aster.pkg":                       "allow_unsafe = [\"@acme/" + name + "\"]\n[deps]\n\"@acme/" + name + "\" = { path = \"deps/" + name + "\" }\n",
+		"aster.pkg":                       "[allow]\n\"@acme/" + name + "\" = [\"unsafe\"]\n[deps]\n\"@acme/" + name + "\" = { path = \"deps/" + name + "\" }\n",
 		"deps/" + name + "/aster.pkg":     `link = [{ name = "greet", path = "native" }]`,
 		"deps/" + name + "/greet.h":       "int greet_add(int a, int b);\n",
 		"deps/" + name + "/" + "it.aster": "extern \"C\" fn greet_add(a: i32, b: i32) -> i32\npub fn add(a: i32, b: i32) -> i32 { unsafe { return greet_add(a, b) } }\n",
@@ -150,7 +150,7 @@ func TestBundledLibraryErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(manifest, []byte(strings.Replace(string(text), `"@acme/one"`, "", 1)), 0644); err != nil {
+	if err := os.WriteFile(manifest, []byte(strings.Replace(string(text), `["unsafe"]`, "[]", 1)), 0644); err != nil {
 		t.Fatal(err)
 	}
 	want(build(root), `contains the ready-built library "greet"`)
@@ -161,7 +161,7 @@ func TestBundledLibraryErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	for file, text := range map[string]string{
-		"aster.pkg":      "allow_unsafe = [\"@acme/one\", \"@acme/two\"]\n[deps]\n\"@acme/one\" = { path = \"deps/one\" }\n\"@acme/two\" = { path = \"deps/two\" }\n",
+		"aster.pkg":      "[allow]\n\"@acme/one\" = [\"unsafe\"]\n\"@acme/two\" = [\"unsafe\"]\n[deps]\n\"@acme/one\" = { path = \"deps/one\" }\n\"@acme/two\" = { path = \"deps/two\" }\n",
 		"app/main.aster": "import \"@acme/one\"\nimport \"@acme/two\"\nfn main() -> i32 { return one.add(1, 2) - two.add(1, 2) }\n",
 	} {
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(file)), []byte(text), 0644); err != nil {

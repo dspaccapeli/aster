@@ -23,7 +23,7 @@ aster init hello && cd hello
 aster run
 ```
 
-> **Pre-alpha (`v0.0.9`).** The compiler, standard library, package manager (`allow_unsafe` auditing), `aster test`, `aster lsp`, and [`@aster/task`](https://github.com/dspaccapeli/aster-task) / [`@aster/net`](https://github.com/dspaccapeli/aster-net) all work, but the language still changes between releases.
+> **Pre-alpha (`v0.0.9`).** The compiler, standard library, package manager (`[allow]` auditing), `aster test`, `aster lsp`, and [`@aster/task`](https://github.com/dspaccapeli/aster-task) / [`@aster/net`](https://github.com/dspaccapeli/aster-net) all work, but the language still changes between releases.
 
 ---
 
@@ -67,7 +67,7 @@ Generics compile once per package in dev builds (and specialize per type in `--r
 
 - **No derive boilerplate:** structs and enums get `Eq`, `Hash`, `Clone`, and `Display` automatically when their fields have them.
 - **Uncolored, race-free concurrency:** no `async`/`await` — inferred `Sendable`, channels, `Mutex`, `select`, OS threads (`std/thread`), and opt-in Go-style tasks (`@aster/task`).
-- **Auditable packages (`allow_unsafe`):** declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts; any external dependency using `unsafe`, `.c` files, or `link` must be approved in your root `aster.pkg`.
+- **Auditable packages (`[allow]`):** declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts; what a dependency uses of `unsafe`, C, files (`std/fs`) and other programs (`std/os`) must be approved in your root `aster.pkg`: `"@dave/runner" = ["std/fs", "std/os"]`.
 - **Header-checked C / Rust / Zig interop:** companion `.c`/`.h` files, system libraries (`link = ["sqlite3"]`), or bundled static libraries — `extern "C"` signatures are checked against the C headers at build time.
 - **Built-in property testing & LSP:** process-isolated `@test` runs with shrinking `test.check` in `std/test`, plus `aster lsp` and the full `std/` + runtime embedded in a single binary.
 
