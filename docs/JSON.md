@@ -88,7 +88,7 @@ Every result has `ok` and `diagnostics`. Diagnostics are sorted by file, line, c
 | `todo` | A placeholder still needs an implementation. It is a warning in development and an error in release builds |
 | `import` | A package is not found or not fetched, or packages import each other in a circle |
 | `manifest` | `aster.pkg` or `aster.lock` cannot be read |
-| `capability-not-allowed` | A dependency uses `unsafe`, `std/fs`, or `std/os` without being listed in `allow_unsafe`, `allow_fs`, or `allow_os` |
+| `capability-not-allowed` | A dependency uses `unsafe` or a restricted package, such as `std/fs`, and `[allow]` in `aster.pkg` does not list that. A note has the line to add |
 | `c-compiler` | The C compiler fails. The message has what it says |
 | `linker` | The linker fails, likewise |
 | `other` | Anything else, such as a file that does not exist |

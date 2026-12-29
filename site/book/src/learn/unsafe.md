@@ -95,4 +95,4 @@ aster test --sanitizer=undefined    # things that C leaves open
 aster test --sanitizer=thread       # two threads in the same memory
 ```
 
-A package with `unsafe` code has to be named in `allow_unsafe` by [everyone who uses it](dependencies.md#allow_unsafe). So if you can do without, your package is easier to trust.
+A package with `unsafe` code has to be allowed to use it by [everyone who depends on it](dependencies.md#what-a-dependency-may-use). So if you can do without, your package is easier to trust.

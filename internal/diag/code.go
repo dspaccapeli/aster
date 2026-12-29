@@ -45,7 +45,8 @@ const (
 	UnusedVariable Code = "unused-variable"
 	Todo           Code = "todo"
 
-	// What goes wrong around the source files. These have no position, except for an import that is not found.
+	// What goes wrong around the source files. These have no position, except for an import that is not found and a capability
+	// that is not allowed.
 	Import               Code = "import"
 	Manifest             Code = "manifest"
 	CapabilityNotAllowed Code = "capability-not-allowed"

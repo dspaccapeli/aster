@@ -128,7 +128,7 @@ func panicProject(t *testing.T, cache string) string {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(tar) }))
 	defer srv.Close()
 	project := writeProject(t, map[string]string{
-		"aster.pkg":      fmt.Sprintf("allow_unsafe = [\"@acme/lib\"]\n[deps]\n\"@acme/lib\" = { url = \"%s/lib.tar.gz\" }\n", srv.URL),
+		"aster.pkg":      fmt.Sprintf("[allow]\n\"@acme/lib\" = [\"unsafe\"]\n[deps]\n\"@acme/lib\" = { url = \"%s/lib.tar.gz\" }\n", srv.URL),
 		"app/main.aster": panicProgram,
 	})
 	if _, err := pkg.Fetch(project, cache); err != nil {
@@ -521,7 +521,7 @@ func TestLockedCodeFindsHeadersFromWorkingDirectory(t *testing.T) {
 	defer srv.Close()
 	cache := t.TempDir()
 	project := writeProject(t, map[string]string{
-		"aster.pkg":                  fmt.Sprintf("allow_unsafe = [\"@acme/lib\"]\n[deps]\n\"@acme/lib\" = { url = \"%s/lib.tar.gz\" }\n", srv.URL),
+		"aster.pkg":                  fmt.Sprintf("[allow]\n\"@acme/lib\" = [\"unsafe\"]\n[deps]\n\"@acme/lib\" = { url = \"%s/lib.tar.gz\" }\n", srv.URL),
 		"app/main.aster":             "import \"@acme/lib\"\nfn main() -> i32 { return lib.value() - 7 }\n",
 		"native/include/installed.h": "#define INSTALLED 7\n",
 	})

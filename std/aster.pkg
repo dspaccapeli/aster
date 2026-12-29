@@ -1,0 +1,2 @@
+# Packages that reach outside the program. A dependency may import them only if [allow] in the aster.pkg of the project says so.
+restricted = ["std/fs", "std/os"]

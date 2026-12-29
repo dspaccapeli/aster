@@ -6,10 +6,12 @@ The file `aster.pkg` in your project's folder names the project and the packages
 
 ```toml
 name = "hello"
-allow_unsafe = ["@aster/task"]
 
 [deps]
 "@aster/task" = { git = "https://github.com/dspaccapeli/aster-task.git", tag = "v0.0.4" }
+
+[allow]
+"@aster/task" = ["unsafe"]
 ```
 
 Then fetch it:
@@ -31,11 +33,25 @@ From now on, `import "@aster/task"` makes the package available as `task`, like 
 - `fetch` also writes `aster.lock`, with a checksum of each remote package. Commit it together with `aster.pkg`. If someone changes what is behind the tag, the next `fetch` stops with an error instead of giving you the new code.
 - `aster vendor` copies the packages to the folder `vendor/`. Do this if you want to have them in your own repository.
 
-## `allow_unsafe`
+## What a dependency may use
 
-Aster's rules make most mistakes with memory impossible. A package that calls C, or that has `unsafe` code, can step outside these rules, so you have to name it in `allow_unsafe`. Likewise, a package that imports `std/fs` must be listed in `allow_fs`, and one that imports `std/os` must be listed in `allow_os`. That goes for the packages that your dependencies use as well.
+Most packages only compute something. Those that do more need your permission, one line for each under `[allow]`:
 
-Each list is checked on its own: `allow_unsafe` does not silently grant `allow_fs` or `allow_os` (though C and `unsafe` code can still call the OS directly). Together, these lists show which code you trust and with what. If a package that formats dates suddenly has to be on one of them, ask why.
+```toml
+[allow]
+"@aster/task"  = ["unsafe"]
+"@dave/runner" = ["std/fs", "std/os"]
+```
+
+| Entry | The package |
+| :--- | :--- |
+| `"unsafe"` | has `unsafe` code or calls C, so Aster's rules about memory don't cover all of it |
+| `"std/fs"` | works with files |
+| `"std/os"` | starts other programs, or reads the environment |
+
+You don't have to know this beforehand. If something is missing, the build stops, shows where the package uses it, and gives you the line to add. That goes for the packages that your dependencies use as well. If a package that formats dates suddenly needs a line, ask why.
+
+`[allow]` is about what a package does itself. One that may work with files can do so for another that may not, and one with `"unsafe"` or `"std/os"` can do anything that your program can. So give those to packages that you trust.
 
 ## Where to find packages
 
@@ -49,3 +65,12 @@ There is no central list of packages yet. These two are made together with Aster
 Before you add a package, look at the [standard library](../reference/std.md). Files, JSON, time and running programs are already there.
 
 To share a package of your own, put an `aster.pkg` at the root of a git repository, place your library's `.aster` files at the root (and in subfolders for any subpackages), and add a git tag.
+
+If your package reaches outside the program, for example over the network, say so in its `aster.pkg`:
+
+```toml
+name = "@you/http"
+restricted = ["@you/http"]
+```
+
+Then other packages need `"@you/http"` under `[allow]` to import it. Leave it out for everything else, so that these lists stay short.

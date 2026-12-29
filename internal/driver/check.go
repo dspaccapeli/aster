@@ -54,17 +54,15 @@ type packageCheckKey struct{ path, dir, files, imports string }
 
 // packageCheck is what is kept of a checked package. Its syntax tree is not.
 type packageCheck struct {
-	id           int
-	iface        *pkg.Interface
-	usesUnsafe   bool
-	unsafeReason string
-	warnings     []diag.Message
-	err          error
+	id         int
+	iface      *pkg.Interface
+	usesUnsafe bool
+	warnings   []diag.Message
+	err        error
 }
 
 // checkAll checks packages listed dependencies first, up to the first one with errors. It returns that one with them.
 func (c packageChecks) checkAll(pkgs []*pkg.Package, manifest *pkg.Manifest, warn func(diag.Message)) (*pkg.Package, error) {
-	allowed := newAllowedCapabilities(manifest)
 	ifaces := make(map[string]*pkg.Interface)
 	ids := make(map[string]int)
 	for _, p := range pkgs {
@@ -82,15 +80,14 @@ func (c packageChecks) checkAll(pkgs []*pkg.Package, manifest *pkg.Manifest, war
 			} else if cp, err := checkPackage(p, src, ifaces); err != nil {
 				done.err = err
 			} else {
-				done.iface, done.warnings = cp.iface, cp.warnings
-				done.usesUnsafe, done.unsafeReason = cp.usesUnsafe, cp.unsafeReason
+				done.iface, done.warnings, done.usesUnsafe = cp.iface, cp.warnings, cp.usesUnsafe
 			}
 		}
 		if done.err != nil {
 			return p, done.err
 		}
-		if err := checkCapabilities(p, done.usesUnsafe, done.unsafeReason, allowed); err != nil {
-			return p, err
+		if !allowed(p, done.usesUnsafe, manifest) {
+			return p, notAllowedError(pkgs, manifest)
 		}
 		reportWarnings(warn, p, done.warnings)
 		ifaces[p.ImportPath], ids[p.ImportPath] = done.iface, done.id
@@ -265,12 +262,11 @@ func blankLeadingImports(filename string, src []byte) []byte {
 
 // checkedPackage is a package that has passed every check and is ready for code generation.
 type checkedPackage struct {
-	checked      *types.CheckedFile
-	drops        *borrow.DropPlan
-	iface        *pkg.Interface
-	usesUnsafe   bool
-	unsafeReason string
-	warnings     []diag.Message
+	checked    *types.CheckedFile
+	drops      *borrow.DropPlan
+	iface      *pkg.Interface
+	usesUnsafe bool
+	warnings   []diag.Message
 }
 
 // checkPackage parses, type-checks and borrow-checks a package against the interfaces of its imports, which
@@ -282,7 +278,6 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	if diags.HasErrors() {
 		return nil, diags.Err(src.fs)
 	}
-	usesUnsafe, unsafeReason := detectUnsafe(p, astFile, src.fs)
 
 	imports := make(map[string]*pkg.Interface, len(p.Imports))
 	for _, dep := range p.Imports {
@@ -307,12 +302,11 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 	iface := types.BuildInterface(p.ImportPath, checked, src.fs)
 	setDeps(iface, ifaces)
 	return &checkedPackage{
-		checked:      checked,
-		drops:        drops,
-		iface:        iface,
-		usesUnsafe:   usesUnsafe,
-		unsafeReason: unsafeReason,
-		warnings:     diags.Messages(src.fs, diag.SeverityWarning),
+		checked:    checked,
+		drops:      drops,
+		iface:      iface,
+		usesUnsafe: usesUnsafe(p, astFile),
+		warnings:   diags.Messages(src.fs, diag.SeverityWarning),
 	}, nil
 }
 

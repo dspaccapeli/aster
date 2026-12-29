@@ -84,7 +84,6 @@ type pkgMeta struct {
 	IsMain         bool              `json:"is_main,omitempty"`
 	IsTest         bool              `json:"is_test,omitempty"`
 	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
-	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
 	Warnings       []diag.Message    `json:"warnings,omitempty"`
 	CInputs        *cInputs          `json:"c_inputs,omitempty"`
 }
@@ -381,7 +380,6 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	if opts.Release {
 		tracer = ""
 	}
-	allowed := newAllowedCapabilities(manifest)
 	libs := make(cLibs)
 	ifaces := make(map[string]*pkg.Interface)
 	ifaceHashes := make(map[string]string)
@@ -482,8 +480,8 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			maps.Equal(meta.DepIfaceHashes, depHashes) &&
 			meta.CInputs.unchanged(toolchainSrc.found) &&
 			allObjsExist && fileExists(ifacePath) && fileExists(headerPath) {
-			if err := checkCapabilities(p, meta.UsesUnsafe, meta.UnsafeReason, allowed); err != nil {
-				return nil, err
+			if !allowed(p, meta.UsesUnsafe, manifest) {
+				return nil, notAllowedError(pkgs, manifest)
 			}
 			ifaceBytes, err := os.ReadFile(ifacePath)
 			if err == nil {
@@ -508,8 +506,8 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			ifaces[p.ImportPath] = cp.iface
 			return nil, rejectReleaseTodos(releaseTodoMessages(cp.checked, src.fs), pkgs[i+1:], ifaces)
 		}
-		if err := checkCapabilities(p, cp.usesUnsafe, cp.unsafeReason, allowed); err != nil {
-			return nil, err
+		if !allowed(p, cp.usesUnsafe, manifest) {
+			return nil, notAllowedError(pkgs, manifest)
 		}
 		reportWarnings(opts.Warn, p, cp.warnings)
 
@@ -592,7 +590,6 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			IsMain:         isMain,
 			IsTest:         isMain && opts.TestMode,
 			UsesUnsafe:     cp.usesUnsafe,
-			UnsafeReason:   cp.unsafeReason,
 		}
 		if p.SourceBase == "" {
 			meta.Warnings = cp.warnings

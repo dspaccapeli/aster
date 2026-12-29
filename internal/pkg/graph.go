@@ -3,9 +3,11 @@ package pkg
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -42,6 +44,9 @@ type Package struct {
 	// and ManifestDir is where that aster.pkg is.
 	Link        []CLibrary
 	ManifestDir string
+	// Restricted has the imports of an external package that need the project's approval, each with the entry of `restricted`
+	// it falls under. That entry is in the aster.pkg of std or of the dependency that the import leads to.
+	Restricted map[string]string
 }
 
 // SourceName is what a panic calls one of the package's files. It does not depend on where the project, the dependency or
@@ -108,6 +113,21 @@ func isDir(path string) bool {
 	return err == nil && info.IsDir()
 }
 
+// hasPackageDir reports whether sub, a path with slashes, is a directory below base, or "" for base itself. It has to be
+// spelled as on disk: macOS finds std/fs as std/FS too, which would be another package, and not one in `restricted`.
+func hasPackageDir(base, sub string) bool {
+	if sub != "" {
+		for _, name := range strings.Split(sub, "/") {
+			entries, err := os.ReadDir(base)
+			if err != nil || !slices.ContainsFunc(entries, func(e fs.DirEntry) bool { return e.Name() == name }) {
+				return false
+			}
+			base = filepath.Join(base, name)
+		}
+	}
+	return isDir(base)
+}
+
 // DiscoverWithOptions resolves the package DAG using 3-way resolution:
 //  1. std/<name> -> compiler-shipped standard library
 //  2. @<org>/<name>[/<subpkg>] -> vendor/, aster.pkg path dep, or locked global cache
@@ -121,7 +141,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	type resolved struct {
 		dir       string
 		depName   string
-		depRoot   string // the dependency's own root, which may hold its aster.pkg
+		depRoot   string // the root of std, or the dependency's own, which may hold its aster.pkg
 		immutable bool
 	}
 
@@ -140,7 +160,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			vendorBase := filepath.Join(opts.Manifest.Dir, "vendor", filepath.FromSlash(depName))
 			if isDir(vendorBase) {
 				cand := filepath.Join(vendorBase, subRel)
-				if isDir(cand) {
+				if hasPackageDir(vendorBase, subPath) {
 					return resolved{dir: cand, depName: depName, depRoot: vendorBase, immutable: false}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in vendored %s (looked in %s)", impPath, depName, cand)
@@ -157,7 +177,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 				base = filepath.Clean(base)
 				depDirs[depName] = base
 				cand := filepath.Join(base, subRel)
-				if isDir(cand) {
+				if hasPackageDir(base, subPath) {
 					return resolved{dir: cand, depName: depName, depRoot: base, immutable: false}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
@@ -167,7 +187,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		// 3. Check transitive path dependencies from already-resolved path deps.
 		if base, ok := depDirs[depName]; ok {
 			cand := filepath.Join(base, subRel)
-			if isDir(cand) {
+			if hasPackageDir(base, subPath) {
 				return resolved{dir: cand, depName: depName, depRoot: base, immutable: false}, nil
 			}
 			return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, cand)
@@ -191,7 +211,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 					return resolved{}, fmt.Errorf("dependency %q is locked (sha256 %s) but not in the local cache; run \"aster fetch\"", depName, locked.SHA256[:min(12, len(locked.SHA256))])
 				}
 				cand := filepath.Join(base, subRel)
-				if isDir(cand) {
+				if hasPackageDir(base, subPath) {
 					return resolved{dir: cand, depName: depName, depRoot: base, immutable: true}, nil
 				}
 				return resolved{}, fmt.Errorf("package %q not found in %s (looked in %s)", impPath, depName, cand)
@@ -226,36 +246,49 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		}
 	}
 
-	manifests := make(map[string]*Manifest) // one manifest per dependency, shared by its packages
+	// The manifests of std and the dependencies, shared by their packages. One directory can be a dependency under two names.
+	type manifestKey struct{ depName, depRoot string }
+	manifests := make(map[manifestKey]*Manifest)
 	manifestOf := func(res resolved) (*Manifest, error) {
 		if res.depRoot == "" {
-			if res.immutable || opts.Manifest == nil {
-				return &Manifest{}, nil // std/*, or no project
+			if opts.Manifest == nil {
+				return &Manifest{}, nil // no project
 			}
 			return opts.Manifest, nil
 		}
-		if m := manifests[res.depRoot]; m != nil {
+		key := manifestKey{res.depName, res.depRoot}
+		if m := manifests[key]; m != nil {
 			return m, nil
 		}
+		name, what := res.depName, fmt.Sprintf("dependency %q", res.depName)
+		if name == "" {
+			name, what = "std", "the standard library"
+		}
 		m, err := LoadManifest(res.depRoot)
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, os.ErrNotExist) && res.depName != "" {
 			m = &Manifest{}
 		} else if err != nil {
-			return nil, fmt.Errorf("dependency %q: %w", res.depName, err)
+			return nil, fmt.Errorf("%s: %w", what, err) // also if std has none, since it says what is restricted
+		}
+		for _, entry := range m.Restricted {
+			// An entry that leads nowhere would restrict nothing, so it is an error, not only useless.
+			sub, below := strings.CutPrefix(entry, name+"/")
+			if entry != name && !below || below && !hasPackageDir(res.depRoot, sub) {
+				return nil, fmt.Errorf("%s: %s: restricted: it has no package %q", what, ManifestFile, entry)
+			}
 		}
 		if depDirs[res.depName] == res.depRoot {
 			registerPathDeps(m)
 		}
-		manifests[res.depRoot] = m
+		manifests[key] = m
 		return m, nil
 	}
 
 	resolveDir := func(impPath string) (resolved, error) {
 		if strings.HasPrefix(impPath, "std/") && opts.StdDir != "" {
 			sub := strings.TrimPrefix(impPath, "std/")
-			cand := filepath.Join(opts.StdDir, filepath.FromSlash(sub))
-			if isDir(cand) {
-				return resolved{dir: cand, immutable: true}, nil
+			if hasPackageDir(opts.StdDir, sub) {
+				return resolved{dir: filepath.Join(opts.StdDir, filepath.FromSlash(sub)), depRoot: opts.StdDir, immutable: true}, nil
 			}
 		}
 		if strings.HasPrefix(impPath, "@") {
@@ -294,6 +327,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		return opts.RootDir, ""
 	}
 
+	restrictedBy := make(map[string]string) // import path -> the entry of `restricted` it falls under
 	var visit func(impPath string) error
 	visit = func(impPath string) (err error) {
 		switch state[impPath] {
@@ -367,6 +401,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		if err != nil {
 			return err
 		}
+		restrictedBy[impPath] = coveredBy(manifest.Restricted, impPath)
 		impSet := make(map[string]bool)
 		var imports []string
 		for _, fpath := range files {
@@ -384,8 +419,17 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			for _, ref := range refs {
 				imp := ref.Path
 				if !impSet[imp] {
-					if _, err := resolveDir(imp); err != nil && state[imp] == 0 && imp != opts.EntryPkg {
+					// One package has one path, or it would be compiled twice, and [allow] would know it by one of them only.
+					if !fs.ValidPath(imp) {
+						return ref.errorf("invalid import path %q: it has an empty, \".\" or \"..\" part", imp)
+					}
+					target, err := resolveDir(imp)
+					if err != nil && state[imp] == 0 && imp != opts.EntryPkg {
 						return ref.errorf("%v", err)
+					}
+					// A path into the project can lead back to the dependency's own files, as part of the project then.
+					if res.depName != "" && target.depRoot == "" {
+						return ref.errorf("dependency %q cannot import %q from the project, only packages of std and \"@org/pkg\" ones", res.depName, imp)
 					}
 					impSet[imp] = true
 					imports = append(imports, imp)
@@ -426,6 +470,12 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 			if !pkgs[dep].Immutable {
 				p.Immutable = false
+			}
+			if entry := restrictedBy[dep]; entry != "" && p.DepName != "" && p.DepName != pkgs[dep].DepName {
+				if p.Restricted == nil {
+					p.Restricted = make(map[string]string)
+				}
+				p.Restricted[dep] = entry
 			}
 		}
 

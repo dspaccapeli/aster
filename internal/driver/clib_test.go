@@ -227,7 +227,7 @@ fn main() -> i32 {
 }
 
 // A dependency's own aster.pkg names what it links. The project only has to allow it.
-func TestLinkFromDependencyNeedsAllowUnsafe(t *testing.T) {
+func TestLinkFromDependencyNeedsAllow(t *testing.T) {
 	installCLib(t)
 	project := func(allow string) string {
 		return writeProject(t, map[string]string{
@@ -247,9 +247,9 @@ fn main() -> i32 {
 	}
 	err := driver.CheckProject(project(""), "app", packageOptions(t))
 	if err == nil || !strings.Contains(err.Error(), `links C library "greet-1"`) {
-		t.Fatalf("want an allow_unsafe error naming the library, got %v", err)
+		t.Fatalf("want an [allow] error naming the library, got %v", err)
 	}
-	if out := buildAndRunLinked(t, project("allow_unsafe = [\"@acme/greet\"]\n")); out != "42\n" {
+	if out := buildAndRunLinked(t, project("[allow]\n\"@acme/greet\" = [\"unsafe\"]\n")); out != "42\n" {
 		t.Fatalf("got %q, want 42", out)
 	}
 }

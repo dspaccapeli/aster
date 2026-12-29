@@ -2,101 +2,194 @@ package driver
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strings"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
+	"aster-lang/internal/lexer"
+	"aster-lang/internal/parser"
 	"aster-lang/internal/pkg"
 )
 
-// detectUnsafe reports whether package p uses any unsafe capability (ready-built libraries, companion .c files, linked C libraries,
-// extern "C" declarations, unsafe impl, unsafe fn, or unsafe blocks) and returns a human-readable reason.
-func detectUnsafe(p *pkg.Package, astFile *ast.File, fs *diag.FileSet) (bool, string) {
+// An external package may use `unsafe` (pkg.Unsafe) and import restricted packages only if [allow] in the project's aster.pkg
+// says so. Which packages are restricted is up to the aster.pkg of std and of each dependency; the compiler names none.
+
+// allowed reports whether [allow] covers all that a package uses. It is asked for each package of a build, also for one that
+// the cache has, so it reads no files. notAllowedError says what is missing.
+func allowed(p *pkg.Package, usesUnsafe bool, manifest *pkg.Manifest) bool {
+	if p.DepName == "" {
+		return true
+	}
+	if usesUnsafe && !manifest.Allows(p.DepName, pkg.Unsafe) {
+		return false
+	}
+	for imp := range p.Restricted {
+		if !manifest.Allows(p.DepName, imp) {
+			return false
+		}
+	}
+	return true
+}
+
+// usesUnsafe reports whether a package needs pkg.Unsafe.
+func usesUnsafe(p *pkg.Package, astFile *ast.File) bool {
+	native, _ := findNative(p)
+	code, _ := findUnsafe(astFile)
+	return native != "" || code != ""
+}
+
+// findNative says what a package has that is not written in Aster, and names the file to look at. It returns "" for nothing.
+func findNative(p *pkg.Package) (what, file string) {
+	manifest := filepath.Join(p.ManifestDir, pkg.ManifestFile)
 	for _, lib := range p.Link { // first, since nobody can read what it does
 		if lib.Path != "" {
-			return true, fmt.Sprintf("contains the ready-built library %q", lib.Name)
+			return fmt.Sprintf("contains the ready-built library %q", lib.Name), manifest
 		}
 	}
 	if len(p.CFiles) > 0 {
-		return true, fmt.Sprintf("companion C file %s", filepath.Base(p.CFiles[0]))
+		return "companion C file " + filepath.Base(p.CFiles[0]), p.CFiles[0]
 	}
 	if len(p.Link) > 0 {
-		return true, fmt.Sprintf("links C library %q", p.Link[0].Name)
+		return fmt.Sprintf("links C library %q", p.Link[0].Name), manifest
 	}
-	if astFile == nil {
-		return false, ""
-	}
+	return "", ""
+}
+
+// findUnsafe says what in a package's source needs pkg.Unsafe, and where the first such thing is. It returns "" for nothing.
+func findUnsafe(astFile *ast.File) (what string, at diag.Span) {
 	for _, d := range astFile.Decls {
-		if d.Kind == ast.DeclExternFn {
-			return true, fmt.Sprintf("%s: extern %q declaration %q", formatPos(fs, d.Span), d.ABI, d.Name)
-		}
-		if d.Kind == ast.DeclImpl && d.Unsafe {
-			reason := ""
+		switch {
+		case d.Kind == ast.DeclExternFn:
+			return fmt.Sprintf("extern %q declaration %q", d.ABI, d.Name), d.Span
+		case d.Kind == ast.DeclImpl && d.Unsafe:
+			what := fmt.Sprintf("unsafe impl %s for %s", d.TraitName, d.Name)
 			for _, attr := range d.Attrs {
 				if attr.Name == "because" {
-					reason = fmt.Sprintf(", because %q", attr.Text)
+					what += fmt.Sprintf(", because %q", attr.Text)
 				}
 			}
-			return true, fmt.Sprintf("%s: unsafe impl %s for %s%s", formatPos(fs, d.Span), d.TraitName, d.Name, reason)
-		}
-		if d.Unsafe {
-			return true, fmt.Sprintf("%s: unsafe fn %q", formatPos(fs, d.Span), d.Name)
+			return what, d.Span
+		case d.Unsafe:
+			return fmt.Sprintf("unsafe fn %q", d.Name), d.Span
 		}
 	}
 	for _, s := range astFile.Stmts {
 		if s.Unsafe {
-			return true, fmt.Sprintf("%s: unsafe block", formatPos(fs, s.Span))
+			return "unsafe block", s.Span
 		}
 	}
-	return false, ""
+	return "", diag.Span{}
 }
 
-func formatPos(fs *diag.FileSet, span diag.Span) string {
-	if fs == nil {
-		return "<unknown>"
-	}
-	pos := fs.Position(span)
-	return fmt.Sprintf("%s:%d:%d", filepath.Base(pos.File), pos.Line, pos.Col)
+// capabilityUse is the first place where a dependency uses something that [allow] does not list for it.
+type capabilityUse struct {
+	name string // as [allow] would call it: pkg.Unsafe, or the entry of `restricted`
+	what string // what needs pkg.Unsafe
+	at   diag.Span
 }
 
-type allowedCapabilities struct {
-	unsafe map[string]bool
-	fs     map[string]bool
-	os     map[string]bool
-}
-
-func newAllowedCapabilities(manifest *pkg.Manifest) allowedCapabilities {
-	return allowedCapabilities{
-		unsafe: manifest.AllowUnsafeSet(),
-		fs:     manifest.AllowFSSet(),
-		os:     manifest.AllowOSSet(),
+// findNotAllowed finds the uses in an external package that [allow] does not cover, and adds the files that it reads to fs. In a
+// file with syntax errors it may miss some. Those errors come up once what it did find is allowed.
+func findNotAllowed(p *pkg.Package, manifest *pkg.Manifest, fs *diag.FileSet) ([]capabilityUse, error) {
+	var uses []capabilityUse
+	checkUnsafe := !manifest.Allows(p.DepName, pkg.Unsafe)
+	if what, file := findNative(p); what != "" && checkUnsafe {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			return nil, err
+		}
+		at := diag.Span{File: fs.AddFile(file, src).ID, End: 1}
+		if link := linkLine.FindSubmatchIndex(src); link != nil && filepath.Base(file) == pkg.ManifestFile {
+			at.Start, at.End = link[2], link[3]
+		}
+		uses = append(uses, capabilityUse{pkg.Unsafe, what, at})
 	}
-}
-
-// checkCapabilities verifies that an external dependency using unsafe or restricted stdlib
-// capabilities (std/fs, std/os) is explicitly listed in the root aster.pkg allow lists
-// (dependency-level "@org/pkg" covers subpackages too).
-func checkCapabilities(p *pkg.Package, usesUnsafe bool, reason string, allowed allowedCapabilities) error {
-	if p.DepName == "" {
-		return nil
-	}
-	if usesUnsafe && !allowed.unsafe[p.DepName] {
-		return diag.WithCode(diag.CapabilityNotAllowed, fmt.Errorf("external package %q (from %s) uses unsafe (%s), which is not allowed; add %q to allow_unsafe in %s",
-			p.ImportPath, p.DepName, reason, p.DepName, pkg.ManifestFile))
-	}
-	for _, cap := range []struct {
-		imp     string
-		key     string
-		allowed map[string]bool
-	}{
-		{"std/fs", "allow_fs", allowed.fs},
-		{"std/os", "allow_os", allowed.os},
-	} {
-		if slices.Contains(p.Imports, cap.imp) && !cap.allowed[p.DepName] {
-			return diag.WithCode(diag.CapabilityNotAllowed, fmt.Errorf("external package %q (from %s) imports %q, which is not allowed; add %q to %s in %s",
-				p.ImportPath, p.DepName, cap.imp, p.DepName, cap.key, pkg.ManifestFile))
+	for _, path := range p.Files {
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		file, ignored := fs.AddFile(path, src), &diag.Bag{}
+		astFile := parser.Parse(file.ID, lexer.Scan(file, ignored), ignored)
+		for _, imp := range astFile.Imports {
+			if entry := p.Restricted[imp.Path]; entry != "" && !manifest.Allows(p.DepName, imp.Path) {
+				uses = append(uses, capabilityUse{entry, "", imp.Span})
+			}
+		}
+		if what, at := findUnsafe(astFile); what != "" && checkUnsafe {
+			uses = append(uses, capabilityUse{pkg.Unsafe, what, at})
 		}
 	}
-	return nil
+	return uses, nil
+}
+
+// linkLine finds where an aster.pkg names C libraries.
+var linkLine = regexp.MustCompile(`(?m)^[ \t]*(link)[ \t]*=`)
+
+// notAllowedError says what the external packages among pkgs use that [allow] does not cover: one error per dependency, with the
+// line that would allow all of it.
+func notAllowedError(pkgs []*pkg.Package, manifest *pkg.Manifest) error {
+	fs := diag.NewFileSet()
+	missing := make(map[string][]capabilityUse)
+	for _, p := range pkgs {
+		if p.DepName == "" {
+			continue
+		}
+		uses, err := findNotAllowed(p, manifest, fs)
+		if err != nil {
+			return err
+		}
+		for _, u := range uses {
+			if !slices.ContainsFunc(missing[p.DepName], func(m capabilityUse) bool { return m.name == u.name }) {
+				missing[p.DepName] = append(missing[p.DepName], u)
+			}
+		}
+	}
+	diags := &diag.Bag{Stage: diag.CapabilityNotAllowed}
+	for depName, uses := range missing {
+		slices.SortFunc(uses, func(a, b capabilityUse) int { return compareCapabilities(a.name, b.name) })
+		names, list := make([]string, len(uses)), slices.Clone(manifest.Allow[depName])
+		for i, u := range uses {
+			names[i] = fmt.Sprintf("%q", u.name)
+			if u.what != "" {
+				names[i] += " (" + u.what + ")"
+			}
+			list = append(list, u.name)
+		}
+		slices.SortFunc(list, compareCapabilities)
+		d := diags.Add(uses[0].at, "%s does not allow %q to use %s", pkg.ManifestFile, depName, strings.Join(names, ", "))
+		for _, u := range uses[1:] {
+			d.Label(u.at, "%q is used here", u.name)
+		}
+		change := "add this line"
+		if _, has := manifest.Allow[depName]; has {
+			change = "change its line to this"
+		}
+		d.Note("if you trust it with that, %s under [allow] in %s:\n%s", change, pkg.ManifestFile, allowLine(depName, list))
+	}
+	return diags.Err(fs)
+}
+
+// compareCapabilities puts pkg.Unsafe before the names of packages.
+func compareCapabilities(a, b string) int {
+	if (a == pkg.Unsafe) != (b == pkg.Unsafe) {
+		if a == pkg.Unsafe {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
+// allowLine is a line of [allow].
+func allowLine(depName string, list []string) string {
+	quoted := make([]string, len(list))
+	for i, name := range list {
+		quoted[i] = fmt.Sprintf("%q", name)
+	}
+	return fmt.Sprintf("%q = [%s]", depName, strings.Join(quoted, ", "))
 }

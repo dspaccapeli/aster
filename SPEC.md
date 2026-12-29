@@ -1004,8 +1004,8 @@ unsafe impl<T> Sendable for Mutex<T> {}
 
 - It must be `unsafe` and give a reason. A wrong one makes a data race possible in safe code.
 - One that the compiler can work out itself is an error, so the ones that remain mean something.
-- Only the package that declares the type can make it. An external package needs `allow_unsafe` for it (§7.1), and the error
-  prints the reason.
+- Only the package that declares the type can make it. An external package needs `"unsafe"` under `[allow]` for it (§7.1), and
+  the error prints the reason.
 - It may ask for `Sendable` arguments, `unsafe impl<T: Sendable> Sendable for Own<T> {}`, and for nothing else.
 - Often none is needed: build on `Mutex`, `Atomic` or `core.Own<T>` (§3.6) instead of `Ptr<T>`.
 
@@ -1057,25 +1057,34 @@ A project's root may hold a declarative `aster.pkg` (D15). It names external pac
 
 ```toml
 name = "myapp"
-allow_unsafe = ["@carol/tasks"]
-allow_fs = ["@dave/config"]
-allow_os = ["@dave/runner"]
 
 [deps]
 "@alice/json"  = { url = "https://example.com/json-1.2.0.tar.gz" }
 "@bob/csv"     = { git = "https://example.com/csv.git", tag = "v1.0.0" }
 "@carol/tasks" = { git = "https://example.com/tasks.git", tag = "v0.3.0" }
+
+[allow]
+"@bob/csv"     = ["std/fs"]
+"@carol/tasks" = ["unsafe"]
 ```
 
-- An import is `std/<name>`, `@org/name` (or `@org/name/subpkg`), or a path relative to the project root.
+- An import is `std/<name>`, `@org/name` (or `@org/name/subpkg`), or a path relative to the project root. A path has no empty,
+  `.` or `..` part.
 - `aster fetch` downloads `git` and `url` dependencies and pins each by SHA-256 in `aster.lock`; `aster vendor` copies the locked
   sources into `vendor/`. The hash covers every file, and the target of every symlink. Aster drops anything named `.git`,
   `.aster-cache` or `.DS_Store`. `build` and `check` never use the network, and no dependency can run code during a build.
-- An external package, direct or indirect, is an error unless the **root** `aster.pkg` lists it in the matching allow list:
-  - `allow_unsafe` — uses `unsafe`, `extern "C"`, companion `.c` files, `link`, or `unsafe impl Sendable` (§6.3).
-  - `allow_fs` — imports `std/fs`.
-  - `allow_os` — imports `std/os`.
-  Each list is checked independently: listing a dependency in `allow_unsafe` does not grant `allow_fs` or `allow_os` (though `unsafe` and C code can still call the OS directly). Listing `"@org/name"` covers its subpackages as well.
+- An external package, direct or indirect, may use only what the **root** `aster.pkg` lists for it under `[allow]`. Anything else
+  is an error, which gives the line to add. An entry is one of:
+  - `"unsafe"`: `unsafe`, `extern "C"`, companion `.c` files, `link` and `unsafe impl Sendable` (§6.3).
+  - A restricted package that it imports, or one above it. `std/fs` and `std/os` are restricted, and so is any package that its
+    own project lists in `restricted`. All others need no entry. A line for `"@org/name"` is also about its subpackages.
+- `restricted = ["@org/name"]` names packages of this project that other projects' dependencies may import only if `[allow]`
+  there says so. An entry covers the packages below it. It is meant for packages that reach outside the program, to files,
+  other programs or the network, so that the lines under `[allow]` stay short and worth reading.
+- `[allow]` is about what a package's own code uses. It does not follow what goes through others: a package that may use
+  `std/fs` can offer files to one that may not. And one that has `"unsafe"`, or can start programs with `std/os`, can do what
+  the program can.
+- An external package can import `std` packages and `@org/name` ones, but none of the project by its path.
 - `link` names the C libraries that the project's packages call. A dependency names its libraries in its own `aster.pkg`.
   Programs that import it link them too. An entry can also specify the headers of an installed library (§7.2).
   - `link = ["sqlite3", "openssl"]` names installed libraries. Aster asks `pkg-config` how to compile the generated wrappers
@@ -1089,7 +1098,7 @@ allow_os = ["@dave/runner"]
     imports it need not have it or the language it is written in. `path` is a directory beside `aster.pkg` that holds a
     static library for each platform: `native/darwin-arm64/librx.a`, `native/linux-amd64/librx.a` and so on. The build fails
     on a platform that has none, and if two packages bring different libraries of one name. For a dependency,
-    `aster.lock` pins these files with the rest of its contents, and the `allow_unsafe` error says that it contains one. Such
+    `aster.lock` pins these files with the rest of its contents, and the error about `[allow]` says that it contains one. Such
     a library has no version limits and no `headers`: its header goes beside the `.aster` files.
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/` on Linux and
   `~/Library/Caches/aster/` on macOS (`$ASTER_CACHE_DIR` overrides it).
