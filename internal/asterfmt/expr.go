@@ -17,7 +17,7 @@ func (p *printer) formatBlock(s ast.Stmt) {
 		p.writeString("{}")
 		return
 	}
-	singleLine := len(s.Stmts) == 1 && p.file.Stmts[s.Stmts[0]].Kind != ast.StmtDecl && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
+	singleLine := len(s.Stmts) == 1 && !p.needsLines(p.file.Stmts[s.Stmts[0]]) && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
 	if singleLine {
 		p.writeString("{ ")
 		p.formatStmtInline(p.file.Stmts[s.Stmts[0]])
@@ -52,8 +52,20 @@ func (p *printer) formatBlock(s ast.Stmt) {
 	p.writeByte('}')
 }
 
+// needsLines reports whether s is a local function or type, which never shares a line with the braces around it.
+func (p *printer) needsLines(s ast.Stmt) bool {
+	return s.Kind == ast.StmtDecl && p.file.Decls[s.Decl].Kind != ast.DeclConstAssert
+}
+
 func (p *printer) formatStmtInline(s ast.Stmt) {
 	switch s.Kind {
+	case ast.StmtDecl: // as the only statement of a block on one line, or the body of a match arm
+		d := p.file.Decls[s.Decl]
+		for _, a := range d.Attrs {
+			p.formatAttr(a)
+			p.writeByte(' ')
+		}
+		p.formatDeclInline(d)
 	case ast.StmtBlock:
 		p.formatBlock(s)
 	case ast.StmtLet:

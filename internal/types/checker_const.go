@@ -66,19 +66,20 @@ func (c *Checker) evalConst(d ast.Decl) *Constant {
 	return c.evalConstExpr("a constant", d.Name, d.Value, want, d.Span)
 }
 
+// checkConstAssert reports the compile-time assertion d if its condition is false. The message is checked in any case, so
+// that a wrong one does not wait for the day the condition fails.
 func (c *Checker) checkConstAssert(d ast.Decl) {
-	span := c.file.Exprs[d.Value].Span
-	k := c.evalConstExpr("a compile-time assertion condition", "", d.Value, Bool, span)
-	if k == nil || k.Value.Bool {
-		return
-	}
-	message := "compile-time assertion failed"
+	condition := c.evalConstExpr("a compile-time assertion condition", "", d.Value, Bool, c.file.Exprs[d.Value].Span)
+	text := "compile-time assertion failed"
 	if d.Message != ast.NoExpr {
-		if detail := c.file.Exprs[d.Message].Text; detail != "" {
-			message += ": " + detail
+		message := c.evalConstExpr("a compile-time assertion message", "", d.Message, Str, c.file.Exprs[d.Message].Span)
+		if message != nil && message.Value.Str != "" {
+			text += ": " + message.Value.Str
 		}
 	}
-	c.diags.Add(d.Span, "%s", message).WithCode(diag.ConstAssertFailed)
+	if condition != nil && !condition.Value.Bool {
+		c.diags.Add(d.Span, "%s", text).WithCode(diag.ConstAssertFailed)
+	}
 }
 
 // evalDefaults evaluates the default values of the fields of struct declaration d. They follow the rules of constants, so
@@ -302,8 +303,17 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 		return integer(x.Int)
 
 	case ast.ExprBinary:
-		a, b := c.eval(e.LHS), c.eval(e.RHS)
-		if a == nil || b == nil {
+		a := c.eval(e.LHS)
+		if a == nil {
+			return nil
+		}
+		// As at run time, the right side does not count once the left one decides: `N > 0 && N - 1 < M` is false for a
+		// usize N of 0, not an error about -1.
+		if e.Op == lexer.AndAnd && !a.Bool || e.Op == lexer.OrOr && a.Bool {
+			return a
+		}
+		b := c.eval(e.RHS)
+		if b == nil {
 			return nil
 		}
 		opT := c.checked.ExprTypes[e.LHS]
@@ -332,10 +342,8 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 			return 0
 		}
 		switch {
-		case e.Op == lexer.AndAnd:
-			return &pkg.ConstValue{Bool: a.Bool && b.Bool}
-		case e.Op == lexer.OrOr:
-			return &pkg.ConstValue{Bool: a.Bool || b.Bool}
+		case e.Op == lexer.AndAnd || e.Op == lexer.OrOr:
+			return b
 		case opT == Bool:
 			return cmp(number(a.Bool) - number(b.Bool))
 		case opT == Str:

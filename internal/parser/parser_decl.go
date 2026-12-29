@@ -54,12 +54,6 @@ func (p *Parser) parseConstDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	if !ok {
 		return ast.NoDecl
 	}
-	if nameTok.Text == "assert" && p.accept(lexer.LParen) {
-		if pub {
-			p.diags.Add(start, "a compile-time assertion cannot be pub")
-		}
-		return p.parseConstAssert(start)
-	}
 	typ := ast.NoType
 	if p.accept(lexer.Colon) {
 		typ = p.parseType()
@@ -81,19 +75,33 @@ func (p *Parser) parseConstDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	})
 }
 
-// parseConstAssert parses the arguments after the opening parenthesis.
-func (p *Parser) parseConstAssert(start diag.Span) ast.DeclID {
+// atConstAssert reports whether `const assert(` comes next. Anywhere else assert is an ordinary name, also in
+// `const assert = 1`.
+func (p *Parser) atConstAssert() bool {
+	name := p.peek(1)
+	return p.cur().Kind == lexer.KwConst && name.Kind == lexer.Ident && name.Text == "assert" && p.peek(2).Kind == lexer.LParen
+}
+
+// parseConstAssert parses `const assert(condition)` or `const assert(condition, message)`, in a package or a function.
+func (p *Parser) parseConstAssert(pub bool, attrs []ast.Attr) ast.DeclID {
+	start := p.advance().Span // 'const'
+	p.advance()               // 'assert'
+	p.advance()               // '('
+	if len(attrs) > 0 {
+		p.diags.Add(attrs[0].Span, "attributes are not supported on compile-time assertions")
+	}
+	if pub {
+		p.diags.Add(start, "a compile-time assertion cannot be pub")
+	}
 	condition := p.parseExpr(0)
 	if condition == ast.NoExpr {
 		return ast.NoDecl
 	}
 	message := ast.NoExpr
 	if p.accept(lexer.Comma) && p.cur().Kind != lexer.RParen {
-		tok, ok := p.expect(lexer.StrLit)
-		if !ok {
+		if message = p.parseExpr(0); message == ast.NoExpr {
 			return ast.NoDecl
 		}
-		message = p.file.AddExpr(ast.Expr{Kind: ast.ExprStrLit, Span: tok.Span, Text: tok.Text})
 		p.accept(lexer.Comma)
 	}
 	end, ok := p.expect(lexer.RParen)
