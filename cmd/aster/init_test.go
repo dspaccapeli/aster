@@ -43,8 +43,8 @@ func TestInitProjectWorkflow(t *testing.T) {
 				t.Fatalf("unexpected run output: %q", out)
 			}
 		case "test":
-			if !strings.Contains(string(out), ":: adds (") || !strings.Contains(string(out), "ok    1 passed (") {
-				t.Fatalf("generated test did not pass:\n%s", out)
+			if string(out) != "PASS  hello :: adds\nok    1 passed\n" {
+				t.Fatalf("unexpected test output: %q", out)
 			}
 		}
 	}

@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,7 +128,7 @@ func parseLinkEntry(raw string) (CLibrary, error) {
 		if err != nil {
 			return CLibrary{}, err
 		}
-		for key := range fields {
+		for _, key := range slices.Sorted(maps.Keys(fields)) {
 			if key != "name" && key != "headers" && key != "path" {
 				return CLibrary{}, fmt.Errorf("unknown link field %q", key)
 			}
@@ -424,8 +426,8 @@ func parseDepSpec(raw string) (DepSpec, error) {
 		return DepSpec{}, err
 	}
 	var spec DepSpec
-	for k, value := range fields {
-		v, err := parseQuotedString(value)
+	for _, k := range slices.Sorted(maps.Keys(fields)) {
+		v, err := parseQuotedString(fields[k])
 		if err != nil {
 			return DepSpec{}, fmt.Errorf("%s: %w", k, err)
 		}

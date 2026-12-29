@@ -83,3 +83,42 @@ func TestWarningsVsErrors(t *testing.T) {
 		t.Errorf("FormatWarnings should exclude errors:\n%s", bag.FormatWarnings(fs))
 	}
 }
+
+func TestCanonicalDiagnosticOrder(t *testing.T) {
+	fs := NewFileSet()
+	f := fs.AddFiles([]string{"z.aster", "a.aster"}, [][]byte{[]byte("abc\n"), []byte("abc\nabc\n")})
+	span := func(offset int) Span { return Span{File: f.ID, Start: offset, End: offset + 1} }
+
+	var bag Bag
+	bag.Add(span(0), "last file")
+	bag.Warn(span(9), "last line")
+	bag.Add(span(6), "last column")
+	bag.Add(span(5), "z message")
+	bag.Add(span(5), "a message").Note("z note")
+	bag.Add(span(5), "a message").Note("a note")
+
+	got := bag.Format(fs)
+	remaining := got
+	for _, fragment := range []string{"a note", "z note", "z message", "last column", "last line", "last file"} {
+		var found bool
+		_, remaining, found = strings.Cut(remaining, fragment)
+		if !found {
+			t.Fatalf("missing or out of order %q:\n%s", fragment, got)
+		}
+	}
+	sorted := bag.Sorted(fs)
+	if sorted[0].Notes[0] != "a note" || sorted[1].Notes[0] != "z note" || sorted[5].Msg != "last file" {
+		t.Fatalf("unexpected structured order: %+v", sorted)
+	}
+
+	var reversed Bag
+	for i := len(bag.Diags) - 1; i >= 0; i-- {
+		reversed.Diags = append(reversed.Diags, bag.Diags[i])
+	}
+	if again := reversed.Format(fs); again != got {
+		t.Fatalf("changing insertion order changed the output:\n%s\nwant:\n%s", again, got)
+	}
+	if bag.Diags[0].Msg != "last file" {
+		t.Fatal("formatting changed the bag")
+	}
+}

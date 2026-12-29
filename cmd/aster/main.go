@@ -25,7 +25,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
 	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir|./...] [--tests] [--json]")
-	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
+	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timings] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
 	fmt.Fprintln(w, "  aster fmt    [file.aster|dir|./...] [--check] [--list] [--stdout]")
 	fmt.Fprintln(w, "  aster clean  [project-dir] [--global]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
@@ -49,7 +49,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "                 for clang+lld/Apple ld64, full LTO without lld, gcc's LTO with gcc).")
 	fmt.Fprintln(w, "  --debug-std    dev, for work on std: compile std and dependencies like your packages, -O0 -g, from where their")
 	fmt.Fprintln(w, "                 files are and into the project's own cache. Debuggers then lead to the std you edit.")
-	fmt.Fprintln(w, "  --timings      print where the build's time went: Aster to C, C to objects, and linking.")
+	fmt.Fprintln(w, "  --timings      print build phase times for build/run, or per-test and total times for text test output.")
 }
 
 // reportBuild prints the line that says what a build made and how, and with timings where its time went.
@@ -266,14 +266,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if cmd == "check" {
 		return runCheckCmd(target, opts, flags, stdout, stderr)
 	}
-	var msgs []diag.Message // for --json
-	opts.Warn = func(m diag.Message) {
-		if flags.json {
-			msgs = append(msgs, m)
-		} else {
-			fmt.Fprint(stderr, m.Rendered)
-		}
-	}
+	var msgs []diag.Message
+	opts.Warn = func(m diag.Message) { msgs = append(msgs, m) }
+	opts.CacheOutput = cmd == "run"
 
 	info, statErr := os.Stat(target)
 	isDir := statErr == nil && info.IsDir()
@@ -286,29 +281,31 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	code := 0
 	var rep *driver.BuildReport
-	switch {
-	case cmd == "build" && isDir:
+	if isDir {
 		rep, err = driver.BuildProject(rootDir, entryPkg, opts)
-	case cmd == "build":
+	} else {
 		rep, err = driver.BuildFileReport(target, opts)
-	case isDir:
-		return runDir(rootDir, entryPkg, opts, flags.timings, stderr)
-	default:
-		code, err = runFile(target, opts, flags.timings, stderr)
 	}
+	msgs = append(msgs, diag.ErrorMessages(err)...)
+	diag.SortMessages(msgs)
 	if flags.json {
-		writeJSON(stdout, buildResult(rep, append(msgs, diag.ErrorMessages(err)...), flags.timings))
-	} else if rep != nil {
-		reportBuild(stderr, rep, flags.timings)
-	} else if err != nil {
-		fmt.Fprintln(stderr, strings.TrimRight(err.Error(), "\n"))
+		writeJSON(stdout, buildResult(rep, msgs, flags.timings))
+	} else {
+		for _, m := range msgs {
+			fmt.Fprint(stderr, m.Rendered)
+		}
+		if rep != nil && (cmd == "build" || flags.timings) {
+			reportBuild(stderr, rep, flags.timings)
+		}
 	}
 	if err != nil {
 		return 1
 	}
-	return code
+	if cmd == "run" {
+		return runBinary(rep.OutputBin, opts.Args, stderr)
+	}
+	return 0
 }
 
 // packageAt returns the project and the name of the package in dir. Its project is the directory it is in.
@@ -339,6 +336,7 @@ func runCheckCmd(target string, opts driver.Options, flags outputFlags, stdout, 
 		err = driver.CheckFile(target, opts)
 	}
 	sum.Diagnostics = append(sum.Diagnostics, diag.ErrorMessages(err)...)
+	diag.SortMessages(sum.Diagnostics)
 
 	if flags.json {
 		writeJSON(stdout, checkJSON{OK: sum.OK(), Diagnostics: diagnosticsJSON(sum.Diagnostics), NotChecked: sum.NotChecked})
@@ -354,33 +352,6 @@ func runCheckCmd(target string, opts driver.Options, flags outputFlags, stdout, 
 		return 1
 	}
 	return 0
-}
-
-// runFile builds a file to the build cache and runs it, printing where the build's time went first if timings is set.
-func runFile(target string, opts driver.Options, timings bool, stderr io.Writer) (int, error) {
-	opts.CacheOutput = true
-	rep, err := driver.BuildFileReport(target, opts)
-	if err != nil {
-		return 1, err
-	}
-	if timings {
-		reportBuild(stderr, rep, true)
-	}
-	return runBinary(rep.OutputBin, opts.Args, stderr), nil
-}
-
-func runDir(rootDir, entryPkg string, opts driver.Options, timings bool, stderr io.Writer) int {
-	// The program goes in the build cache, so running it again unchanged does not link it again.
-	opts.CacheOutput = true
-	rep, err := driver.BuildProject(rootDir, entryPkg, opts)
-	if err != nil {
-		fmt.Fprintf(stderr, "%v\n", err)
-		return 1
-	}
-	if timings {
-		reportBuild(stderr, rep, true)
-	}
-	return runBinary(rep.OutputBin, opts.Args, stderr)
 }
 
 func runBinary(bin string, args []string, stderr io.Writer) int {
@@ -406,6 +377,10 @@ func parseTestArgs(args []string) (target string, topts driver.TestOptions, asJS
 		}
 		if arg == "-v" || arg == "--verbose" {
 			topts.Verbose = true
+			continue
+		}
+		if arg == "--timings" {
+			topts.Timings = true
 			continue
 		}
 		if arg == "--json" {

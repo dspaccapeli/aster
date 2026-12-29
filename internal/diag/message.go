@@ -1,8 +1,12 @@
 package diag
 
 import (
+	"bytes"
+	"cmp"
+	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -70,7 +74,40 @@ func (b *Bag) Messages(fs *FileSet, severity Severity) []Message {
 		}
 		msgs = append(msgs, m)
 	}
+	SortMessages(msgs)
 	return msgs
+}
+
+// SortMessages orders diagnostics by source position and message, with
+// diagnostics that have no source location at the end.
+func SortMessages(msgs []Message) {
+	slices.SortFunc(msgs, compareMessages)
+}
+
+func compareMessages(a, b Message) int {
+	switch {
+	case a.Range == nil && b.Range != nil:
+		return 1
+	case a.Range != nil && b.Range == nil:
+		return -1
+	case a.Range != nil:
+		first := Pos{File: a.File, Line: a.Start.Line, Col: a.Start.Column}
+		second := Pos{File: b.File, Line: b.Start.Line, Col: b.Start.Column}
+		if order := compareLocation(first, a.Text, second, b.Text); order != 0 {
+			return order
+		}
+	default:
+		if order := cmp.Compare(a.Text, b.Text); order != 0 {
+			return order
+		}
+	}
+	if order := cmp.Compare(a.Rendered, b.Rendered); order != 0 {
+		return order
+	}
+	// The rendered text can be identical even when codes or ranges differ.
+	first, _ := json.Marshal(a)
+	second, _ := json.Marshal(b)
+	return bytes.Compare(first, second)
 }
 
 // Error is an error that consists of diagnostics.
@@ -80,7 +117,7 @@ type Error struct {
 
 func (e *Error) Error() string {
 	var sb strings.Builder
-	for _, m := range e.Messages {
+	for _, m := range slices.SortedFunc(slices.Values(e.Messages), compareMessages) {
 		sb.WriteString(m.Rendered)
 	}
 	return sb.String()

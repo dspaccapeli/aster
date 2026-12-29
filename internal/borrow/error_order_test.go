@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-// TestConditionalMoveErrorsFollowDeclarationOrder checks each program many times, because errors that follow Go's
-// random map order come out right now and then.
-func TestConditionalMoveErrorsFollowDeclarationOrder(t *testing.T) {
+// TestConditionalMoveErrorsFollowMessageOrder checks repeated output when
+// several borrow errors have the same primary location.
+func TestConditionalMoveErrorsFollowMessageOrder(t *testing.T) {
 	cases := []struct{ name, body string }{
 		{"if", `if q { take3(sink b, sink a, sink c) }`},
 		{"match arms", `match n { 0 => { take3(sink b, sink a, sink c) } _ => {} }`},
@@ -40,8 +40,8 @@ fn t(q: bool, n: i32) {
 			for _, m := range variable.FindAllStringSubmatch(first, -1) {
 				names = append(names, m[1])
 			}
-			if got := strings.Join(names, " "); got != "c a b" {
-				t.Fatalf("errors name %q, want \"c a b\":\n%s", got, first)
+			if got := strings.Join(names, " "); got != "a b c" {
+				t.Fatalf("errors name %q, want \"a b c\":\n%s", got, first)
 			}
 			for range 30 {
 				if _, next := checkBorrow(t, src); next != first {

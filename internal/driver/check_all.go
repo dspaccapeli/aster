@@ -71,6 +71,7 @@ func CheckPackages(target string, opts CheckOptions) (*CheckSummary, error) {
 			c.check(dir, true)
 		}
 	}
+	diag.SortMessages(c.summary.Diagnostics)
 	return &c.summary, nil
 }
 

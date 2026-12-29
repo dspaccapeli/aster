@@ -113,7 +113,7 @@ func TestCheckPackages(t *testing.T) {
 				"b/b.aster":      "import \"a\"\npub fn b() {}\n",
 				"ok/ok.aster":    "fn f() { let x = 1 }\n",
 			},
-			diags:      []string{"- import", "- import", "ok/ok.aster:1 unused-variable"},
+			diags:      []string{"ok/ok.aster:1 unused-variable", "- import", "- import"},
 			notChecked: []string{"app"},
 		},
 		{

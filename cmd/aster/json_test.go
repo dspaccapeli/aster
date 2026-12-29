@@ -164,7 +164,7 @@ func TestReleaseTodoJSON(t *testing.T) {
 	if code := runJSON(t, &got, "build", filepath.Join(root, "app"), "--release"); code != 1 || got.OK || len(got.Diagnostics) != 2 {
 		t.Fatalf("release build: exit %d with %+v", code, got)
 	}
-	for i, file := range []string{"lib/lib.aster", "app/main.aster"} {
+	for i, file := range []string{"app/main.aster", "lib/lib.aster"} {
 		d := got.Diagnostics[i]
 		if d.Code != diag.Todo || d.Severity != "error" || d.Range == nil || d.File != filepath.Join(root, filepath.FromSlash(file)) {
 			t.Errorf("diagnostic for %s: %+v", file, d)
@@ -172,7 +172,7 @@ func TestReleaseTodoJSON(t *testing.T) {
 	}
 }
 
-// The first other error comes after those about todo(), with the note that it has without them.
+// Todo and ordinary errors share source order and retain their notes.
 func TestReleaseTodoJSONWithOtherError(t *testing.T) {
 	needCC(t)
 	root := jsonProject(t, map[string]string{
@@ -184,10 +184,10 @@ func TestReleaseTodoJSONWithOtherError(t *testing.T) {
 	if code := runJSON(t, &got, "build", filepath.Join(root, "app", "main.aster"), "--release"); code != 1 || len(got.Diagnostics) != 2 {
 		t.Fatalf("release build: exit %d with %+v", code, got)
 	}
-	if d := got.Diagnostics[0]; d.Code != diag.Todo || len(d.Notes) != 0 {
+	if d := got.Diagnostics[0]; d.Code != diag.UndefinedName || len(d.Notes) != 1 || !strings.Contains(d.Notes[0], "helper.aster") {
 		t.Errorf("first: %+v", d)
 	}
-	if d := got.Diagnostics[1]; d.Code != diag.UndefinedName || len(d.Notes) != 1 || !strings.Contains(d.Notes[0], "helper.aster") {
+	if d := got.Diagnostics[1]; d.Code != diag.Todo || len(d.Notes) != 0 {
 		t.Errorf("second: %+v", d)
 	}
 }
@@ -251,7 +251,10 @@ fn has_a_limit() { test.check(1000, |g| g.any_i64() < 1000) }
 	if code := runJSON(t, &got, "test", filepath.Join(root, "app")); code != 1 || got.OK || got.Passed != 1 || got.Failed != 3 || len(got.Tests) != 4 {
 		t.Fatalf("exit %d with %+v", code, got)
 	}
-	passes, differs, same, limit := got.Tests[0], got.Tests[1], got.Tests[2], got.Tests[3]
+	differs, limit, same, passes := got.Tests[0], got.Tests[1], got.Tests[2], got.Tests[3]
+	if differs.Name != "differs" || limit.Name != "has_a_limit" || same.Name != "is_the_same" {
+		t.Fatalf("tests are out of name order: %+v", got.Tests)
+	}
 	if passes.Name != "passes" || passes.Package != "app" || passes.Status != "passed" || passes.DurationMS <= 0 || passes.Output != "" || passes.Panic != nil {
 		t.Errorf("a test that passes: %+v", passes)
 	}

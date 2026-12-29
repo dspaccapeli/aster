@@ -47,10 +47,10 @@ func TestMessagesAsJSON(t *testing.T) {
 	if got, want := err.Error(), bag.FormatErrors(fs); got != want {
 		t.Errorf("Error() = %q, want what FormatErrors gives: %q", got, want)
 	}
-	if len(err.Messages) != 2 || err.Messages[1].Code != Type {
-		t.Fatalf("got %+v, want the two errors, the second with the code of the stage", err.Messages)
+	if len(err.Messages) != 2 || err.Messages[0].Code != Type {
+		t.Fatalf("got %+v, want the two errors, the first with the code of the stage", err.Messages)
 	}
-	m := err.Messages[0]
+	m := err.Messages[1]
 	m.Rendered = ""
 	got, jsonErr := json.Marshal(m)
 	if jsonErr != nil {

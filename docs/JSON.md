@@ -16,7 +16,7 @@ aster test ./... --json
 
 ## Diagnostics
 
-Every result has `ok` and `diagnostics`, a list that is empty if there is nothing to say:
+Every result has `ok` and `diagnostics`. Diagnostics are sorted by file, line, column, and message. Diagnostics without a source location come last.
 
 ```json
 {
@@ -118,7 +118,7 @@ their `*_test.aster` files. A package with errors does not keep the others from 
 | :--- | :--- |
 | `passed`, `failed` | How many tests did |
 | `duration_ms` | How long everything took, builds included |
-| `tests` | The tests that ran, by package and then in the order they are written |
+| `tests` | The tests that ran, sorted by package and test name |
 
 ```json
 {

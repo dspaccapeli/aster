@@ -197,3 +197,66 @@ fn hangs() {
 		t.Fatalf("expected 1 timed-out test, got %+v\noutput:\n%s", sum, out.String())
 	}
 }
+
+func TestAsterTestOutputOrder(t *testing.T) {
+	t.Parallel()
+	project := filepath.Join(t.TempDir(), "zzz")
+	writeFiles(t, project, map[string]string{
+		"root_test.aster": `
+import "std/io"
+import "std/time"
+
+@test
+fn z_quick() { io.println("quick output") }
+
+@test
+fn a_slow() {
+    time.sleep(time.Duration.from_millis(50))
+    io.println("slow output")
+}
+`,
+		"aaa/a_test.aster": "@test\nfn child() {}\n",
+	})
+	const want = "PASS  aaa :: child\n" +
+		"PASS  zzz :: a_slow\n" +
+		"    slow output\n" +
+		"PASS  zzz :: z_quick\n" +
+		"    quick output\n" +
+		"ok    3 passed\n"
+	var out bytes.Buffer
+	opts := driver.TestOptions{Build: testBuildOpts(t, ""), Stdout: &out, Verbose: true}
+	for _, jobs := range []int{2, 1, 2} {
+		out.Reset()
+		opts.Jobs = jobs
+		summary, err := driver.RunTests(filepath.Join(project, "..."), opts)
+		if err != nil || summary.Failed != 0 {
+			t.Fatalf("jobs=%d: summary=%+v, err=%v", jobs, summary, err)
+		}
+		if got := out.String(); got != want {
+			t.Fatalf("jobs=%d: got %q, want %q", jobs, got, want)
+		}
+		got := summary.Results
+		if len(got) != 3 || got[0].Name != "child" || got[1].Name != "a_slow" || got[2].Name != "z_quick" {
+			t.Fatalf("jobs=%d: unexpected result order: %+v", jobs, got)
+		}
+	}
+	out.Reset()
+	opts.Timings = true
+	if _, err := driver.RunTests(filepath.Join(project, "..."), opts); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); !strings.Contains(got, "zzz :: a_slow (") || !strings.Contains(got, "ok    3 passed (") {
+		t.Fatalf("missing requested timings:\n%s", got)
+	}
+
+	writeFiles(t, project, map[string]string{"zzz/same_test.aster": "@test\nfn child() {}\n"})
+	out.Reset()
+	opts.Timings = false
+	sum, err := driver.RunTests(filepath.Join(project, "..."), opts)
+	if err != nil || len(sum.Results) != 4 {
+		t.Fatalf("with a same-named child: summary=%+v, err=%v", sum, err)
+	}
+	if sum.Results[0].Pkg != "." || sum.Results[1].Pkg != "." || sum.Results[2].Pkg != "aaa" || sum.Results[3].Pkg != "zzz" {
+		t.Fatalf("unexpected package labels or order: %+v", sum.Results)
+	}
+}
