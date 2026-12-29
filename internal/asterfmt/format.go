@@ -91,7 +91,13 @@ func (p *printer) hasCommentBetween(start, end int) bool {
 
 // emitTrailingComment emits a comment that starts on the same source line after endPos, if any.
 func (p *printer) emitTrailingComment(endPos int) {
-	for p.cidx < len(p.comments) {
+	p.emitTrailingCommentBefore(endPos, len(p.src))
+}
+
+// emitTrailingCommentBefore is emitTrailingComment for an item of a bracketed list that ends at limit.
+// Comments from limit on belong to whatever encloses the list, even on the same source line.
+func (p *printer) emitTrailingCommentBefore(endPos, limit int) {
+	for p.cidx < len(p.comments) && p.comments[p.cidx].start < limit {
 		c := p.comments[p.cidx]
 		if c.start < endPos {
 			// Already past? Emit inline.

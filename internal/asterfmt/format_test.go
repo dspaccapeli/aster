@@ -140,6 +140,42 @@ fn main() {
 `,
 		},
 		{
+			name: "comment after a call with a comment between its arguments",
+			in: `fn main() {
+    f(true /* why */, "m") // t2
+    f(g(1 /* one */, 2), 3) /* a */ // b
+}
+`,
+			want: `fn main() {
+    f(
+        true, /* why */
+        "m",
+    ) // t2
+    f(
+        g(
+            1, /* one */
+            2,
+        ),
+        3,
+    ) /* a */ // b
+}
+`,
+		},
+		{
+			name: "comment after a slice literal with a comment between its elements",
+			in: `fn main() {
+    let xs = [1 /* one */, 2] // t2
+}
+`,
+			want: `fn main() {
+    let xs = [
+        1, /* one */
+        2,
+    ] // t2
+}
+`,
+		},
+		{
 			name: "callable types and modes",
 			in: `fn run(f: fn((inout fn())), g: fn(sink (sink fn())), h: @sendable sink fn(inout i32) -> bool) {}
 `,

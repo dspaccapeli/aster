@@ -371,7 +371,7 @@ func (p *printer) formatArgs(e ast.Expr, multiLine bool) {
 			continue
 		}
 		p.writeByte(',')
-		p.emitTrailingComment(ae.Span.End)
+		p.emitTrailingCommentBefore(ae.Span.End, e.Span.End)
 		p.newline()
 		if ae.Span.End > p.lastEnd {
 			p.lastEnd = ae.Span.End
