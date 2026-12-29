@@ -65,7 +65,7 @@ const maxGrowth = 3
 // genericFn is what a call of g with targs for its type parameters calls.
 func (e *Emitter) genericFn(g *types.FnSig, targs []*types.Type) string {
 	sym := e.fnCSymbol(g)
-	if !e.perType {
+	if !e.perType || g.LocalID > 0 || (g.OwnerType != nil && g.OwnerType.OriginLocalID > 0) {
 		return sym
 	}
 	key := sym
@@ -77,7 +77,7 @@ func (e *Emitter) genericFn(g *types.FnSig, targs []*types.Type) string {
 	if !generic && !e.passed(g, targs) {
 		return e.concreteFn(g, targs)
 	}
-	if e.gen == nil || e.hidesAny(targs) {
+	if e.gen == nil || slices.ContainsFunc(targs, types.HasLocalType) || e.hidesAny(targs) {
 		return sym
 	}
 	k, ok := e.gen.at[key]
@@ -130,7 +130,7 @@ func (e *Emitter) hidesAny(ts []*types.Type) bool {
 // nameable reports whether every package can name t.
 func nameable(t *types.Type) bool {
 	switch t.Kind {
-	case types.KindSlice, types.KindPtr:
+	case types.KindSlice, types.KindPtr, types.KindArray:
 		return nameable(t.Elem)
 	case types.KindStruct, types.KindEnum:
 		return t.Pub && !slices.ContainsFunc(t.InstArgs, func(a *types.Type) bool { return !nameable(a) })
@@ -292,11 +292,17 @@ func (e *Emitter) eachGenericSig(f func(sig *types.FnSig)) {
 		}
 	}
 	for _, tm := range e.checked.Templates {
+		if tm.LocalID > 0 {
+			continue // a local template's methods only use their shared bodies
+		}
 		for _, gi := range tm.Written() {
 			for _, g := range gi.Methods {
 				visit(g)
 			}
 		}
+	}
+	for _, gi := range e.checked.ArrayImpls {
+		visit(gi.Methods[0])
 	}
 }
 
@@ -315,14 +321,14 @@ func (e *Emitter) genericDecls() {
 func (e *Emitter) genericDef(sig *types.FnSig, linkage string, body func()) {
 	sym := e.fnCSymbol(sig)
 	ret, params, names := e.fnParts(sig, false)
-	if !e.perType {
+	g := e.generics[sym]
+	if g == nil {
 		e.line("%s%s %s(%s) {", linkage, ret, sym, strings.Join(params, ", "))
 		body()
 		e.line("}")
 		e.sb.WriteByte('\n')
 		return
 	}
-	g := e.generics[sym]
 	saved := e.gen
 	e.gen = g
 	liftedBefore := e.lifted.Len()

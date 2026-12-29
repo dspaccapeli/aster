@@ -42,4 +42,5 @@
 
 - [Standard library](reference/std.md)
 - [Language specification](reference/spec.md)
+- [JSON output](reference/json.md)
 - [Principles and decisions](reference/principles.md)

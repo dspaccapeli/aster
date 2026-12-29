@@ -85,6 +85,9 @@ func Check(checked *types.CheckedFile, diags *diag.Bag) *DropPlan {
 			}
 		}
 	}
+	for _, did := range checked.LocalFns {
+		c.checkFn(did, checked.File.Decls[did])
+	}
 	return c.plan
 }
 
@@ -205,7 +208,7 @@ func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
 	c.popScope()
 }
 
-// checkStmt returns true if the statement unconditionally exits (return/break/continue).
+// checkStmt returns true if the statement cannot fall through.
 func (c *checker) checkStmt(sid ast.StmtID) bool {
 	if sid == ast.NoStmt {
 		return false
@@ -236,7 +239,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		c.define(s.Name, t, true, false)
 		return false
 
-	case ast.StmtConst:
+	case ast.StmtConst, ast.StmtDecl:
 		return false
 
 	case ast.StmtAssign:
@@ -305,7 +308,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 			return false
 		default:
 			for _, sl := range c.disagreeing(thenSnap, elseSnap) {
-				c.diags.Add(s.Span, "conditional move: variable %q is moved in only one branch of if/else", sl.name).
+				c.diags.Add(s.Span, "conditional move: variable %q is moved in only one branch of if/else", sl.name).WithCode(diag.ConditionalMove).
 					Label(sl.movedAt, "value moved here")
 			}
 			c.restore(thenSnap)
@@ -403,7 +406,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 					firstLiveSnap = cur
 				} else {
 					for _, sl := range c.disagreeing(firstLiveSnap, cur) {
-						c.diags.Add(arm.Span, "conditional move: variable %q is moved inconsistently across match arms", sl.name).
+						c.diags.Add(arm.Span, "conditional move: variable %q is moved inconsistently across match arms", sl.name).WithCode(diag.ConditionalMove).
 							Label(sl.movedAt, "value moved here")
 					}
 				}
@@ -419,7 +422,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 
 	case ast.StmtExpr:
 		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
-		return false
+		return c.checked.BuiltinMethods[s.Expr] == "todo"
 	}
 	return false
 }
@@ -496,10 +499,10 @@ func (c *checker) checkLoopBody(s ast.Stmt, before map[*varSlot]varState) {
 	}
 	for _, sl := range c.disagreeing(before, paths...) {
 		if !sl.initiallyMoved {
-			c.diags.Add(sl.movedAt, "cannot move variable %q defined outside loop, unless this path returns: the loop, or the code after it, may still use it", sl.name)
+			c.diags.Add(sl.movedAt, "cannot move variable %q defined outside loop, unless this path returns: the loop, or the code after it, may still use it", sl.name).WithCode(diag.ConditionalMove)
 			continue
 		}
-		c.diags.Add(s.Span, "conditional move: variable %q does not have the same ownership state on every path through this loop; re-initialize it before the loop or declare it inside the loop", sl.name).
+		c.diags.Add(s.Span, "conditional move: variable %q does not have the same ownership state on every path through this loop; re-initialize it before the loop or declare it inside the loop", sl.name).WithCode(diag.ConditionalMove).
 			Label(sl.movedAt, "value moved here")
 	}
 	c.restore(before)

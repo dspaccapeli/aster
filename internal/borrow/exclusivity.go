@@ -22,7 +22,7 @@ type accessPath struct {
 
 func extractPath(checked *types.CheckedFile, eid ast.ExprID, mode ast.ParamMode) accessPath {
 	e := checked.File.Exprs[eid]
-	if checked.ConstExprs[eid] != nil || checked.NamedCallables[eid] != nil {
+	if checked.ConstExprs[eid] != nil || checked.NamedCallables[eid] != nil || checked.CFnPointers[eid] != nil {
 		return accessPath{mode: mode, span: e.Span} // a value with no storage to share
 	}
 	switch e.Kind {
@@ -53,8 +53,14 @@ func extractPath(checked *types.CheckedFile, eid ast.ExprID, mode ast.ParamMode)
 		p.span = e.Span
 		return p
 	case ast.ExprCall:
-		// What a named accessor gives is part of what it was called on.
+		// What a named accessor or array.as_slice() gives is part of what it was called on.
 		if sig := checked.MethodCalls[eid]; sig != nil && sig.View {
+			p := extractPath(checked, checked.File.Exprs[e.LHS].LHS, mode)
+			p.truncated = true
+			p.span = e.Span
+			return p
+		}
+		if checked.BuiltinMethods[eid] == "array.as_slice" {
 			p := extractPath(checked, checked.File.Exprs[e.LHS].LHS, mode)
 			p.truncated = true
 			p.span = e.Span
@@ -99,16 +105,16 @@ func checkCallExclusivity(diags *diag.Bag, paths []accessPath) bool {
 				exclusive = false
 				switch {
 				case b.captured && a.captured:
-					diags.Add(b.span, "aliasing violation: two closure arguments capture %q as %s and %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).
+					diags.Add(b.span, "aliasing violation: two closure arguments capture %q as %s and %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).WithCode(diag.Aliasing).
 						Label(a.span, "first closure captures %q as %s here", a.root, modeWord(a.mode))
 				case b.captured:
-					diags.Add(b.span, "aliasing violation: this closure captures %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).
+					diags.Add(b.span, "aliasing violation: this closure captures %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).WithCode(diag.Aliasing).
 						Label(a.span, "first passed as %s here", modeWord(a.mode))
 				case a.captured:
-					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while a closure argument already captures it as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).
+					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while a closure argument already captures it as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).WithCode(diag.Aliasing).
 						Label(a.span, "closure captures %q as %s here", a.root, modeWord(a.mode))
 				default:
-					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).
+					diags.Add(b.span, "aliasing violation: cannot pass %q as %s while it is already passed as %s in the same call", b.root, modeWord(b.mode), modeWord(a.mode)).WithCode(diag.Aliasing).
 						Label(a.span, "first passed as %s here", modeWord(a.mode))
 				}
 			}

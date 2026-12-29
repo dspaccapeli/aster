@@ -66,7 +66,7 @@ func (n notSendable) why(t *Type, path []string) string {
 		if !t.Sendable {
 			return fmt.Sprintf("%sa callable whose type does not say @sendable, %s", part, t)
 		}
-	case KindSlice:
+	case KindSlice, KindArray:
 		return n.why(t.Elem, path)
 	case KindStruct, KindEnum:
 		if t.Imported && t.InstArgs == nil {
@@ -106,7 +106,7 @@ func (n notSendable) whyParts(t *Type, path []string) string {
 func (c *Checker) requireSendable(t *Type, span diag.Span, need string) bool {
 	why := whyNotSendable(t)
 	if why != "" {
-		c.diags.Add(span, "%s: %s is not Sendable: %s", need, t, why)
+		c.diags.Add(span, "%s: %s is not Sendable: %s", need, t, why).WithCode(diag.NotSendable)
 	}
 	return why == ""
 }
@@ -170,7 +170,7 @@ func (c *Checker) registerVouch(d ast.Decl, target *Type, gi *GenericImpl) {
 		return
 	}
 	if target.Vouched {
-		c.diags.Add(d.Span, "duplicate impl of Sendable for %s", target)
+		c.diags.Add(d.Span, "duplicate impl of Sendable for %s", target).WithCode(diag.DuplicateName)
 	}
 	target.Vouched = true
 }
@@ -213,7 +213,7 @@ func (c *Checker) requireSendableForC(t *Type, span diag.Span, what string) {
 		if bad.Kind == KindTypeParam {
 			kind = "needs a Sendable bound"
 		}
-		c.diags.Add(span, "%s: C may use it on another thread, so %s %s; if C only uses it on the calling thread, say so with @same_thread(\"reason\") on this function", what, bad, kind)
+		c.diags.Add(span, "%s: C may use it on another thread, so %s %s; if C only uses it on the calling thread, say so with @same_thread(\"reason\") on this function", what, bad, kind).WithCode(diag.NotSendable)
 	}
 }
 
@@ -230,7 +230,7 @@ func callableForC(t *Type, seen map[*Type]bool) *Type {
 			return t
 		}
 		return nil
-	case KindPtr, KindSlice:
+	case KindPtr, KindSlice, KindArray:
 		return callableForC(t.Elem, seen)
 	}
 	var bad *Type

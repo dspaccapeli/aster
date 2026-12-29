@@ -10,7 +10,7 @@ import (
 
 func (c *Checker) registerTrait(d ast.Decl) {
 	if _, exists := c.checked.Traits[d.Name]; exists {
-		c.diags.Add(d.Span, "duplicate trait %q", d.Name)
+		c.diags.Add(d.Span, "duplicate trait %q", d.Name).WithCode(diag.DuplicateName)
 		return
 	}
 	var methods []*FnSig
@@ -18,7 +18,7 @@ func (c *Checker) registerTrait(d ast.Decl) {
 	for _, mid := range d.Methods {
 		md := c.file.Decls[mid]
 		if seen[md.Name] {
-			c.diags.Add(md.Span, "duplicate method %q in trait %q", md.Name, d.Name)
+			c.diags.Add(md.Span, "duplicate method %q in trait %q", md.Name, d.Name).WithCode(diag.DuplicateName)
 			continue
 		}
 		seen[md.Name] = true
@@ -58,7 +58,7 @@ func (c *Checker) registerTrait(d ast.Decl) {
 
 func (c *Checker) registerTypeName(d ast.Decl) {
 	if _, exists := c.checked.NamedTypes[d.Name]; exists {
-		c.diags.Add(d.Span, "duplicate type %q", d.Name)
+		c.diags.Add(d.Span, "duplicate type %q", d.Name).WithCode(diag.DuplicateName)
 		return
 	}
 	kind := KindStruct
@@ -88,7 +88,10 @@ func hasAttr(attrs []ast.Attr, name string) bool {
 }
 
 func (c *Checker) validateCopyAttr(d ast.Decl) {
-	t := c.checked.NamedTypes[d.Name]
+	c.validateCopyAttrFor(c.checked.NamedTypes[d.Name], d)
+}
+
+func (c *Checker) validateCopyAttrFor(t *Type, d ast.Decl) {
 	if t == nil || !t.IsCopy {
 		return
 	}
@@ -108,20 +111,23 @@ func (c *Checker) validateCopyAttr(d ast.Decl) {
 }
 
 func (c *Checker) resolveStructFields(d ast.Decl) {
-	t := c.checked.NamedTypes[d.Name]
+	c.resolveStructFieldsFor(c.checked.NamedTypes[d.Name], d)
+}
+
+func (c *Checker) resolveStructFieldsFor(t *Type, d ast.Decl) {
 	if t == nil {
 		return
 	}
 	seen := make(map[string]bool)
 	for _, f := range d.Fields {
 		if seen[f.Name] {
-			c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, d.Name)
+			c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, d.Name).WithCode(diag.DuplicateName)
 			continue
 		}
 		seen[f.Name] = true
 		ft := c.resolveType(f.Type)
 		if ft.Kind == KindSlice {
-			c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, d.Name)
+			c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, d.Name).WithCode(diag.BorrowEscapes)
 		}
 		t.Fields = append(t.Fields, FieldInfo{
 			Pub:  f.Pub,
@@ -133,14 +139,17 @@ func (c *Checker) resolveStructFields(d ast.Decl) {
 }
 
 func (c *Checker) resolveEnumVariants(d ast.Decl) {
-	t := c.checked.NamedTypes[d.Name]
+	c.resolveEnumVariantsFor(c.checked.NamedTypes[d.Name], d)
+}
+
+func (c *Checker) resolveEnumVariantsFor(t *Type, d ast.Decl) {
 	if t == nil {
 		return
 	}
 	seen := make(map[string]bool)
 	for _, v := range d.Variants {
 		if seen[v.Name] {
-			c.diags.Add(v.Span, "duplicate variant %q in enum %q", v.Name, d.Name)
+			c.diags.Add(v.Span, "duplicate variant %q in enum %q", v.Name, d.Name).WithCode(diag.DuplicateName)
 			continue
 		}
 		seen[v.Name] = true
@@ -158,8 +167,12 @@ func (c *Checker) resolveEnumVariants(d ast.Decl) {
 
 func (c *Checker) registerFn(did ast.DeclID, d ast.Decl) {
 	if _, exists := c.checked.Fns[d.Name]; exists {
-		c.diags.Add(d.Span, "duplicate function %q", d.Name)
+		c.diags.Add(d.Span, "duplicate function %q", d.Name).WithCode(diag.DuplicateName)
 		return
+	}
+	if c.consts[d.Name] != nil {
+		c.diags.Add(c.consts[d.Name].decl.Span, "constant %q has the same name as a function, type or import", d.Name).WithCode(diag.DuplicateName)
+		delete(c.consts, d.Name)
 	}
 	tparams := c.declareTypeParams(d.TypeParams)
 	foreign := d.Kind == ast.DeclExternFn && !IsRuntimeSymbol(d.Name)
@@ -257,31 +270,31 @@ func (c *Checker) registerImpl(d ast.Decl) {
 	var ok bool
 	if path, name := splitQualified(d.Name); path != "" {
 		if d.TraitName == "" {
-			c.diags.Add(d.Span, "coherence violation: cannot add inherent methods to foreign type %q (must be in the type's defining package)", d.Name)
+			c.diags.Add(d.Span, "coherence violation: cannot add inherent methods to foreign type %q (must be in the type's defining package)", d.Name).WithCode(diag.Coherence)
 			return
 		}
 		if d.TraitName == "Drop" {
-			c.diags.Add(d.Span, "coherence violation: cannot implement Drop for foreign type %q (must be in the type's defining package)", d.Name)
+			c.diags.Add(d.Span, "coherence violation: cannot implement Drop for foreign type %q (must be in the type's defining package)", d.Name).WithCode(diag.Coherence)
 			return
 		}
 		tr := c.lookupTrait(d.TraitName)
 		if tr == nil {
 			c.recordUndefined(d.TraitName)
-			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
+			c.diags.Add(d.Span, "unknown trait %q", d.TraitName).WithCode(diag.UndefinedName)
 			return
 		}
 		if tr.PkgPath != c.pkgPath {
-			c.diags.Add(d.Span, "coherence violation: cannot implement foreign trait %q for foreign type %q (either the trait or the type must be defined in this package)", d.TraitName, d.Name)
+			c.diags.Add(d.Span, "coherence violation: cannot implement foreign trait %q for foreign type %q (either the trait or the type must be defined in this package)", d.TraitName, d.Name).WithCode(diag.Coherence)
 			return
 		}
 		ip, found := c.lookupImport(path)
 		if !found {
-			c.diags.Add(d.Span, "unknown imported package %q", path)
+			c.diags.Add(d.Span, "unknown imported package %q", path).WithCode(diag.UndefinedName)
 			return
 		}
 		target, ok = ip.types[name]
 		if !ok {
-			c.diags.Add(d.Span, "type %q is not exported by package %q", name, path)
+			c.diags.Add(d.Span, "type %q is not exported by package %q", name, path).WithCode(diag.NotExported)
 			return
 		}
 		c.registerMethods(d, target)
@@ -292,7 +305,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 		if pt := LookupPrimitive(d.Name); pt != nil && d.TraitName != "" && d.TraitName != "Drop" {
 			// A built-in type belongs to no package, so only the trait's own package may implement the trait for it.
 			if tr := c.lookupTrait(d.TraitName); tr != nil && tr.PkgPath != "" && tr.PkgPath != c.pkgPath {
-				c.diags.Add(d.Span, "coherence violation: trait %q can be implemented for %s only in its own package, %s", tr.Name, pt, tr.PkgPath)
+				c.diags.Add(d.Span, "coherence violation: trait %q can be implemented for %s only in its own package, %s", tr.Name, pt, tr.PkgPath).WithCode(diag.Coherence)
 				return
 			}
 			target = pt
@@ -301,11 +314,11 @@ func (c *Checker) registerImpl(d ast.Decl) {
 	}
 	if !ok {
 		c.recordUndefined(d.Name)
-		c.diags.Add(d.Span, "impl target type %q not found", d.Name)
+		c.diags.Add(d.Span, "impl target type %q not found", d.Name).WithCode(diag.UndefinedName)
 		return
 	}
 	if target.PkgPath != "" && target.PkgPath != c.pkgPath {
-		c.diags.Add(d.Span, "coherence violation: cannot implement trait %q for foreign type %q", d.TraitName, d.Name)
+		c.diags.Add(d.Span, "coherence violation: cannot implement trait %q for foreign type %q", d.TraitName, d.Name).WithCode(diag.Coherence)
 		return
 	}
 	c.registerMethods(d, target)
@@ -332,11 +345,11 @@ func (c *Checker) addTypeParams(tps []ast.TypeParam, first int) []*Type {
 				bounds = append(bounds, tr)
 			} else {
 				c.recordUndefined(b)
-				c.diags.Add(tp.Span, "unknown trait bound %q", b)
+				c.diags.Add(tp.Span, "unknown trait bound %q", b).WithCode(diag.UndefinedName)
 			}
 		}
 		if c.typeParams[tp.Name] != nil {
-			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
+			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name).WithCode(diag.DuplicateName)
 		}
 		bounds, send := splitSendable(bounds)
 		tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send}
@@ -372,7 +385,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 		tr := c.lookupTrait(d.TraitName)
 		if tr == nil {
 			c.recordUndefined(d.TraitName)
-			c.diags.Add(d.Span, "unknown trait %q", d.TraitName)
+			c.diags.Add(d.Span, "unknown trait %q", d.TraitName).WithCode(diag.UndefinedName)
 			return
 		}
 		traitInfo, traitName, traitPkg = tr, tr.Name, tr.PkgPath
@@ -473,7 +486,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			sig.PlaceType = ret
 			sig.Return = c.checked.InternPtr(ret)
 			if _, exists := inherent[md.Name]; exists {
-				c.diags.Add(md.Span, "duplicate borrow accessor on type %q", target.Name)
+				c.diags.Add(md.Span, "duplicate borrow accessor on type %q", target.Name).WithCode(diag.DuplicateName)
 				continue
 			}
 			inherent[md.Name] = sig
@@ -503,7 +516,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 				continue
 			}
 			if target.HasDrop {
-				c.diags.Add(md.Span, "duplicate Drop implementation for %q", target.Name)
+				c.diags.Add(md.Span, "duplicate Drop implementation for %q", target.Name).WithCode(diag.DuplicateName)
 				continue
 			}
 			target.HasDrop = true
@@ -511,28 +524,28 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 		} else if traitInfo != nil {
 			expected := traitInfo.MethodByName(md.Name)
 			if expected == nil {
-				c.diags.Add(md.Span, "method %q is not a member of trait %q", md.Name, traitInfo.Name)
+				c.diags.Add(md.Span, "method %q is not a member of trait %q", md.Name, traitInfo.Name).WithCode(diag.ImplMismatch)
 				continue
 			}
 			if len(params) != len(expected.Params) {
-				c.diags.Add(md.Span, "method %q in impl %s for %s has %d param(s), trait expects %d", md.Name, traitInfo.Name, target.Name, len(params), len(expected.Params))
+				c.diags.Add(md.Span, "method %q in impl %s for %s has %d param(s), trait expects %d", md.Name, traitInfo.Name, target.Name, len(params), len(expected.Params)).WithCode(diag.ImplMismatch)
 			} else {
 				for i, ep := range expected.Params {
 					wantT := c.checked.SubstituteSelf(ep.Type, target)
 					if params[i].IsSelf != ep.IsSelf {
 						if ep.IsSelf {
-							c.diags.Add(params[i].Span, "method %q in impl %s for %s must take self as its first parameter", md.Name, traitInfo.Name, target.Name)
+							c.diags.Add(params[i].Span, "method %q in impl %s for %s must take self as its first parameter", md.Name, traitInfo.Name, target.Name).WithCode(diag.ImplMismatch)
 						} else {
-							c.diags.Add(params[i].Span, "method %q in impl %s for %s must not take self (trait %s declares it as a static method)", md.Name, traitInfo.Name, target.Name, traitInfo.Name)
+							c.diags.Add(params[i].Span, "method %q in impl %s for %s must not take self (trait %s declares it as a static method)", md.Name, traitInfo.Name, target.Name, traitInfo.Name).WithCode(diag.ImplMismatch)
 						}
 					} else if params[i].Mode != ep.Mode || params[i].Type != wantT {
-						c.diags.Add(params[i].Span, "parameter %d of %q has (%s), trait %s expects (%s)", i+1, md.Name, modedType(params[i].Mode, params[i].Type), traitInfo.Name, modedType(ep.Mode, wantT))
+						c.diags.Add(params[i].Span, "parameter %d of %q has (%s), trait %s expects (%s)", i+1, md.Name, modedType(params[i].Mode, params[i].Type), traitInfo.Name, modedType(ep.Mode, wantT)).WithCode(diag.ImplMismatch)
 					}
 				}
 			}
 			wantRet := c.checked.SubstituteSelf(expected.Return, target)
 			if ret != wantRet {
-				c.diags.Add(md.Span, "method %q returns %s, trait %s expects %s", md.Name, ret, traitInfo.Name, wantRet)
+				c.diags.Add(md.Span, "method %q returns %s, trait %s expects %s", md.Name, ret, traitInfo.Name, wantRet).WithCode(diag.ImplMismatch)
 			}
 			implMethods[md.Name] = sig
 			if gi != nil {
@@ -540,7 +553,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			}
 		} else {
 			if _, exists := inherent[md.Name]; exists {
-				c.diags.Add(md.Span, "duplicate method %q on type %q", md.Name, target.Name)
+				c.diags.Add(md.Span, "duplicate method %q on type %q", md.Name, target.Name).WithCode(diag.DuplicateName)
 				continue
 			}
 			inherent[md.Name] = sig
@@ -557,7 +570,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 	if traitInfo != nil {
 		for _, req := range traitInfo.Methods {
 			if _, ok := implMethods[req.Name]; !ok {
-				c.diags.Add(d.Span, "missing method %q in impl %s for %s", req.Name, traitInfo.Name, target.Name)
+				c.diags.Add(d.Span, "missing method %q in impl %s for %s", req.Name, traitInfo.Name, target.Name).WithCode(diag.ImplMismatch)
 			}
 		}
 		if traitInfo == sendableTrait {
@@ -570,7 +583,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 		}
 		key := implKey(traitInfo, target)
 		if _, exists := c.checked.TraitImpls[key]; exists {
-			c.diags.Add(d.Span, "duplicate impl of trait %q for %q", traitInfo.Name, target.Name)
+			c.diags.Add(d.Span, "duplicate impl of trait %q for %q", traitInfo.Name, target.Name).WithCode(diag.DuplicateName)
 			return
 		}
 		c.checked.addImpl(key, &TraitImpl{
@@ -600,10 +613,18 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if te.Kind == ast.TypeFn || te.Kind == ast.TypeCFn {
 		return c.resolveFnType(te)
 	}
+	if te.Kind == ast.TypeArray {
+		elem := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be an array element")
+		length, ok := c.evalArrayLen(te.LenExpr, te.Span)
+		if elem == Invalid || !ok {
+			return Invalid
+		}
+		return c.checked.InternArray(elem, length)
+	}
 	switch te.Name {
 	case "Slice":
 		if len(te.Args) != 1 {
-			c.diags.Add(te.Span, "Slice expects 1 type argument, got %d", len(te.Args))
+			c.diags.Add(te.Span, "Slice expects 1 type argument, got %d", len(te.Args)).WithCode(diag.ArgumentCount)
 			return Invalid
 		}
 		elem := c.noSlice(c.resolveType(te.Args[0]), te.Span, "be a slice element")
@@ -618,7 +639,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if te.Pkg != "" {
 		ip, ok := c.lookupImport(te.Pkg)
 		if !ok {
-			c.diags.Add(te.Span, "unknown imported package %q", te.Pkg)
+			c.diags.Add(te.Span, "unknown imported package %q", te.Pkg).WithCode(diag.UndefinedName)
 			return Invalid
 		}
 		if t, ok := ip.types[te.Name]; ok {
@@ -629,7 +650,7 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 			return t
 		}
 		if ip.templates[te.Name] == nil {
-			c.diags.Add(te.Span, "type %q is not exported by package %q", te.Name, te.Pkg)
+			c.diags.Add(te.Span, "type %q is not exported by package %q", te.Name, te.Pkg).WithCode(diag.NotExported)
 			return Invalid
 		}
 		return c.resolveInstance(ip.templates[te.Name], te)
@@ -659,14 +680,14 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		return t
 	}
 	c.recordUndefined(te.Name)
-	c.diags.Add(te.Span, "unknown type %q", te.Name)
+	c.diags.Add(te.Span, "unknown type %q", te.Name).WithCode(diag.UndefinedName)
 	return Invalid
 }
 
 // resolvePtr resolves Ptr<args>, written as a type or before `.alloc(n)` and `.null()`.
 func (c *Checker) resolvePtr(args []ast.TypeID, span diag.Span) *Type {
 	if len(args) != 1 {
-		c.diags.Add(span, "Ptr expects 1 type argument, got %d", len(args))
+		c.diags.Add(span, "Ptr expects 1 type argument, got %d", len(args)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
 	elem := c.noSlice(c.resolveType(args[0]), span, "be stored behind a Ptr")
@@ -751,7 +772,7 @@ func hasCType(t *Type) bool {
 		return true // already reported
 	}
 	switch t.Kind {
-	case KindEnum, KindSlice:
+	case KindEnum, KindSlice, KindArray:
 		return false
 	case KindStruct:
 		if !t.IsCopy || t.InstArgs != nil || len(t.Fields) == 0 {
@@ -799,7 +820,16 @@ func (c *Checker) checkLayout(t *Type) {
 }
 
 func (c *Checker) walkLayout(t *Type, path []layoutStep) {
-	if t == nil || (t.Kind != KindStruct && t.Kind != KindEnum) || c.layoutDone[t] {
+	if t == nil || c.layoutDone[t] {
+		return
+	}
+	if t.Kind == KindArray {
+		if t.ArrayLen > 0 {
+			c.walkLayout(t.Elem, path)
+		}
+		return
+	}
+	if t.Kind != KindStruct && t.Kind != KindEnum {
 		return
 	}
 	for i := range path {

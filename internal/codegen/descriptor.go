@@ -19,7 +19,7 @@ func opaque(t *types.Type) bool {
 	if t.Kind == types.KindTypeParam {
 		return true
 	}
-	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct) && types.ContainsTypeParam(t)
+	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct || t.Kind == types.KindArray) && types.ContainsTypeParam(t)
 }
 
 // layoutDepends reports whether the size or the offsets of t's parts depend on a type parameter.
@@ -31,6 +31,8 @@ func layoutDepends(t *types.Type) bool {
 		return true
 	case t.Kind == types.KindEnum:
 		return types.ContainsTypeParam(t) // generic code knows an enum of T through its descriptor only
+	case t.Kind == types.KindArray:
+		return layoutDepends(t.Elem)
 	case t.Kind == types.KindStruct && t.InstArgs != nil:
 		for _, f := range t.Fields {
 			if layoutDepends(f.Type) {
@@ -58,8 +60,13 @@ func (e *Emitter) valCType(t *types.Type) string {
 // descriptors are the descriptors a function computes on entry, for the types depending on its type parameters
 // that it uses. They are collected while the body is emitted and put in front of it afterwards.
 type descriptors struct {
-	names map[string]string
+	names map[descriptorKey]string
 	code  strings.Builder
+}
+
+type descriptorKey struct {
+	typ   *types.Type
+	trait *types.TraitInfo // set for a witness table
 }
 
 // typeInfoExpr is a pointer to t's descriptor.
@@ -80,12 +87,15 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	if e.descs == nil {
 		panic("codegen: a descriptor is needed outside a function")
 	}
-	key := t.String()
+	key := descriptorKey{typ: t}
 	if name, ok := e.descs.names[key]; ok {
 		return name
 	}
 	if t.Kind == types.KindStruct {
 		return e.structDescriptor(t)
+	}
+	if t.Kind == types.KindArray {
+		return e.arrayDescriptor(t)
 	}
 	if t.Kind != types.KindEnum {
 		panic(fmt.Sprintf("codegen: values of %s in generic code are not supported yet", t))
@@ -94,7 +104,7 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	drop := "aster_drop_enum"
 	if t.DropFn != nil {
 		// Its own Drop needs the type arguments: they follow the payloads, which aster_drop_enum indexes by tag.
-		drop = dropGName(t.OriginPkg, t.BaseName)
+		drop = dropGName(t.OriginPkg, t.BaseName, t.OriginLocalID)
 		nparts += len(t.InstArgs)
 	}
 	n := len(e.descs.names)
@@ -118,17 +128,40 @@ func (e *Emitter) localDescriptor(t *types.Type) string {
 	return name
 }
 
+// arrayDescriptor computes the descriptor of [T; N] when T mentions a type parameter.
+func (e *Emitter) arrayDescriptor(t *types.Type) string {
+	n := len(e.descs.names)
+	name := fmt.Sprintf("ti_g%d", n)
+	e.descs.names[descriptorKey{typ: t}] = name
+	drop := "NULL"
+	if t.ArrayLen > 0 && t.Elem.NeedsDrop() {
+		drop = "aster_drop_array"
+	}
+	c := &e.descs.code
+	fmt.Fprintf(c, "const AsterTypeInfo* _gp%d[1] = { NULL };\n", n)
+	fmt.Fprintf(c, "AsterLayout _gl%d = { %d, NULL, _gp%d, 0, 1, false };\n", n, t.ArrayLen, n)
+	fmt.Fprintf(c, "AsterTypeInfo _gt%d = { 0, 0, %s, &_gl%d };\n", n, drop, n)
+	fmt.Fprintf(c, "const AsterTypeInfo* %s = &_gt%d;\n", name, n)
+	e.descriptorPart(n, 0, t.Elem)
+	if t.ArrayLen == 0 {
+		fmt.Fprintf(c, "_gt%d.size = 1; _gt%d.align = 1;\n", n, n)
+	} else {
+		fmt.Fprintf(c, "_gt%d.size = %d * _gp%d[0]->size; _gt%d.align = _gp%d[0]->align;\n", n, t.ArrayLen, n, n, n)
+	}
+	return name
+}
+
 // structDescriptor computes the descriptor of an instance of a generic struct whose arguments mention type parameters:
 // the descriptors of its arguments and the offsets of its fields, which C gives it if its layout does not depend on
 // them, and which C's rules give it otherwise.
 func (e *Emitter) structDescriptor(t *types.Type) string {
 	n := len(e.descs.names)
 	name := fmt.Sprintf("ti_g%d", n)
-	e.descs.names[t.String()] = name
+	e.descs.names[descriptorKey{typ: t}] = name
 	nf := max(len(t.Fields), 1)
 	drop := "NULL"
 	if t.NeedsDrop() {
-		drop = dropGName(t.OriginPkg, t.BaseName)
+		drop = dropGName(t.OriginPkg, t.BaseName, t.OriginLocalID)
 	}
 	size, offs := "0, 0", ""
 	if fixed(t) {
@@ -173,7 +206,7 @@ func (e *Emitter) descriptorPart(n, i int, t *types.Type) {
 // withDescriptors emits a function body through emit, preceded by the descriptors it needed, indented like the body.
 func (e *Emitter) withDescriptors(emit func()) {
 	savedDescs, savedSB := e.descs, e.sb
-	e.descs, e.sb = &descriptors{names: map[string]string{}}, &strings.Builder{}
+	e.descs, e.sb = &descriptors{names: make(map[descriptorKey]string)}, &strings.Builder{}
 	emit()
 	code, body := e.descs.code.String(), e.sb.String()
 	e.descs, e.sb = savedDescs, savedSB
@@ -225,7 +258,7 @@ func (e *Emitter) needTI(t *types.Type) string {
 	case types.KindUnit:
 		return "(&aster_ti_unit)"
 	}
-	name := mangleTypeInfo(e.pkgOf(t.PkgPath), t.Name)
+	name := mangleTypeInfoType(e.pkgOf(t.PkgPath), t)
 	if t.PkgPath != "" && t.PkgPath != e.pkgName || e.tiDone[name] {
 		return "(&" + name + ")"
 	}
@@ -233,7 +266,7 @@ func (e *Emitter) needTI(t *types.Type) string {
 	ct := e.cType(t, false)
 	dropRef := "NULL"
 	if t.NeedsDrop() {
-		dt := mangleDropThunk(e.pkgName, t.Name)
+		dt := mangleDropThunkType(e.pkgName, t)
 		fmt.Fprintf(&e.tiDefs, "static void %s(const AsterTypeInfo* ti, void* p) { (void)ti; %s((%s*)p); }\n", dt, e.dropFn(t), ct)
 		dropRef = dt
 	}
@@ -246,7 +279,10 @@ func (e *Emitter) needTI(t *types.Type) string {
 }
 
 // dropGName names the function that drops any instance of generic struct base of package pkg, given its descriptor.
-func dropGName(pkg, base string) string {
+func dropGName(pkg, base string, localID int) string {
+	if localID > 0 {
+		return fmt.Sprintf("aster_%s_LDG_%d_%s", SanitizePkgName(pkg), localID, sanitizeIdent(base))
+	}
 	return "aster_" + SanitizePkgName(pkg) + "_DG_" + sanitizeIdent(base)
 }
 
@@ -263,7 +299,7 @@ func (e *Emitter) emitTemplateDrops(header, privProtos bool) {
 		if tm.Pub {
 			linkage = ""
 		}
-		proto := fmt.Sprintf("%svoid %s(const AsterTypeInfo* _ti, void* self)", linkage, dropGName(e.pkgName, tm.Name))
+		proto := fmt.Sprintf("%svoid %s(const AsterTypeInfo* _ti, void* self)", linkage, dropGName(e.pkgName, tm.Name, tm.LocalID))
 		if header {
 			if tm.Pub {
 				e.line("%s;", proto)

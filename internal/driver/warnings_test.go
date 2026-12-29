@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 )
 
@@ -21,7 +22,7 @@ func TestCachedBuildEmitsWarnings(t *testing.T) {
 	opts := driver.Options{
 		GlobalCacheDir: filepath.Join(dir, "global"),
 		Output:         filepath.Join(dir, "app"),
-		WarnWriter:     &warnings,
+		Warn:           func(m diag.Message) { warnings.WriteString(m.Rendered) },
 	}
 	if _, err := driver.BuildFileReport(src, opts); err != nil {
 		t.Fatal(err)
@@ -59,8 +60,8 @@ fn main() {
 	}
 	var warns bytes.Buffer
 	opts := driver.Options{
-		StdDir:     stdDir,
-		WarnWriter: &warns,
+		StdDir: stdDir,
+		Warn:   func(m diag.Message) { warns.WriteString(m.Rendered) },
 	}
 	if err := driver.CheckFile(srcPath, opts); err != nil {
 		t.Fatalf("CheckFile failed on warning-only file: %v", err)

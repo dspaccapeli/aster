@@ -248,4 +248,15 @@ fn a_slow() {
 	if got := out.String(); !strings.Contains(got, "zzz :: a_slow (") || !strings.Contains(got, "ok    3 passed (") {
 		t.Fatalf("missing requested timings:\n%s", got)
 	}
+
+	writeFiles(t, project, map[string]string{"zzz/same_test.aster": "@test\nfn child() {}\n"})
+	out.Reset()
+	opts.Timings = false
+	sum, err := driver.RunTests(filepath.Join(project, "..."), opts)
+	if err != nil || len(sum.Results) != 4 {
+		t.Fatalf("with a same-named child: summary=%+v, err=%v", sum, err)
+	}
+	if sum.Results[0].Pkg != "." || sum.Results[1].Pkg != "." || sum.Results[2].Pkg != "aaa" || sum.Results[3].Pkg != "zzz" {
+		t.Fatalf("unexpected package labels or order: %+v", sum.Results)
+	}
 }

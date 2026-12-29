@@ -153,18 +153,17 @@ void aster_trace_with(const char* aster, const char* root);
 #define aster_abort(file, line) abort()
 #endif
 
-_Noreturn static inline void aster_panic(const char* msg, const char* file, int line) {
-    fflush(stdout);
-    fprintf(stderr, "panic at %s:%d: %s\n", file, line, msg);
-    aster_abort(file, line);
-}
+/* The main function of a test program calls this, so that `aster test` learns why a test failed (core.c). */
+void aster_test_report_start(void);
+
+_Noreturn void aster_panic(const char* msg, const char* file, int line);
+_Noreturn void aster_index_panic(size_t idx, size_t len, const char* file, int line);
+_Noreturn void aster_slice_panic(size_t lo, size_t hi, size_t len, const char* file, int line);
 
 /* Returns idx once checked, so generated code evaluates an index expression exactly once. */
 static inline size_t aster_bounds_check(size_t idx, size_t len, const char* file, int line) {
     if (idx >= len) {
-        fflush(stdout);
-        fprintf(stderr, "panic at %s:%d: index %zu out of bounds (len %zu)\n", file, line, idx, len);
-        aster_abort(file, line);
+        aster_index_panic(idx, len, file, line);
     }
     return idx;
 }
@@ -177,19 +176,18 @@ static inline uint8_t aster_str_at(const AsterStr* s, size_t i, const char* file
     return (uint8_t)(s->_len & ASTER_STR_LONG ? s->_ptr : s->_text)[i];
 }
 
-_Noreturn static inline void aster_panic_str(AsterStr msg, const char* file, int line) {
-    aster_panic(aster_str_ptr(&msg), file, line);
-}
+_Noreturn void aster_panic_str(AsterStr msg, const char* file, int line);
 
 /* panic(msg) at line in_line of a function that was called from line, or from C if file is NULL. */
 _Noreturn void aster_panic_in(AsterStr msg, const char* file, int line, const char* in_file, int in_line);
 
+/* todo(msg) at line: code that is still to be written. msg is empty if there is none. */
+_Noreturn void aster_todo(AsterStr msg, const char* file, int line);
+
 /* Checks slice sub-range lo..hi against len, returning hi - lo. */
 static inline size_t aster_slice_range_check(size_t lo, size_t hi, size_t len, const char* file, int line) {
     if (lo > hi || hi > len) {
-        fflush(stdout);
-        fprintf(stderr, "panic at %s:%d: slice bounds %zu..%zu out of range for length %zu\n", file, line, lo, hi, len);
-        aster_abort(file, line);
+        aster_slice_panic(lo, hi, len, file, line);
     }
     return hi - lo;
 }
@@ -645,6 +643,16 @@ static inline void aster_drop_enum(const AsterTypeInfo* ti, void* value) {
     const AsterTypeInfo* p = ti->layout->args[*(const uint32_t*)value];
     if (p && p->drop) {
         p->drop(p, (char*)value + ti->layout->off[0]);
+    }
+}
+
+/* Drops a fixed-size array value known through its descriptor: elements in reverse order. */
+static inline void aster_drop_array(const AsterTypeInfo* ti, void* value) {
+    const AsterTypeInfo* elem = ti->layout->args[0];
+    if (elem && elem->drop) {
+        for (size_t i = ti->layout->n; i > 0; i--) {
+            elem->drop(elem, (char*)value + (i - 1) * elem->size);
+        }
     }
 }
 

@@ -176,6 +176,7 @@ const (
 	StmtContinue
 	StmtMatch
 	StmtExpr
+	StmtDecl
 )
 
 type PatternKind int
@@ -225,6 +226,7 @@ type Stmt struct {
 	Unsafe   bool       // StmtBlock written `unsafe { ... }`
 	Sink     bool       // StmtMatch written `match sink x`: the match takes x and each arm owns what it matched
 	Arms     []MatchArm // StmtMatch arms
+	Decl     DeclID     // StmtDecl: function-local fn, struct, or enum
 }
 
 // --- Expressions ---
@@ -246,7 +248,8 @@ const (
 	ExprRange
 	ExprStructLit
 	ExprSliceLit
-	ExprLambda // [captures] |params| expr  or  [captures] |params| { block }
+	ExprArrayRepeat // [val; N]
+	ExprLambda      // [captures] |params| expr  or  [captures] |params| { block }
 	ExprFloatLit
 )
 
@@ -300,6 +303,7 @@ const (
 	TypeNamed TypeKind = iota
 	TypeFn             // fn(...) -> R, inout fn(...) -> R or sink fn(...) -> R: an Aster callable; Invoke says how a call uses it
 	TypeCFn            // extern "C" fn(...) -> R: a bare C function pointer
+	TypeArray          // [T; N]: fixed-size array with element type Args[0] and constant length LenExpr
 )
 
 type TypeExpr struct {
@@ -308,6 +312,7 @@ type TypeExpr struct {
 	Pkg        string // optional package qualifier (e.g. "math" in math.Vec2)
 	Name       string
 	Args       []TypeID
+	LenExpr    ExprID      // for TypeArray: compile-time constant length expression N
 	Invoke     ParamMode   // for TypeFn: how a call uses the callable, as a method's self mode does
 	Sendable   bool        // for TypeFn: written @sendable
 	ParamModes []ParamMode // for TypeFn and TypeCFn, one for each of Args

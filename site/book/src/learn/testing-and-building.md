@@ -92,9 +92,11 @@ Aster turns your program into C and has `clang` or `gcc` compile that, so one of
 | Command | What it does |
 | :--- | :--- |
 | `aster check` | finds errors without building, which is the fastest |
+| `aster check ./... --tests` | the same for every package, with its tests |
 | `aster build --timings` | shows where the time of a build goes |
 | `aster run --sanitizer=address` | finds mistakes with memory in `unsafe` code and in C |
 | `aster run --sanitizer=thread` | the same for threads |
+| `aster check --json` | prints [JSON](../reference/json.md) for editors and other programs. `build` and `test` can do that too |
 
 Aster's own rules already prevent these mistakes, so you need the last two only if your program calls C or has `unsafe` code.
 

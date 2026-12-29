@@ -126,9 +126,10 @@ ClosureParam= Ident [ ":" Type ] ;
 
 Block       = "{" { Stmt } "}" ;                    (* no implicit result: a function returns with `return`, §5.0 *)
 
-Stmt        = LetStmt | VarStmt | ConstDecl | ReturnStmt | BreakStmt | ContinueStmt
+Stmt        = LetStmt | VarStmt | ConstDecl | LocalDecl | ReturnStmt | BreakStmt | ContinueStmt
             | IfStmt | MatchStmt | WhileStmt | ForStmt | UnsafeStmt | Block
             | AssignStmt | ExprStmt ;
+LocalDecl   = [ Attributes ] ( StructDecl | EnumDecl | FnDecl ) ; (* §5.0.2 *)
 
 LetStmt     = "let" Ident [ ":" Type ] "=" Expr ;
 VarStmt     = "var" Ident [ ":" Type ] "=" Expr ;
@@ -204,6 +205,12 @@ Outside functions, a constant may also be `pub` (other packages use it as `pkg.N
 Inside a function or block, `const NAME = expr` (with no `pub` or attributes) is in scope in that block from its declaration onward, shadows any outer name (constant, parameter, or variable) as `let` does, can be used in `match` patterns, and is used by closures without being captured (§3.5). Its initializer still follows the same compile-time rules and cannot refer to variables (`let`, `var`, or parameters).
 
 ### 3.2 Built-in Compound Types
+- **`[T; N]`**: Value-type fixed-size array of `N` inline elements of type `T`, where `N` is a compile-time constant `usize` expression (`N >= 0`, including `const` identifiers and constant arithmetic; there are no const generics).
+  - Stored inline by value (lowers in C11 to `struct { T data[N]; }`, or `struct { uint8_t _empty; }` when `N == 0`). Can be stored in structs, enums, `Option`, `Result`, returned from functions, and passed to generic functions.
+  - `@copy` when `T` is `@copy`; `Sendable` when `T` is `Sendable`; structural `Eq`, `Hash`, `Clone`, `core.Display` (formatted as `[e0, e1, ...]`), and `core.Encode` (encoded as `Event.List(N)` ... `Event.EndList`) when `T` implements them.
+  - When `!T.CopyOnUse()`, elements are dropped deterministically in reverse order when the array is dropped. Partial moves out of array elements (`arr[i]`) are forbidden.
+  - Construction: repeat literal `[val; N]` (requires `T` to be `@copy` or `str` when `N > 1`; any `T` is allowed when `N <= 1`), or array literal `[e1, e2, ...]` when the expected type is `[T; N]` with matching length `N` (standalone `[e1, e2, ...]` without `[T; N]` expected type remains a borrowed `Slice<T>`).
+  - Operations: `.len() -> usize`, `.as_slice() -> Slice<T>` (borrowed view, writable when the array is mutable), bounds-checked `arr[i]` indexing (read/write), `arr[a..b]` sub-slicing returning `Slice<T>`, and `for x in arr` iteration.
 - **`Slice<T>`**: Non-owning contiguous view `{ ptr: *T, len: usize }`. Built-in bounds-checked indexing `slice[i]` and sub-slicing `slice[a..b]` (both panic on out-of-bounds or inverted ranges).
   - A `Slice<T>` is always a borrow, so the rule of §4.3 for borrowed values holds: it can be used (`s[i]`, `s[a..b]`, `s.len()`, `for x in s`) or passed to a call, never kept. It cannot be put in a variable, returned, taken with `sink`, or stored in a struct, enum, `Option`, `Result`, `Ptr` or another slice, and it cannot be bound to a type parameter (so it cannot be sent to a thread).
   - So a name for a slice is always a parameter, no slice outlives its elements, and only read-only parameters can share elements.
@@ -702,7 +709,7 @@ takes responsibility:
 A function or block closure with a return type must not be able to reach its end. Its last statement, or one before
 it, has to be one that cannot fall through:
 
-- `return`, or a call to `panic`
+- `return`, or a call to `panic` or `todo` (§5.4)
 - a block containing such a statement
 - an `if` with an `else` where neither branch can fall through
 - a `match` where no arm can fall through
@@ -720,6 +727,14 @@ value whose type has an accessor `borrow as_slice(self) -> Slice<T>` (such as `V
 - `x` is read-only: a copy if `T` is `@copy`, otherwise borrowed from `v`, so it cannot be moved out. A `str` element can be
   kept, since keeping one copies it.
 - Inside the loop, `v` cannot be changed, assigned or moved. To change elements, loop over the indexes.
+
+### 5.0.2 Function-local declarations
+
+`fn` (including `unsafe fn`), `struct`, and `enum` declarations may appear inside a function body or block without `pub` (and without `pub` fields or `@test`):
+
+- Each declaration is scoped to its enclosing block from its declaration onward, shadowing outer declarations of the same name.
+- Local `fn` declarations do not capture outer runtime variables (`let`, `var`, parameters, or outer type parameters): they are plain functions with local visibility. They may refer to outer constants, local types, and local functions, may be recursive, may declare their own type parameters, and are used by closures without being captured (§3.5).
+- Local `struct` and `enum` types support `@copy`, field defaults, generic type parameters, and structural traits (`Eq`, `Hash`, `Clone`, `core.Display`) just like top-level types, and cannot escape their enclosing function's signature or a closure's inferred return type.
 
 ### 5.1 Shallow `match`
 `match` inspects a single enum, integer, `bool` or `str` (no nested patterns or guards in v0.1):
@@ -793,6 +808,20 @@ called from:
   cache, which has the debug information there, it prints only the message.
 - A release build prints no trace and has nothing for it. Setting `ASTER_TRACE=0` turns it off.
 - The trace is for people to read. Its format may change.
+
+### 5.4 `todo()`
+`todo()`, or `todo(msg: str)`, stands for code that is still to be written, so that the rest of the program can be built and tested:
+```rust
+fn parse_token(raw: str) -> Result<i64, AuthError> {
+    return todo("parse the header")
+}
+```
+- It has whatever type is expected where it stands. Where none is known, as in `let x = todo()`, it is an error. As a statement it
+  has no value.
+- Reaching it is a panic at its own line: `not yet implemented`, or `not yet implemented: parse the header`.
+- In a dev build and in `aster check`, each one is a warning that says what type is expected there, for the packages of the project.
+- A release build rejects every `todo()` of the program and its packages, and says what type is expected there.
+- A function or variable named `todo` hides it.
 
 ---
 
@@ -1168,6 +1197,7 @@ so the compiler checks the definition too. Keep private headers in a subdirector
 | :--- | :--- |
 | `i32`, `u64`, `bool`, `f64` | `int32_t`, `uint64_t`, `bool`, `double` |
 | `unit` | `AsterUnit`, a `uint8_t`, wherever a value is stored; C's `void` as a function's return type |
+| `[T; N]` | `typedef struct { T data[N]; } aster_Arr_<N>_<T>;` (or `struct { uint8_t _empty; }` when `N == 0`), guarded so every package header can emit it. |
 | `Slice<T>` | `typedef struct { T* ptr; size_t len; } aster_Slice_<T>;`, one shared definition per element type, guarded so every package header can emit it (and `Option`/`Result` likewise). Generic code sees `aster_Slice_void`, the same layout with an untyped pointer. |
 | `Ptr<T>` | `T*` (`void*` in generic code) |
 | `Ptr<unit>` | `void*` |
@@ -1234,10 +1264,13 @@ So `std/sync/chan.c` is part of a program that imports `std/sync`, and external 
 - `aster_panic_in(msg, file, line, in_file, in_line)`, for a `panic(msg)` that names the call as well (§5.3). The function
   it is in has two more parameters in C, the file and line of the call, as an accessor that gives a place has. Where no
   line of Aster calls it, they are `NULL` and 0.
+- `aster_todo(msg, file, line)`, for a `todo()` (§5.4)
 - `aster_abort(file, line)`, for the end of every panic. It is `abort()`, and a dev build, which defines `ASTER_TRACE`, prints
   the stack trace before that (§5.3). There, C's `main` first calls `aster_trace_with(aster, root)`, with the compiler's
   program and the project's directory. `trace.c` passes the addresses of the calls to `aster trace`, which is not for people
   to run.
+- `aster_test_report_start()`, which `main` calls in a program of `aster test` only. The panics, values and texts of a test
+  then also go to a file that `aster test` reads, for `--json` and to compare failures.
 - `aster_bounds_check(size_t idx, size_t len, const char* file, int line)`
 - `aster_add_i32(a, b, file, line)` and the like for every integer type, which panic on overflow (§3.1). They are C99 inline
   functions with one compiled copy in `core.c`: optimized code inlines them, and `-O0` code calls that copy, which makes a dev

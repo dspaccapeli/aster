@@ -349,6 +349,16 @@ func (c *Checker) has(t *Type, tr *TraitInfo) (ok bool, why string) {
 		return t.HasBound(tr), ""
 	case c.checked.LookupTraitImpl(tr.Key(), t) != nil:
 		return true, ""
+	case t.Kind == KindArray:
+		if slices.Contains(c.structural, tr) || tr == c.preludeTrait("Encode") {
+			ok, why := c.has(t.Elem, tr)
+			if ok {
+				c.ensureArrayImpl(t, tr)
+				return true, ""
+			}
+			return false, fmt.Sprintf("its element type %s does not implement %s%s", t.Elem, tr.Name, because(why))
+		}
+		return false, ""
 	case t.Kind != KindStruct && t.Kind != KindEnum:
 		return false, ""
 	case t.InstArgs != nil:
@@ -358,6 +368,29 @@ func (c *Checker) has(t *Type, tr *TraitInfo) (ok bool, why string) {
 	}
 	v := c.structuralVerdict(t, nil, tr)
 	return v.ok, v.why
+}
+
+func (c *Checker) ensureArrayImpl(t *Type, tr *TraitInfo) {
+	if !ContainsTypeParam(t) {
+		c.registerSynthesizedImpl(tr, t, diag.Span{}).IsBuiltin = true
+		return
+	}
+
+	// All [T; N] of a given trait and length share one method, taking T's descriptor
+	// and trait witness just like the inferred methods of a generic struct.
+	for _, gi := range c.checked.ArrayImpls {
+		if gi.Trait == tr && gi.Target.ArrayLen == t.ArrayLen {
+			c.addInstanceImpl(gi, t, []*Type{t.Elem})
+			return
+		}
+	}
+	elem := &Type{Kind: KindTypeParam, Name: "T", Bounds: []*TraitInfo{tr}}
+	target := c.checked.InternArray(elem, t.ArrayLen)
+	g := c.synthesizedSig(tr, tr.Methods[0], target, diag.Span{})
+	g.PkgPath, g.TypeParams = c.pkgPath, []*Type{elem}
+	gi := &GenericImpl{Trait: tr, Target: target, Params: g.TypeParams, Methods: []*FnSig{g}}
+	c.checked.ArrayImpls = append(c.checked.ArrayImpls, gi)
+	c.addInstanceImpl(gi, t, []*Type{t.Elem})
 }
 
 func (c *Checker) instanceHas(t *Type, tr *TraitInfo) (ok bool, why string) {
@@ -434,7 +467,7 @@ func (c *Checker) askForImpl(span diag.Span, tr *TraitInfo, target *Type, gi *Ge
 	}
 	if gi == nil {
 		if c.checked.LookupTraitImpl(tr.Key(), target) != nil {
-			c.diags.Add(span, "duplicate impl of trait %q for %q", tr.Name, target.Name)
+			c.diags.Add(span, "duplicate impl of trait %q for %q", tr.Name, target.Name).WithCode(diag.DuplicateName)
 			return
 		}
 		c.registerSynthesizedImpl(tr, target, span)
@@ -456,7 +489,7 @@ func (c *Checker) checkAsked() {
 				return
 			}
 			if ok, why := c.has(t, a.trait); !ok {
-				c.diags.Add(a.span, "cannot write %s for %s: its %s %q of type %s does not implement %s%s", a.trait.Name, a.target, what, name, t, a.trait.Name, because(why))
+				c.diags.Add(a.span, "cannot write %s for %s: its %s %q of type %s does not implement %s%s", a.trait.Name, a.target, what, name, t, a.trait.Name, because(why)).WithCode(diag.NotImplemented)
 			}
 		}
 		a.target.forEachMember(func(what, name string, _ diag.Span, typ **Type) bool {

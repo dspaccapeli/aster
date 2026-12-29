@@ -15,10 +15,16 @@ type localVar struct {
 	mutable     bool
 	isConst     bool      // function-local `const` (shadows outer names even if its initializer had an error)
 	constant    *Constant // non-nil when isConst && initializer succeeded
+	fnSig       *FnSig    // non-nil for a function-local `fn` declaration
 	span        diag.Span
 	owned       *Capture // the `sink` capture that this variable of a closure's body is, or nil
 	checkUnused bool     // emit an unused-variable warning if never referenced before scope exit
 	used        bool
+}
+
+type typeScope struct {
+	types     map[string]*Type
+	templates map[string]*Template
 }
 
 type Checker struct {
@@ -30,6 +36,11 @@ type Checker struct {
 	imported    map[string]*importedPkg
 	usedImports map[string]bool
 	scopes      []map[string]*localVar
+	typeScopes  []typeScope // parallel to scopes: function-local structs, enums, and generic templates
+	fnScopeBase int         // index into scopes where the current function's own runtime scopes begin
+	nextLocalID int         // monotonic counter for unique IDs of function-local types and functions
+	localTmpls  map[int]*Template
+	localDepth  map[*Type]int    // scope depth at which each local type was declared
 	typeParams  map[string]*Type // active generic type params inside current fn
 	curFn       *FnSig
 	curSelf     *Type // target type inside an impl block or method body, for resolving Self
@@ -98,6 +109,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		TraitMethodCalls: make(map[ast.ExprID]TraitMethodRef),
 		GenericCalls:     make(map[ast.ExprID][]*Type),
 		DeclSigs:         make(map[ast.DeclID]*FnSig),
+		LocalTypes:       make(map[ast.DeclID]*Type),
 		ArmPatterns:      make(map[ast.StmtID][][]MatchedPattern),
 		FrozenScrutinee:  make(map[ast.StmtID]bool),
 		FnTypes:          make(map[string]*Type),
@@ -111,15 +123,16 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		ImportedGenerics: make(map[string]*ImportedGeneric),
 	}
 	c := &Checker{
-		pkgPath:     pkgPath,
-		file:        file,
-		fs:          fs,
-		diags:       diags,
-		checked:     cf,
-		consts:      make(map[string]*constDecl),
-		layoutDone:  make(map[*Type]bool),
-		usedImports: make(map[string]bool),
-
+		pkgPath:       pkgPath,
+		file:          file,
+		fs:            fs,
+		diags:         diags,
+		checked:       cf,
+		consts:        make(map[string]*constDecl),
+		layoutDone:    make(map[*Type]bool),
+		usedImports:   make(map[string]bool),
+		localTmpls:    make(map[int]*Template),
+		localDepth:    make(map[*Type]int),
 		templates:     make(map[string]*Template),
 		builtinTraits: make(map[string]*TraitInfo),
 		verdicts:      make(map[structuralKey]*verdict),
@@ -150,6 +163,13 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	}
 	cf.instantiate = func(t *Type, args []*Type) *Type { return c.instantiate(c.templateOf(t), args, diag.Span{}) }
 	cf.Try = c.try
+
+	// Register constants before Pass 1b so array lengths `[T; N]` in struct/enum/fn types can name them.
+	for _, did := range file.Top {
+		if d := file.Decls[did]; d.Kind == ast.DeclConst {
+			c.registerConst(d)
+		}
+	}
 
 	// Pass 1b: resolve struct fields, enum variant payloads, and trait definitions.
 	for _, did := range file.Top {
@@ -189,11 +209,6 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		}
 	}
 
-	for _, did := range file.Top {
-		if d := file.Decls[did]; d.Kind == ast.DeclConst {
-			c.registerConst(d)
-		}
-	}
 	for _, did := range file.Top {
 		if d := file.Decls[did]; d.Kind == ast.DeclConst && c.consts[d.Name] != nil {
 			c.constant(d.Name, d.Span)
@@ -241,7 +256,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 				alias = pkg.ImportAlias(imp.Path)
 			}
 			if !c.usedImports[alias] && c.imported[alias] != nil {
-				c.diags.Warn(imp.Span, "unused import %q", imp.Path)
+				c.diags.Warn(imp.Span, "unused import %q", imp.Path).WithCode(diag.UnusedImport)
 			}
 		}
 	}

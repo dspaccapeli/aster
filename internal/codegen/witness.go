@@ -115,7 +115,7 @@ func witnessOpaque(t *types.Type) bool {
 	if t.Kind == types.KindSelf {
 		return true
 	}
-	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct) && types.ContainsSelf(t)
+	return (t.Kind == types.KindEnum || t.Kind == types.KindStruct || t.Kind == types.KindArray) && types.ContainsSelf(t)
 }
 
 // witnessSig builds the C return type and parameter list of a witness table entry for trait method m.
@@ -167,7 +167,7 @@ func (e *Emitter) witnessFnProto(m *types.FnSig, name string) string {
 // witnessInst names the witness table of impl.
 func (e *Emitter) witnessInst(impl *types.TraitImpl) string {
 	pkg := e.pkgOf(impl.PkgPath)
-	return mangleWitnessInst(pkg, targetSym(pkg, impl.Target), traitSym(pkg, impl.Trait.PkgPath, impl.Trait.Name))
+	return mangleWitnessInst(pkg, targetSym(pkg, impl.Target), traitSym(pkg, impl.Trait.PkgPath, impl.Trait.Name), types.HasLocalType(impl.Target))
 }
 
 // concreteWitness points to the witness table of impl, a trait impl of a concrete type, emitting it on first use. Every
@@ -185,10 +185,11 @@ func (e *Emitter) concreteWitness(impl *types.TraitImpl) string {
 func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 	t := impl.Target
 	tsym := targetSym(e.pkgName, t)
+	thunkKind := symbolKind("TH", types.HasLocalType(t))
 	trsym := traitSym(e.pkgName, impl.Trait.PkgPath, impl.Trait.Name)
 	for _, tm := range impl.Trait.Methods {
 		sig := impl.Methods[tm.Name]
-		thunkName := mangleThunk(e.pkgName, tsym, trsym, tm.Name)
+		thunkName := mangleTraitMember(e.pkgName, tsym, trsym, tm.Name, thunkKind)
 		var callArgs []string
 		for i, p := range tm.Params {
 			pName := fmt.Sprintf("a%d", i)
@@ -241,7 +242,7 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 
 	var fields []string
 	for _, tm := range impl.Trait.Methods {
-		fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, mangleThunk(e.pkgName, tsym, trsym, tm.Name)))
+		fields = append(fields, fmt.Sprintf(".m_%s = %s", tm.Name, mangleTraitMember(e.pkgName, tsym, trsym, tm.Name, thunkKind)))
 	}
 	if len(fields) == 0 {
 		fields = []string{"NULL"}
@@ -258,7 +259,7 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 // what the generic impl's methods need besides their arguments: the descriptors and witness tables of its type
 // parameters, which the impl's adapter functions read back.
 func (e *Emitter) localWitness(impl *types.TraitImpl) string {
-	key := "w:" + impl.Trait.Key() + ":" + impl.Target.String()
+	key := descriptorKey{typ: impl.Target, trait: impl.Trait}
 	if name, ok := e.descs.names[key]; ok {
 		return name
 	}
@@ -293,7 +294,7 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 // trait declares as decl, emitting it on first use. It takes the table and reads back the descriptors and witnesses that
 // g needs. Every package that uses it has its own.
 func (e *Emitter) adapter(tr *types.TraitInfo, decl, g *types.FnSig) string {
-	name := "aster_" + SanitizePkgName(g.PkgPath) + "_WA_" + sanitizeIdent(g.OwnerType.BaseName) + "_" + traitSym(g.PkgPath, g.TraitPkg, g.TraitName) + "_" + sanitizeIdent(g.Name)
+	name := "aster_WA_" + e.symbolOf(g)
 	if e.wrappers[name] {
 		return name
 	}

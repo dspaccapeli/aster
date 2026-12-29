@@ -333,10 +333,13 @@ impl Gen {
         io.print("  ")
         if self.shown > MAX_SHOWN {
             io.println("...")
+            unsafe { aster_test_report("more", "", "") }
         } else {
+            let text = core.to_str(v)
             io.print(name)
             io.print(" ")
-            io.println(v)
+            io.println(text)
+            unsafe { aster_test_report("value", name, text) }
         }
         io.flush() // the property may end the process in any way
     }

@@ -84,6 +84,12 @@ func (e *Emitter) emitDeclProtos(mode protoMode) {
 			}
 		}
 	}
+	if mode != protosHeader {
+		for _, did := range e.checked.LocalFns {
+			e.emitFnProto(e.checked.DeclSigs[did], false)
+			e.sb.WriteString(";\n")
+		}
+	}
 }
 
 // emitFnBodies emits all function and method definitions into a temporary buffer first so lifted closure
@@ -102,6 +108,9 @@ func (e *Emitter) emitFnBodies() {
 				e.emitFnDef(mid, e.file.Decls[mid])
 			}
 		}
+	}
+	for _, did := range e.checked.LocalFns {
+		e.emitFnDef(did, e.file.Decls[did])
 	}
 	bodyStr := e.sb.String()
 	e.sb = savedSB
@@ -122,6 +131,7 @@ func (e *Emitter) emitMainEntry(tracer, sourceRoot string, isTestPkg bool) {
 			}
 		}
 		e.emitMainHeader(tracer, sourceRoot)
+		e.line("aster_test_report_start();")
 		e.line("if (argc == 2 && strcmp(argv[1], \"--list\") == 0) {")
 		e.indent++
 		for _, t := range tests {
@@ -195,7 +205,7 @@ func (e *Emitter) emitFile() {
 	})
 	for _, t := range e.checked.TypeOrder {
 		if t.NeedsDrop() && !types.ContainsTypeParam(t) && !types.ContainsSelf(t) {
-			e.line("static void %s(%s* self);", mangleDrop(e.pkgName, t.Name), e.cType(t, false))
+			e.line("static void %s(%s* self);", mangleDropType(e.pkgName, t), e.cType(t, false))
 		}
 	}
 	e.emitTemplateDrops(true, false)
@@ -349,11 +359,11 @@ func (e *Emitter) collectPrivateSyms(inSource []*types.Type, imports, mentions [
 		}
 	}
 	for _, t := range inSource {
-		if t.Kind == types.KindCFn || t.Kind == types.KindSlice {
+		if t.Kind == types.KindCFn || t.Kind == types.KindSlice || t.Kind == types.KindArray {
 			e.privateSyms = append(e.privateSyms, e.cType(t, false))
 		}
 		if t.PkgPath == e.pkgName && (t.Kind == types.KindStruct || t.Kind == types.KindEnum) && !t.Pub && t.Name != "" {
-			e.privateSyms = append(e.privateSyms, e.cType(t, false), "aster_Inst_"+SanitizePkgName(e.pkgName)+"_"+t.Name, mangleDrop(e.pkgName, t.Name), mangleTypeInfo(e.pkgName, t.Name))
+			e.privateSyms = append(e.privateSyms, e.cType(t, false), "aster_Inst_"+SanitizePkgName(e.pkgName)+"_"+t.Name, mangleDropType(e.pkgName, t), mangleTypeInfoType(e.pkgName, t))
 		}
 	}
 	for _, tm := range e.checked.Templates {
@@ -380,6 +390,9 @@ func (e *Emitter) collectPrivateSyms(inSource []*types.Type, imports, mentions [
 				}
 			}
 		}
+	}
+	for _, did := range e.checked.LocalFns {
+		e.privateSyms = append(e.privateSyms, e.fnCSymbol(e.checked.DeclSigs[did]))
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 )
 
@@ -90,7 +91,7 @@ func (c *Checker) checkIntLit(eid ast.ExprID, expected *Type, neg bool) *Type {
 		if !expected.IsNumeric() {
 			hint = "; say which type it should have, as in `let x: i64 = ...` or `... as u32`"
 		}
-		c.diags.Add(e.Span, "%s does not fit in %s%s", v, t, hint)
+		c.diags.Add(e.Span, "%s does not fit in %s%s", v, t, hint).WithCode(diag.OutOfRange)
 		return Invalid
 	}
 	return t
@@ -116,7 +117,7 @@ func (c *Checker) checkFloatLit(e ast.Expr, expected *Type) *Type {
 		bits = 32
 	}
 	if _, err := strconv.ParseFloat(e.Text, bits); err != nil {
-		c.diags.Add(e.Span, "%s does not fit in %s", e.Text, t)
+		c.diags.Add(e.Span, "%s does not fit in %s", e.Text, t).WithCode(diag.OutOfRange)
 		return Invalid
 	}
 	return t
@@ -179,7 +180,7 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 	switch e.Op {
 	case lexer.Plus, lexer.Minus, lexer.Star, lexer.Slash:
 		if !lt.IsNumeric() || lt != rt {
-			c.diags.Add(e.Span, "operator %s requires matching number operands, got %s and %s", e.Op, lt, rt)
+			c.diags.Add(e.Span, "operator %s requires matching number operands, got %s and %s", e.Op, lt, rt).WithCode(diag.TypeMismatch)
 			return Invalid
 		}
 		if e.Op == lexer.Slash {
@@ -188,7 +189,7 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		return lt
 	case lexer.Percent, lexer.Amp, lexer.Pipe, lexer.Caret:
 		if !lt.IsInt() || lt != rt {
-			c.diags.Add(e.Span, "operator %s requires matching integer operands, got %s and %s", e.Op, lt, rt)
+			c.diags.Add(e.Span, "operator %s requires matching integer operands, got %s and %s", e.Op, lt, rt).WithCode(diag.TypeMismatch)
 			return Invalid
 		}
 		if e.Op == lexer.Percent {
@@ -197,7 +198,7 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		return lt
 	case lexer.Eq, lexer.NotEq, lexer.Lt, lexer.LtEq, lexer.Gt, lexer.GtEq:
 		if lt != rt {
-			c.diags.Add(e.Span, "operator %s requires matching operand types, got %s and %s", e.Op, lt, rt)
+			c.diags.Add(e.Span, "operator %s requires matching operand types, got %s and %s", e.Op, lt, rt).WithCode(diag.TypeMismatch)
 			return Invalid
 		}
 		if lt.IsNumeric() {
@@ -212,7 +213,7 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 		return c.checkComparison(eid, e, lt, c.builtinTraits["Eq"])
 	case lexer.AndAnd, lexer.OrOr:
 		if lt != Bool || rt != Bool {
-			c.diags.Add(e.Span, "operator %s requires bool operands, got %s and %s", e.Op, lt, rt)
+			c.diags.Add(e.Span, "operator %s requires bool operands, got %s and %s", e.Op, lt, rt).WithCode(diag.TypeMismatch)
 			return Invalid
 		}
 		return Bool
@@ -224,7 +225,7 @@ func (c *Checker) checkBinary(eid ast.ExprID, e ast.Expr, expected *Type) *Type 
 // whose result says how they are ordered. tr is nil if the source is checked without std/core.
 func (c *Checker) checkComparison(eid ast.ExprID, e ast.Expr, t *Type, tr *TraitInfo) *Type {
 	if tr == nil {
-		c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, t)
+		c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, t).WithCode(diag.NotImplemented)
 		return Invalid
 	}
 	if t.Kind == KindTypeParam {
@@ -232,19 +233,22 @@ func (c *Checker) checkComparison(eid ast.ExprID, e ast.Expr, t *Type, tr *Trait
 			c.checked.TraitMethodCalls[eid] = TraitMethodRef{TypeParam: t, Trait: tr, Method: tr.Methods[0]}
 			return Bool
 		}
-		c.diags.Add(e.Span, "operator %s does not work on %s: type parameter does not implement %s", e.Op, t, c.traitLabel(tr))
+		c.diags.Add(e.Span, "operator %s does not work on %s: type parameter does not implement %s", e.Op, t, c.traitLabel(tr)).WithCode(diag.NotImplemented)
 		return Invalid
+	}
+	if t.Kind == KindArray {
+		c.has(t, tr)
 	}
 	if impl := c.checked.LookupTraitImpl(tr.Key(), t); impl != nil {
 		c.checked.MethodCalls[eid] = impl.Methods[tr.Methods[0].Name]
 		return Bool
 	}
-	if t.Kind != KindStruct && t.Kind != KindEnum {
-		c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, t)
+	if t.Kind != KindStruct && t.Kind != KindEnum && t.Kind != KindArray {
+		c.diags.Add(e.Span, "operator %s does not work on %s", e.Op, t).WithCode(diag.NotImplemented)
 		return Invalid
 	}
 	_, why := c.has(t, tr)
-	c.diags.Add(e.Span, "operator %s does not work on %s: type does not implement %s%s", e.Op, t, c.traitLabel(tr), because(why))
+	c.diags.Add(e.Span, "operator %s does not work on %s: type does not implement %s%s", e.Op, t, c.traitLabel(tr), because(why)).WithCode(diag.NotImplemented)
 	return Invalid
 }
 
@@ -255,7 +259,7 @@ func (c *Checker) checkShift(e ast.Expr, valueT *Type, count ast.ExprID) *Type {
 		return Invalid
 	}
 	if !valueT.IsInt() || !countT.IsInt() {
-		c.diags.Add(e.Span, "operator %s requires integer operands, got %s and %s", e.Op, valueT, countT)
+		c.diags.Add(e.Span, "operator %s requires integer operands, got %s and %s", e.Op, valueT, countT).WithCode(diag.TypeMismatch)
 		return Invalid
 	}
 	if n := c.file.Exprs[count]; n.Kind == ast.ExprUnary && n.Op == lexer.Minus && c.file.Exprs[n.LHS].Kind == ast.ExprIntLit {

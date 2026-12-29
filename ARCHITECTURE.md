@@ -28,7 +28,7 @@ internal/codegen  Emits C11 headers/sources (per-package + synthesized trait/clo
 cc (clang / gcc)  Compiles emitted C11 + runtime/core.c + std/*/*.c and links the final binary
 ```
 
-Diagnostics from every front-end stage accumulate in `internal/diag.Bag` with byte-offset `diag.Span` locations.
+Diagnostics from every front-end stage accumulate in `internal/diag.Bag` with byte-offset `diag.Span` locations and a `diag.Code`. The driver passes them on as `diag.Message`, which has files, lines and columns, for text and for `--json` ([docs/JSON.md](docs/JSON.md)).
 
 ## Package Boundaries
 
@@ -40,7 +40,7 @@ Diagnostics from every front-end stage accumulate in `internal/diag.Bag` with by
 | `internal/types` | Type system, type checker, trait/generic instantiation, structural/Sendable analysis, and cross-package interface bridging (`iface_bridge.go`). |
 | `internal/borrow` | Move semantics, call-site exclusivity (`exclusivity.go`), active borrow/view holds (`holds.go`), temporary lifetimes (`temps.go`), and deterministic `DropPlan` generation (`drop.go`, `ownership.go`, `ownership_expr.go`). |
 | `internal/codegen` | C11 code emission (`emitter.go`, `expr.go`, `stmt.go`, `types.go`, `closure.go`, `generic_ops.go`, `synth.go`, `witness.go`, `descriptor.go`, `pertype.go`, `package.go`, `ccall.go`, `mangle.go`). Consumes `types.CheckedFile` and `borrow.DropPlan` without mutating type-checker state. |
-| `internal/driver` | End-to-end build orchestration, incremental caching, C compiler/linker invocation (`cc.go`, `link.go`), C header/library integration (`cheader.go`, `clib.go`, `pcfile.go`), embedded `std/`/`runtime/` extraction (`embedded.go`), and `aster test` runner (`test.go`, `property.go`). |
+| `internal/driver` | End-to-end build orchestration, incremental caching, C compiler/linker invocation (`cc.go`, `link.go`), C header/library integration (`cheader.go`, `clib.go`, `pcfile.go`), embedded `std/`/`runtime/` extraction (`embedded.go`), `aster check ./...` (`check_all.go`), and `aster test` runner (`test.go`, `property.go`, `testreport.go`). |
 | `internal/pkg` | Project manifest (`aster.pkg`), lockfile (`aster.lock`), dependency graph resolution (`graph.go`), package fetching/vendoring (`fetch.go`), and package interface serialization (`iface.go`). |
 | `internal/asterfmt` | Canonical, comment-preserving source formatter (`aster fmt` and LSP `textDocument/formatting`). |
 | `internal/lsp` | Language Server Protocol implementation (`server.go`, `protocol.go`, `transport.go`, `hover.go`, `definition.go`, `completion.go`, `signature.go`, `symbols.go`) layered on `internal/driver` analysis. |

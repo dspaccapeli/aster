@@ -588,6 +588,12 @@ func (p *printer) formatType(tid ast.TypeID) {
 		}
 		p.writeString(t.Name)
 		p.formatTypeArgs(t.Args)
+	case ast.TypeArray:
+		p.writeByte('[')
+		p.formatType(t.Args[0])
+		p.writeString("; ")
+		p.formatExpr(t.LenExpr, 0)
+		p.writeByte(']')
 	case ast.TypeFn:
 		if t.Sendable {
 			p.writeString("@sendable ")

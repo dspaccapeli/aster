@@ -41,9 +41,12 @@ type Template struct {
 	pkgPath  string
 	home     *importedPkg // the package that declares it, or nil for the one being checked
 	// inferred gives, for an imported type, the bounds of each inferred impl's type parameters, by trait key.
-	inferred map[string][]*TraitInfo
-	state    int     // 0: impls not registered yet, 1: being registered, 2: registered
-	waiting  []*Type // instances created while its impls were being registered
+	inferred   map[string][]*TraitInfo
+	state      int                    // 0: impls not registered yet, 1: being registered, 2: registered
+	waiting    []*Type                // instances created while its impls were being registered
+	LocalID    int                    // non-zero for a function-local generic struct or enum
+	scopes     []map[string]*localVar // lexical bindings at a local template's declaration
+	typeScopes []typeScope
 }
 
 // GenericImpl is one impl block of a generic struct, such as `impl<T: Eq> Eq for Vec<T>`.
@@ -61,18 +64,24 @@ type GenericImpl struct {
 // impl's), and the rest is looked up in the package that declares it.
 func (c *Checker) inTemplate(tm *Template, bindings map[string]*Type, f func()) {
 	savedTP, savedHome, savedFile := c.typeParams, c.home, c.file
+	savedScopes, savedTypeScopes := c.scopes, c.typeScopes
+	savedSelf := c.curSelf
 	c.typeParams, c.home, c.file = bindings, tm.home, tm.src
+	c.scopes, c.typeScopes = tm.scopes, tm.typeScopes
+	c.curSelf = nil
 	f()
 	c.typeParams, c.home, c.file = savedTP, savedHome, savedFile
+	c.scopes, c.typeScopes = savedScopes, savedTypeScopes
+	c.curSelf = savedSelf
 }
 
 func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
 	if _, dup := c.templates[d.Name]; dup {
-		c.diags.Add(d.Span, "duplicate type %q", d.Name)
+		c.diags.Add(d.Span, "duplicate type %q", d.Name).WithCode(diag.DuplicateName)
 		return
 	}
 	if _, dup := c.checked.NamedTypes[d.Name]; dup {
-		c.diags.Add(d.Span, "duplicate type %q", d.Name)
+		c.diags.Add(d.Span, "duplicate type %q", d.Name).WithCode(diag.DuplicateName)
 		return
 	}
 	seen := map[string]bool{}
@@ -82,7 +91,7 @@ func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
 	}
 	for _, tp := range d.TypeParams {
 		if seen[tp.Name] {
-			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name)
+			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name).WithCode(diag.DuplicateName)
 		}
 		if len(tp.Bounds()) > 0 {
 			c.diags.Add(tp.Span, "trait bounds belong on impl blocks, not on %s %q", what, d.Name)
@@ -109,14 +118,14 @@ func (tm *Template) what() string {
 // parameters, as `Vec<T>` does inside a generic function.
 func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type {
 	if len(args) != len(tm.params) {
-		c.diags.Add(span, "%s %s expects %d type argument(s), got %d", tm.what(), tm.Name, len(tm.params), len(args))
+		c.diags.Add(span, "%s %s expects %d type argument(s), got %d", tm.what(), tm.Name, len(tm.params), len(args)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
 	names := make([]string, len(args))
 	generic := false
 	for i, a := range args {
 		if a.Kind == KindFnLent {
-			c.diags.Add(span, "%s is only lent for a call here, so it cannot be a type argument", a)
+			c.diags.Add(span, "%s is only lent for a call here, so it cannot be a type argument", a).WithCode(diag.BorrowEscapes)
 			return Invalid
 		}
 		if c.noSlice(a, span, "be a type argument") == Invalid {
@@ -130,6 +139,9 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		name = tm.pkgPath + "." + name
 	}
 	key := name + typeParamKey(args...)
+	if tm.LocalID > 0 {
+		key = fmt.Sprintf("#LO%d:%s", tm.LocalID, key)
+	}
 	if t, ok := c.checked.NamedTypes[key]; ok {
 		return t
 	}
@@ -145,14 +157,15 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		kind = KindEnum
 	}
 	inst := &Type{
-		Kind:      kind,
-		OriginPkg: tm.pkgPath,
-		Pub:       tm.Pub,
-		Name:      name,
-		BaseName:  tm.Name,
-		InstArgs:  args,
-		IsCopy:    tm.Copy && !generic, // in generic code every T is move-only
-		Methods:   make(map[string]*FnSig),
+		Kind:          kind,
+		OriginPkg:     tm.pkgPath,
+		OriginLocalID: tm.LocalID,
+		Pub:           tm.Pub,
+		Name:          name,
+		BaseName:      tm.Name,
+		InstArgs:      args,
+		IsCopy:        tm.Copy && !generic, // in generic code every T is move-only
+		Methods:       make(map[string]*FnSig),
 	}
 	c.checked.NamedTypes[key] = inst
 	c.checked.TypeOrder = append(c.checked.TypeOrder, inst)
@@ -173,7 +186,7 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 	c.inTemplate(tm, bindings, func() {
 		for _, v := range c.file.Decls[tm.decl].Variants {
 			if seen[v.Name] {
-				c.diags.Add(v.Span, "duplicate variant %q in enum %q", v.Name, tm.Name)
+				c.diags.Add(v.Span, "duplicate variant %q in enum %q", v.Name, tm.Name).WithCode(diag.DuplicateName)
 				continue
 			}
 			seen[v.Name] = true
@@ -188,13 +201,13 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		}
 		for _, f := range c.file.Decls[tm.decl].Fields {
 			if seen[f.Name] {
-				c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, tm.Name)
+				c.diags.Add(f.Span, "duplicate field %q in struct %q", f.Name, tm.Name).WithCode(diag.DuplicateName)
 				continue
 			}
 			seen[f.Name] = true
 			ft := c.resolveType(f.Type)
 			if ft.Kind == KindSlice {
-				c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, tm.Name)
+				c.diags.Add(f.Span, "cannot store %s inside struct %q (slices are borrowed views)", ft, tm.Name).WithCode(diag.BorrowEscapes)
 			}
 			if !ft.IsCopy {
 				inst.IsCopy = false // Pair<i32> is @copy, Pair<str> is not
@@ -263,7 +276,7 @@ func (c *Checker) registerGeneric(tm *Template) {
 			if gi.Trait != nil {
 				what = gi.Trait.Name
 			}
-			c.diags.Add(gi.Span, "duplicate impl of %s for %s", what, tm.Name)
+			c.diags.Add(gi.Span, "duplicate impl of %s for %s", what, tm.Name).WithCode(diag.DuplicateName)
 			continue
 		}
 		traits[gi.Trait] = gi.Trait != nil
@@ -279,7 +292,7 @@ func (c *Checker) registerGeneric(tm *Template) {
 					if m.Borrow {
 						what = "borrow accessor"
 					}
-					c.diags.Add(m.Span, "duplicate %s on type %q", what, tm.Name)
+					c.diags.Add(m.Span, "duplicate %s on type %q", what, tm.Name).WithCode(diag.DuplicateName)
 				}
 				inherent[m.Name] = true
 			}
@@ -455,7 +468,7 @@ func (c *Checker) addInstanceImpl(gi *GenericImpl, inst *Type, bindings []*Type)
 	if c.checked.TraitImpls[key] != nil {
 		return
 	}
-	c.checked.addImpl(key, &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span})
+	c.checked.addImpl(key, &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span, IsBuiltin: inst.Kind == KindArray})
 }
 
 // instanceSig is generic method g as a method of inst: its signature with the arguments substituted.
@@ -474,6 +487,9 @@ func (c *Checker) instanceSig(g *FnSig, inst *Type, bindings []*Type) *FnSig {
 }
 
 func (c *Checker) templateOf(t *Type) *Template {
+	if t.OriginLocalID > 0 {
+		return c.localTmpls[t.OriginLocalID]
+	}
 	if t.OriginPkg == c.pkgPath {
 		return c.templates[t.BaseName]
 	}
@@ -507,6 +523,16 @@ func (c *Checker) checkExportable(tm *Template) {
 		}
 		if te.Kind == ast.TypeFn || te.Kind == ast.TypeCFn {
 			checkType(te.ReturnType, locals)
+		}
+		if te.Kind == ast.TypeArray && te.LenExpr != ast.NoExpr {
+			tm.src.AnyExpr(te.LenExpr, func(_ ast.ExprID, e ast.Expr) bool {
+				if e.Kind == ast.ExprIdent {
+					if cd := c.consts[e.Text]; cd != nil && !cd.decl.Pub {
+						report(e.Span, "constant", e.Text)
+					}
+				}
+				return false
+			})
 		}
 	}
 	checkBounds := func(tps []ast.TypeParam, locals map[string]bool) {
@@ -556,6 +582,15 @@ func (c *Checker) lookupTemplate(name string) *Template {
 	if c.home != nil {
 		tm = c.home.templates[name]
 	} else {
+		for i := len(c.typeScopes) - 1; i >= 0; i-- {
+			sc := c.typeScopes[i]
+			if lt := sc.templates[name]; lt != nil {
+				return lt
+			}
+			if sc.types[name] != nil {
+				return nil
+			}
+		}
 		tm = c.templates[name]
 	}
 	if tm == nil && preludeNames[name] && c.prelude != nil {
@@ -581,6 +616,15 @@ func (c *Checker) lookupNamedType(name string) (*Type, bool) {
 	if c.home != nil {
 		t, ok := c.home.types[name]
 		return t, ok
+	}
+	for i := len(c.typeScopes) - 1; i >= 0; i-- {
+		sc := c.typeScopes[i]
+		if t, ok := sc.types[name]; ok {
+			return t, true
+		}
+		if sc.templates[name] != nil {
+			return nil, false
+		}
 	}
 	t, ok := c.checked.NamedTypes[name]
 	return t, ok
@@ -613,6 +657,12 @@ func (c *Checker) lookupFn(name string) (*FnSig, bool) {
 	if c.home != nil {
 		sig, ok := c.home.fns[name]
 		return sig, ok
+	}
+	if v, _, ok := c.resolveLocal(name); ok {
+		if v.fnSig != nil {
+			return v.fnSig, true
+		}
+		return nil, false
 	}
 	sig, ok := c.checked.Fns[name]
 	return sig, ok
@@ -664,7 +714,7 @@ func (c *Checker) genericInstanceFor(tm *Template, e ast.Expr, expected *Type) *
 	if expected != nil && (expected.Kind == KindStruct || expected.Kind == KindEnum) && expected.InstArgs != nil && c.templateOf(expected) == tm {
 		return expected
 	}
-	c.diags.Add(e.Span, "cannot tell which %s<...> this builds: write %s<Type> { ... } or use it where the type is known (a typed let, a return, an argument)", tm.Name, tm.Name)
+	c.diags.Add(e.Span, "cannot tell which %s<...> this builds: write %s<Type> { ... } or use it where the type is known (a typed let, a return, an argument)", tm.Name, tm.Name).WithCode(diag.CannotInfer)
 	return Invalid
 }
 
@@ -698,7 +748,7 @@ func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *
 		if expected != nil && expected.Kind == KindPtr {
 			return expected
 		}
-		c.diags.Add(recv.Span, "cannot tell which Ptr<...> this makes: write Ptr<Type>.%s(...) or use it where the type is known (a typed let, a return, an argument)", name)
+		c.diags.Add(recv.Span, "cannot tell which Ptr<...> this makes: write Ptr<Type>.%s(...) or use it where the type is known (a typed let, a return, an argument)", name).WithCode(diag.CannotInfer)
 		return Invalid
 	}
 	if recv.Kind == ast.ExprIdent {

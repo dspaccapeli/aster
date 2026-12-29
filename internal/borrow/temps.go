@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 	"aster-lang/internal/types"
 )
 
@@ -30,7 +31,7 @@ func MatchValueName(sid ast.StmtID) string { return strconv.Itoa(int(sid)) + "m"
 // isOwnedRvalue reports whether an expression creates a value that nothing else owns.
 func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
 	t, e := c.checked.ExprTypes[eid], c.file.Exprs[eid]
-	if t != nil && e.Kind == ast.ExprSliceLit { // it owns its elements, unlike any other slice; constants need no drop
+	if t != nil && e.Kind == ast.ExprSliceLit && t.Kind == types.KindSlice { // it owns its elements, unlike any other slice; constants need no drop
 		return t.Elem.NeedsDrop() && slices.ContainsFunc(e.Args, func(a ast.ExprID) bool {
 			return c.checked.ConstExprs[a] == nil && c.file.Exprs[a].Kind != ast.ExprStrLit
 		})
@@ -41,7 +42,7 @@ func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
 	switch e.Kind {
 	case ast.ExprCall:
 		return c.checked.PlaceCall(eid) == nil
-	case ast.ExprStructLit, ast.ExprLambda:
+	case ast.ExprStructLit, ast.ExprLambda, ast.ExprSliceLit, ast.ExprArrayRepeat:
 		return true
 	case ast.ExprIndex:
 		return c.file.Exprs[e.RHS].Kind == ast.ExprRange
@@ -203,7 +204,7 @@ func (c *checker) checkLazy(eid ast.ExprID, rhs ast.ExprID) {
 		c.plan.LazyDrops[eid] = ops
 	}
 	for _, sl := range c.disagreeing(before, c.snapshot()) {
-		c.diags.Add(c.file.Exprs[rhs].Span, "conditional move: variable %q is moved only if the right side of %s runs", sl.name, c.file.Exprs[eid].Op).
+		c.diags.Add(c.file.Exprs[rhs].Span, "conditional move: variable %q is moved only if the right side of %s runs", sl.name, c.file.Exprs[eid].Op).WithCode(diag.ConditionalMove).
 			Label(sl.movedAt, "value moved here")
 	}
 }

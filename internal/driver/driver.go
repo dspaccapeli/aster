@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -45,10 +44,10 @@ type Options struct {
 	// Tracer is the compiler's own program. A dev build starts it as `aster trace` to print a stack trace when it panics, and
 	// prints none if this is "".
 	Tracer string
-	// WarnWriter receives formatted compiler warnings for local project packages when non-nil.
-	WarnWriter io.Writer
-	// Diagnostics collects warnings for clients that display them with errors.
-	Diagnostics *Diagnostics
+	// Warn is called with each of the compiler's warnings about the project's own packages, unless it is nil.
+	Warn func(diag.Message)
+
+	scanned map[string][]pkg.ImportRef // see pkg.DiscoverOptions
 }
 
 // BuildReport says what a build did and where its time went.
@@ -72,6 +71,9 @@ type BuildReport struct {
 	// Linked is false when the program was up to date and was not linked again.
 	Linked bool
 	Total  time.Duration
+
+	// Sources says where the files are that a panic names: see pkg.Package.SourceName.
+	Sources map[string]string
 }
 
 type pkgMeta struct {
@@ -83,7 +85,7 @@ type pkgMeta struct {
 	IsTest         bool              `json:"is_test,omitempty"`
 	UsesUnsafe     bool              `json:"uses_unsafe,omitempty"`
 	UnsafeReason   string            `json:"unsafe_reason,omitempty"`
-	Warnings       []diag.Report     `json:"warnings,omitempty"`
+	Warnings       []diag.Message    `json:"warnings,omitempty"`
 	CInputs        *cInputs          `json:"c_inputs,omitempty"`
 }
 
@@ -317,8 +319,6 @@ func BuildProject(rootDir, entryPkg string, opts Options) (*BuildReport, error) 
 // standalone files never overwrite each other.
 // start is when the build began, for the report's timings.
 func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, singleFile string, opts Options, start time.Time) (*BuildReport, error) {
-	var warnings []diag.Report
-	defer func() { opts.reportWarnings(warnings) }()
 	runtimeDir, err := runtimeDirFor(opts, dir)
 	if err != nil {
 		return nil, err
@@ -388,9 +388,14 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	var objFiles []linkInput
 	var jobs []compileJob
 	var metas []pendingMeta
-	report := &BuildReport{Profile: ccCfg.Describe()}
+	report := &BuildReport{Profile: ccCfg.Describe(), Sources: make(map[string]string)}
 
-	for _, p := range pkgs {
+	for i, p := range pkgs {
+		for _, file := range slices.Concat(p.Files, p.CFiles) {
+			if abs, err := filepath.Abs(file); err == nil {
+				report.Sources[p.SourceName(file)] = abs
+			}
+		}
 		isMain := p.ImportPath == entryPkg
 		prebuilt := p.Immutable && !isMain && !opts.DebugStd
 		stem := codegen.SanitizePkgName(p.ImportPath)
@@ -488,7 +493,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 					ifaceHashes[p.ImportPath] = meta.IfaceHash
 					objFiles = appendPkgObjects(objFiles, meta.identity(), objPath, cObjPaths)
 					report.Cached = append(report.Cached, p.ImportPath)
-					warnings = append(warnings, meta.Warnings...)
+					reportWarnings(opts.Warn, p, meta.Warnings)
 					continue
 				}
 			}
@@ -499,10 +504,14 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		if err != nil {
 			return nil, err
 		}
+		if opts.Release && len(cp.checked.Todos) != 0 {
+			ifaces[p.ImportPath] = cp.iface
+			return nil, rejectReleaseTodos(releaseTodoMessages(cp.checked, src.fs), pkgs[i+1:], ifaces)
+		}
 		if err := checkAllowUnsafe(p, cp.usesUnsafe, cp.unsafeReason, allowedUnsafe); err != nil {
 			return nil, err
 		}
-		warnings = append(warnings, cp.warnings...)
+		reportWarnings(opts.Warn, p, cp.warnings)
 
 		for _, t := range cp.iface.Templates {
 			for i := range t.Source {
@@ -584,7 +593,9 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 			IsTest:         isMain && opts.TestMode,
 			UsesUnsafe:     cp.usesUnsafe,
 			UnsafeReason:   cp.unsafeReason,
-			Warnings:       cp.warnings,
+		}
+		if p.SourceBase == "" {
+			meta.Warnings = cp.warnings
 		}
 		pending := pendingMeta{metaPath: metaPath, meta: meta, firstObj: len(objFiles), reliableDeps: true}
 		cFlags := slices.Concat(libCflags, cNameFlags(ccCfg, p))
@@ -659,7 +670,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		for i, err := range errs {
 			if err != nil {
 				if firstErr == nil {
-					firstErr = libs.withInstallHint(ccCfg, errorAt(err, compiled, toolchainSrc.found), withHeaderHint)
+					firstErr = diag.WithCode(diag.CCompiler, libs.withInstallHint(ccCfg, errorAt(err, compiled, toolchainSrc.found), withHeaderHint))
 				}
 				if jobs[i].pkgIdx >= 0 {
 					pkgFailed[jobs[i].pkgIdx] = true
@@ -724,7 +735,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 	}
 	linked, err := linkIfChanged(ccCfg, toolchain, cacheDir, objFiles, libFlags, outBin)
 	if err != nil {
-		return nil, libs.withInstallHint(ccCfg, err, withLinkHint)
+		return nil, diag.WithCode(diag.Linker, libs.withInstallHint(ccCfg, err, withLinkHint))
 	}
 	report.Link, report.Linked = time.Since(linkStart), linked
 	report.OutputBin = outBin

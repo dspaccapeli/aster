@@ -15,15 +15,19 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	// Built-in `panic(msg: str) -> unit`.
 	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
 		if len(e.Args) != 1 {
-			c.diags.Add(e.Span, "panic expects 1 argument (str), got %d", len(e.Args))
+			c.diags.Add(e.Span, "panic expects 1 argument (str), got %d", len(e.Args)).WithCode(diag.ArgumentCount)
 			return Unit
 		}
 		c.checkArgMode(e.Args[0], 0, argMode(e, 0), ast.ModeLet, "panic")
 		at := c.checkExpr(e.Args[0], Str)
 		if at != Invalid && at != Str {
-			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "panic expects str, got %s", at)
+			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "panic expects str, got %s", at).WithCode(diag.TypeMismatch)
 		}
 		return Unit
+	}
+
+	if c.isTodoCall(eid) {
+		return c.checkTodo(eid, e, expected)
 	}
 
 	// Built-in `ptr_mut(inout x)`: the pointer to a place.
@@ -39,6 +43,44 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	return c.checkFreeCall(eid, e, callee)
 }
 
+// isTodoCall reports whether eid calls the built-in todo, and not a function or variable of the program with that name.
+func (c *Checker) isTodoCall(eid ast.ExprID) bool {
+	if eid == ast.NoExpr || c.file.Exprs[eid].Kind != ast.ExprCall {
+		return false
+	}
+	callee := c.file.Exprs[c.file.Exprs[eid].LHS]
+	if callee.Kind != ast.ExprIdent || callee.Text != "todo" {
+		return false
+	}
+	_, _, local := c.resolveLocal(callee.Text)
+	_, user := c.lookupFn(callee.Text)
+	return !local && !user
+}
+
+// checkTodo checks the built-in `todo()` or `todo(msg: str)`, code that is still to be written. It has whatever type is
+// expected, and panics when it is reached. It is a warning, and an error in a release build (see CheckedFile.Todos).
+func (c *Checker) checkTodo(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
+	c.checked.BuiltinMethods[eid] = "todo"
+	if len(e.Args) > 1 {
+		c.diags.Add(e.Span, "todo expects at most 1 argument (str), got %d", len(e.Args)).WithCode(diag.ArgumentCount)
+		return Invalid
+	}
+	if len(e.Args) == 1 {
+		c.checkArgMode(e.Args[0], 0, argMode(e, 0), ast.ModeLet, "todo")
+		if at := c.checkExpr(e.Args[0], Str); at != Invalid && at != Str {
+			c.diags.Add(c.file.Exprs[e.Args[0]].Span, "todo expects str, got %s", at).WithCode(diag.TypeMismatch)
+		}
+	}
+	if expected == nil {
+		c.diags.Add(e.Span, "cannot tell which type this todo() stands for: use it where the type is known, as in `let x: i64 = todo()`").WithCode(diag.CannotInfer)
+		return Invalid
+	}
+	todo := Todo{Span: e.Span, Type: expected}
+	c.checked.Todos = append(c.checked.Todos, todo)
+	c.diags.Warn(e.Span, "not yet implemented: %s", todo.Missing()).WithCode(diag.Todo)
+	return expected
+}
+
 func (c *Checker) checkFieldCall(eid ast.ExprID, e, callee ast.Expr, expected *Type) *Type {
 	// Static method call: Type.f(...) or Generic<Args>.f(...), a method declared without `self`.
 	if t := c.staticCallTarget(c.file.Exprs[callee.LHS], callee.Text, expected); t != nil {
@@ -51,7 +93,7 @@ func (c *Checker) checkFieldCall(eid ast.ExprID, e, callee ast.Expr, expected *T
 			if ip, isPkg := c.lookupImport(recvIdent.Text); isPkg {
 				sig, ok := ip.fns[callee.Text]
 				if !ok {
-					c.diags.Add(callee.Span, "function %q is not exported by package %q", callee.Text, recvIdent.Text)
+					c.diags.Add(callee.Span, "function %q is not exported by package %q", callee.Text, recvIdent.Text).WithCode(diag.NotExported)
 					return Invalid
 				}
 				c.checked.PkgFnCalls[eid] = sig
@@ -134,7 +176,7 @@ func (c *Checker) checkStaticCall(eid ast.ExprID, e, callee ast.Expr, t *Type) *
 		return mSig.Return
 	}
 	if unseen != nil {
-		c.diags.Add(callee.Span, "type %s has no function %q here: its impl of %s is in a package that is not imported. Add: import %q", t, callee.Text, c.traitLabel(unseen.Trait), unseen.PkgPath)
+		c.diags.Add(callee.Span, "type %s has no function %q here: its impl of %s is in a package that is not imported. Add: import %q", t, callee.Text, c.traitLabel(unseen.Trait), unseen.PkgPath).WithCode(diag.NoSuchMember)
 		return Invalid
 	}
 	c.noMethod(t, "function", callee)
@@ -143,7 +185,7 @@ func (c *Checker) checkStaticCall(eid ast.ExprID, e, callee ast.Expr, t *Type) *
 
 func (c *Checker) checkTraitParamStaticCall(eid ast.ExprID, e, callee ast.Expr, tp *Type) *Type {
 	if len(tp.Bounds) == 0 {
-		c.diags.Add(callee.Span, "type parameter %s has no trait bound for method %q", tp.Name, callee.Text)
+		c.diags.Add(callee.Span, "type parameter %s has no trait bound for method %q", tp.Name, callee.Text).WithCode(diag.NoSuchMember)
 		return Invalid
 	}
 	var mSig *FnSig
@@ -159,9 +201,9 @@ func (c *Checker) checkTraitParamStaticCall(eid ast.ExprID, e, callee ast.Expr, 
 	}
 	if mSig == nil {
 		if len(tp.Bounds) == 1 {
-			c.diags.Add(callee.Span, "trait %s has no method %q", tp.Bounds[0].Name, callee.Text)
+			c.diags.Add(callee.Span, "trait %s has no method %q", tp.Bounds[0].Name, callee.Text).WithCode(diag.NoSuchMember)
 		} else {
-			c.diags.Add(callee.Span, "none of the traits bounding %s has a method %q", tp.Name, callee.Text)
+			c.diags.Add(callee.Span, "none of the traits bounding %s has a method %q", tp.Name, callee.Text).WithCode(diag.NoSuchMember)
 		}
 		return Invalid
 	}
@@ -193,51 +235,59 @@ func (c *Checker) checkEnumPayloadCall(eid ast.ExprID, e, callee ast.Expr, enumT
 	}
 	v, vIdx := enumT.VariantByName(callee.Text)
 	if v == nil {
-		c.diags.Add(callee.Span, "enum %s has no variant %q", enumT, callee.Text)
+		c.diags.Add(callee.Span, "enum %s has no variant %q", enumT, callee.Text).WithCode(diag.NoSuchMember)
 		return Invalid
 	}
 	if v.Payload == nil {
-		c.diags.Add(e.Span, "unit variant %s.%s takes no payload", enumT, v.Name)
+		c.diags.Add(e.Span, "unit variant %s.%s takes no payload", enumT, v.Name).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
 	if len(e.Args) != 1 {
-		c.diags.Add(e.Span, "variant %s.%s expects 1 payload argument, got %d", enumT, v.Name, len(e.Args))
+		c.diags.Add(e.Span, "variant %s.%s expects 1 payload argument, got %d", enumT, v.Name, len(e.Args)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
 	if mode := argMode(e, 0); mode != ast.ModeLet {
-		c.diags.Add(c.file.Exprs[e.Args[0]].Span, "%s.%s takes its payload as a struct literal takes a field: write it without '%s'", enumT, v.Name, mode)
+		c.diags.Add(c.file.Exprs[e.Args[0]].Span, "%s.%s takes its payload as a struct literal takes a field: write it without '%s'", enumT, v.Name, mode).WithCode(diag.ArgumentMode)
 	}
 	pt := v.Payload
 	if checked == ast.NoExpr {
 		pt = c.checkExpr(e.Args[0], v.Payload)
 	}
 	if pt != Invalid && pt != v.Payload {
-		c.diags.Add(c.file.Exprs[e.Args[0]].Span, "variant %s.%s payload expects %s, got %s", enumT, v.Name, v.Payload, pt)
+		c.diags.Add(c.file.Exprs[e.Args[0]].Span, "variant %s.%s payload expects %s, got %s", enumT, v.Name, v.Payload, pt).WithCode(diag.TypeMismatch)
 	}
 	c.checked.VariantExprs[eid] = VariantRef{Enum: enumT, VariantIdx: vIdx}
 	return enumT
 }
 
 func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, recvT *Type) (*Type, bool) {
-	// Built-in `.len()` method on Slice<T> and str.
-	if (recvT.Kind == KindSlice || recvT == Str) && callee.Text == "len" {
+	// Built-in `.len()` method on Slice<T>, [T; N], and str.
+	if (recvT.Kind == KindSlice || recvT.Kind == KindArray || recvT == Str) && callee.Text == "len" {
 		if len(e.Args) != 0 {
-			c.diags.Add(e.Span, "len() takes no arguments, got %d", len(e.Args))
+			c.diags.Add(e.Span, "len() takes no arguments, got %d", len(e.Args)).WithCode(diag.ArgumentCount)
 		}
 		c.checked.BuiltinMethods[eid] = "len"
 		return Usize, true
+	}
+	// Built-in `.as_slice()` method on [T; N], returning a borrowed Slice<T> view.
+	if recvT.Kind == KindArray && callee.Text == "as_slice" {
+		if len(e.Args) != 0 {
+			c.diags.Add(e.Span, "as_slice() takes no arguments, got %d", len(e.Args)).WithCode(diag.ArgumentCount)
+		}
+		c.checked.BuiltinMethods[eid] = "array.as_slice"
+		return c.checked.InternSlice(recvT.Elem), true
 	}
 	// `a.wrapping_add(b)` and `a.checked_add(b)`, also for sub and mul.
 	if recvT.IsInt() {
 		kind, op, _ := strings.Cut(callee.Text, "_")
 		if (kind == "wrapping" || kind == "checked") && (op == "add" || op == "sub" || op == "mul") {
 			if len(e.Args) != 1 {
-				c.diags.Add(e.Span, "%s() expects 1 argument, got %d", callee.Text, len(e.Args))
+				c.diags.Add(e.Span, "%s() expects 1 argument, got %d", callee.Text, len(e.Args)).WithCode(diag.ArgumentCount)
 				return Invalid, true
 			}
 			c.checkArgMode(e.Args[0], 0, argMode(e, 0), ast.ModeLet, callee.Text)
 			if at := c.checkExpr(e.Args[0], recvT); at != Invalid && at != recvT {
-				c.diags.Add(c.file.Exprs[e.Args[0]].Span, "argument 1 to %q has type %s, expected %s", callee.Text, at, recvT)
+				c.diags.Add(c.file.Exprs[e.Args[0]].Span, "argument 1 to %q has type %s, expected %s", callee.Text, at, recvT).WithCode(diag.TypeMismatch)
 			}
 			c.checked.BuiltinMethods[eid] = "int." + callee.Text
 			if kind == "checked" {
@@ -256,7 +306,7 @@ func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, rec
 	// `s.as_ptr()`: the pointer to a slice's first element, for library code such as core.split_at.
 	if recvT.Kind == KindSlice && callee.Text == "as_ptr" {
 		if len(e.Args) != 0 {
-			c.diags.Add(e.Span, "as_ptr() takes no arguments, got %d", len(e.Args))
+			c.diags.Add(e.Span, "as_ptr() takes no arguments, got %d", len(e.Args)).WithCode(diag.ArgumentCount)
 		}
 		c.requireUnsafeOp(recvT.String()+".as_ptr()", callee.Span)
 		c.checked.BuiltinMethods[eid] = "slice.as_ptr"
@@ -275,7 +325,7 @@ func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, rec
 			return Invalid, true
 		}
 		if len(e.Args) != 1 {
-			c.diags.Add(e.Span, "get() expects 1 argument, got %d", len(e.Args))
+			c.diags.Add(e.Span, "get() expects 1 argument, got %d", len(e.Args)).WithCode(diag.ArgumentCount)
 			for _, a := range e.Args {
 				c.checkExpr(a, nil)
 			}
@@ -284,10 +334,10 @@ func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, rec
 		arg := e.Args[0]
 		argSpan := c.file.Exprs[arg].Span
 		if len(e.ArgModes) > 0 && e.ArgModes[0] != ast.ModeLet {
-			c.diags.Add(argSpan, "argument 1 to \"get\" is a plain (read-only) parameter, cannot pass %s", e.ArgModes[0])
+			c.diags.Add(argSpan, "argument 1 to \"get\" is a plain (read-only) parameter, cannot pass %s", e.ArgModes[0]).WithCode(diag.ArgumentMode)
 		}
 		if at := c.checkExpr(arg, Usize); at != Invalid && at != Usize {
-			c.diags.Add(argSpan, "argument 1 to \"get\" has type %s, expected usize", at)
+			c.diags.Add(argSpan, "argument 1 to \"get\" has type %s, expected usize", at).WithCode(diag.TypeMismatch)
 		}
 		elem := recvT.Elem
 		if elem == Invalid {
@@ -295,7 +345,7 @@ func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, rec
 		}
 		for _, b := range sig.TypeParams[0].Bounds {
 			if ok, why := c.has(elem, b); !ok {
-				c.diags.Add(callee.Span, "type %s does not implement trait %q required by \"get\"%s", elem, b.Name, because(why))
+				c.diags.Add(callee.Span, "type %s does not implement trait %q required by \"get\"%s", elem, b.Name, because(why)).WithCode(diag.NotImplemented)
 			}
 		}
 		bindings := []*Type{elem}
@@ -312,7 +362,7 @@ func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, rec
 
 func (c *Checker) checkTraitParamMethodCall(eid ast.ExprID, e, callee ast.Expr, recvT *Type) *Type {
 	if len(recvT.Bounds) == 0 {
-		c.diags.Add(callee.Span, "type parameter %s has no trait bound for method %q", recvT.Name, callee.Text)
+		c.diags.Add(callee.Span, "type parameter %s has no trait bound for method %q", recvT.Name, callee.Text).WithCode(diag.NoSuchMember)
 		return Invalid
 	}
 	var mSig *FnSig
@@ -328,9 +378,9 @@ func (c *Checker) checkTraitParamMethodCall(eid ast.ExprID, e, callee ast.Expr, 
 	}
 	if mSig == nil {
 		if len(recvT.Bounds) == 1 {
-			c.diags.Add(callee.Span, "trait %s has no method %q", recvT.Bounds[0].Name, callee.Text)
+			c.diags.Add(callee.Span, "trait %s has no method %q", recvT.Bounds[0].Name, callee.Text).WithCode(diag.NoSuchMember)
 		} else {
-			c.diags.Add(callee.Span, "none of the traits bounding %s has a method %q", recvT.Name, callee.Text)
+			c.diags.Add(callee.Span, "none of the traits bounding %s has a method %q", recvT.Name, callee.Text).WithCode(diag.NoSuchMember)
 		}
 		return Invalid
 	}
@@ -379,6 +429,16 @@ func (c *Checker) checkReceiverMethodCall(eid ast.ExprID, e, callee ast.Expr, re
 	var unseen *TraitImpl
 	// Concrete trait method call (e.g. score.cmp(other), score.eq(other), score.clone()).
 	if recvT != nil && recvT != Invalid {
+		if recvT.Kind == KindArray {
+			for _, tr := range c.structural {
+				if tr.MethodByName(callee.Text) != nil {
+					c.has(recvT, tr)
+				}
+			}
+			if enc := c.preludeTrait("Encode"); enc != nil && enc.MethodByName(callee.Text) != nil {
+				c.has(recvT, enc)
+			}
+		}
 		var impl *TraitImpl
 		for _, other := range c.checked.implsOf[recvT] {
 			if other.Methods[callee.Text] == nil {
@@ -417,7 +477,7 @@ func (c *Checker) checkReceiverMethodCall(eid ast.ExprID, e, callee ast.Expr, re
 		}
 	}
 	if unseen != nil {
-		c.diags.Add(callee.Span, "type %s has no method %q here: its impl of %s is in a package that is not imported. Add: import %q", recvT, callee.Text, c.traitLabel(unseen.Trait), unseen.PkgPath)
+		c.diags.Add(callee.Span, "type %s has no method %q here: its impl of %s is in a package that is not imported. Add: import %q", recvT, callee.Text, c.traitLabel(unseen.Trait), unseen.PkgPath).WithCode(diag.NoSuchMember)
 		return Invalid
 	}
 	c.noMethod(recvT, "method", callee)
@@ -429,20 +489,20 @@ func (c *Checker) checkFreeCall(eid ast.ExprID, e, callee ast.Expr) *Type {
 		// Any other expression that gives a function can be called too, as in fs[i](x) or choose()(x).
 		return c.checkValueCall(eid, e, "the value")
 	}
-	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && (v.typ.Kind == KindCFn || v.typ.isCallable()) {
+	if v, _, isLocal := c.resolveLocal(callee.Text); isLocal && v.fnSig == nil && (v.typ.Kind == KindCFn || v.typ.isCallable()) {
 		return c.checkValueCall(eid, e, callee.Text)
 	}
 	sig, ok := c.lookupFn(callee.Text)
-	if ok && c.home != nil {
+	if ok && (c.home != nil || sig.LocalID > 0) {
 		c.checked.PkgFnCalls[eid] = sig
 	}
 	if !ok {
 		c.recordUndefined(callee.Text)
 		switch callee.Text {
 		case "println", "print", "eprintln", "eprint":
-			c.diags.Add(callee.Span, "undefined function %q; did you mean io.%s? Add: import \"std/io\"", callee.Text, callee.Text)
+			c.diags.Add(callee.Span, "undefined function %q; did you mean io.%s? Add: import \"std/io\"", callee.Text, callee.Text).WithCode(diag.UndefinedName)
 		default:
-			c.diags.Add(callee.Span, "undefined function %q", callee.Text)
+			c.diags.Add(callee.Span, "undefined function %q", callee.Text).WithCode(diag.UndefinedName)
 		}
 		for _, a := range e.Args {
 			c.checkExpr(a, nil)
@@ -471,18 +531,18 @@ func (c *Checker) noMethod(t *Type, what string, callee ast.Expr) {
 		return // already reported
 	}
 	if t != nil && t.Unmet[callee.Text] != "" {
-		c.diags.Add(callee.Span, "type %s has no %s %q because %s", t, what, callee.Text, t.Unmet[callee.Text])
+		c.diags.Add(callee.Span, "type %s has no %s %q because %s", t, what, callee.Text, t.Unmet[callee.Text]).WithCode(diag.NoSuchMember)
 		return
 	}
 	for _, tr := range c.structural {
 		if tr.MethodByName(callee.Text) != nil {
 			if ok, why := c.has(t, tr); !ok && why != "" {
-				c.diags.Add(callee.Span, "type %s has no %s %q because it does not implement %s: %s", t, what, callee.Text, tr.Name, why)
+				c.diags.Add(callee.Span, "type %s has no %s %q because it does not implement %s: %s", t, what, callee.Text, tr.Name, why).WithCode(diag.NoSuchMember)
 				return
 			}
 		}
 	}
-	c.diags.Add(callee.Span, "type %s has no %s %q", t, what, callee.Text)
+	c.diags.Add(callee.Span, "type %s has no %s %q", t, what, callee.Text).WithCode(diag.NoSuchMember)
 }
 
 // implInSight reports whether the methods of impl can be called on a value of its type: if this package, the type's own or
@@ -513,7 +573,7 @@ func (c *Checker) checkMethodVisible(t *Type, sig *FnSig, span diag.Span) {
 	if name == "borrow[]" {
 		name = "borrow [i]"
 	}
-	c.diags.Add(span, "%q of %s.%s is private", name, t.OriginPkg, t.BaseName)
+	c.diags.Add(span, "%q of %s.%s is private", name, t.OriginPkg, t.BaseName).WithCode(diag.NotExported)
 }
 
 // checkValueCall checks a call of anything but a function's own name: a variable, a field, or another expression that
@@ -526,7 +586,7 @@ func (c *Checker) checkValueCall(eid ast.ExprID, e ast.Expr, name string) *Type 
 		return Invalid
 	case ft.Kind == KindCFn:
 		if c.unsafeDepth == 0 {
-			c.diags.Add(c.file.Exprs[e.LHS].Span, "call through a C function pointer is unsafe: wrap it in an `unsafe { }` block or call it from an `unsafe fn`")
+			c.diags.Add(c.file.Exprs[e.LHS].Span, "call through a C function pointer is unsafe: wrap it in an `unsafe { }` block or call it from an `unsafe fn`").WithCode(diag.NeedsUnsafe)
 		}
 		c.checked.CFnCalls[eid] = ft
 	case ft.isCallable():
@@ -551,9 +611,9 @@ func (c *Checker) requireUnsafe(sig *FnSig, span diag.Span) {
 	}
 	switch {
 	case sig.IsExtern:
-		c.diags.Add(span, "call to extern function %q is unsafe: wrap it in an `unsafe { }` block or call it from an `unsafe fn`", sig.Name)
+		c.diags.Add(span, "call to extern function %q is unsafe: wrap it in an `unsafe { }` block or call it from an `unsafe fn`", sig.Name).WithCode(diag.NeedsUnsafe)
 	case sig.Unsafe:
-		c.diags.Add(span, "call to unsafe function %q requires an `unsafe { }` block or an enclosing `unsafe fn`", sig.Name)
+		c.diags.Add(span, "call to unsafe function %q requires an `unsafe { }` block or an enclosing `unsafe fn`", sig.Name).WithCode(diag.NeedsUnsafe)
 	}
 }
 
@@ -576,7 +636,7 @@ func (c *Checker) substituteSelf(sig *FnSig, target *Type) *FnSig {
 // on: 1 for a method, whose receiver is not among them.
 func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, paramOffset int) *Type {
 	if len(e.Args) != len(sig.Params)-paramOffset {
-		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params)-paramOffset, len(e.Args))
+		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params)-paramOffset, len(e.Args)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
 	// A method of a generic type's instance has the type's arguments already; its own parameters follow them.
@@ -598,7 +658,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			}
 			want = newFnType(p.Type.Kind, p.Type.Invoke, p.Type.Sendable, params, nil)
 		} else if isLambda && p.Type.isCallable() {
-			c.diags.Add(c.file.Exprs[a].Span, "cannot infer the closure's parameter types in call to %q: pass the argument that fixes the type parameter before the closure", sig.Name)
+			c.diags.Add(c.file.Exprs[a].Span, "cannot infer the closure's parameter types in call to %q: pass the argument that fixes the type parameter before the closure", sig.Name).WithCode(diag.CannotInfer)
 			c.checkExpr(a, Invalid)
 			return Invalid
 		}
@@ -619,7 +679,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			got = c.checked.InternFn(got.Kind, p.Type.Invoke, p.Type.Sendable, got.FnParams, got.FnReturn)
 		}
 		if !c.unify(p.Type, got, bindings) {
-			c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, c.checked.Substitute(p.Type, bindings))
+			c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, c.checked.Substitute(p.Type, bindings)).WithCode(diag.TypeMismatch)
 		}
 	}
 
@@ -630,7 +690,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			return Invalid
 		}
 		if concrete == nil || concrete == Invalid {
-			c.diags.Add(e.Span, "cannot infer type parameter %s in call to %q", tp.Name, sig.Name)
+			c.diags.Add(e.Span, "cannot infer type parameter %s in call to %q", tp.Name, sig.Name).WithCode(diag.CannotInfer)
 			return Invalid
 		}
 		if c.noSlice(concrete, e.Span, fmt.Sprintf("be passed for the type parameter %s of %q", tp.Name, sig.Name)) == Invalid {
@@ -641,7 +701,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		}
 		for _, b := range tp.Bounds {
 			if ok, why := c.has(concrete, b); !ok {
-				c.diags.Add(e.Span, "type %s does not implement trait %q required by %q%s", concrete, b.Name, sig.Name, because(why))
+				c.diags.Add(e.Span, "type %s does not implement trait %q required by %q%s", concrete, b.Name, sig.Name, because(why)).WithCode(diag.NotImplemented)
 			}
 		}
 	}
@@ -673,11 +733,13 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 		return bindings[idx] == Invalid || bindings[idx] == got
 	case KindSlice:
 		return got.Kind == KindSlice && c.unify(pt.Elem, got.Elem, bindings)
+	case KindArray:
+		return got.Kind == KindArray && pt.ArrayLen == got.ArrayLen && c.unify(pt.Elem, got.Elem, bindings)
 	case KindPtr:
 		return got.Kind == KindPtr && c.unify(pt.Elem, got.Elem, bindings)
 	case KindStruct, KindEnum:
 		if pt.InstArgs != nil && ContainsTypeParam(pt) {
-			if got.InstArgs == nil || got.BaseName != pt.BaseName || got.OriginPkg != pt.OriginPkg {
+			if got.InstArgs == nil || got.BaseName != pt.BaseName || got.OriginPkg != pt.OriginPkg || got.OriginLocalID != pt.OriginLocalID {
 				return false
 			}
 			for i, a := range pt.InstArgs {
@@ -704,7 +766,7 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 	expectedCount := len(sig.Params) - paramOffset
 	if len(e.Args) != expectedCount {
-		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, expectedCount, len(e.Args))
+		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, expectedCount, len(e.Args)).WithCode(diag.ArgumentCount)
 	}
 	for i, a := range e.Args {
 		if i+paramOffset >= len(sig.Params) {
@@ -714,7 +776,7 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 		p := sig.Params[i+paramOffset]
 		got := c.checkArg(e, i, p, p.Type, sig.Name)
 		if p.Type != nil && p.Type != Invalid && got != Invalid && got != p.Type {
-			c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, p.Type)
+			c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, p.Type).WithCode(diag.TypeMismatch)
 		}
 	}
 }
@@ -755,16 +817,16 @@ func (c *Checker) checkArgMode(a ast.ExprID, i int, callMode, mode ast.ParamMode
 	switch mode {
 	case ast.ModeInout:
 		if callMode != ast.ModeInout {
-			c.diags.Add(arg.Span, "argument %d to %q requires 'inout' at call site", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q requires 'inout' at call site", i+1, fnName).WithCode(diag.ArgumentMode)
 		}
 		c.checkAssignable(a)
 	case ast.ModeSink:
 		if callMode == ast.ModeInout {
-			c.diags.Add(arg.Span, "argument %d to %q is a sink parameter, cannot pass inout: write it without 'inout'", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q is a sink parameter, cannot pass inout: write it without 'inout'", i+1, fnName).WithCode(diag.ArgumentMode)
 		}
 	case ast.ModeLet:
 		if callMode != ast.ModeLet {
-			c.diags.Add(arg.Span, "argument %d to %q is a plain (read-only) parameter, cannot pass %s", i+1, fnName, callMode)
+			c.diags.Add(arg.Span, "argument %d to %q is a plain (read-only) parameter, cannot pass %s", i+1, fnName, callMode).WithCode(diag.ArgumentMode)
 		}
 	}
 }
@@ -774,7 +836,10 @@ func (c *Checker) lookupNamedFnExpr(eid ast.ExprID) *FnSig {
 	e := c.file.Exprs[eid]
 	switch e.Kind {
 	case ast.ExprIdent:
-		if _, _, ok := c.resolveLocal(e.Text); ok {
+		if v, _, ok := c.resolveLocal(e.Text); ok {
+			if v.fnSig != nil && len(v.fnSig.TypeParams) == 0 {
+				return v.fnSig
+			}
 			return nil
 		}
 		if (c.home != nil && c.home.consts[e.Text] != nil) || (c.home == nil && c.consts[e.Text] != nil) {

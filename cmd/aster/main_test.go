@@ -118,11 +118,11 @@ func TestCLITestHelpAndFlags(t *testing.T) {
 
 // The run parser leaves --timings alone after "--", where it is the program's argument.
 func TestParseArgsTimings(t *testing.T) {
-	target, opts, on, err := parseArgs("run", []string{"--timings", "a.aster", "--", "--timings"})
-	if err != nil || !on || target != "a.aster" || strings.Join(opts.Args, " ") != "--timings" {
-		t.Fatalf("run: target %q, args %v, timings %v, err %v", target, opts.Args, on, err)
+	target, opts, flags, err := parseArgs("run", []string{"--timings", "a.aster", "--", "--timings"})
+	if err != nil || !flags.timings || target != "a.aster" || strings.Join(opts.Args, " ") != "--timings" {
+		t.Fatalf("run: target %q, args %v, timings %v, err %v", target, opts.Args, flags.timings, err)
 	}
-	if _, _, on, _ := parseArgs("build", []string{"a.aster"}); on {
+	if _, _, flags, _ := parseArgs("build", []string{"a.aster"}); flags.timings {
 		t.Fatal("timings on without the flag")
 	}
 	if _, _, _, err := parseArgs("check", []string{"--timings", "a.aster"}); err == nil {
@@ -156,6 +156,11 @@ func TestCLIDiagnosticsOrderedAcrossPackages(t *testing.T) {
 
 	want := invoke(0, "check", app)
 	ordered(want, "warning: unused variable \"unused_app\"", "warning: unused variable \"unused_dep\"")
+	var checked checkJSON
+	if code := runJSON(t, &checked, "check", root+"/..."); code != 0 || len(checked.Diagnostics) != 2 ||
+		checked.Diagnostics[0].File != src || filepath.Base(filepath.Dir(checked.Diagnostics[1].File)) != "z_dep" {
+		t.Fatalf("recursive check diagnostics out of order: exit %d, %+v", code, checked)
+	}
 	outPath := filepath.Join(root, "out")
 	for range 2 {
 		got := invoke(0, "build", app, "-o", outPath)
@@ -168,6 +173,11 @@ func TestCLIDiagnosticsOrderedAcrossPackages(t *testing.T) {
 
 	writeFile(t, src, "import \"z_dep\"\nfn main() -> i32 { return missing() + z_dep.value() }\n")
 	want = invoke(1, "check", app)
+	var built buildJSON
+	if code := runJSON(t, &built, "build", app); code != 1 || len(built.Diagnostics) != 2 ||
+		built.Diagnostics[0].Severity != "error" || built.Diagnostics[1].Severity != "warning" {
+		t.Fatalf("build diagnostics out of order: exit %d, %+v", code, built)
+	}
 	ordered(want, "error: undefined function \"missing\"", "warning: unused variable \"unused_dep\"")
 	for _, cmd := range []string{"check", "build", "run"} {
 		if got := invoke(1, cmd, app); got != want {
@@ -215,10 +225,10 @@ func TestCLISingleFileDiagnosticsOrder(t *testing.T) {
 }
 
 func TestParseTestArgsTimings(t *testing.T) {
-	if _, opts, err := parseTestArgs([]string{"--timings", "./..."}); err != nil || !opts.Timings {
+	if _, opts, _, err := parseTestArgs([]string{"--timings", "./..."}); err != nil || !opts.Timings {
 		t.Fatalf("parseTestArgs with --timings: opts=%+v, err=%v", opts, err)
 	}
-	if _, opts, err := parseTestArgs(nil); err != nil || opts.Timings {
+	if _, opts, _, err := parseTestArgs(nil); err != nil || opts.Timings {
 		t.Fatalf("parseTestArgs without --timings: opts=%+v, err=%v", opts, err)
 	}
 }

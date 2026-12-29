@@ -203,10 +203,17 @@ type Label struct {
 // Diag represents a single compiler diagnostic with optional secondary labels and notes.
 type Diag struct {
 	Severity Severity
+	Code     Code
 	Span     Span
 	Msg      string
 	Labels   []Label
 	Notes    []string
+}
+
+// WithCode replaces the stage's code by one that says more.
+func (d *Diag) WithCode(code Code) *Diag {
+	d.Code = code
+	return d
 }
 
 // Label attaches a secondary source span to d. A zero span is ignored.
@@ -229,6 +236,7 @@ func (d *Diag) Note(format string, args ...any) *Diag {
 // Bag collects diagnostics across compiler stages.
 type Bag struct {
 	Diags []Diag
+	Stage Code // the code of the diagnostics to come that get none of their own
 }
 
 // Add appends an error diagnostic and returns a pointer to it for chaining Label/Note calls.
@@ -236,6 +244,7 @@ type Bag struct {
 func (b *Bag) Add(sp Span, format string, args ...any) *Diag {
 	b.Diags = append(b.Diags, Diag{
 		Severity: SeverityError,
+		Code:     b.Stage,
 		Span:     sp,
 		Msg:      fmt.Sprintf(format, args...),
 	})
@@ -247,6 +256,7 @@ func (b *Bag) Add(sp Span, format string, args ...any) *Diag {
 func (b *Bag) Warn(sp Span, format string, args ...any) *Diag {
 	b.Diags = append(b.Diags, Diag{
 		Severity: SeverityWarning,
+		Code:     b.Stage,
 		Span:     sp,
 		Msg:      fmt.Sprintf(format, args...),
 	})
@@ -347,16 +357,6 @@ func formatDiag(sb *strings.Builder, fs *FileSet, d Diag) {
 	}
 }
 
-// Report is a rendered diagnostic with its primary location and message. It
-// retains the sort keys when diagnostics come from different filesets or a cache.
-// Pos is only for sorting and names the file by its absolute path; Text has the
-// path to show.
-type Report struct {
-	Pos     Pos
-	Message string
-	Text    string
-}
-
 // sortPosition returns the position of a span with an absolute file path, so that
 // the order does not depend on how the path was given or on the working directory.
 func sortPosition(fs *FileSet, sp Span) Pos {
@@ -378,22 +378,6 @@ func compareLocation(a Pos, aMsg string, b Pos, bMsg string) int {
 		return order
 	}
 	return cmp.Compare(aMsg, bMsg)
-}
-
-// FormatReports formats diagnostics in canonical order without changing the input.
-func FormatReports(reports []Report) string {
-	ordered := slices.SortedFunc(slices.Values(reports), func(a, b Report) int {
-		if order := compareLocation(a.Pos, a.Message, b.Pos, b.Message); order != 0 {
-			return order
-		}
-		// Identical primary diagnostics may have different notes or underlines.
-		return cmp.Compare(a.Text, b.Text)
-	})
-	var sb strings.Builder
-	for _, report := range ordered {
-		sb.WriteString(report.Text)
-	}
-	return sb.String()
 }
 
 func renderDiag(fs *FileSet, d Diag) string {
@@ -425,36 +409,26 @@ func (b *Bag) Sorted(fs *FileSet) []Diag {
 	return ordered
 }
 
-func (b *Bag) reports(fs *FileSet, accept func(Diag) bool) []Report {
-	var reports []Report
-	for _, d := range b.Diags {
+func (b *Bag) format(fs *FileSet, accept func(Diag) bool) string {
+	var sb strings.Builder
+	for _, d := range b.Sorted(fs) {
 		if accept(d) {
-			reports = append(reports, Report{sortPosition(fs, d.Span), d.Msg, renderDiag(fs, d)})
+			formatDiag(&sb, fs, d)
 		}
 	}
-	return reports
+	return sb.String()
 }
 
 func (b *Bag) Format(fs *FileSet) string {
-	return FormatReports(b.reports(fs, func(Diag) bool { return true }))
-}
-
-// ErrorReports returns rendered error diagnostics in the bag.
-func (b *Bag) ErrorReports(fs *FileSet) []Report {
-	return b.reports(fs, func(d Diag) bool { return d.Severity == SeverityError })
-}
-
-// WarningReports returns rendered warning diagnostics in the bag.
-func (b *Bag) WarningReports(fs *FileSet) []Report {
-	return b.reports(fs, func(d Diag) bool { return d.Severity == SeverityWarning })
+	return b.format(fs, func(Diag) bool { return true })
 }
 
 // FormatErrors formats only error diagnostics in the bag.
 func (b *Bag) FormatErrors(fs *FileSet) string {
-	return FormatReports(b.ErrorReports(fs))
+	return b.format(fs, func(d Diag) bool { return d.Severity == SeverityError })
 }
 
 // FormatWarnings formats only warning diagnostics in the bag.
 func (b *Bag) FormatWarnings(fs *FileSet) string {
-	return FormatReports(b.WarningReports(fs))
+	return b.format(fs, func(d Diag) bool { return d.Severity == SeverityWarning })
 }

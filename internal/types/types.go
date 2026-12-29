@@ -31,7 +31,8 @@ const (
 	KindStruct
 	KindEnum
 	KindSlice
-	KindCFn // extern "C" fn(...) -> R: a bare C function pointer, copied and compared like any pointer
+	KindArray // [T; N]: value-type fixed-size array with compile-time constant length ArrayLen
+	KindCFn   // extern "C" fn(...) -> R: a bare C function pointer, copied and compared like any pointer
 	KindTypeParam
 	KindSelf
 	KindPtr // Ptr<T>: unchecked typed pointer; its operations are unsafe
@@ -74,7 +75,8 @@ type Type struct {
 	BaseName       string // unparameterized name for enums/structs (e.g. "Option", "Result")
 	Fields         []FieldInfo
 	Variants       []VariantInfo
-	Elem           *Type // for KindSlice, KindPtr, Option<T> (Elem=T), Result<T,E> (Elem=T)
+	Elem           *Type // for KindSlice, KindArray, KindPtr, Option<T> (Elem=T), Result<T,E> (Elem=T)
+	ArrayLen       int64 // for KindArray: compile-time constant length N >= 0
 	ErrType        *Type // for Result<T,E> (ErrType=E)
 	IsOption       bool
 	IsResult       bool
@@ -96,6 +98,8 @@ type Type struct {
 	NotSendable    string            // for an imported type: why it is not Sendable, or ""
 	DropsParts     bool              // for an imported type: something it holds needs to be dropped
 	Lacks          map[string]string // for a declared type: the structural traits it does not have, by trait key, and why
+	LocalID        int               // non-zero for a function-local struct or enum
+	OriginLocalID  int               // non-zero for an instance of a function-local generic struct or enum
 }
 
 // CopyOnUse reports whether reading a value of this type copies it without moving ownership:
@@ -128,6 +132,9 @@ func (t *Type) NeedsDrop() bool {
 func (t *Type) partsNeedDrop() bool {
 	if t.DropsParts {
 		return true
+	}
+	if t.Kind == KindArray {
+		return t.ArrayLen > 0 && t.Elem.NeedsDrop()
 	}
 	found := false
 	t.forEachMember(func(_, _ string, _ diag.Span, typ **Type) bool {
@@ -342,6 +349,7 @@ type FnSig struct {
 	Params      []ParamInfo
 	Return      *Type
 	InferReturn bool // true for a closure whose return type is inferred from its body
+	LocalID     int  // non-zero for a function-local fn declaration
 	Span        diag.Span
 }
 
@@ -376,14 +384,30 @@ type MatchedPattern struct {
 	Value   *pkg.ConstValue // a number, a bool or a text; nil for a variant and `_`
 }
 
+// Todo is a call of the built-in todo: code that is still to be written.
+type Todo struct {
+	Span diag.Span
+	Type *Type // of the value that goes there, or Unit for a statement
+}
+
+// Missing says what is still to be written.
+func (t Todo) Missing() string {
+	if t.Type == Unit {
+		return "this code is still to be written"
+	}
+	return fmt.Sprintf("a value of type %s goes here", t.Type)
+}
+
 // CheckedFile carries resolved types and metadata for an ast.File.
 type CheckedFile struct {
+	Todos            []Todo // the calls of todo, which a release build rejects
 	PkgPath          string
 	File             *ast.File
 	Fns              map[string]*FnSig
 	NamedTypes       map[string]*Type
-	Templates        []*Template // generic structs declared here, in source order
-	TypeOrder        []*Type     // user and instantiated generic/slice types in C emission order
+	Templates        []*Template    // generic structs declared here, in source order
+	ArrayImpls       []*GenericImpl // one generic structural/Encode impl per (trait, array length), in order of first use
+	TypeOrder        []*Type        // user and instantiated generic/slice types in C emission order
 	Traits           map[string]*TraitInfo
 	TraitOrder       []*TraitInfo
 	TraitImpls       map[TraitImplKey]*TraitImpl
@@ -400,13 +424,15 @@ type CheckedFile struct {
 	PlaceReturns     map[ast.StmtID]bool   // `return self.f` in an accessor that gives a place: the place, not a Ptr to it
 	ForEach          map[ast.StmtID]*FnSig // `for x in v` over elements: v's as_slice accessor, or nil if v is a Slice
 	MethodCalls      map[ast.ExprID]*FnSig // resolved concrete method call signatures
-	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package function call signatures
+	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package or local function call signatures
 	NamedCallables   map[ast.ExprID]*FnSig // a named function used as an Aster callable
 	CFnPointers      map[ast.ExprID]*FnSig // a named function used as an extern "C" fn pointer
 	Lent             map[ast.ExprID]bool   // an owned callable passed for a parameter that is lent one
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type            // concrete type args per generic function call
-	DeclSigs         map[ast.DeclID]*FnSig             // DeclID -> FnSig (for both top-level fns and impl methods)
+	DeclSigs         map[ast.DeclID]*FnSig             // DeclID -> FnSig (top-level fns, impl methods, and local fns)
+	LocalFns         []ast.DeclID                      // function-local fn declarations in encounter order
+	LocalTypes       map[ast.DeclID]*Type              // function-local struct/enum DeclID -> *Type
 	ArmPatterns      map[ast.StmtID][][]MatchedPattern // per StmtMatch, what each pattern of each arm matches
 	// FrozenScrutinee marks the StmtMatch whose scrutinee is a place no arm can change: a variable bound by let, a
 	// parameter that is not inout, or a field of one. Generic code then reads its tag and payload where they are.
@@ -473,6 +499,28 @@ func (cf *CheckedFile) InternSlice(elem *Type) *Type {
 	return t
 }
 
+// InternArray returns the canonical [elem; length] fixed-size array type.
+func (cf *CheckedFile) InternArray(elem *Type, length int64) *Type {
+	name := fmt.Sprintf("[%s; %d]", elem, length)
+	key := name + typeParamKey(elem)
+	if existing, ok := cf.NamedTypes[key]; ok {
+		return existing
+	}
+	t := &Type{
+		Kind:     KindArray,
+		Name:     name,
+		BaseName: "Array",
+		Elem:     elem,
+		ArrayLen: length,
+		IsCopy:   elem.IsCopy,
+	}
+	cf.NamedTypes[key] = t
+	if !ContainsTypeParam(t) {
+		cf.TypeOrder = append(cf.TypeOrder, t)
+	}
+	return t
+}
+
 // InternPtr returns the canonical Ptr<elem> type. Pointers are plain copyable values.
 func (cf *CheckedFile) InternPtr(elem *Type) *Type {
 	name := fmt.Sprintf("Ptr<%s>", elem)
@@ -492,7 +540,7 @@ func walkType(t *Type, visit func(*Type)) {
 	}
 	visit(t)
 	switch t.Kind {
-	case KindSlice, KindPtr:
+	case KindSlice, KindPtr, KindArray:
 		walkType(t.Elem, visit)
 	case KindEnum, KindStruct:
 		for _, a := range t.InstArgs {
@@ -515,7 +563,7 @@ func anyType(t *Type, pred func(*Type) bool) bool {
 		return true
 	}
 	switch t.Kind {
-	case KindSlice, KindPtr:
+	case KindSlice, KindPtr, KindArray:
 		return anyType(t.Elem, pred)
 	case KindEnum, KindStruct:
 		for _, a := range t.InstArgs {
@@ -544,20 +592,49 @@ func ContainsSelf(t *Type) bool {
 	return anyType(t, func(x *Type) bool { return x.Kind == KindSelf })
 }
 
+// HasLocalType reports whether t is or mentions a function-local struct or enum.
+func HasLocalType(t *Type) bool {
+	return anyType(t, func(x *Type) bool { return x.LocalID > 0 || x.OriginLocalID > 0 })
+}
+
+// LocalTypeKey returns a deterministic suffix distinguishing types that contain function-local
+// structs or enums (empty when t contains no local types).
+func LocalTypeKey(t *Type) string {
+	var sb strings.Builder
+	position := 0
+	walkType(t, func(x *Type) {
+		if x.LocalID > 0 {
+			fmt.Fprintf(&sb, "_L%d_%d", position, x.LocalID)
+		} else if x.OriginLocalID > 0 {
+			fmt.Fprintf(&sb, "_LO%d_%d", position, x.OriginLocalID)
+		}
+		position++
+	})
+	return sb.String()
+}
+
 // HasSelf reports whether the signature has a `self` receiver as its first parameter.
 func (s *FnSig) HasSelf() bool {
 	return s != nil && len(s.Params) > 0 && s.Params[0].IsSelf
 }
 
 // typeParamKey distinguishes interned types that mention different functions' type parameters, which
-// all have the same display name ("T"). It is empty for types without type parameters.
+// all have the same display name ("T"), or different function-local types with the same name.
+// It is empty for types without type parameters or local types.
 func typeParamKey(ts ...*Type) string {
 	var sb strings.Builder
+	position := 0
 	for _, t := range ts {
 		walkType(t, func(x *Type) {
 			if x.Kind == KindTypeParam {
-				fmt.Fprintf(&sb, "@%p", x)
+				fmt.Fprintf(&sb, "@%d:%p", position, x)
 			}
+			if x.LocalID > 0 {
+				fmt.Fprintf(&sb, "#L%d:%d", position, x.LocalID)
+			} else if x.OriginLocalID > 0 {
+				fmt.Fprintf(&sb, "#LO%d:%d", position, x.OriginLocalID)
+			}
+			position++
 		})
 	}
 	return sb.String()
@@ -576,6 +653,11 @@ func (cf *CheckedFile) mapType(t *Type, fn func(*Type) *Type) *Type {
 		elem := cf.mapType(t.Elem, fn)
 		if elem != t.Elem {
 			return cf.InternSlice(elem)
+		}
+	case KindArray:
+		elem := cf.mapType(t.Elem, fn)
+		if elem != t.Elem {
+			return cf.InternArray(elem, t.ArrayLen)
 		}
 	case KindPtr:
 		elem := cf.mapType(t.Elem, fn)

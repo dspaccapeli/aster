@@ -17,7 +17,7 @@ func (p *printer) formatBlock(s ast.Stmt) {
 		p.writeString("{}")
 		return
 	}
-	singleLine := len(s.Stmts) == 1 && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
+	singleLine := len(s.Stmts) == 1 && p.file.Stmts[s.Stmts[0]].Kind != ast.StmtDecl && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
 	if singleLine {
 		p.writeString("{ ")
 		p.formatStmtInline(p.file.Stmts[s.Stmts[0]])
@@ -34,8 +34,12 @@ func (p *printer) formatBlock(s ast.Stmt) {
 		} else if emitted && countNewlines(p.src, p.lastEnd, st.Span.Start) >= 2 {
 			p.newline()
 		}
-		p.writeLineStart()
-		p.formatStmtInline(st)
+		if st.Kind == ast.StmtDecl {
+			p.formatDecl(p.file.Decls[st.Decl])
+		} else {
+			p.writeLineStart()
+			p.formatStmtInline(st)
+		}
 		p.emitTrailingComment(st.Span.End)
 		p.newline()
 		if st.Span.End > p.lastEnd {
@@ -317,6 +321,12 @@ func (p *printer) formatExpr(eid ast.ExprID, parentPrec int) {
 		p.writeByte(')')
 	case ast.ExprSliceLit:
 		p.formatSliceLit(e)
+	case ast.ExprArrayRepeat:
+		p.writeByte('[')
+		p.formatExpr(e.LHS, 0)
+		p.writeString("; ")
+		p.formatExpr(e.RHS, 0)
+		p.writeByte(']')
 	case ast.ExprStructLit:
 		p.formatStructLit(e)
 	case ast.ExprLambda:

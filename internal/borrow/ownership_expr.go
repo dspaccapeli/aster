@@ -2,13 +2,14 @@ package borrow
 
 import (
 	"aster-lang/internal/ast"
+	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 	"aster-lang/internal/types"
 )
 
 // checkValueUse checks an expression in a value/owning position (let/var init, return, sink arg, struct field init).
 func (c *checker) checkValueUse(eid ast.ExprID) {
-	if eid == ast.NoExpr || c.checked.ConstExprs[eid] != nil {
+	if eid == ast.NoExpr || c.checked.ConstExprs[eid] != nil || c.checked.NamedCallables[eid] != nil || c.checked.CFnPointers[eid] != nil {
 		return
 	}
 	t := c.checked.ExprTypes[eid]
@@ -26,17 +27,21 @@ func (c *checker) checkValueUse(eid ast.ExprID) {
 		case ast.ExprField:
 			_, isVariant := c.checked.VariantExprs[eid]
 			if !isVariant && c.checked.NamedCallables[eid] == nil {
-				c.diags.Add(e.Span, "partial move out of struct field %q is not allowed", e.Text)
+				c.diags.Add(e.Span, "partial move out of struct field %q is not allowed", e.Text).WithCode(diag.MoveOutOfBorrow)
 				return
 			}
 		case ast.ExprIndex:
 			if c.file.Exprs[e.RHS].Kind != ast.ExprRange {
-				c.diags.Add(e.Span, "cannot move non-@copy value out of slice index")
+				what := "slice"
+				if rt := c.checked.ExprTypes[e.LHS]; rt != nil && rt.Kind == types.KindArray {
+					what = "array"
+				}
+				c.diags.Add(e.Span, "cannot move non-@copy value out of %s index", what).WithCode(diag.MoveOutOfBorrow)
 				return
 			}
 		case ast.ExprCall:
 			if sig := c.checked.PlaceCall(eid); sig != nil {
-				c.diags.Add(e.Span, "cannot move out of %s(): it gives a place in the value it is called on; take a copy with clone()", sig.Name)
+				c.diags.Add(e.Span, "cannot move out of %s(): it gives a place in the value it is called on; take a copy with clone()", sig.Name).WithCode(diag.MoveOutOfBorrow)
 				return
 			}
 		case ast.ExprTry:
@@ -53,27 +58,27 @@ func (c *checker) moveIdent(e ast.Expr) {
 		return
 	}
 	if sIdx < c.fnBase {
-		c.diags.Add(e.Span, "cannot move %q out of a closure that only borrows it; `[sink %s]` gives it to the closure", e.Text, e.Text)
+		c.diags.Add(e.Span, "cannot move %q out of a closure that only borrows it; `[sink %s]` gives it to the closure", e.Text, e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if sl.element {
-		c.diags.Add(e.Span, "cannot move %q out of the container it belongs to; take a copy with clone(), or remove it from the container", e.Text)
+		c.diags.Add(e.Span, "cannot move %q out of the container it belongs to; take a copy with clone(), or remove it from the container", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if sl.kept {
-		c.diags.Add(e.Span, "cannot move %q out of this closure: it can be called again and needs it then; only a sink fn may use up what it captured", e.Text)
+		c.diags.Add(e.Span, "cannot move %q out of this closure: it can be called again and needs it then; only a sink fn may use up what it captured", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if sl.payload {
-		c.diags.Add(e.Span, "cannot move %q: it borrows from the value being matched; write `match sink` to give that value to the match", e.Text)
+		c.diags.Add(e.Span, "cannot move %q: it borrows from the value being matched; write `match sink` to give that value to the match", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if !sl.owned {
-		c.diags.Add(e.Span, "cannot move out of borrowed parameter %q", e.Text)
+		c.diags.Add(e.Span, "cannot move out of borrowed parameter %q", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
 	if sl.moved {
-		c.diags.Add(e.Span, "use of moved value %q", e.Text).
+		c.diags.Add(e.Span, "use of moved value %q", e.Text).WithCode(diag.UseAfterMove).
 			Label(sl.movedAt, "value moved here")
 		return
 	}
@@ -94,14 +99,14 @@ func (c *checker) checkRead(eid ast.ExprID) {
 
 // visit checks an expression, leaving what happens to its value to the caller.
 func (c *checker) visit(eid ast.ExprID) {
-	if c.checked.ConstExprs[eid] != nil {
+	if c.checked.ConstExprs[eid] != nil || c.checked.NamedCallables[eid] != nil || c.checked.CFnPointers[eid] != nil {
 		return
 	}
 	e := c.file.Exprs[eid]
 	switch e.Kind {
 	case ast.ExprIdent:
 		if sl, _ := c.lookup(e.Text); sl != nil && sl.moved {
-			c.diags.Add(e.Span, "use of moved value %q", e.Text).
+			c.diags.Add(e.Span, "use of moved value %q", e.Text).WithCode(diag.UseAfterMove).
 				Label(sl.movedAt, "value moved here")
 		}
 
@@ -118,6 +123,13 @@ func (c *checker) visit(eid ast.ExprID) {
 			ops[i] = operand{expr: a, move: true}
 		}
 		c.checkOperands(ops)
+
+	case ast.ExprArrayRepeat:
+		if t := c.checked.ExprTypes[eid]; t != nil && t.Kind == types.KindArray && t.ArrayLen == 0 {
+			c.checkRead(e.LHS)
+		} else {
+			c.checkValueUse(e.LHS)
+		}
 
 	case ast.ExprField:
 		if _, isVariant := c.checked.VariantExprs[eid]; !isVariant {
@@ -157,6 +169,10 @@ func (c *checker) visit(eid ast.ExprID) {
 			if sl, path := c.holdPath(eid); sl != nil {
 				c.holds = append(c.holds, hold{kind: holdView, slot: sl, path: path, owner: eid, label: sig.Name})
 			}
+		} else if c.checked.BuiltinMethods[eid] == "array.as_slice" {
+			if sl, path := c.holdPath(eid); sl != nil {
+				c.holds = append(c.holds, hold{kind: holdView, slot: sl, path: path, owner: eid, label: "as_slice"})
+			}
 		}
 
 	case ast.ExprLambda:
@@ -175,7 +191,7 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 	}
 	for _, cp := range info.Captures {
 		if sl, _ := c.lookup(cp.Name); sl != nil && sl.moved && (!cp.Sink || copied(cp.Type)) {
-			c.diags.Add(cp.Span, "closure captures %q, which has been moved", cp.Name).
+			c.diags.Add(cp.Span, "closure captures %q, which has been moved", cp.Name).WithCode(diag.UseAfterMove).
 				Label(sl.movedAt, "value moved here")
 		}
 	}
@@ -407,15 +423,15 @@ func (c *checker) checkSinkMark(e ast.Expr, i int, fnName string) {
 	switch {
 	case t.IsCopy:
 		if marked {
-			c.diags.Add(arg.Span, "argument %d to %q is copied, not moved: write it without 'sink'", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q is copied, not moved: write it without 'sink'", i+1, fnName).WithCode(diag.ArgumentMode)
 		}
 	case c.isTextPlace(a):
 		if marked {
-			c.diags.Add(arg.Span, "argument %d to %q shares its text and is not moved: write it without 'sink'", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q shares its text and is not moved: write it without 'sink'", i+1, fnName).WithCode(diag.ArgumentMode)
 		}
 	case sl == nil:
 		if marked {
-			c.diags.Add(arg.Span, "argument %d to %q is a new value, not a variable: write it without 'sink'", i+1, fnName)
+			c.diags.Add(arg.Span, "argument %d to %q is a new value, not a variable: write it without 'sink'", i+1, fnName).WithCode(diag.ArgumentMode)
 		}
 	case !marked && sl.moved && arg.Span.Start <= sl.movedAt.Start && sl.movedAt.End <= arg.Span.End:
 		write := "sink " + path.root
@@ -425,7 +441,7 @@ func (c *checker) checkSinkMark(e ast.Expr, i int, fnName string) {
 		if len(e.Args) == 1 {
 			write = fnName + "(" + write + ")"
 		}
-		c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q takes %q, which cannot be used after this call: write `%s`", i+1, fnName, path.root, write)
+		c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q takes %q, which cannot be used after this call: write `%s`", i+1, fnName, path.root, write).WithCode(diag.ArgumentMode)
 	}
 }
 
@@ -529,6 +545,10 @@ func (c *checker) isInSelf(eid ast.ExprID) bool {
 		}
 	case ast.ExprIndex:
 	case ast.ExprCall:
+		if c.checked.BuiltinMethods[eid] == "array.as_slice" {
+			base = c.file.Exprs[e.LHS].LHS
+			break
+		}
 		if sig := c.checked.MethodCalls[eid]; sig == nil || !sig.View {
 			return false
 		}
@@ -541,7 +561,12 @@ func (c *checker) isInSelf(eid ast.ExprID) bool {
 
 // checkViewResult checks what a view accessor returns: something that lives as long as self does.
 func (c *checker) checkViewResult(eid ast.ExprID) {
-	if c.checked.BuiltinMethods[eid] == "ptr.as_slice" {
+	switch c.checked.BuiltinMethods[eid] {
+	case "ptr.as_slice", "todo":
+		c.checkRead(eid)
+		return
+	}
+	if c.checked.BuiltinMethods[eid] == "array.as_slice" && extractPath(c.checked, eid, ast.ModeLet).root == "self" {
 		c.checkRead(eid)
 		return
 	}
