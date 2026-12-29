@@ -40,7 +40,7 @@ func (p *printer) formatBlock(s ast.Stmt) {
 			p.writeLineStart()
 			p.formatStmtInline(st)
 		}
-		p.emitTrailingComment(st.Span.End)
+		p.emitTrailingCommentBefore(st.Span.End, s.Span.End)
 		p.newline()
 		if st.Span.End > p.lastEnd {
 			p.lastEnd = st.Span.End
@@ -151,7 +151,7 @@ func (p *printer) formatStmtInline(s ast.Stmt) {
 			}
 			p.writeString(" => ")
 			p.formatStmtInline(p.file.Stmts[arm.Body])
-			p.emitTrailingComment(arm.Span.End)
+			p.emitTrailingCommentBefore(arm.Span.End, s.Span.End)
 			p.newline()
 			if arm.Span.End > p.lastEnd {
 				p.lastEnd = arm.Span.End
@@ -419,7 +419,7 @@ func (p *printer) formatStructLit(e ast.Expr) {
 		p.writeString(": ")
 		p.formatExpr(f.Expr, 0)
 		p.writeByte(',')
-		p.emitTrailingComment(f.Span.End)
+		p.emitTrailingCommentBefore(f.Span.End, e.Span.End)
 		p.newline()
 		if f.Span.End > p.lastEnd {
 			p.lastEnd = f.Span.End

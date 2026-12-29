@@ -176,6 +176,97 @@ fn main() {
 `,
 		},
 		{
+			name: "comment after a struct literal with a comment between its fields",
+			in: `fn main() {
+    let p = Point { x: 1 /* w */, y: 2 } // t
+    f(Point { x: 1 /* w */, y: 2 }, 3) // t2
+}
+`,
+			want: `fn main() {
+    let p = Point {
+        x: 1, /* w */
+        y: 2,
+    } // t
+    f(
+        Point {
+            x: 1, /* w */
+            y: 2,
+        },
+        3,
+    ) // t2
+}
+`,
+		},
+		{
+			name: "comment after a one-line declaration with a comment inside",
+			in: `struct Point { x: i32 /* w */, y: i32 } // struct
+
+enum E { A /* w */, B } // enum
+
+trait T { fn a(self) -> i32 /* w */ } // trait
+
+impl T for Point { fn a(self) -> i32 { return 1 } /* w */ } // impl
+
+fn g() { h() /* w */ } // fn
+`,
+			want: `struct Point {
+    x: i32, /* w */
+    y: i32,
+} // struct
+
+enum E {
+    A, /* w */
+    B,
+} // enum
+
+trait T {
+    fn a(self) -> i32 /* w */
+} // trait
+
+impl T for Point {
+    fn a(self) -> i32 { return 1 } /* w */
+} // impl
+
+fn g() {
+    h() /* w */
+} // fn
+`,
+		},
+		{
+			name: "comment after a one-line block with a comment inside",
+			in: `fn main() {
+    if a { b() /* w */ } // if
+    if a { b() /* w */ } else { c() } // else
+    unsafe { b() /* w */ } // unsafe
+    k(|| { b() /* w */ }) // lambda
+    match x { 1 => { b() /* w */ } _ => c() } // match
+}
+`,
+			want: `fn main() {
+    if a {
+        b() /* w */
+    } // if
+    if a {
+        b() /* w */
+    } else { c() } // else
+    unsafe {
+        b() /* w */
+    } // unsafe
+    k(
+        || {
+            b() /* w */
+        },
+    ) // lambda
+    match x {
+        1 => {
+            b() /* w */
+        }
+        _ => c()
+    } // match
+}
+`,
+		},
+		{
 			name: "callable types and modes",
 			in: `fn run(f: fn((inout fn())), g: fn(sink (sink fn())), h: @sendable sink fn(inout i32) -> bool) {}
 `,

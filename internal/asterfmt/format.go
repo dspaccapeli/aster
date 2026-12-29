@@ -406,7 +406,7 @@ func (p *printer) formatStructBody(d ast.Decl) {
 		p.writeLineStart()
 		p.formatFieldDecl(f)
 		p.writeByte(',')
-		p.emitTrailingComment(f.Span.End)
+		p.emitTrailingCommentBefore(f.Span.End, d.Span.End)
 		p.newline()
 		if f.Span.End > p.lastEnd {
 			p.lastEnd = f.Span.End
@@ -460,7 +460,7 @@ func (p *printer) formatEnumBody(d ast.Decl) {
 		p.writeLineStart()
 		p.formatVariantDecl(v)
 		p.writeByte(',')
-		p.emitTrailingComment(v.Span.End)
+		p.emitTrailingCommentBefore(v.Span.End, d.Span.End)
 		p.newline()
 		if v.Span.End > p.lastEnd {
 			p.lastEnd = v.Span.End
@@ -506,7 +506,7 @@ func (p *printer) formatMethodBlock(methods []ast.DeclID, span diag.Span) {
 			p.newline()
 		}
 		p.formatDecl(m)
-		p.emitTrailingComment(m.Span.End)
+		p.emitTrailingCommentBefore(m.Span.End, span.End)
 		p.newline()
 		if m.Span.End > p.lastEnd {
 			p.lastEnd = m.Span.End
