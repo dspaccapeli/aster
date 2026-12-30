@@ -518,6 +518,56 @@ fn pick(sink o: Option<i32>) -> i32 {
 `,
 		},
 		{
+			name: "let else",
+			in: `fn f(sink o:Option<i32>)->i32{
+// before
+let Option.Some(a)=g(1)else{return 0} // after the first
+
+// about the second
+let  Option.Some(b) = sink o else {
+// in the block
+return a // why
+}
+let c=a+b
+
+
+{ let lib.E.Red = c else { return 1 } }
+{ let Some(d) = h(S{x:1}) else { return 1 }
+}
+match c { 1 => let Some(_) = o else { return 2 }, _ => {} }
+let Some(e)=o else{
+return 3
+}
+// at the end
+}
+`,
+			want: `fn f(sink o: Option<i32>) -> i32 {
+    // before
+    let Option.Some(a) = g(1) else { return 0 } // after the first
+
+    // about the second
+    let Option.Some(b) = sink o else {
+        // in the block
+        return a // why
+    }
+    let c = a + b
+
+    { let lib.E.Red = c else { return 1 } }
+    {
+        let Some(d) = h(S { x: 1 }) else { return 1 }
+    }
+    match c {
+        1 => let Some(_) = o else { return 2 }
+        _ => {}
+    }
+    let Some(e) = o else {
+        return 3
+    }
+    // at the end
+}
+`,
+		},
+		{
 			name: "local_decls",
 			in: `fn main()->i32{
 @copy

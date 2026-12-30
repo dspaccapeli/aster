@@ -447,9 +447,12 @@ func lookupInStmt(cf *types.CheckedFile, sid ast.StmtID, off int, name string) *
 			}
 		}
 	case ast.StmtMatch:
-		for _, arm := range s.Arms {
+		for i, arm := range s.Arms {
 			if !spanCoversOrBefore(arm.Span, off) {
 				continue
+			}
+			if arm.Binding() == name {
+				found = bindingType(cf, sid, i)
 			}
 			if arm.Body != ast.NoStmt {
 				if t := lookupInStmt(cf, arm.Body, off, name); t != nil {
@@ -615,10 +618,14 @@ func collectStmtLocals(cf *types.CheckedFile, sid ast.StmtID, off int, out *[]Co
 			collectStmtLocals(cf, s.Body, off, out)
 		}
 	case ast.StmtMatch:
-		for _, arm := range s.Arms {
+		for i, arm := range s.Arms {
 			if spanCoversOrBefore(arm.Span, off) {
 				if b := arm.Binding(); b != "" {
-					*out = append(*out, CompletionItem{Label: b, Kind: CompletionKindVariable})
+					detail := ""
+					if t := bindingType(cf, sid, i); t != nil {
+						detail = t.String()
+					}
+					*out = append(*out, CompletionItem{Label: b, Kind: CompletionKindVariable, Detail: detail})
 				}
 				if arm.Body != ast.NoStmt {
 					collectStmtLocals(cf, arm.Body, off, out)
