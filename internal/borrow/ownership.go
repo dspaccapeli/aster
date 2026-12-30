@@ -23,6 +23,7 @@ type varSlot struct {
 	dropAs  string // a pending move of the variable with this name (see temps.go); name is empty
 	element bool   // a for loop's variable, borrowed from the container
 	payload bool   // a payload bound by a match that borrows the matched value
+	letElse bool   // a payload bound by a let ... else, not by a match that is written as one
 	inSelf  bool   // a payload that is part of self, and is where self is rather than a copy
 	kept    bool   // what an fn or inout fn took, and keeps for its next call
 }
@@ -385,15 +386,23 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 				top := c.scopes[len(c.scopes)-1]
 				sl := top.slots[len(top.slots)-1]
 				sl.payload = !owning
+				sl.letElse = s.LetElse
 				sl.inSelf = !owning && !v.Payload.IsCopy && c.checked.FrozenScrutinee[sid] && c.isInSelf(s.Expr)
 				if scrutSlot != nil && !v.Payload.IsCopy {
-					c.holds = append(c.holds, hold{kind: holdMatch, slot: scrutSlot, path: scrutPath, owner: ast.NoExpr, label: binding})
+					kind := holdMatch
+					if s.LetElse {
+						kind = holdLetElse
+					}
+					c.holds = append(c.holds, hold{kind: kind, slot: scrutSlot, path: scrutPath, owner: ast.NoExpr, label: binding})
 				}
 			}
 			if owning && binding == "" && !UnitArm(scrutT, patterns[i]) {
 				c.define(MatchValueName(sid), scrutT, true, false)
 			}
 			armTerm := c.checkStmt(arm.Body)
+			if s.LetElse && i == 1 {
+				armTerm = true // the type checker has made sure, also where the block ends in a panic or an endless loop
+			}
 			if owning && !armTerm {
 				c.plan.ArmDrops[sid][i] = c.collectDropsFrom(len(c.scopes) - 1)
 			}

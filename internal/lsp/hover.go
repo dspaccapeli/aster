@@ -223,23 +223,31 @@ func hoverStmt(res *driver.AnalysisResult, off int) *Hover {
 				}
 			}
 		case ast.StmtMatch:
-			scrut := exprType(cf, s.Expr)
-			patterns := cf.ArmPatterns[sid]
 			for ai, arm := range s.Arms {
 				binding := arm.Binding()
 				if binding == "" || !spanContains(arm.Patterns[0].Span, off) {
 					continue
 				}
 				if nameSp := findIdentSpanIn(res.FileSet, arm.Patterns[0].Span, binding); spanContains(nameSp, off) {
-					if scrut != nil && ai < len(patterns) {
-						vIdx := patterns[ai][0].Variant
-						if vIdx >= 0 && vIdx < len(scrut.Variants) && scrut.Variants[vIdx].Payload != nil {
-							return makeHover(res.FileSet, nameSp, fmt.Sprintf("%s: %s", binding, scrut.Variants[vIdx].Payload))
-						}
+					if t := bindingType(cf, sid, ai); t != nil {
+						return makeHover(res.FileSet, nameSp, fmt.Sprintf("%s: %s", binding, t))
 					}
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// bindingType gives the type of the payload that an arm of the match sid binds, or nil if it is not known.
+func bindingType(cf *types.CheckedFile, sid ast.StmtID, arm int) *types.Type {
+	t := exprType(cf, cf.File.Stmts[sid].Expr)
+	patterns := cf.ArmPatterns[sid]
+	if t == nil || arm >= len(patterns) {
+		return nil
+	}
+	if v := patterns[arm][0].Variant; v >= 0 && v < len(t.Variants) {
+		return t.Variants[v].Payload
 	}
 	return nil
 }

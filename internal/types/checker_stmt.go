@@ -269,6 +269,10 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 		}
 
 	case ast.StmtMatch:
+		if s.LetElse {
+			c.checkLetElse(sid, s)
+			return
+		}
 		c.checkMatch(sid, s)
 
 	case ast.StmtExpr:
@@ -488,6 +492,45 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	}
 }
 
+// checkLetElse checks `let P = x else { ... }` and the statements after it. P binds in the scope of the block around it, as
+// the name of any other let does, and the else block, which runs when x does not match, comes before that.
+func (c *Checker) checkLetElse(sid ast.StmtID, s ast.Stmt) {
+	pat, other := s.Arms[0].Patterns[0], s.Arms[1]
+	t := c.checkExpr(s.Expr, nil)
+	span := c.file.Exprs[s.Expr].Span
+	if t != Invalid && t.Kind != KindEnum {
+		c.diags.Add(span, "let ... else works on enums, not %s; use if and ==", t).WithCode(diag.TypeMismatch)
+		t = Invalid
+	}
+	if s.Sink && c.file.Exprs[s.Expr].Kind != ast.ExprIdent {
+		c.diags.Add(span, "sink takes a variable here; the let owns a value that is not one already")
+	}
+	if c.immutablePlace(s.Expr) { // asked before the pattern can hide the variable
+		c.checked.FrozenScrutinee[sid] = true
+	}
+
+	c.checkStmt(other.Body)
+	if !c.cannotFallThrough(other.Body) {
+		c.diags.Add(other.Span, "the else block of a let can reach its end, but there is no value to go on with: end it with `return`, `break`, `continue` or `panic`").WithCode(diag.MissingReturn)
+	}
+
+	m := MatchedPattern{Variant: -1}
+	payload := Invalid
+	if t != Invalid {
+		var ok bool
+		if m, ok = c.checkPattern(pat, t); ok && t.Variants[m.Variant].Payload != nil {
+			payload = t.Variants[m.Variant].Payload
+		}
+	}
+	c.checked.ArmPatterns[sid] = [][]MatchedPattern{{m}, {{Variant: -1}}}
+	if name := s.Arms[0].Binding(); name != "" {
+		c.defineVar(name, localVar{typ: payload, span: pat.Span, checkUnused: true})
+	}
+	for _, child := range c.file.LetElseRest(s) {
+		c.checkStmt(child)
+	}
+}
+
 // patternKey writes what a pattern matches in a value of type t, the same for any two patterns that match the same.
 func patternKey(m MatchedPattern, t *Type) string {
 	switch {
@@ -626,7 +669,7 @@ func (c *Checker) checkForEach(sid ast.StmtID, s ast.Stmt) {
 
 // cannotFallThrough reports whether control can never reach the statement after sid. A function or
 // block closure that returns a value must end in such a statement, or it would hand its caller
-// whatever happens to be in memory.
+// whatever happens to be in memory. So must the else block of a let, which has no value for the statements after it.
 //
 // The rule is structural, like Go's "terminating statements": conditions are not evaluated, except
 // that the literal `while true` loops until something inside it leaves.
@@ -636,7 +679,7 @@ func (c *Checker) cannotFallThrough(sid ast.StmtID) bool {
 	}
 	s := c.file.Stmts[sid]
 	switch s.Kind {
-	case ast.StmtReturn:
+	case ast.StmtReturn, ast.StmtBreak, ast.StmtContinue: // the loops around the last two are never looked into
 		return true
 	case ast.StmtExpr:
 		return c.isPanicCall(s.Expr) || c.checked.BuiltinMethods[s.Expr] == "todo"

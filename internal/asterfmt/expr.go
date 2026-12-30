@@ -13,20 +13,21 @@ func (p *printer) formatBlock(s ast.Stmt) {
 	if s.Unsafe {
 		p.writeString("unsafe ")
 	}
-	if len(s.Stmts) == 0 && !p.hasCommentBetween(s.Span.Start, s.Span.End) {
+	stmts := p.file.BlockStmts(s)
+	if len(stmts) == 0 && !p.hasCommentBetween(s.Span.Start, s.Span.End) {
 		p.writeString("{}")
 		return
 	}
-	singleLine := len(s.Stmts) == 1 && !p.needsLines(p.file.Stmts[s.Stmts[0]]) && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
+	singleLine := len(stmts) == 1 && !p.needsLines(p.file.Stmts[stmts[0]]) && !hasNewline(p.src, s.Span.Start, s.Span.End) && !p.hasCommentBetween(s.Span.Start, s.Span.End)
 	if singleLine {
 		p.writeString("{ ")
-		p.formatStmtInline(p.file.Stmts[s.Stmts[0]])
+		p.formatStmtInline(p.file.Stmts[stmts[0]])
 		p.writeString(" }")
 		return
 	}
 	p.writeString("{\n")
 	p.indent++
-	for i, sid := range s.Stmts {
+	for i, sid := range stmts {
 		st := p.file.Stmts[sid]
 		emitted := p.emitCommentsBefore(st.Span.Start, i > 0)
 		if i > 0 && !emitted && countNewlines(p.src, p.lastEnd, st.Span.Start) >= 2 {
@@ -40,13 +41,14 @@ func (p *printer) formatBlock(s ast.Stmt) {
 			p.writeLineStart()
 			p.formatStmtInline(st)
 		}
-		p.emitTrailingComment(st.Span.End, nextStart(s.Stmts, i, s.Span.End, func(id ast.StmtID) int { return p.file.Stmts[id].Span.Start }))
+		end := st.WrittenEnd()
+		p.emitTrailingComment(end, nextStart(stmts, i, s.Span.End, func(id ast.StmtID) int { return p.file.Stmts[id].Span.Start }))
 		p.newline()
-		if st.Span.End > p.lastEnd {
-			p.lastEnd = st.Span.End
+		if end > p.lastEnd {
+			p.lastEnd = end
 		}
 	}
-	p.emitCommentsBefore(s.Span.End, len(s.Stmts) > 0)
+	p.emitCommentsBefore(s.Span.End, len(stmts) > 0)
 	p.indent--
 	p.writeLineStart()
 	p.writeByte('}')
@@ -140,6 +142,18 @@ func (p *printer) formatStmtInline(s ast.Stmt) {
 		p.writeByte(' ')
 		p.formatBlock(p.file.Stmts[s.Body])
 	case ast.StmtMatch:
+		if s.LetElse {
+			p.writeString("let ")
+			p.formatPattern(s.Arms[0].Patterns[0])
+			p.writeString(" = ")
+			if s.Sink {
+				p.writeString("sink ")
+			}
+			p.formatExpr(s.Expr, 0)
+			p.writeString(" else ")
+			p.formatBlock(p.file.Stmts[s.Arms[1].Body])
+			return
+		}
 		p.writeString("match ")
 		if s.Sink {
 			p.writeString("sink ")

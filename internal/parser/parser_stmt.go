@@ -11,15 +11,7 @@ func (p *Parser) parseBlock() ast.StmtID {
 	if !ok {
 		return ast.NoStmt
 	}
-	var stmts []ast.StmtID
-	p.skipSemis()
-	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
-		s := p.parseStmt()
-		if s != ast.NoStmt {
-			stmts = append(stmts, s)
-		}
-		p.skipSemis()
-	}
+	stmts := p.parseStmts()
 	rb, _ := p.expect(lexer.RBrace)
 	return p.file.AddStmt(ast.Stmt{
 		Kind:  ast.StmtBlock,
@@ -28,9 +20,30 @@ func (p *Parser) parseBlock() ast.StmtID {
 	})
 }
 
+// parseStmts parses the statements up to the end of the block. Those after a `let ... else` become part of it.
+func (p *Parser) parseStmts() []ast.StmtID {
+	var stmts []ast.StmtID
+	p.skipSemis()
+	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		s := p.parseStmt()
+		if s != ast.NoStmt {
+			stmts = append(stmts, s)
+			if p.file.Stmts[s].LetElse {
+				p.parseLetElseRest(s)
+				break
+			}
+		}
+		p.skipSemis()
+	}
+	return stmts
+}
+
 func (p *Parser) parseStmt() ast.StmtID {
 	switch p.cur().Kind {
 	case lexer.KwLet:
+		if next := p.peek(2).Kind; p.peek(1).Kind == lexer.Ident && (next == lexer.Dot || next == lexer.LParen) {
+			return p.parseLetElse()
+		}
 		return p.parseBinding(ast.StmtLet)
 	case lexer.KwVar:
 		return p.parseBinding(ast.StmtVar)
@@ -184,6 +197,11 @@ func (p *Parser) parseBinding(kind ast.StmtKind) ast.StmtID {
 	if rhs == ast.NoExpr {
 		return ast.NoStmt
 	}
+	if p.cur().Kind == lexer.KwElse {
+		p.diags.Add(p.cur().Span, "`else` goes with a pattern, as in `let Option.Some(%s) = ... else { ... }`; a name matches every value", name.Text)
+		p.advance()
+		p.parseBlock()
+	}
 	return p.file.AddStmt(ast.Stmt{
 		Kind: kind,
 		Span: kw.Span.To(p.file.Exprs[rhs].Span),
@@ -191,6 +209,56 @@ func (p *Parser) parseBinding(kind ast.StmtKind) ast.StmtID {
 		Type: typ,
 		Expr: rhs,
 	})
+}
+
+// parseLetElse parses `let P = [sink] x else { ... }`, without what follows it, as a match (see ast.File.LetElseRest).
+func (p *Parser) parseLetElse() ast.StmtID {
+	kw := p.advance()
+	pat, ok := p.parsePattern()
+	if !ok {
+		return ast.NoStmt
+	}
+	if _, ok := p.expect(lexer.Assign); !ok {
+		return ast.NoStmt
+	}
+	sink := p.accept(lexer.KwSink)
+	value := p.parseExpr(0)
+	if value == ast.NoExpr {
+		return ast.NoStmt
+	}
+	if p.cur().Kind != lexer.KwElse {
+		p.diags.Add(kw.Span.To(p.file.Exprs[value].Span), "the value may not match this pattern: add `else { ... }` on the same line, with a block that leaves, such as by `return`")
+		return ast.NoStmt
+	}
+	p.advance()
+	elseBlock := p.parseBlock()
+	if elseBlock == ast.NoStmt {
+		return ast.NoStmt
+	}
+	elseSpan := p.file.Stmts[elseBlock].Span
+	restSpan := diag.Span{File: elseSpan.File, Start: elseSpan.End, End: elseSpan.End}
+	rest := p.file.AddStmt(ast.Stmt{Kind: ast.StmtBlock, Span: restSpan})
+	return p.file.AddStmt(ast.Stmt{
+		Kind:    ast.StmtMatch,
+		Span:    kw.Span.To(elseSpan),
+		Expr:    value,
+		Sink:    sink,
+		LetElse: true,
+		Arms: []ast.MatchArm{
+			{Patterns: []ast.Pattern{pat}, Body: rest, Span: restSpan},
+			{Patterns: []ast.Pattern{{Kind: ast.PatWildcard, Span: elseSpan}}, Body: elseBlock, Span: elseSpan},
+		},
+	})
+}
+
+// parseLetElseRest parses the rest of the block that the `let ... else` sid is in, into its first arm.
+func (p *Parser) parseLetElseRest(sid ast.StmtID) {
+	stmts := p.parseStmts()
+	end := p.cur().Span.Start // of the brace that ends the block
+	s := &p.file.Stmts[sid]
+	rest := &p.file.Stmts[s.Arms[0].Body]
+	rest.Stmts = stmts
+	rest.Span.End, s.Arms[0].Span.End, s.Span.End = end, end, end
 }
 
 func (p *Parser) parseReturn() ast.StmtID {

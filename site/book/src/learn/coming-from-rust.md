@@ -29,7 +29,7 @@ You already know ownership, `Drop`, `match`, `Option`, `Result` and `?`. The mai
 
 **A block has no value.** A function returns with `return`, also on its last line, and `if` and `match` are statements.
 
-**`match` looks one level deep.** There are no nested patterns, guards or `if let`.
+**`match` looks one level deep.** There are no nested patterns, guards or `if let`. There is `let ... else`, for one variant of an enum. It borrows from a variable, unless you write `= sink x`.
 
 **Generic code is compiled once.** A dev build passes a table of the trait's methods, much like `dyn Trait`, and makes no copy for each type. A release build adds a version for each type. There are no associated types, default methods, blanket impls or `dyn`.
 
