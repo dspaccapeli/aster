@@ -53,18 +53,21 @@ func (e *Emitter) renderConstFields(t *types.Type, v *pkg.ConstValue) string {
 		if field, _ := t.FieldByName(f.Name); field != nil {
 			ft = field.Type
 		}
-		var value string
-		if f.Value.Fields != nil {
-			value = e.renderConstFields(ft, f.Value)
-		} else {
-			if ft == types.Invalid {
-				ft = types.LookupPrimitive(f.Value.Type)
-			}
-			value = e.renderConst(ft, f.Value)
-		}
-		parts[i] = fmt.Sprintf(".%s = %s", mangleField(f.Name), value)
+		parts[i] = fmt.Sprintf(".%s = %s", mangleField(f.Name), e.renderConstField(ft, f.Value))
 	}
 	return "{ " + strings.Join(parts, ", ") + " }"
+}
+
+// renderConstField renders a field's value inside the initializer list of its struct. t is Invalid if it is private to
+// another package.
+func (e *Emitter) renderConstField(t *types.Type, v *pkg.ConstValue) string {
+	if v.Fields != nil {
+		return e.renderConstFields(t, v)
+	}
+	if t == types.Invalid {
+		t = types.LookupPrimitive(v.Type)
+	}
+	return e.renderConst(t, v)
 }
 
 func (e *Emitter) renderInt(t *types.Type, v *big.Int) string {

@@ -630,6 +630,9 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		if elem == Invalid || !ok {
 			return Invalid
 		}
+		if c.file == c.checked.File {
+			c.checked.arrayLens[tid] = length
+		}
 		return c.checked.InternArray(elem, length)
 	}
 	switch te.Name {

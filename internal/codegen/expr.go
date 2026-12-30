@@ -252,7 +252,7 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 			parts = append(parts, fmt.Sprintf(".%s = %s", mangleField(fi.Name), vals[i]))
 		}
 		for _, d := range e.checked.Defaulted[eid] {
-			parts = append(parts, fmt.Sprintf(".%s = %s", mangleField(d.Name), e.renderConst(d.Type, d.Value)))
+			parts = append(parts, fmt.Sprintf(".%s = %s", mangleField(d.Name), e.renderConstField(d.Type, d.Value)))
 		}
 		if len(parts) == 0 {
 			return fmt.Sprintf("((%s){ 0 })", e.cType(st, false))

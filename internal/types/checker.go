@@ -61,6 +61,7 @@ type Checker struct {
 	boundedImpls  []func()                // impls with bounds, waiting until every other impl is known
 	implsReady    bool
 	boundsReady   bool    // every explicit impl is known
+	implsInferred bool    // so is every structural one
 	vouches       []vouch // the `unsafe impl Sendable`s of this package
 	curSameThread bool    // in the body of a @same_thread function
 	asked         []*asked
@@ -118,6 +119,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		LocalTypes:       make(map[ast.DeclID]*Type),
 		ArmPatterns:      make(map[ast.StmtID][][]MatchedPattern),
 		MatchEq:          make(map[ast.StmtID]*FnSig),
+		arrayLens:        make(map[ast.TypeID]int64),
 		FrozenScrutinee:  make(map[ast.StmtID]bool),
 		FnTypes:          make(map[string]*Type),
 		Lambdas:          make(map[ast.ExprID]*LambdaInfo),
@@ -238,6 +240,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	c.inferImpls()
 	c.checkAsked()
 	c.flushIfSettled()
+	c.implsInferred = true
 	c.checkVouches()
 	for _, name := range slices.Sorted(maps.Keys(c.templates)) {
 		c.checkExportable(c.templates[name])

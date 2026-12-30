@@ -274,6 +274,8 @@ let c = Conf { host: "example.com", port: 8080 }     // retries is 3
   package, also if that field has a default, so a type can still rely on its package having made every value of it.
 - The default of a `pub` field is part of the package's interface, by its value: changing the value rebuilds the packages that
   import it, as for a `pub const`. That of a private field is not.
+- The type of a `pub` field can be private to its package. Other packages can then leave the field out if it has a default, but
+  cannot read a field of its value, or use the value in a constant.
 
 #### Generic structs and enums
 
@@ -295,7 +297,8 @@ them from its payload: `Tree.Node(5)` is a `Tree<i32>`. Another package names th
 - `Tree` gets `impl<T: Eq> Eq for Tree<T>` by itself, and the same for `Hash`, `Clone` and `Display` (§6.1): an instance has the
   trait when its arguments do. `@copy` likewise makes `Tree<i32>` `@copy` and leaves `Tree<str>` move-only.
 - A `pub` generic type's fields, payloads and method signatures can use only `pub` names of its package, because other
-  packages see them. Its method bodies may use anything. Its private fields and methods stay private.
+  packages see them. Its method bodies may use anything. Its private fields and methods stay private. An array length in them
+  is part of the interface by its value, so it can go through private fields, as in `[T; SIZE.inner.n]`.
 
 ### 3.4 Type Inference
 Strictly **forward-only** (single pass, no unification or backtracking):

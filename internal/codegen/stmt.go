@@ -494,27 +494,21 @@ func (e *Emitter) findStruct(sid ast.StmtID, s ast.Stmt, name string, scrutT *ty
 			}
 			patTmp := e.freshTmp("pat")
 			e.line("%s %s = %s;", ct, patTmp, e.renderConst(scrutT, m.Value))
-			var call string
+			sig, fn, cargs := eqSig, "", []string(nil)
 			if e.callsGeneric(eqSig) {
-				cargs := e.hiddenArgs(eqSig.Generic.TypeParams, eqSig.TypeArgs)
-				lhsArg := name
-				if !opaque(scrutT) {
-					lhsArg = "&" + lhsArg
-				}
-				cargs = append(cargs, lhsArg, "&"+patTmp)
-				cargs = append(cargs, e.callLine(eqSig, s.Expr)...)
-				call = fmt.Sprintf("%s(%s)", e.fnCSymbol(eqSig.Generic), strings.Join(cargs, ", "))
+				sig = eqSig.Generic
+				fn, cargs = e.genericFn(sig, eqSig.TypeArgs), e.hiddenArgs(sig.TypeParams, eqSig.TypeArgs)
 			} else {
-				lhsArg, rhsArg := name, patTmp
-				if e.paramIsPtr(eqSig.Params[0], false) {
-					lhsArg = "&" + lhsArg
-				}
-				if opaque(scrutT) || e.paramIsPtr(eqSig.Params[1], false) {
-					rhsArg = "&" + rhsArg
-				}
-				cargs := append([]string{lhsArg, rhsArg}, e.callLine(eqSig, s.Expr)...)
-				call = fmt.Sprintf("%s(%s)", e.fnCSymbol(eqSig), strings.Join(cargs, ", "))
+				fn = e.fnCSymbol(eqSig)
 			}
+			for i, arg := range []string{name, patTmp} {
+				isPtr := i == 0 && opaque(scrutT) // name points at a generic value already
+				if p := sigParam(sig, i); !isPtr && (opaque(p.Type) || e.paramIsPtr(p, false)) {
+					arg = "&" + arg
+				}
+				cargs = append(cargs, arg)
+			}
+			call := fmt.Sprintf("%s(%s)", fn, strings.Join(append(cargs, e.callLine(eqSig, s.Expr)...), ", "))
 			if n == 0 {
 				e.line("if (%s) { %s = %d; }", call, found, n)
 			} else {

@@ -424,8 +424,11 @@ func (c *Checker) loadTemplate(t pkg.TemplateIface, ip *importedPkg, fs *diag.Fi
 }
 
 // signatureExcerpt is the source of declaration id without its method bodies, which are compiled where they are
-// declared (D3), and without the defaults of its fields, whose values the interface has. Its line is not recorded: an edit above it must not change the interface.
-func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Excerpt {
+// declared (D3), and without the defaults of its fields, whose values the interface has. An array length is given by its
+// value, since the expression may go through what is private, such as a field of a constant. Its line is not recorded: an
+// edit above it must not change the interface.
+func (cf *CheckedFile) signatureExcerpt(fs *diag.FileSet, id ast.DeclID) diag.Excerpt {
+	file := cf.File
 	d := file.Decls[id]
 	x := fs.Excerpt(d.Span)
 	pad := len(x.Text) - (d.Span.End - d.Span.Start)
@@ -438,13 +441,43 @@ func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Exce
 		sb.WriteString(text)
 		at = sp.End
 	}
+	var cutLens func(tid ast.TypeID)
+	cutLens = func(tid ast.TypeID) {
+		if tid == ast.NoType {
+			return
+		}
+		te := file.Types[tid]
+		for _, a := range te.Args {
+			cutLens(a)
+		}
+		switch te.Kind {
+		case ast.TypeFn, ast.TypeCFn:
+			cutLens(te.ReturnType)
+		case ast.TypeArray:
+			if n, ok := cf.arrayLens[tid]; ok {
+				cut(te.LenSpan, " "+strconv.FormatInt(n, 10))
+			}
+		}
+	}
+	for _, v := range d.Variants {
+		cutLens(v.Payload)
+	}
 	for _, f := range d.Fields {
+		cutLens(f.Type)
 		if f.Default != ast.NoExpr {
 			cut(diag.Span{Start: file.Types[f.Type].Span.End, End: file.Exprs[f.Default].Span.End}, "")
 		}
 	}
+	for _, a := range d.TargetArgs {
+		cutLens(a)
+	}
 	for _, mid := range d.Methods {
-		if m := file.Decls[mid]; m.Body != ast.NoStmt {
+		m := file.Decls[mid]
+		for _, p := range m.Params {
+			cutLens(p.Type)
+		}
+		cutLens(m.ReturnType)
+		if m.Body != ast.NoStmt {
 			stub := "{}"
 			if m.Panics { // calls depend on it (FnSig.CallLine)
 				stub = "{ panic() }"
@@ -607,7 +640,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		}
 		ti := pkg.TemplateIface{Name: tm.Name, IsCopy: tm.Copy, Lacks: tm.Lacks}
 		for _, id := range append([]ast.DeclID{tm.decl}, tm.impls...) {
-			x := signatureExcerpt(fs, tm.src, id)
+			x := cf.signatureExcerpt(fs, id)
 			cf.mentionSource(iface, x)
 			ti.Source = append(ti.Source, x)
 		}

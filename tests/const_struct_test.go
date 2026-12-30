@@ -36,6 +36,50 @@ pub struct Tagged<T> {
     pub item: T,
     pub port: Port = HTTPS,
 }
+
+struct Hidden { n: i32, text: str = "a default that is longer than a short text" }
+struct Mark<T> { code: i32 }
+
+// Other packages can leave out hidden and mark, but do not know their types.
+pub struct Opaque {
+    pub hidden: Hidden = Hidden { n: 1 },
+    pub mark: Mark<Hidden> = Mark<Hidden> { code: 20 },
+    pub k: i32 = 300,
+}
+
+impl Opaque {
+    pub fn sum(self) -> i32 { return self.hidden.n + self.mark.code + self.k + self.hidden.text.len() as i32 * 1000 }
+}
+
+pub const OPAQUE = Opaque {}
+
+// An Eq for one instance only takes a @copy struct by value.
+@copy
+pub struct Level<T> { pub code: u8 }
+
+impl Eq for Level<i32> {
+    fn eq(self, other: Self) -> bool { return self.code % 10 == other.code % 10 }
+}
+
+pub const LEVEL = Level<i32> { code: 3 }
+
+// Array lengths that go through what other packages do not see.
+struct Inner { n: usize }
+pub struct Size { inner: Inner = Inner { n: 3 }, extra: usize = 1 }
+pub const SIZE = Size {}
+pub const SMALL = Size { extra: 0 }
+
+pub struct Buf<T> {
+    pub rows: [[T; SIZE.inner.n]; (Size { extra: 2 }).extra], // two rows
+    pub same: [T; (SIZE == SMALL) as usize + 1],
+    pub call: fn([T; SIZE.inner.n]) -> i32,
+}
+
+impl<T> Buf<T> {
+    pub fn apply(self, row: [T; SIZE.inner.n]) -> i32 { return (self.call)(row) }
+}
+
+pub enum Maybe<T> { None, Some([T; (Size {}).inner.n]) }
 `
 
 const constStructApp = `import "std/io"
@@ -224,15 +268,105 @@ unmarked
 
 func TestConstStructsAndMatch(t *testing.T) {
 	t.Parallel()
+	runConstStructApp(t, constStructApp, constStructWant)
+}
+
+// What a package keeps private can still be part of the constants, defaults and array lengths that it exports.
+func TestConstStructsHidePrivateParts(t *testing.T) {
+	t.Parallel()
+	runConstStructApp(t, `import "std/io"
+import "lib"
+import "reexport"
+
+const PARTLY = lib.Opaque { k: 400 }
+
+struct Holder { opaque: lib.Opaque = lib.OPAQUE, n: i32 }
+
+// In a release build, this calls Eq through what its caller passes.
+fn level<T: Eq>(x: T, l: lib.Level<i32>) -> str {
+    match l {
+        lib.LEVEL => return "level",
+        _ => return "other",
+    }
+}
+
+fn last(row: [i32; 3]) -> i32 { return row[2] }
+
+fn main() -> i32 {
+    let partly = lib.Opaque { k: 500 }
+    io.println(partly.sum())
+    io.println(PARTLY.sum())
+    io.println(Holder { n: 1 }.opaque.sum())
+    io.println(lib.Tagged<lib.Opaque> { item: lib.Opaque {} }.item.sum())
+    io.println(reexport.DEFAULTS.sum())
+
+    io.println(level("x", lib.Level<i32> { code: 13 }))
+    io.println(level(1, lib.Level<i32> { code: 4 }))
+
+    let b = lib.Buf<i32> { rows: [[1, 2, 3], [4, 5, 6]], same: [7], call: last }
+    io.println(b.apply(b.rows[1]))
+    let m: lib.Maybe<str> = lib.Maybe.Some(["a", "b", "c"])
+    match m {
+        Some(texts) => io.println(texts[2]),
+        None => {},
+    }
+    return 0
+}
+`, `42521
+42421
+42321
+42321
+42321
+level
+other
+6
+c
+`)
+}
+
+// Array lengths are evaluated before Eq is inferred, and those of a generic struct again while it is.
+func TestConstStructComparedInGenericArrayLength(t *testing.T) {
+	t.Parallel()
+	runConstStructApp(t, `import "std/io"
+struct Size { n: usize }
+struct Pair<A, B> { a: A, b: B }
+const A = Size { n: 1 }
+const B = Size { n: 2 }
+const PAIR = Pair<i32, Size> { a: 1, b: A }
+
+struct Buf<T> { d: [T; (A == B) as usize + (PAIR == Pair<i32, Size> { a: 1, b: A }) as usize + (A != B) as usize] }
+enum Maybe<T> { None, Some([T; (A == A) as usize]) }
+
+impl<T> Buf<T> {
+    fn len(self, other: [T; (A != A) as usize + 3]) -> i32 { return (self.d.len() * 10 + other.len()) as i32 }
+}
+
+fn main() -> i32 {
+    let b = Buf<i32> { d: [1, 2] }
+    io.println(b.len([3, 4, 5]))
+    let m: Maybe<i32> = Maybe.Some([7])
+    match m {
+        Some(x) => io.println(x[0]),
+        None => {},
+    }
+    return 0
+}
+`, "23\n7\n")
+}
+
+// runConstStructApp runs app, which can import lib and reexport, in each kind of build.
+func runConstStructApp(t *testing.T, app, want string) {
+	t.Helper()
 	root := writeProject(t, map[string]string{
 		"lib/lib.aster": constStructLib,
 		"reexport/lib.aster": `import "lib"
 pub const ONE_SEC = lib.ONE_SEC
+pub const DEFAULTS = lib.Opaque {}
 `,
-		"app/main.aster": constStructApp,
+		"app/main.aster": app,
 	})
 	for _, san := range append([]string{""}, sanitizerModes()...) {
-		if code, out := runSanitized(t, sanitizedPackage(t, root+"/app", san)); code != 0 || out != constStructWant {
+		if code, out := runSanitized(t, sanitizedPackage(t, root+"/app", san)); code != 0 || out != want {
 			t.Fatalf("%s: exit %d, output:\n%s", san, code, out)
 		}
 	}
@@ -241,7 +375,7 @@ pub const ONE_SEC = lib.ONE_SEC
 	if _, err := driver.BuildProject(root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := runSanitized(t, opts.Output); code != 0 || out != constStructWant {
+	if code, out := runSanitized(t, opts.Output); code != 0 || out != want {
 		t.Fatalf("release: exit %d, output:\n%s", code, out)
 	}
 }
@@ -280,6 +414,58 @@ func TestConstStructErrors(t *testing.T) {
 			`struct Hidden { n: i32 }
 pub const VALUE = Hidden { n: 1 }`,
 			"pub constant \"VALUE\" uses a private type",
+		},
+		{
+			"assertion about a field of a private type",
+			`import "lib"
+const assert(lib.OPAQUE.hidden.n == 99)`,
+			`the type of field "hidden" of struct lib.Opaque is private to its package`,
+		},
+		{
+			"comparison of fields of a private type",
+			`import "lib"
+const assert(lib.OPAQUE.hidden != lib.OPAQUE.hidden)`,
+			`the type of field "hidden" of struct lib.Opaque is private to its package`,
+		},
+		{
+			"default from a field of a private type",
+			`import "lib"
+struct D { a: i32 = lib.OPAQUE.hidden.n }`,
+			`the type of field "hidden" of struct lib.Opaque is private to its package`,
+		},
+		{
+			"value of a private type for a field of another",
+			`import "lib"
+struct D { a: i32 }
+const VALUE = D { a: lib.OPAQUE.hidden }`,
+			`the type of field "hidden" of struct lib.Opaque is private to its package`,
+		},
+		{
+			"field of a private type at run time",
+			`import "lib"
+fn f(o: lib.Opaque) -> i32 { return o.hidden.n }`,
+			`the type of field "hidden" of struct lib.Opaque is private to its package`,
+		},
+		{
+			"private struct in the array length of a pub generic struct",
+			`struct Hidden { n: usize = 4 }
+pub struct Buf<T> { pub d: [T; (Hidden { n: 3 }).n] }`,
+			`cannot use the private type "Hidden"`,
+		},
+		{
+			"private type argument in the array length of a pub generic struct",
+			`struct Hidden { n: usize }
+pub struct Size<T> { n: usize = 4 }
+pub struct Buf<T> { pub d: [T; (Size<Hidden> {}).n] }`,
+			`cannot use the private type "Hidden"`,
+		},
+		{
+			"custom Eq in the array length of a generic struct",
+			`struct Size { n: usize }
+impl Eq for Size { fn eq(self, other: Self) -> bool { return true } }
+const SIZE = Size { n: 1 }
+struct Buf<T> { d: [T; (SIZE == SIZE) as usize] }`,
+			"cannot compare Size in a constant: structural Eq is required",
 		},
 		{
 			"match on struct without Eq",

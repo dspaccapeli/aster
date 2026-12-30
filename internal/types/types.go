@@ -453,6 +453,8 @@ type CheckedFile struct {
 
 	imported map[string]*importedPkg // the packages that can be named in the source, by alias
 
+	arrayLens map[ast.TypeID]int64 // the lengths of the array types written in File
+
 	// ImportedGenerics are the generic functions of other packages by C symbol, in a release build.
 	ImportedGenerics map[string]*ImportedGeneric
 
