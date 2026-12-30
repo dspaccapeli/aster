@@ -353,6 +353,7 @@ module.exports = grammar({
 
     _statement: $ => choice(
       $.let_statement,
+      $.let_else_statement,
       $.var_statement,
       $.const_statement,
       $.const_assertion,
@@ -378,6 +379,16 @@ module.exports = grammar({
       optional(seq(':', field('type', $._type))),
       '=',
       field('value', $._expression),
+    ),
+
+    let_else_statement: $ => seq(
+      'let',
+      field('pattern', $.variant_pattern),
+      '=',
+      optional('sink'),
+      field('value', $._expression),
+      'else',
+      field('alternative', $.block),
     ),
 
     var_statement: $ => seq(
@@ -465,8 +476,8 @@ module.exports = grammar({
 
     negative_integer_pattern: $ => seq('-', $.integer_literal),
 
-    // A variant, or a constant: only its type tells which.
-    variant_pattern: $ => seq(
+    // A variant, or a constant: only its type tells which. After `let`, a lone name is no pattern but the variable.
+    variant_pattern: $ => prec(-1, seq(
       optional(seq(
         optional(seq(field('package', $.identifier), '.')),
         field('enum', $.identifier),
@@ -474,7 +485,7 @@ module.exports = grammar({
       )),
       field('variant', $.identifier),
       optional(seq('(', field('binding', $.identifier), ')')),
-    ),
+    )),
 
     break_statement: _ => 'break',
 

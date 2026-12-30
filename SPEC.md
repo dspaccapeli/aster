@@ -127,12 +127,13 @@ ClosureParam= Ident [ ":" Type ] ;
 
 Block       = "{" { Stmt } "}" ;                    (* no implicit result: a function returns with `return`, §5.0 *)
 
-Stmt        = LetStmt | VarStmt | ConstDecl | ConstAssert | LocalDecl | ReturnStmt | BreakStmt | ContinueStmt
+Stmt        = LetStmt | LetElse | VarStmt | ConstDecl | ConstAssert | LocalDecl | ReturnStmt | BreakStmt | ContinueStmt
             | IfStmt | MatchStmt | WhileStmt | ForStmt | UnsafeStmt | Block
             | AssignStmt | ExprStmt ;
 LocalDecl   = [ Attributes ] ( StructDecl | EnumDecl | FnDecl ) ; (* §5.0.2 *)
 
 LetStmt     = "let" Ident [ ":" Type ] "=" Expr ;
+LetElse     = "let" VariantPat "=" [ "sink" ] Expr "else" Block ;   (* the block cannot fall through, §5.1.1 *)
 VarStmt     = "var" Ident [ ":" Type ] "=" Expr ;
 AssignStmt  = Place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) Expr ;
 ReturnStmt  = "return" [ Expr ] ;
@@ -143,7 +144,8 @@ MatchStmt   = "match" [ "sink" ] Expr "{" { MatchArm } "}" ;
 MatchArm    = Pattern { "|" Pattern } "=>" Stmt [ "," ] ;
 Pattern     = "_"
             | [ "-" ] IntLit | CharLit | BoolLit | StringLit
-            | [ [ Ident "." ] Ident "." ] Ident [ "(" Ident ")" ] ;   (* a variant or a constant; the match decides whether a binding owns or borrows, §5.1 *)
+            | VariantPat ;
+VariantPat  = [ [ Ident "." ] Ident "." ] Ident [ "(" Ident ")" ] ;   (* a variant or a constant; the match decides whether a binding owns or borrows, §5.1. After "let", a lone Ident is a LetStmt *)
 ```
 
 ---
@@ -781,6 +783,31 @@ match word {
   the field that was matched, cannot be assigned, moved or passed as `inout`. Other fields can, and so can `_` arms and
   arms that bind a `@copy` payload. `return o` is allowed, because it ends the arm.
 - Exhaustiveness is checked against the enum's variant set. Integers, `str`, and structs need a `_` arm.
+
+### 5.1.1 `let ... else`
+`let` with a pattern takes the payload out of one variant, and leaves if the value is another:
+```rust
+let Option.Some(user) = users.get(id) else {
+    return Result.Err(Error.NotFound)
+}
+greet(user)
+```
+It is the `match` below, in which the rest of the block is the arm of the pattern:
+```rust
+match users.get(id) {
+    Option.Some(user) => { greet(user) },
+    _ => { return Result.Err(Error.NotFound) },
+}
+```
+- **The `else` block** cannot fall through, by the rule of §5.0, for which `break` and `continue` count as well. It does not see the
+  names of the pattern, nor what the value held instead: to use the error of a `Result`, write a `match`.
+- **The pattern** is one variant, and the value an enum. For numbers, texts and `bool`, use `if`. A name alone (`let x = ...`) is
+  an ordinary `let`, so a variant without a payload is written with its enum: `let Color.Red = c else { ... }`.
+- **Ownership** is that of a `match`. A temporary, such as the result of a call, is owned, so `user` can be moved. A variable or field is
+  borrowed, until the end of the block. `let Option.Some(user) = sink found else { ... }` takes the variable `found`, as `match sink found`
+  does, and it is gone in the `else` block too. Temporaries of the value live until the end of the block.
+- **Scope:** the name belongs to the block that the `let` is in, as with any other `let`, so the block cannot have another of the
+  same name.
 
 ### 5.2 `?` Propagation
 `expr?` is syntactic sugar:

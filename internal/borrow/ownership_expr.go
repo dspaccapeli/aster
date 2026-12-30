@@ -69,6 +69,10 @@ func (c *checker) moveIdent(e ast.Expr) {
 		c.diags.Add(e.Span, "cannot move %q out of this closure: it can be called again and needs it then; only a sink fn may use up what it captured", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return
 	}
+	if sl.payload && sl.letElse {
+		c.diags.Add(e.Span, "cannot move %q: it borrows from the value it was taken from; write `= sink` and that variable in the let to give the value to it", e.Text).WithCode(diag.MoveOutOfBorrow)
+		return
+	}
 	if sl.payload {
 		c.diags.Add(e.Span, "cannot move %q: it borrows from the value being matched; write `match sink` to give that value to the match", e.Text).WithCode(diag.MoveOutOfBorrow)
 		return

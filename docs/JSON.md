@@ -72,7 +72,7 @@ Every result has `ok` and `diagnostics`. Diagnostics are sorted by file, line, c
 | `impl-mismatch` | An `impl` lacks a method of its trait, or has one that is not as the trait says |
 | `coherence` | An `impl` belongs in another package |
 | `missing-field` | A struct literal does not give every field |
-| `missing-return` | A function can end without returning its value |
+| `missing-return` | A function can end without returning its value, or the `else` block of a `let` can reach its end |
 | `missing-capture` | A closure uses a variable that it does not list |
 | `non-exhaustive-match` | A `match` does not have an arm for every value |
 | `out-of-range` | A number does not fit in its type |

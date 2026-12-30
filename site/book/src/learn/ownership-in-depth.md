@@ -42,7 +42,7 @@ Ada
 None
 ```
 
-Without that `sink`, the compiler says that `ticket` "borrows from the value being matched", and tells you to write `match sink`.
+Without that `sink`, the compiler says that `ticket` "borrows from the value being matched", and tells you to write `match sink`. A `let ... else` works the same way: `let Order.Paid(ticket) = sink order else { ... }` owns the ticket.
 
 ## Taking something out of a struct
 

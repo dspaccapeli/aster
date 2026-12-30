@@ -227,8 +227,44 @@ type Stmt struct {
 	Stmts    []StmtID   // StmtBlock children
 	Unsafe   bool       // StmtBlock written `unsafe { ... }`
 	Sink     bool       // StmtMatch written `match sink x`: the match takes x and each arm owns what it matched
+	LetElse  bool       // StmtMatch written `let P = x else { ... }`, see LetElseRest
 	Arms     []MatchArm // StmtMatch arms
 	Decl     DeclID     // StmtDecl: function-local fn, struct, enum, or compile-time assertion
+}
+
+// A `let P = x else { ... }` is the match `match x { P => { rest }, _ => { ... } }`, where rest is what follows it in its
+// block. So it is the last of the block's Stmts, and its two arms, in this order, have the spans of rest and of the else
+// block. Unlike in a match that is written as one, P binds in the scope of the block around it.
+
+// LetElseRest gives the statements that follow s, a StmtMatch with LetElse, in its block.
+func (f *File) LetElseRest(s Stmt) []StmtID {
+	return f.Stmts[s.Arms[0].Body].Stmts
+}
+
+// BlockStmts gives the statements of a block as they are written, with those after a `let ... else` next to it.
+func (f *File) BlockStmts(s Stmt) []StmtID {
+	stmts := s.Stmts
+	for len(stmts) > 0 {
+		last := f.Stmts[stmts[len(stmts)-1]]
+		if !last.LetElse {
+			break
+		}
+		rest := f.LetElseRest(last)
+		if len(rest) == 0 {
+			break
+		}
+		stmts = append(stmts[:len(stmts):len(stmts)], rest...)
+	}
+	return stmts
+}
+
+// WrittenEnd is where the text of s ends. For a `let ... else` that is the end of the else block, though its Span goes on
+// to the end of the block around it.
+func (s Stmt) WrittenEnd() int {
+	if s.LetElse {
+		return s.Arms[1].Span.End
+	}
+	return s.Span.End
 }
 
 // --- Expressions ---

@@ -403,6 +403,73 @@ func TestConstAssertRenameAndSymbols(t *testing.T) {
 	}
 }
 
+func TestLetElseNavigation(t *testing.T) {
+	c := startTestServer(t)
+	defer c.shutdownAndExit()
+	c.initialize()
+
+	uri := pathToURI(filepath.Join(t.TempDir(), "main.aster"))
+	src := strings.Join([]string{
+		"struct Point { x: i32, y: i32 }",
+		"fn find() -> Option<Point> { return Option.None }",
+		"fn f(p: i32) -> i32 {",
+		"    let Option.Some(p) = find() else { return p }",
+		"    let q = p.x",
+		"    return q",
+		"}",
+	}, "\n") + "\n"
+	c.sendNotification("textDocument/didOpen", DidOpenTextDocumentParams{
+		TextDocument: TextDocumentItem{URI: uri, LanguageID: "aster", Version: 1, Text: src},
+	})
+	if d := c.readDiagnostics(); len(d.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", d.Diagnostics)
+	}
+	request := func(method string, params, result any) {
+		t.Helper()
+		c.sendRequest(method, params)
+		_, _, raw, rpcErr := c.readResponse()
+		if rpcErr != nil {
+			t.Fatalf("%s: %+v", method, rpcErr)
+		}
+		if err := json.Unmarshal(raw, result); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	at := func(line, char int) TextDocumentPositionParams {
+		return TextDocumentPositionParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: Position{Line: line, Character: char}}
+	}
+
+	var hover Hover
+	request("textDocument/hover", at(3, 20), &hover)
+	if !strings.Contains(hover.Contents.Value, "p: ") || !strings.Contains(hover.Contents.Value, "Point") {
+		t.Errorf("hover over the pattern's name: %+v", hover)
+	}
+	for _, tc := range []struct {
+		name string
+		at   TextDocumentPositionParams
+		want Position
+	}{
+		{"after the let", at(4, 12), Position{Line: 3, Character: 20}},
+		{"in the else block", at(3, 46), Position{Line: 2, Character: 5}},
+		{"a let after it", at(5, 11), Position{Line: 4, Character: 8}},
+	} {
+		var loc Location
+		request("textDocument/definition", tc.at, &loc)
+		if loc.Range.Start != tc.want {
+			t.Errorf("%s: definition at %+v, want %+v", tc.name, loc.Range.Start, tc.want)
+		}
+	}
+	var items []CompletionItem
+	request("textDocument/completion", CompletionParams{TextDocument: TextDocumentIdentifier{URI: uri}, Position: Position{Line: 4, Character: 14}}, &items)
+	var labels []string
+	for _, it := range items {
+		labels = append(labels, it.Label)
+	}
+	if !slices.Contains(labels, "x") || !slices.Contains(labels, "y") {
+		t.Errorf("completion after `p.` gave %v", labels)
+	}
+}
+
 func TestDocumentFormatting(t *testing.T) {
 	c := startTestServer(t)
 	defer c.shutdownAndExit()

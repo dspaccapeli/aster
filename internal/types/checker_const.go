@@ -353,16 +353,17 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 		return v
 	}
 	e, t := c.file.Exprs[eid], c.checked.ExprTypes[eid]
-	fail := func(format string, args ...any) *pkg.ConstValue {
+	fail := func(format string, args ...any) {
 		c.diags.Add(e.Span, format, args...)
-		return nil
 	}
 	integer := func(v *big.Int) *pkg.ConstValue {
 		if !t.FitsInt(v) {
 			if v.BitLen() > 64 {
-				return fail("constant does not fit in %s", t)
+				fail("constant does not fit in %s", t)
+				return nil
 			}
-			return fail("constant %s does not fit in %s", v, t)
+			fail("constant %s does not fit in %s", v, t)
+			return nil
 		}
 		return &pkg.ConstValue{Int: v}
 	}
@@ -371,7 +372,8 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 			v = float64(float32(v))
 		}
 		if math.IsInf(v, 0) || math.IsNaN(v) {
-			return fail("constant does not fit in %s", t)
+			fail("constant does not fit in %s", t)
+			return nil
 		}
 		return &pkg.ConstValue{Float: v}
 	}
@@ -398,7 +400,8 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 
 	case ast.ExprStructLit:
 		if !c.constType(t, e.Span) {
-			return fail("cannot use %s in a constant: its type must be a struct of constants", t)
+			fail("cannot use %s in a constant: its type must be a struct of constants", t)
+			return nil
 		}
 		byName := make(map[string]*pkg.ConstValue, len(t.Fields))
 		for _, fi := range e.Fields {
@@ -523,12 +526,14 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 			return cmp(strings.Compare(a.Str, b.Str)) // by bytes, as std/core's Ord for str does
 		case opT.Kind == KindStruct:
 			if e.Op != lexer.Eq && e.Op != lexer.NotEq {
-				return fail("cannot evaluate %s on %s in a constant", e.Op, opT)
+				fail("cannot evaluate %s on %s in a constant", e.Op, opT)
+				return nil
 			}
 			if !c.implsInferred && !opT.Imported {
 				c.earlyConstEq[opT] = e.Span
 			} else if !c.checked.hasConstEq(opT) {
-				return fail("cannot evaluate %s on %s in a constant: custom Eq cannot run at compile time", e.Op, opT)
+				fail("cannot evaluate %s on %s in a constant: custom Eq cannot run at compile time", e.Op, opT)
+				return nil
 			}
 			eq := constEqual(opT, a, b)
 			if e.Op == lexer.NotEq {
@@ -545,7 +550,8 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 				return float(a.Float * b.Float)
 			case lexer.Slash:
 				if b.Float == 0 {
-					return fail("division by zero")
+					fail("division by zero")
+					return nil
 				}
 				return float(a.Float / b.Float)
 			}
@@ -561,7 +567,8 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 			return integer(r.Mul(a.Int, b.Int))
 		case lexer.Slash, lexer.Percent:
 			if b.Int.Sign() == 0 {
-				return fail("division by zero")
+				fail("division by zero")
+				return nil
 			}
 			if e.Op == lexer.Slash {
 				return integer(r.Quo(a.Int, b.Int))
@@ -575,7 +582,8 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 			return integer(r.Xor(a.Int, b.Int))
 		case lexer.Shl, lexer.Shr:
 			if b.Int.Sign() < 0 {
-				return fail("shift by a negative number")
+				fail("shift by a negative number")
+				return nil
 			}
 			n := uint(64) // enough to shift everything out
 			if b.Int.IsInt64() && b.Int.Int64() < 64 {

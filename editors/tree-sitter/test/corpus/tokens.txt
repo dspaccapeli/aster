@@ -215,3 +215,46 @@ fn f() {
       (const_statement
         (identifier)
         (identifier)))))
+
+================================================================================
+let ... else
+================================================================================
+
+fn f() {
+    let Option.Some(x) = sink o else { return }
+    let lib.Color.Red = pick(x) else {
+        break
+    }
+    let y = x
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (let_else_statement
+        (variant_pattern
+          (identifier)
+          (identifier)
+          (identifier))
+        (identifier)
+        (block
+          (return_statement)))
+      (let_else_statement
+        (variant_pattern
+          (identifier)
+          (identifier)
+          (identifier))
+        (call_expression
+          (identifier)
+          (argument_list
+            (argument
+              (identifier))))
+        (block
+          (break_statement)))
+      (let_statement
+        (identifier)
+        (identifier)))))

@@ -339,6 +339,26 @@ func TestMatchPatterns(t *testing.T) {
 	}
 }
 
+// What follows a `let ... else` in its block is the first arm of the match that it stands for.
+func TestLetElse(t *testing.T) {
+	src := "fn f() { a()\n let E.A(v) = sink x else { return }\n b()\n let B = c\n let E.B = y else { break }\n }\n"
+	f := mustParse(t, src)
+	body := f.Stmts[f.Decls[f.Top[0]].Body]
+	if len(body.Stmts) != 2 || len(f.BlockStmts(body)) != 5 {
+		t.Fatalf("got %d statements, and %d as written", len(body.Stmts), len(f.BlockStmts(body)))
+	}
+	s := f.Stmts[body.Stmts[1]]
+	if !s.LetElse || !s.Sink || s.Kind != ast.StmtMatch || s.Arms[0].Binding() != "v" || s.Arms[1].Patterns[0].Kind != ast.PatWildcard {
+		t.Errorf("parsed wrong: %+v", s)
+	}
+	if got := src[s.Span.Start:s.WrittenEnd()]; got != "let E.A(v) = sink x else { return }" {
+		t.Errorf("written as %q", got)
+	}
+	if got := src[s.Span.End:]; got != "}\n" {
+		t.Errorf("%q is left after the rest of the block", got)
+	}
+}
+
 // A payload binding is a bare identifier (SPEC.md §2.4, §5.1): the match, not the binding, decides
 // whether the arm owns or borrows the payload, so a mode before the binding is a syntax error.
 func TestMatchBindingsTakeNoMode(t *testing.T) {
@@ -421,6 +441,10 @@ func TestSyntaxErrors(t *testing.T) {
 		{"trait method with body", "trait T { fn f() { } }\n", "expected"},
 		{"impl with non-method", "impl S { let x = 1 }\n", "expected method declaration"},
 		{"import after declaration", "fn f() { }\nimport \"std/io\"\n", "expected top-level declaration"},
+		{"pattern without else", "fn f() { let E.A(v) = x }\n", "add `else { ... }`"},
+		{"pattern with else on the next line", "fn f() { let E.A(v) = x\n else { return } }\n", "on the same line"},
+		{"else after a name", "fn f() { let v = x else { return } }\n", "a name matches every value"},
+		{"pattern after var", "fn f() { var E.A(v) = x else { return } }\n", "expected ="},
 		{"import without path", "import\n", "expected string"},
 	}
 	for _, tc := range cases {

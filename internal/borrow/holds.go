@@ -12,6 +12,7 @@ type holdKind uint8
 const (
 	holdTry holdKind = iota
 	holdMatch
+	holdLetElse
 	holdView
 	holdLoop
 	holdCallElement // an element of a container passed by pointer earlier in the same call
@@ -97,6 +98,9 @@ func (c *checker) checkHolds(slot *varSlot, path accessPath, owner ast.ExprID, v
 		case holdMatch:
 			c.diags.Add(span, "cannot %s %q inside this match arm: %q still refers to its contents", verb, path.root, h.label).WithCode(diag.Aliasing).
 				Label(h.path.span, "match borrows %q here", path.root)
+		case holdLetElse:
+			c.diags.Add(span, "cannot %s %q here: %q refers to its contents until the end of this block", verb, path.root, h.label).WithCode(diag.Aliasing).
+				Label(h.path.span, "this let borrows %q", path.root)
 		default:
 			c.diags.Add(span, "cannot %s %q in the same statement as a `?` on it; split the statement in two", verb, path.root).WithCode(diag.Aliasing).
 				Label(h.path.span, "`?` borrows %q here", path.root)

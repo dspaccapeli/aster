@@ -92,7 +92,47 @@ ParseError.BadNumber(lots)
 
 The `?` after `parse_points(parts[1])` is the short way to pass a failure on. If the result is `Ok`, the line goes on with the value inside. If it is `Err`, `parse_player` returns that error right there. `?` works on an `Option` too, in a function that returns an `Option`.
 
-You can see every place where a function may stop early, because each one has a `?` or a `return`.
+## Leaving early: `let ... else`
+
+Sometimes passing the failure on as it is isn't what you want: you need another error, or want to skip to the next item of a loop. `let ... else` takes the value out, and says what to do if there is none:
+
+```rust
+import "std/io"
+import "std/text"
+
+fn percent(s: str) -> Result<i64, str> {
+    let Option.Some(n) = text.parse_i64(s) else {
+        return Result.Err("not a number")
+    }
+    if n > 100 {
+        return Result.Err("too large")
+    }
+    return Result.Ok(n)
+}
+
+fn main() {
+    for s in ["40", "many", "400"] {
+        io.println(percent(s))
+    }
+    var sum: i64 = 0
+    for s in ["1", "two", "3"] {
+        let Option.Some(n) = text.parse_i64(s) else { continue }
+        sum += n
+    }
+    io.println(sum)
+}
+```
+
+```text
+Ok(40)
+Err(not a number)
+Err(too large)
+4
+```
+
+After the `let`, `n` is there for the rest of the block. That is why the `else` block has to leave, with `return`, `break`, `continue` or a panic, and the compiler checks that it does. It works with the variants of any enum. When you need to know what the value was instead, such as the error in a `Result`, use a `match`.
+
+You can see every place where a function may stop early, because each one has a `?`, a `return` or an `else` that leaves.
 
 ## Mistakes in the program: panics
 

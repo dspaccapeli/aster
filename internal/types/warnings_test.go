@@ -34,6 +34,13 @@ fn main() {
     const UNUSED_CONST: i32 = 6
     let _ = used
 }
+enum Maybe { No, Yes(i32) }
+fn unwrap(m: Maybe) -> i32 {
+    let Maybe.Yes(unused_payload) = m else { return 0 }
+    let Maybe.Yes(_ignored) = m else { return 0 }
+    let Maybe.Yes(used) = m else { return 0 }
+    return used
+}
 `
 	fs, diags := checkWithBag(src, nil)
 	if diags.HasErrors() {
@@ -44,6 +51,7 @@ fn main() {
 		`warning: unused variable "unused"`,
 		`warning: unused variable "also_unused"`,
 		`warning: unused variable "UNUSED_CONST"`,
+		`warning: unused variable "unused_payload"`,
 	} {
 		if !strings.Contains(warns, want) {
 			t.Errorf("expected warning %q, got:\n%s", want, warns)
