@@ -356,7 +356,7 @@ fn main() -> i32 {
     let button = Button { on_click: [sink w] || w.redraw() }
     let rx = sync.Receiver<str>.new(4)
     let tx = rx.sender()
-    let worker = thread.spawn([sink tx] || { tx.send("click")
+    let worker = thread.spawn([sink tx] || { _ = tx.send("click")
         return 0 })
     rx.each([button] |msg| button.click())
     worker.join()

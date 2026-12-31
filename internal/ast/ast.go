@@ -227,6 +227,7 @@ type Stmt struct {
 	Stmts    []StmtID   // StmtBlock children
 	Unsafe   bool       // StmtBlock written `unsafe { ... }`
 	Sink     bool       // StmtMatch written `match sink x`: the match takes x and each arm owns what it matched
+	Discard  bool       // StmtLet written `_ = x`, which is `let _ = x`
 	LetElse  bool       // StmtMatch written `let P = x else { ... }`, see LetElseRest
 	Arms     []MatchArm // StmtMatch arms
 	Decl     DeclID     // StmtDecl: function-local fn, struct, enum, or compile-time assertion

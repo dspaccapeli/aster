@@ -37,7 +37,7 @@ fn main() -> i32 {
     for k in 0..12 {
         let tx = sender.clone()
         hs.push(thread.spawn([sink tx, sink k] || {
-            for i in 0..2000 { tx.send((k * 2000 + i) as i64) }
+            for i in 0..2000 { _ = tx.send((k * 2000 + i) as i64) }
             return 0
         }))
     }
@@ -73,7 +73,7 @@ fn main() -> i32 {
     for k in 0..8 {
         let tx = sender2.clone()
         thread.spawn([sink tx, sink k] || {
-            for i in 0..1000 { tx.send((k * 1000 + i) as i64) }
+            for i in 0..1000 { _ = tx.send((k * 1000 + i) as i64) }
             return 0
         })
     }
@@ -126,7 +126,7 @@ fn main() -> i32 {
     let first = full.sender()
     var one = vec.Vec<i64>.new()
     one.push(1)
-    first.send(sink one)
+    _ = first.send(sink one)
     for k in 0..3 {
         let tx = full.sender()
         let b = back.clone()
@@ -156,11 +156,11 @@ fn main() -> i32 {
     let ta = a.sender()
     let tb = b.sender()
     thread.spawn([sink ta] || {
-        for i in 0..5000 { ta.send(i as i64) }
+        for i in 0..5000 { _ = ta.send(i as i64) }
         return 0
     })
     thread.spawn([sink tb] || {
-        for i in 0..5000 { tb.send((i * 2) as i64) }
+        for i in 0..5000 { _ = tb.send((i * 2) as i64) }
         return 0
     })
     var total: i64 = 0

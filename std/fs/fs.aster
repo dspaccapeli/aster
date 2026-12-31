@@ -1,7 +1,7 @@
 // std/fs: files, directories, metadata, and paths (path.aster).
 //
 //     let text = fs.read_file(fs.join([dir, "notes.txt"]))?
-//     let _ = fs.write_file("copy.txt", text)?
+//     _ = fs.write_file("copy.txt", text)?
 //
 // Errors are values: every operation returns Result<..., fs.Error> whose Error prints as
 // e.g. `open: No such file or directory`. Dropping a File closes it deterministically.

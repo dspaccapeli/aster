@@ -66,7 +66,7 @@ struct Work {
 
 fn producer(sink w: Work) -> i32 {
     for i in 0..w.count {
-        w.ch.send(1)
+        _ = w.ch.send(1)
         w.mu.lock(|n| { n += 1 })
         w.atom.add(1)
     }

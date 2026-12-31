@@ -106,7 +106,7 @@ fn main() {
     wait_for(results, 10)
 
     thread.spawn([sink sender] || {
-        sender.send("found it")
+        _ = sender.send("found it")
     })
     wait_for(results, 5000)
 }

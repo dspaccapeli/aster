@@ -35,6 +35,24 @@ func TestFormatCanonical(t *testing.T) {
 `,
 		},
 		{
+			name: "ignored values keep the form they are written in",
+			in: `fn f() {
+  _=g( )
+  let _=g()
+  match x { 1=>_=g(), _=>{ _ = h()? } }
+}
+`,
+			want: `fn f() {
+    _ = g()
+    let _ = g()
+    match x {
+        1 => _ = g()
+        _ => { _ = h()? }
+    }
+}
+`,
+		},
+		{
 			name: "compile-time assertions stay next to constants",
 			in: `const N = 1
 const assert(N==

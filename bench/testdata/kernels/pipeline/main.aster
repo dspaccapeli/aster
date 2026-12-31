@@ -11,14 +11,14 @@ fn main() -> i32 {
         let rx = jobs.clone()
         let tx = results.sender()
         thread.spawn([sink rx, sink tx] || {
-            rx.each([tx] |n| { tx.send((n * n) % 1000003) })
+            rx.each([tx] |n| { _ = tx.send((n * n) % 1000003) })
             return 0
         })
     }
     let submit = jobs.sender()
     core.drop(sink jobs)
     thread.spawn([sink submit] || {
-        for i in 0..2000000 { submit.send(i as i64) }
+        for i in 0..2000000 { _ = submit.send(i as i64) }
         return 0
     })
     let totals = sync.Receiver<i64>.new(2)
@@ -30,8 +30,8 @@ fn main() -> i32 {
             total += r
             count += 1
         })
-        report.send(count)
-        report.send(total)
+        _ = report.send(count)
+        _ = report.send(total)
         return 0
     })
     collector.join()

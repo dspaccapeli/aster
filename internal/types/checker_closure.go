@@ -262,6 +262,9 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 		ret = c.checkExpr(e.RHS, nil)
 	} else {
 		bt := c.checkExpr(e.RHS, ret)
+		if ret == Unit {
+			c.checkDiscarded(e.RHS, bt)
+		}
 		if ret != Unit && ret != Invalid && bt != Invalid && bt != ret {
 			c.diags.Add(c.file.Exprs[e.RHS].Span, "closure body has type %s, but the expected type %s returns %s", bt, expected, ret).WithCode(diag.TypeMismatch)
 		}

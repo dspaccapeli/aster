@@ -280,10 +280,17 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			c.checkExpr(s.Expr, Unit)
 			return
 		}
-		c.checkExpr(s.Expr, nil)
+		c.checkDiscarded(s.Expr, c.checkExpr(s.Expr, nil))
 
 	case ast.StmtDecl:
 		c.checkLocalDecl(s.Decl)
+	}
+}
+
+// checkDiscarded reports a value of type t that nothing uses, if it may say that something failed.
+func (c *Checker) checkDiscarded(eid ast.ExprID, t *Type) {
+	if t.IsResult || t.IsOption {
+		c.diags.Add(c.file.Exprs[eid].Span, "this %s is not used, so a failure would go unnoticed: handle it, as with `?` or `match`, or write `_ = ...` to ignore it", t).WithCode(diag.UnusedResult)
 	}
 }
 

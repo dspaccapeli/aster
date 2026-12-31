@@ -229,6 +229,7 @@ func TestDiagnosticCodes(t *testing.T) {
 		{diag.MissingField, "struct P { x: i32 }\nfn main() { let _ = P {} }"},
 		{diag.MissingReturn, "fn f() -> i32 {}\nfn main() {}"},
 		{diag.MissingCapture, "fn f(g: fn() -> i32) {}\nfn main() { let x: i32 = 1\n f(|| x) }"},
+		{diag.UnusedResult, "fn f() -> Result<i32, str> { return Result.Ok(1) }\nfn main() { f() }"},
 		{diag.NonExhaustiveMatch, "fn main() { match true { true => {} } }"},
 		{diag.OutOfRange, "fn main() { let _: u8 = 300 }"},
 		{diag.Immutable, "fn main() { let x = 1\n x = 2 }"},
