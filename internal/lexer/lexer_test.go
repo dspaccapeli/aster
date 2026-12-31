@@ -316,3 +316,24 @@ func TestScanImportsStopsAfterTheImports(t *testing.T) {
 		}
 	}
 }
+
+func TestLifetimesAreNotCharacters(t *testing.T) {
+	for src, want := range map[string]string{
+		"f<'a, 'b>(x: &'a str, y: &'static T) + 'a": "'a 'b 'a 'static 'a",
+		"x < 'a' && y<'b' && z &'c' == 'd'":         "",
+		"T: 'static":                                "'static",
+	} {
+		toks, diags := scan(src)
+		var got []string
+		for _, tok := range toks {
+			if tok.Kind == lexer.Lifetime {
+				got = append(got, tok.Text)
+			}
+		}
+		if diags.HasErrors() || strings.Join(got, " ") != want {
+			t.Errorf("%s: lifetimes %q, want %q; errors: %v", src, got, want, diags.Diags)
+		}
+	}
+	expectError(t, "f(x, 'hello, world')", "holds one character")
+	expectError(t, "x == 'hello world'", "holds one character")
+}

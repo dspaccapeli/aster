@@ -339,7 +339,7 @@ func (c *Checker) registerImpl(d ast.Decl) {
 	}
 	if !ok {
 		c.recordUndefined(d.Name)
-		c.diags.Add(d.Span, "impl target type %q not found", d.Name).WithCode(diag.UndefinedName)
+		c.diags.Add(d.Span, "impl target type %q not found%s", d.Name, c.typeHint(d.Name)).WithCode(diag.UndefinedName)
 		return
 	}
 	if target.PkgPath != "" && target.PkgPath != c.pkgPath {
@@ -686,29 +686,15 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 	if tm := c.lookupTemplate(te.Name); tm != nil {
 		return c.resolveInstance(tm, te)
 	}
-	if len(te.Args) > 0 {
-		c.diags.Add(te.Span, "type %q does not take type arguments", te.Name)
-		return Invalid
-	}
-	if te.Name == "Self" {
-		if c.curSelf != nil {
-			return c.curSelf
+	if t := c.plainType(te.Name); t != nil {
+		if len(te.Args) > 0 {
+			c.diags.Add(te.Span, "type %q does not take type arguments", te.Name)
+			return Invalid
 		}
-		return SelfType
-	}
-	if c.typeParams != nil {
-		if tp, ok := c.typeParams[te.Name]; ok {
-			return tp
-		}
-	}
-	if t := LookupPrimitive(te.Name); t != nil {
-		return t
-	}
-	if t, ok := c.lookupNamedType(te.Name); ok {
 		return t
 	}
 	c.recordUndefined(te.Name)
-	c.diags.Add(te.Span, "unknown type %q", te.Name).WithCode(diag.UndefinedName)
+	c.diags.Add(te.Span, "unknown type %q%s", te.Name, c.typeHint(te.Name)).WithCode(diag.UndefinedName)
 	return Invalid
 }
 

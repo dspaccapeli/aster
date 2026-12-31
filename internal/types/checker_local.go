@@ -282,7 +282,7 @@ func (c *Checker) checkLocalFn(did ast.DeclID, d ast.Decl) {
 	}
 	c.checkStmt(d.Body)
 	if sig.Return != Unit && sig.Return != Invalid && !c.checked.Diverges(d.Body) {
-		c.diags.Add(d.Span, "function %q returns %s, but it can reach its end without returning: add a `return` or `panic`", d.Name, sig.Return).WithCode(diag.MissingReturn)
+		c.missingReturn(d.Span, d.Body, "function %q returns %s", d.Name, sig.Return)
 	}
 	c.popScope()
 
