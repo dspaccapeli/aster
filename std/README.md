@@ -24,13 +24,13 @@ Some names you might expect to find here are built into the compiler instead:
 | Item | Description |
 | :--- | :--- |
 | `enum Option<T> { Some(T), None }` | A value that may be missing; `@copy` when `T` is, has `Eq`, `Clone`, `Hash` and `Display` when `T` does, and provides `is_some`, `is_none`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `map`, `take` |
-| `enum Result<T, E> { Ok(T), Err(E) }` | A value or an error; likewise, with `is_ok`, `is_err`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `ok`, `err`, `map` |
+| `enum Result<T, E> { Ok(T), Err(E) }` | A value or an error; likewise, with `is_ok`, `is_err`, `unwrap`, `expect`, `unwrap_or`, `unwrap_or_else`, `ok`, `err`, `map`, `map_err` |
 | `trait Ord { fn cmp(self, other: Self) -> i32 }` | The order of a type's values, which `<`, `<=`, `>` and `>=` use: negative if `self` comes before `other`, 0 if neither does, positive if it comes after. It must be one order for all values and agree with `Eq` (SPEC §6.1). Implemented for all integer primitives, `bool`, and `str` |
 | `min<T: Ord>(sink a: T, sink b: T) -> T`, `max<T: Ord>(sink a: T, sink b: T) -> T` | Smaller / larger of two values |
 | `swap<T>(inout a: T, inout b: T)` | Swap two distinct mutable places of any type `T` without cloning or dropping |
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
 | `split_at<T>(inout s: Slice<T>, mid: usize, f: inout fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
-| `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`). A struct or enum has it when everything it holds does (`Point { x: 1, y: 2 }`), or implements `core.Display` itself |
+| `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `unit`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`). A struct or enum has it when everything it holds does (`Point { x: 1, y: 2 }`), or implements `core.Display` itself |
 | `trait Encode { fn encode(self, out: inout fn(sink Event)) }` | What a value is made of, for libraries that write it in a format of their own (SPEC §6.1). `impl core.Encode for T {}` has the compiler write the method. Implemented for the number types, `bool`, `str`, `Option`, `Result`, `vec.Vec`, `map.Map` with `str` keys and `json.Value` |
 | `enum Event { Begin(str), Field(str), End, List(usize), EndList, None, Bool(bool), Int(i64), Uint(u64), Float(f64), Text(str) }` | What `encode` tells, in order |
 | `to_str<T: Display>(v: T) -> str` | The text that `v` prints as |
@@ -215,10 +215,10 @@ Process arguments, environment variables, working directory, exit, and other pro
 | :--- | :--- |
 | `args() -> vec.Vec<str>` | Command-line arguments (`args[0]` is the program name) |
 | `env(name: str) -> Option<str>` | Value of environment variable `name`, or `None` if unset |
-| `set_env(name, value) -> Result<bool, Error>` | Sets an environment variable |
-| `unset_env(name) -> Result<bool, Error>` | Removes an environment variable |
+| `set_env(name, value) -> Result<unit, Error>` | Sets an environment variable |
+| `unset_env(name) -> Result<unit, Error>` | Removes an environment variable |
 | `cwd() -> Result<str, Error>` | Current working directory |
-| `chdir(path: str) -> Result<bool, Error>` | Changes the current working directory |
+| `chdir(path: str) -> Result<unit, Error>` | Changes the current working directory |
 | `executable() -> Result<str, Error>` | The path of the program that is running |
 | `find_program(name: str) -> Option<str>` | The path of a program, looked up in `$PATH` unless `name` has a `/` |
 | `exit(code: i32)` | Flushes stdio and terminates immediately with `code` |
@@ -283,8 +283,8 @@ Files, directories, and metadata. Dropping a `File` closes it.
 | `File.read_all(inout self) -> Result<str, Error>` | Reads from current offset until EOF |
 | `File.write(inout self, data: str) -> Result<usize, Error>` | Writes all of `data` |
 | `File.seek(inout self, offset: i64, whence: i32) -> Result<u64, Error>` | Moves offset using `SEEK_START`, `SEEK_CURRENT`, or `SEEK_END` |
-| `File.sync(inout self) -> Result<bool, Error>` | Flushes file data and metadata to disk (`fsync`) |
-| `File.lock(inout self) -> Result<bool, Error>` | Waits for an exclusive advisory lock on an open file or directory (`flock`); released when the `File` is dropped or the process exits. Advisory: only holds back processes that also ask for the lock |
+| `File.sync(inout self) -> Result<unit, Error>` | Flushes file data and metadata to disk (`fsync`) |
+| `File.lock(inout self) -> Result<unit, Error>` | Waits for an exclusive advisory lock on an open file or directory (`flock`); released when the `File` is dropped or the process exits. Advisory: only holds back processes that also ask for the lock |
 | `File.try_lock(inout self) -> Result<bool, Error>` | Like `lock`, without waiting: `Ok(true)` if acquired, `Ok(false)` if another process holds it |
 | `File.metadata(self) -> Result<Metadata, Error>` | Metadata for an open file |
 | `read_file`, `write_file`, `append_file` | Whole-file convenience functions |

@@ -445,8 +445,8 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 			return
 		}
 		c.checked.MatchEq[sid] = impl.Methods["eq"]
-	} else if scrutT.Kind != KindEnum && scrutT != Bool && scrutT != Str && !scrutT.IsInt() {
-		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, structs with Eq, integers, bools and str, not %s; use if and ==", scrutT)
+	} else if scrutT.Kind != KindEnum && scrutT != Unit && scrutT != Bool && scrutT != Str && !scrutT.IsInt() {
+		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, structs with Eq, integers, bool, str and unit, not %s; use if and ==", scrutT)
 		return
 	}
 	if s.Sink && c.file.Exprs[s.Expr].Kind != ast.ExprIdent {
@@ -500,6 +500,10 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 			if !seen[patternKey(MatchedPattern{Variant: i}, scrutT, false)] {
 				c.diags.Add(s.Span, "non-exhaustive match on %s: missing variant %q", scrutT, v.Name).WithCode(diag.NonExhaustiveMatch)
 			}
+		}
+	case scrutT == Unit:
+		if !seen["unit"] {
+			c.diags.Add(s.Span, "non-exhaustive match on unit").WithCode(diag.NonExhaustiveMatch)
 		}
 	case scrutT == Bool:
 		if !seen["true"] || !seen["false"] {
@@ -560,7 +564,7 @@ func patternKey(m MatchedPattern, t *Type, structuralEq bool) string {
 		return strconv.FormatBool(m.Value.Bool)
 	case t == Str:
 		return strconv.Quote(m.Value.Str)
-	case t.Kind == KindStruct:
+	case t.Kind == KindStruct || t == Unit:
 		return formatConst(t, m.Value, structuralEq)
 	}
 	return m.Value.Int.String()
@@ -606,6 +610,19 @@ func (c *Checker) checkPattern(pat ast.Pattern, t *Type) (m MatchedPattern, ok b
 			m.Value = k.Value
 			break
 		}
+		// A constant can stand for its variant, unless a variant has that name.
+		if v, _ := t.VariantByName(pat.Name); v == nil && pat.Binding == "" {
+			if k, ok := c.namedConst(pat); ok && (k == nil || k.Type == t) {
+				if k == nil {
+					return m, false // its own error has been reported
+				}
+				if k.Value.Payload != nil {
+					return fail("constant %s is %s, and a pattern cannot compare a payload; use if and ==", pat.Name, FormatConst(t, k.Value))
+				}
+				m.Variant = int(k.Value.Int.Int64())
+				break
+			}
+		}
 		if q := pat.Qualifier; len(q) > 0 {
 			ok := q[len(q)-1] == t.BaseName || q[len(q)-1] == t.Name
 			if len(q) == 2 && ok {
@@ -628,17 +645,16 @@ func (c *Checker) checkPattern(pat ast.Pattern, t *Type) (m MatchedPattern, ok b
 	return m, true
 }
 
-// patternConst gives the constant that a pattern names, `NAME` or `pkg.NAME`, for a value of type t, which is no enum.
-func (c *Checker) patternConst(pat ast.Pattern, t *Type) (k *Constant, ok bool) {
-	name := strings.Join(append(slices.Clone(pat.Qualifier), pat.Name), ".")
+// namedConst looks up the constant that a pattern names. ok is false if there is none, and k is nil if it has an error, which
+// has then been reported.
+func (c *Checker) namedConst(pat ast.Pattern) (k *Constant, ok bool) {
 	switch len(pat.Qualifier) {
 	case 0:
-		if v, _, isLocal := c.resolveLocal(name); isLocal {
-			if v.isConst {
-				k, ok = v.constant, true
-			}
-		} else {
-			k, ok = c.lookupConst(name, pat.Span)
+		if v, _, isLocal := c.resolveLocal(pat.Name); isLocal {
+			return v.constant, v.isConst
+		}
+		if k, ok = c.lookupConst(pat.Name, pat.Span); !ok && pat.Name == "unit" {
+			return unitConst, true
 		}
 	case 1:
 		if ip, isPkg := c.lookupImport(pat.Qualifier[0]); isPkg {
@@ -646,6 +662,13 @@ func (c *Checker) patternConst(pat ast.Pattern, t *Type) (k *Constant, ok bool) 
 			ok = k != nil
 		}
 	}
+	return k, ok
+}
+
+// patternConst gives the constant that a pattern names, `NAME` or `pkg.NAME`, for a value of type t, which is no enum.
+func (c *Checker) patternConst(pat ast.Pattern, t *Type) (k *Constant, ok bool) {
+	name := strings.Join(append(slices.Clone(pat.Qualifier), pat.Name), ".")
+	k, ok = c.namedConst(pat)
 	switch {
 	case !ok || pat.Binding != "":
 		c.diags.Add(pat.Span, "%q is not a constant, and nothing else can be a pattern for %s by name", name, t)

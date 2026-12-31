@@ -101,8 +101,8 @@ type Type struct {
 	LocalID        int               // non-zero for a function-local struct or enum
 	OriginLocalID  int               // non-zero for an instance of a function-local generic struct or enum
 
-	ConstEligible     bool // imported struct is const-eligible, including its private fields
-	ConstStructuralEq bool // imported struct compares all fields with synthesized Eq
+	ConstEligible     bool // imported struct or enum is const-eligible, including its private fields
+	ConstStructuralEq bool // imported struct or enum compares all that it holds with synthesized Eq
 }
 
 // CopyOnUse reports whether reading a value of this type copies it without moving ownership:

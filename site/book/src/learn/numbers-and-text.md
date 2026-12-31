@@ -45,7 +45,7 @@ None
 
 ## Constants
 
-`const` names a value that the compiler computes before the program runs. A constant can hold a number, a `bool`, or a `str`, built from literals, operators, casts, and other constants.
+`const` names a value that the compiler computes before the program runs. A constant can hold a number, a `bool`, a `str`, or a struct or enum made of those, built from literals, operators, casts, and other constants.
 
 ```rust
 import "std/io"
@@ -86,7 +86,7 @@ high
 
 - **Unlike a literal, a constant has a fixed type.** `const MAX_ITEMS = 4` is an `i32`, so write `const HEADER_BYTES: usize = 16` when you want a `usize`. A constant whose value doesn't fit its type is a compile error.
 - **Top-level or local.** Outside functions, a constant can be `pub const` (other packages use it as `pkg.NAME`), and top-level constants can refer to each other in any order. Inside a function or block, `const` is local to that block (with no `pub`), can be used in `match` patterns, and can be used inside closures without listing it in `[...]`.
-- **Compile-time only.** A `const` can't read a `let`, `var`, or function parameter. Default values on struct fields (`points: i32 = 0`) follow the same rules: they must be compile-time numbers, `bool`, or `str`.
+- **Compile-time only.** A `const` can't read a `let`, `var`, or function parameter. Default values on struct fields (`points: i32 = 0`) follow the same rules: `level: Level = Level.Low` and `name: Option<str> = Option.None` work, but a function call does not.
 
 When constants have to fit together, `const assert` says so, and the program doesn't compile if they stop doing so:
 

@@ -427,14 +427,14 @@ impl Parser {
         return Result.Ok(v)
     }
 
-    fn enter(inout self) -> Result<bool, Error> {
+    fn enter(inout self) -> Result<unit, Error> {
         self.at += 1
         self.depth += 1
         if self.depth > MAX_DEPTH {
             return Result.Err(self.error("arrays and objects are nested too deep"))
         }
         self.skip_space()
-        return Result.Ok(true)
+        return Result.Ok(unit)
     }
 
     fn array(inout self) -> Result<Value, Error> {
@@ -477,7 +477,7 @@ impl Parser {
     }
 
     // Steps over digits, of which there has to be one.
-    fn digits(inout self) -> Result<bool, Error> {
+    fn digits(inout self) -> Result<unit, Error> {
         let start = self.at
         while self.peek() >= '0' && self.peek() <= '9' {
             self.at += 1
@@ -485,7 +485,7 @@ impl Parser {
         if self.at == start {
             return Result.Err(self.error("expected a digit"))
         }
-        return Result.Ok(true)
+        return Result.Ok(unit)
     }
 
     fn number(inout self) -> Result<Value, Error> {
@@ -552,7 +552,7 @@ impl Parser {
         }
     }
 
-    fn escape(inout self, inout b: core.Builder) -> Result<bool, Error> {
+    fn escape(inout self, inout b: core.Builder) -> Result<unit, Error> {
         self.at += 1
         let c = self.peek()
         self.at += 1
@@ -586,7 +586,7 @@ impl Parser {
                 return Result.Err(self.error("unknown escape"))
             }
         }
-        return Result.Ok(true)
+        return Result.Ok(unit)
     }
 
     fn hex4(inout self) -> Result<u32, Error> {

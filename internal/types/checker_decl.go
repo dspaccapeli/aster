@@ -110,18 +110,24 @@ func (c *Checker) validateCopyAttrFor(t *Type, d ast.Decl) {
 	})
 }
 
-// ensureStructFields resolves a top-level struct before an array length can use one of its constants.
-func (c *Checker) ensureStructFields(t *Type) bool {
+// ensureMembers resolves a top-level struct or enum before an array length can use one of its constants.
+func (c *Checker) ensureMembers(t *Type) bool {
 	did, ok := c.structDecls[t]
 	if !ok || t.LocalID > 0 {
 		return true
 	}
-	if resolving, started := c.structFields[t]; started {
+	if resolving, started := c.membersOf[t]; started {
 		return !resolving
 	}
-	c.structFields[t] = true
-	c.inPackageDecl(func() { c.resolveStructFieldsFor(t, c.file.Decls[did]) })
-	c.structFields[t] = false
+	c.membersOf[t] = true
+	c.inPackageDecl(func() {
+		if d := c.file.Decls[did]; t.Kind == KindEnum {
+			c.resolveEnumVariantsFor(t, d)
+		} else {
+			c.resolveStructFieldsFor(t, d)
+		}
+	})
+	c.membersOf[t] = false
 	return true
 }
 
@@ -147,10 +153,6 @@ func (c *Checker) resolveStructFieldsFor(t *Type, d ast.Decl) {
 			Span: f.Span,
 		})
 	}
-}
-
-func (c *Checker) resolveEnumVariants(d ast.Decl) {
-	c.resolveEnumVariantsFor(c.checked.NamedTypes[d.Name], d)
 }
 
 func (c *Checker) resolveEnumVariantsFor(t *Type, d ast.Decl) {

@@ -124,6 +124,12 @@ impl Display for str {
     }
 }
 
+impl Display for unit {
+    fn write(self, inout b: Builder) {
+        b.push_str("unit")
+    }
+}
+
 impl Display for bool {
     fn write(self, inout b: Builder) {
         if self {

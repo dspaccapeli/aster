@@ -156,6 +156,8 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			t = c.useConst(eid, k)
 		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 {
 			t = c.namedFn(eid, e, sig, expected)
+		} else if !ok && e.Text == "unit" {
+			t = c.useConst(eid, unitConst)
 		} else {
 			c.recordUndefined(e.Text)
 			c.diags.Add(e.Span, "undefined identifier %q", e.Text).WithCode(diag.UndefinedName)
@@ -198,7 +200,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 				break
 			}
 		}
-		if !c.ensureStructFields(st) {
+		if !c.ensureMembers(st) {
 			c.diags.Add(e.Span, "cannot use struct %s while resolving its fields", st)
 			t = Invalid
 			break
@@ -312,6 +314,11 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 				enumT = c.inferVariant(tm, e.Text, ast.NoExpr, e.Span)
 			}
 			if enumT == Invalid {
+				t = Invalid
+				break
+			}
+			if !c.ensureMembers(enumT) {
+				c.diags.Add(e.Span, "cannot use enum %s while resolving its variants", enumT)
 				t = Invalid
 				break
 			}

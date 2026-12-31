@@ -225,6 +225,9 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 		e.line("(void)_w;")
 		callStr := fmt.Sprintf("%s(%s)", e.fnCSymbol(sig), strings.Join(callArgs, ", "))
 		switch {
+		case witnessOpaque(tm.Return) && sig.Return == types.Unit: // void in C
+			e.line("%s;", callStr)
+			e.line("*(AsterUnit*)out_ret = 0;")
 		case witnessOpaque(tm.Return):
 			rct := e.cType(sig.Return, false)
 			e.line("%s _r = %s;", rct, callStr)

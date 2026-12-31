@@ -143,6 +143,9 @@ func (l *ifaceLoader) registerExports(iface *pkg.Interface) {
 			Lacks:       en.Lacks,
 			NotSendable: en.NotSendable,
 			Methods:     make(map[string]*FnSig),
+
+			ConstEligible:     en.ConstEligible,
+			ConstStructuralEq: en.ConstStructuralEq,
 		}
 	}
 	for _, tr := range iface.Traits {
@@ -617,22 +620,6 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		MentionType(iface, t)
 		return t.String()
 	}
-	var encodeConst func(name string, t *Type, v *pkg.ConstValue) pkg.ConstIface
-	encodeConst = func(name string, t *Type, v *pkg.ConstValue) pkg.ConstIface {
-		// A constant re-exported from another package may contain fields of types private to that package.
-		typ := v.Type
-		if t != Invalid {
-			typ = typeRef(t)
-		}
-		if v.Fields == nil {
-			return pkg.EncodeConst(name, typ, v)
-		}
-		fields := make([]pkg.ConstIface, len(v.Fields))
-		for i, f := range v.Fields {
-			fields[i] = encodeConst(f.Name, constFieldType(t, f.Name), f.Value)
-		}
-		return pkg.ConstIface{Name: name, Type: typ, Fields: fields}
-	}
 
 	for _, tm := range cf.Templates {
 		if !tm.Pub {
@@ -653,7 +640,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		}
 		for _, f := range tm.Self.Fields {
 			if v := tm.defaults[f.Name]; f.Pub && v != nil {
-				ti.Defaults = append(ti.Defaults, encodeConst(f.Name, f.Type, v))
+				ti.Defaults = append(ti.Defaults, encodeConst(f.Name, f.Type, v, typeRef))
 			}
 		}
 		iface.Templates = append(iface.Templates, ti)
@@ -718,7 +705,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			for _, f := range t.Fields {
 				fi := pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: typeRef(f.Type)}
 				if f.Pub && f.Default != nil {
-					k := encodeConst(f.Name, f.Type, f.Default)
+					k := encodeConst(f.Name, f.Type, f.Default, typeRef)
 					fi.Default = &k
 				}
 				si.Fields = append(si.Fields, fi)
@@ -733,6 +720,9 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 				DropsParts:  t.partsNeedDrop(),
 				Lacks:       t.Lacks,
 				NotSendable: whyNotSendable(t),
+
+				ConstEligible:     t.isConst(),
+				ConstStructuralEq: cf.hasConstEq(t),
 			}
 			for _, v := range t.Variants {
 				pName := ""
@@ -760,7 +750,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 	for _, did := range cf.File.Top {
 		d := cf.File.Decls[did]
 		if k := cf.Consts[d.Name]; d.Kind == ast.DeclConst && d.Pub && k != nil {
-			iface.Consts = append(iface.Consts, encodeConst(d.Name, k.Type, k.Value))
+			iface.Consts = append(iface.Consts, encodeConst(d.Name, k.Type, k.Value, typeRef))
 		}
 		if (d.Kind != ast.DeclFn && d.Kind != ast.DeclExternFn) || !d.Pub {
 			continue

@@ -101,6 +101,13 @@ fn main() -> i32 {
     if r5.ok().unwrap() != 12 { return 24 }
     let r6: Result<i32, str> = Result.Err("nope")
     if r6.err().unwrap() != "nope" { return 25 }
+    let r7: Result<i32, str> = Result.Err("four")
+    if r7.map_err(|e| e.len()).err().unwrap() != 4 { return 33 }
+    let r8: Result<Tracked, str> = Result.Ok(Tracked { id: 10, tag: "ok" })
+    if r8.map_err(|e| e.len()).unwrap().id != 10 { return 34 }
+    let r9: Result<str, Tracked> = Result.Err(Tracked { id: 11, tag: "err" })
+    let wrapped = r9.map_err(|t| Option.Some(t)).err().unwrap()
+    if wrapped.unwrap().id != 11 { return 35 }
 
     // 5. Slice<T>.get(i) -> Option<T>
     if [10, 20, 30].get(1).unwrap() != 20 { return 26 }
