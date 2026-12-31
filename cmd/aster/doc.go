@@ -1,14 +1,15 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
+	"aster-lang/internal/pkg"
 	"aster-lang/internal/query"
 )
 
@@ -33,8 +34,7 @@ func runDocCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "error: doc needs a package, such as std/vec, or a name in one, such as std/vec.Vec.push")
 		return 2
 	}
-	path, symbol := splitDocName(name)
-	iface, pkgName, err := driver.LoadInterface(path, driver.Options{})
+	iface, pkgName, symbol, err := loadDocName(name)
 	if err != nil {
 		for _, m := range diag.ErrorMessages(err) {
 			if m.Range == nil {
@@ -56,15 +56,24 @@ func runDocCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// splitDocName splits std/vec.Vec.push into the package and the name in it, which starts after the first dot of the path's
-// last part. A directory that starts with a dot or slash can have dots.
-func splitDocName(name string) (path, symbol string) {
-	if strings.HasPrefix(name, ".") || filepath.IsAbs(name) {
-		if info, err := os.Stat(name); err == nil && info.IsDir() {
-			return name, ""
+// loadDocName tries the longest package path first. A resolved package's errors are reported
+// directly, so a broken dotted package cannot be mistaken for a symbol in a shorter package.
+func loadDocName(name string) (*pkg.Interface, string, string, error) {
+	name = filepath.ToSlash(name)
+	symbol := ""
+	path := name
+	slash := strings.LastIndexByte(name, '/') + 1
+	for {
+		iface, pkgName, err := driver.LoadInterface(path, driver.Options{})
+		var missing *pkg.EntryPackageError
+		last := path[slash:]
+		if !errors.As(err, &missing) || last == "." || last == ".." {
+			return iface, pkgName, symbol, err
 		}
+		dot := strings.LastIndexByte(last, '.') + slash
+		if dot < slash || dot == 0 {
+			return nil, "", "", err
+		}
+		path, symbol = name[:dot], name[dot+1:]
 	}
-	slash := strings.LastIndex(name, "/") + 1
-	last, symbol, _ := strings.Cut(name[slash:], ".")
-	return name[:slash] + last, symbol
 }

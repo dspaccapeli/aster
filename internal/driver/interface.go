@@ -50,7 +50,14 @@ func LoadInterface(path string, opts Options) (*pkg.Interface, string, error) {
 
 // discoverNamed finds the package that LoadInterface is asked for, last, after all that it needs.
 func discoverNamed(path string, opts Options) (pkgs []*pkg.Package, name string, err error) {
-	if strings.HasPrefix(path, ".") || filepath.IsAbs(path) {
+	root, err := filepath.Abs(".")
+	if err != nil {
+		return nil, "", err
+	}
+	if project, ok := pkg.FindProjectRoot(root); ok {
+		root = project
+	}
+	if filepath.IsAbs(path) || path == "." || path == ".." || strings.HasPrefix(path, "./") || strings.HasPrefix(path, "../") {
 		dir, err := filepath.Abs(path)
 		if err != nil {
 			return nil, "", err
@@ -59,20 +66,24 @@ func discoverNamed(path string, opts Options) (pkgs []*pkg.Package, name string,
 		if err != nil {
 			return nil, "", err
 		}
-		if path = stdImportPath(stdDir, dir); path == "" {
-			root := filepath.Dir(dir)
-			if pkgs, _, _, err = discoverProject(root, filepath.Base(dir), opts); err != nil {
-				return nil, "", err
-			}
-			return pkgs, (&Workspace{base: root}).nameOf(pkgs[len(pkgs)-1], false), nil
+		entry := stdImportPath(stdDir, dir)
+		if entry != "" {
+			pkgs, _, _, err = discover(root, opts, pkg.DiscoverOptions{RootDir: root, StdDir: stdDir, EntryPkg: entry})
+			return pkgs, entry, err
 		}
-	}
-	root, err := filepath.Abs(".")
-	if err != nil {
-		return nil, "", err
-	}
-	if project, ok := pkg.FindProjectRoot(root); ok {
-		root = project
+		if project, ok := pkg.FindProjectRoot(dir); ok {
+			root = project
+		}
+		entry, err = filepath.Rel(root, dir)
+		if err != nil || !filepath.IsLocal(entry) {
+			root, entry = filepath.Dir(dir), filepath.Base(dir)
+		}
+		entry = filepath.ToSlash(entry)
+		pkgs, _, _, err = discover(dir, opts, pkg.DiscoverOptions{RootDir: root, StdDir: stdDir, EntryPkg: entry, EntryDir: dir})
+		if err != nil {
+			return nil, "", err
+		}
+		return pkgs, (&Workspace{base: root}).nameOf(pkgs[len(pkgs)-1], false), nil
 	}
 	stdDir, err := stdDirFor(opts, root)
 	if err != nil {
@@ -80,8 +91,10 @@ func discoverNamed(path string, opts Options) (pkgs []*pkg.Package, name string,
 	}
 	pkgs, _, _, err = discover(root, opts, pkg.DiscoverOptions{RootDir: root, StdDir: stdDir, EntryPkg: path})
 	if err != nil {
-		if !dirExists(filepath.Join(root, path)) && dirExists(filepath.Join(stdDir, path)) {
-			err = diag.WithCode(diag.Import, fmt.Errorf("package %q not found; did you mean std/%s?", path, path))
+		var missing *pkg.EntryPackageError
+		if errors.As(err, &missing) && dirExists(filepath.Join(stdDir, path)) {
+			suggestion := fmt.Errorf("package %q not found; did you mean std/%s?", path, path)
+			err = diag.WithCode(diag.Import, &pkg.EntryPackageError{Err: suggestion})
 		}
 		return nil, "", err
 	}

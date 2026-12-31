@@ -148,6 +148,57 @@ func TestDoc(t *testing.T) {
 	}
 }
 
+func TestDocPackagePaths(t *testing.T) {
+	root := jsonProject(t, map[string]string{
+		"aster.pkg":         "name = \"p\"\n",
+		"util/util.aster":   "pub const VALUE: i32 = 1\n",
+		"libs/util/u.aster": "pub const VALUE: i32 = 2\n",
+		"libs/api/a.aster":  "import \"util\"\npub const N: i32 = util.VALUE\n",
+		"v1/a.aster":        "pub fn f() {}\n",
+		"v1.2/a.aster":      "pub fn f() -> i32 { return 2 }\n",
+		"v1.broken/a.aster": "import \"does_not_exist\"\n",
+	})
+	t.Chdir(root)
+
+	for _, tc := range []struct{ name, want string }{
+		{"libs/api", "package libs/api\n\npub const N: i32 = 1\n"},
+		{"./libs/api", "package libs/api\n\npub const N: i32 = 1\n"},
+		{filepath.Join(root, "libs", "api") + ".N", "pub const N: i32 = 1\n"},
+		{"v1.2", "package v1.2\n\npub fn f() -> i32\n"},
+		{"v1.2.f", "pub fn f() -> i32\n"},
+		{"./v1.2.f", "pub fn f() -> i32\n"},
+		{filepath.Join(root, "v1.2") + ".f", "pub fn f() -> i32\n"},
+	} {
+		if out, errOut, code := runDoc(tc.name); code != 0 || out != tc.want || errOut != "" {
+			t.Errorf("%s: status %d, got %q with stderr %q, want %q", tc.name, code, out, errOut, tc.want)
+		}
+	}
+	if out, errOut, code := runDoc("v1.broken.f"); code != 1 || out != "" || !strings.Contains(errOut, "does_not_exist") {
+		t.Errorf("v1.broken.f: status %d, got %q with stderr %q", code, out, errOut)
+	}
+}
+
+func TestDocGenericSignatures(t *testing.T) {
+	root := jsonProject(t, map[string]string{
+		"geometry/shapes.aster": `pub struct Box<T> { pub value: T }
+pub trait Size { fn size(self) -> i32 }
+impl <T> Size for Box<T> { fn size(self) -> i32 { return 7 } }
+impl<T> Box<T> {
+    pub fn get(/* { /* nested */ } */ self) -> i32 { return 7 }
+}
+`,
+	})
+	t.Chdir(root)
+	for _, tc := range []struct{ name, want string }{
+		{"geometry.Box.Size.size", "impl<T> Size for Box<T> {\n    fn size(self) -> i32\n}\n"},
+		{"geometry.Box.get", "impl<T> Box<T> {\n    pub fn get(self) -> i32\n}\n"},
+	} {
+		if out, errOut, code := runDoc(tc.name); code != 0 || out != tc.want || errOut != "" {
+			t.Errorf("%s: status %d, got %q with stderr %q, want %q", tc.name, code, out, errOut, tc.want)
+		}
+	}
+}
+
 func TestDocArgs(t *testing.T) {
 	for _, args := range [][]string{{"doc"}, {"doc", ""}, {"doc", "--json", "std/vec"}, {"doc", "std/vec", "std/map"}} {
 		var out, errOut bytes.Buffer

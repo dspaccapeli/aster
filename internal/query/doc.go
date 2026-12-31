@@ -180,7 +180,7 @@ func templateDoc(tm pkg.TemplateIface) *docType {
 		// The text is `impl<...> Trait for Target` or `impl<...> Target`.
 		text := strings.TrimPrefix(head(fs, decl.Span), "unsafe ")
 		text = strings.TrimPrefix(text, "impl")
-		imp.params, text = cutTypeParams(text)
+		imp.params, text = cutTypeParams(strings.TrimSpace(text))
 		if _, target, ok := strings.Cut(text, " for "); ok && decl.TraitName != "" {
 			text = target
 		}
