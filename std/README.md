@@ -30,7 +30,7 @@ Some names you might expect to find here are built into the compiler instead:
 | `swap<T>(inout a: T, inout b: T)` | Swap two distinct mutable places of any type `T` without cloning or dropping |
 | `drop<T>(sink x: T)` | Drops `x` now instead of at the end of its scope |
 | `split_at<T>(inout s: Slice<T>, mid: usize, f: inout fn(inout Slice<T>, inout Slice<T>))` | Runs `f` with `s[0..mid]` and `s[mid..]`, which may be changed at the same time; panics if `mid > s.len()` |
-| `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`). A struct or enum has it when everything it holds does (`Point { x: 1, y: 2 }`), or implements `core.Display` itself |
+| `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `unit`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`). A struct or enum has it when everything it holds does (`Point { x: 1, y: 2 }`), or implements `core.Display` itself |
 | `trait Encode { fn encode(self, out: inout fn(sink Event)) }` | What a value is made of, for libraries that write it in a format of their own (SPEC §6.1). `impl core.Encode for T {}` has the compiler write the method. Implemented for the number types, `bool`, `str`, `Option`, `Result`, `vec.Vec`, `map.Map` with `str` keys and `json.Value` |
 | `enum Event { Begin(str), Field(str), End, List(usize), EndList, None, Bool(bool), Int(i64), Uint(u64), Float(f64), Text(str) }` | What `encode` tells, in order |
 | `to_str<T: Display>(v: T) -> str` | The text that `v` prints as |

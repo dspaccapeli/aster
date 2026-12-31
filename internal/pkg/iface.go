@@ -128,6 +128,9 @@ type EnumIface struct {
 	Lacks       map[string]string `json:"lacks,omitempty"` // the structural traits it does not have, and why
 	Variants    []VariantIface    `json:"variants,omitempty"`
 	Methods     []FnIface         `json:"methods,omitempty"`
+
+	ConstEligible     bool `json:"const_eligible,omitempty"`
+	ConstStructuralEq bool `json:"const_structural_eq,omitempty"`
 }
 
 type TypeParamIface struct {

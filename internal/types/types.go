@@ -101,8 +101,8 @@ type Type struct {
 	LocalID        int               // non-zero for a function-local struct or enum
 	OriginLocalID  int               // non-zero for an instance of a function-local generic struct or enum
 
-	ConstEligible     bool // imported struct is const-eligible, including its private fields
-	ConstStructuralEq bool // imported struct compares all fields with synthesized Eq
+	ConstEligible     bool // imported struct or enum is const-eligible, including its private fields
+	ConstStructuralEq bool // imported struct or enum compares all that it holds with synthesized Eq
 }
 
 // CopyOnUse reports whether reading a value of this type copies it without moving ownership:
@@ -430,7 +430,6 @@ type CheckedFile struct {
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package or local function call signatures
 	NamedCallables   map[ast.ExprID]*FnSig // a named function used as an Aster callable
 	CFnPointers      map[ast.ExprID]*FnSig // a named function used as an extern "C" fn pointer
-	UnitValues       map[ast.ExprID]bool   // the name `unit` where it stands for the value of that type
 	Lent             map[ast.ExprID]bool   // an owned callable passed for a parameter that is lent one
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type            // concrete type args per generic function call

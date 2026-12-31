@@ -175,7 +175,7 @@ A number literal, or an operation on literals only, has no type of its own. It t
 the place it goes to, and is otherwise `i32`, or `f64` if it has a fraction or exponent. So `x / 2` works for a float `x`, and
 `let m: u32 = 1 << 31` is a `u32`. A literal that does not fit its type is a compile error.
 
-`==` and `!=` compare numbers, `bool`, `str` (by content), pointers, C function pointers (`extern "C" fn`), and any struct, enum, or type parameter implementing `Eq` (via `Eq.eq`). A struct or enum has `Eq` by itself when all that it holds does (§6.1).
+`==` and `!=` compare numbers, `bool`, `unit`, `str` (by content), pointers, C function pointers (`extern "C" fn`), and any struct, enum, or type parameter implementing `Eq` (via `Eq.eq`). A struct or enum has `Eq` by itself when all that it holds does (§6.1).
 
 `<`, `<=`, `>` and `>=` compare numbers, and any other type or type parameter implementing `Ord` of `std/core` (via `Ord.cmp`,
 §6.1): `bool`, `str` (by its bytes), library types such as `time.Duration`, and your own.
@@ -202,8 +202,8 @@ Float arithmetic follows IEEE 754, so dividing by zero gives an infinity or NaN.
 a value out of range becomes the nearest limit, and NaN becomes 0.
 
 #### 3.1.1 Constants
-`const NAME = expr`, optionally with a type, declares a constant. Its value is a number, `bool`, `str`, or a `struct` without an `impl Drop` whose fields are all constant-eligible, computed at compile time from literals (including struct literals), field reads on constants, operators, casts (also `Color.Red as i32`), and other constants. Unlike a literal, a constant has a fixed type: `const N = 8` is an `i32`, so write
-`const N: usize = 8` to use it as a `usize`. A constant whose value overflows its type is a compile error. Constant struct comparisons require structural `Eq` throughout the value, since custom `Eq` methods cannot run at compile time.
+`const NAME = expr`, optionally with a type, declares a constant. Its value is a number, `bool`, `str`, `unit`, or a struct or enum without an `impl Drop` whose fields or payloads all have such types (`Option<str>`, but not `Option<Vec<i32>>`, whichever variant it is), computed at compile time from literals (including struct literals), variants (`Level.Info`, `Option.Some(3)`), field reads on constants, operators, casts (also `Color.Red as i32`), and other constants. Unlike a literal, a constant has a fixed type: `const N = 8` is an `i32`, so write
+`const N: usize = 8` to use it as a `usize`. A constant whose value overflows its type is a compile error. Comparisons of constant structs and enums require structural `Eq` throughout the value, since custom `Eq` methods cannot run at compile time.
 
 Outside functions, a constant may also be `pub` (other packages use it as `pkg.NAME`), and top-level constants may refer to one another in any order of declaration. A package may export a `pub const` of its own public struct even when that struct has private fields, letting callers use the constant without being able to construct arbitrary values of the struct.
 
@@ -272,9 +272,9 @@ let c = Conf { host: "example.com", port: 8080 }     // retries is 3
 ```
 
 - A default follows the rules of a constant (§3.1.1): it is made of literals, field reads on constants, operators, casts and constants, and its field is
-  a number, `bool`, `str`, or a struct of constants. So leaving a field out runs no code. A default cannot use the other fields.
+  a number, `bool`, `str`, `unit`, or a struct or enum of constants (`level: Level = Level.Info`, `name: Option<str> = Option.None`). So leaving a field out runs no code. A default cannot use the other fields.
 - A field without a default has to be written, so adding one without to a struct is still an error at every literal.
-- A generic struct's fields can have defaults too, except those whose type is a type parameter.
+- A generic struct's fields can have defaults too, except those whose type mentions a type parameter.
 - A literal in another package can leave out `pub` fields only. A struct with a private field has no literal outside its
   package, also if that field has a default, so a type can still rely on its package having made every value of it.
 - The default of a `pub` field is part of the package's interface, by its value: changing the value rebuilds the packages that
@@ -755,7 +755,7 @@ value whose type has an accessor `borrow as_slice(self) -> Slice<T>` (such as `V
 - Local `struct` and `enum` types support `@copy`, field defaults, generic type parameters, and structural traits (`Eq`, `Hash`, `Clone`, `core.Display`) just like top-level types, and cannot escape their enclosing function's signature or a closure's inferred return type.
 
 ### 5.1 Shallow `match`
-`match` inspects a single enum, struct implementing `Eq`, integer, `bool` or `str` (no nested patterns or guards in v0.1):
+`match` inspects a single enum, struct implementing `Eq`, integer, `bool`, `str` or `unit` (no nested patterns or guards in v0.1):
 ```sway
 match sink res {
     Result.Ok(val) => use_val(val),
@@ -769,7 +769,7 @@ match word {
 }
 ```
 - **Patterns:** a variant (`Result.Ok(val)`, `Result.Ok(_)`, `Red`, or `lib.Color.Red` for another package's enum), an integer or character
-  literal, `true`, `false`, a text, or `_`. A constant (`MAX`, `lib.MAX`) stands for its value, so that numbers, texts and structs can have names; a name that is
+  literal, `true`, `false`, a text, or `_`. A constant (`MAX`, `lib.MAX`) stands for its value, so that numbers, texts, structs and variants without a payload can have names. In a match on an enum, a variant of that name comes first; a name that is
   no constant is an error, never a new variable. Text is compared by content, and structs are compared with `Eq`. Duplicate patterns are errors. Different struct constants can overlap under custom `Eq`; in that case the first matching arm runs.
 - **Several patterns:** `'a' | 'b' => ...` runs the arm for any of them. Such an arm cannot bind a payload, but may leave it out: `A(_) | B(_)`.
 - **Owning match:** `match sink x` gives the variable `x` to the match, as passing `x` to a `sink` parameter gives it to a call, and a match on
@@ -1007,7 +1007,7 @@ fn less<T: core.Ord>(a: T, b: T) -> bool { return a < b }
 > **Implementation note:** `Drop`, `Eq`, `Clone`, `Hash` and `Sendable` are known to the compiler. `Display`, `Encode` and `Ord`
 > are ordinary traits in `std/core`; the compiler writes the impls of `Display`, and those of `Encode` that have no methods, and calls `Ord` for the ordering operators.
 
-**`Hash`** (`fn hash(self) -> u64`) is what `Map` keys need, with `Eq`. Integers, `bool` and `str` have it; floats do not, because
+**`Hash`** (`fn hash(self) -> u64`) is what `Map` keys need, with `Eq`. Integers, `bool`, `str` and `unit` have it; floats do not, because
 `NaN` is not equal to itself. Hashes depend on a random seed chosen when the program starts, so that someone who picks a
 program's keys cannot make them collide on purpose: text is hashed with SipHash-1-3, numbers with a seeded mixing function.
 A hash must therefore not be saved or sent to another program.

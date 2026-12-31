@@ -36,14 +36,22 @@ func (e *Emitter) renderConst(t *types.Type, v *pkg.ConstValue) string {
 			return "(" + s + ")"
 		}
 		return s
-	case t.Kind == types.KindStruct:
-		return fmt.Sprintf("((%s)%s)", e.cType(t, false), e.renderConstFields(t, v))
+	case t == types.Unit:
+		return "((AsterUnit)0)"
+	case t.Kind == types.KindStruct || t.Kind == types.KindEnum:
+		return fmt.Sprintf("((%s)%s)", e.cType(t, false), e.renderConstParts(t, v))
 	}
 	return e.renderInt(t, v.Int)
 }
 
-// renderConstFields uses nested initializer lists so C can infer even private field types from the containing struct.
-func (e *Emitter) renderConstFields(t *types.Type, v *pkg.ConstValue) string {
+// renderConstParts uses nested initializer lists so C can infer even private types from the struct or enum around them.
+func (e *Emitter) renderConstParts(t *types.Type, v *pkg.ConstValue) string {
+	if v.Variant != "" {
+		if v.Payload == nil {
+			return fmt.Sprintf("{ .tag = %s }", v.Int)
+		}
+		return fmt.Sprintf("{ .tag = %s, .%s = %s }", v.Int, mangleField(v.Variant), e.renderConstPart(types.ConstPayloadType(t, v.Variant), v.Payload))
+	}
 	if len(v.Fields) == 0 {
 		return "{ 0 }"
 	}
@@ -53,18 +61,20 @@ func (e *Emitter) renderConstFields(t *types.Type, v *pkg.ConstValue) string {
 		if field, _ := t.FieldByName(f.Name); field != nil {
 			ft = field.Type
 		}
-		var value string
-		if f.Value.Fields != nil {
-			value = e.renderConstFields(ft, f.Value)
-		} else {
-			if ft == types.Invalid {
-				ft = types.LookupPrimitive(f.Value.Type)
-			}
-			value = e.renderConst(ft, f.Value)
-		}
-		parts[i] = fmt.Sprintf(".%s = %s", mangleField(f.Name), value)
+		parts[i] = fmt.Sprintf(".%s = %s", mangleField(f.Name), e.renderConstPart(ft, f.Value))
 	}
 	return "{ " + strings.Join(parts, ", ") + " }"
+}
+
+// renderConstPart renders a field or payload of type t, which is Invalid if that is private to another package.
+func (e *Emitter) renderConstPart(t *types.Type, v *pkg.ConstValue) string {
+	if v.Fields != nil || v.Variant != "" {
+		return e.renderConstParts(t, v)
+	}
+	if t == types.Invalid {
+		t = types.LookupPrimitive(v.Type)
+	}
+	return e.renderConst(t, v)
 }
 
 func (e *Emitter) renderInt(t *types.Type, v *big.Int) string {
@@ -108,7 +118,7 @@ func (e *Emitter) renderNumber(eid ast.ExprID, neg bool) string {
 
 // isPlace reports whether an expression renders as a C lvalue. Constants and function symbols do not, though they look like variables.
 func (e *Emitter) isPlace(eid ast.ExprID) bool {
-	if e.checked.NamedCallables[eid] != nil || e.checked.CFnPointers[eid] != nil || e.checked.UnitValues[eid] {
+	if e.checked.NamedCallables[eid] != nil || e.checked.CFnPointers[eid] != nil {
 		return false
 	}
 	switch ex := e.file.Exprs[eid]; ex.Kind {

@@ -19,6 +19,12 @@ type Constant struct {
 	Value *pkg.ConstValue
 }
 
+// unitConst is what the name `unit` stands for where nothing else has that name: the only value of the type.
+var unitConst = &Constant{Type: Unit, Value: &pkg.ConstValue{Type: "unit", Int: new(big.Int)}}
+
+// constKinds says which types a constant can have.
+const constKinds = "a number, bool, str, unit, or a struct or enum of constants"
+
 type constDecl struct {
 	decl  ast.Decl
 	state int // 0 = not evaluated, 1 = being evaluated, 2 = done
@@ -163,7 +169,7 @@ func (c *Checker) fieldDefault(t *Type, f *FieldInfo, use diag.Span) (*pkg.Const
 				return
 			}
 			if !c.constType(key.Type, field.Span) {
-				c.diags.Add(c.file.Exprs[field.Default].Span, "field %q of type %s cannot have a default: a default is a constant, so the field must be a number, bool, str or struct of constants", f.Name, key.Type)
+				c.diags.Add(c.file.Exprs[field.Default].Span, "field %q of type %s cannot have a default: a default is a constant, so the field must be %s", f.Name, key.Type, constKinds)
 			} else if k := c.evalConstExpr("a default", f.Name, field.Default, key.Type, field.Span); k != nil {
 				key.Default = k.Value
 			}
@@ -198,10 +204,10 @@ func (t *Type) isConst() bool {
 }
 
 func (c *Checker) constType(t *Type, span diag.Span) bool {
-	if !t.constEligible(nil, c.ensureStructFields) {
+	if !t.constEligible(nil, c.ensureMembers) {
 		return false
 	}
-	if t.Kind == KindStruct && !c.boundsReady {
+	if (t.Kind == KindStruct || t.Kind == KindEnum) && !c.boundsReady {
 		c.earlyConstTypes[t] = span
 	}
 	return true
@@ -211,10 +217,10 @@ func (t *Type) constEligible(seen map[*Type]bool, prepare func(*Type) bool) bool
 	if t == nil {
 		return false
 	}
-	if t.IsNumeric() || t == Bool || t == Str {
+	if t.IsNumeric() || t == Bool || t == Str || t == Unit {
 		return true
 	}
-	if t.Kind != KindStruct || t.HasDrop {
+	if t.Kind != KindStruct && t.Kind != KindEnum || t.HasDrop {
 		return false
 	}
 	if t.Imported && t.ConstEligible {
@@ -230,17 +236,17 @@ func (t *Type) constEligible(seen map[*Type]bool, prepare func(*Type) bool) bool
 		seen = make(map[*Type]bool)
 	}
 	seen[t] = false
-	for _, f := range t.Fields {
-		if !f.Type.constEligible(seen, prepare) {
-			return false
-		}
-	}
-	seen[t] = true
-	return true
+	ok := true
+	t.forEachMember(func(_, _ string, _ diag.Span, typ **Type) bool {
+		ok = (*typ).constEligible(seen, prepare)
+		return ok
+	})
+	seen[t] = ok
+	return ok
 }
 
 func (c *Checker) reportConstType(what string, t *Type, span diag.Span) {
-	c.diags.Add(span, "%s must be a number, bool, str or struct of constants, got %s", what, t).WithCode(diag.TypeMismatch)
+	c.diags.Add(span, "%s must be %s, got %s", what, constKinds, t).WithCode(diag.TypeMismatch)
 }
 
 // evalArrayLen evaluates a compile-time constant array length expression as usize (N >= 0).
@@ -289,6 +295,12 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 			ast.ExprUnary, ast.ExprBinary, ast.ExprCast,
 			ast.ExprField: // pkg.NAME, Enum.Variant, or constant struct field read
 			return false
+		case ast.ExprCall: // Enum.Variant(payload)
+			if callee := c.file.Exprs[e.LHS]; callee.Kind == ast.ExprField {
+				if tm, t := c.enumNamed(c.file.Exprs[callee.LHS]); tm != nil || t != nil {
+					return false
+				}
+			}
 		}
 		bad = &e
 		return true
@@ -402,13 +414,24 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 
 	case ast.ExprField:
 		if vref, ok := c.checked.VariantExprs[eid]; ok {
-			return &pkg.ConstValue{Int: big.NewInt(int64(vref.VariantIdx))}
+			return vref.value(nil)
 		}
 		lhs := c.eval(e.LHS)
 		if lhs == nil {
 			return nil
 		}
 		return lhs.Field(e.Text)
+
+	case ast.ExprCall:
+		vref, ok := c.checked.VariantExprs[eid]
+		if !ok {
+			return nil
+		}
+		payload := c.eval(e.Args[0])
+		if payload == nil {
+			return nil
+		}
+		return vref.value(payload)
 
 	case ast.ExprUnary:
 		x := c.eval(e.LHS)
@@ -500,7 +523,7 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 			return cmp(number(a.Bool) - number(b.Bool))
 		case opT == Str:
 			return cmp(strings.Compare(a.Str, b.Str)) // by bytes, as std/core's Ord for str does
-		case opT.Kind == KindStruct:
+		case opT.Kind == KindStruct || opT.Kind == KindEnum:
 			if e.Op != lexer.Eq && e.Op != lexer.NotEq {
 				fail("cannot evaluate %s on %s in a constant", e.Op, opT)
 				return nil
@@ -575,13 +598,18 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 	return nil
 }
 
+// value is the constant that is this variant, with a payload if it has one.
+func (r VariantRef) value(payload *pkg.ConstValue) *pkg.ConstValue {
+	return &pkg.ConstValue{Int: big.NewInt(int64(r.VariantIdx)), Variant: r.Enum.Variants[r.VariantIdx].Name, Payload: payload}
+}
+
 // hasConstEq reports whether structural constant equality agrees with runtime Eq at every level.
 func (cf *CheckedFile) hasConstEq(t *Type) bool {
 	return t.isConst() && cf.constStructuralEq(t, make(map[*Type]bool))
 }
 
 func (cf *CheckedFile) constStructuralEq(t *Type, seen map[*Type]bool) bool {
-	if t.Kind != KindStruct {
+	if t.Kind != KindStruct && t.Kind != KindEnum {
 		return true
 	}
 	if t.Imported && t.ConstEligible {
@@ -601,12 +629,45 @@ func (cf *CheckedFile) constStructuralEq(t *Type, seen map[*Type]bool) bool {
 		}
 	}
 	seen[t] = true
-	for _, f := range t.Fields {
-		if !cf.constStructuralEq(f.Type, seen) {
-			return false
-		}
+	ok := true
+	t.forEachMember(func(_, _ string, _ diag.Span, typ **Type) bool {
+		ok = cf.constStructuralEq(*typ, seen)
+		return ok
+	})
+	return ok
+}
+
+// ConstPayloadType is the type of a variant's payload, or Invalid when the interface does not expose it.
+func ConstPayloadType(t *Type, variant string) *Type {
+	if v, _ := t.VariantByName(variant); v != nil && v.Payload != nil {
+		return v.Payload
 	}
-	return true
+	return Invalid
+}
+
+// encodeConst describes a constant in an interface. typeRef names a type there.
+func encodeConst(name string, t *Type, v *pkg.ConstValue, typeRef func(*Type) string) pkg.ConstIface {
+	// A constant re-exported from another package may contain fields of types private to that package.
+	typ := v.Type
+	if t != Invalid {
+		typ = typeRef(t)
+	}
+	switch {
+	case v.Variant != "":
+		k := pkg.ConstIface{Name: name, Type: typ, Value: v.Int.String(), Variant: v.Variant}
+		if v.Payload != nil {
+			payload := encodeConst("", ConstPayloadType(t, v.Variant), v.Payload, typeRef)
+			k.Payload = &payload
+		}
+		return k
+	case v.Fields != nil:
+		fields := make([]pkg.ConstIface, len(v.Fields))
+		for i, f := range v.Fields {
+			fields[i] = encodeConst(f.Name, constFieldType(t, f.Name), f.Value, typeRef)
+		}
+		return pkg.ConstIface{Name: name, Type: typ, Fields: fields}
+	}
+	return pkg.EncodeConst(name, typ, v)
 }
 
 // constFieldType returns Invalid when the interface does not expose a field's type.
@@ -629,6 +690,9 @@ func constEqual(t *Type, a, b *pkg.ConstValue) bool {
 			}
 		}
 		return true
+	}
+	if a.Variant != "" {
+		return a.Variant == b.Variant && (a.Payload == nil || constEqual(ConstPayloadType(t, a.Variant), a.Payload, b.Payload))
 	}
 	if t == Invalid {
 		t = LookupPrimitive(a.Type)
@@ -655,11 +719,18 @@ func formatConst(t *Type, v *pkg.ConstValue, normalizeZero bool) string {
 	if v == nil || t == nil {
 		return ""
 	}
-	if v.Fields != nil {
-		name := t.Name
-		if t == Invalid {
-			name = v.Type
+	name := t.Name
+	if t == Invalid {
+		name = v.Type
+	}
+	if v.Variant != "" {
+		name += "." + v.Variant
+		if v.Payload != nil {
+			name += "(" + formatConst(ConstPayloadType(t, v.Variant), v.Payload, normalizeZero) + ")"
 		}
+		return name
+	}
+	if v.Fields != nil {
 		if len(v.Fields) == 0 {
 			return name + " {}"
 		}
@@ -673,6 +744,8 @@ func formatConst(t *Type, v *pkg.ConstValue, normalizeZero bool) string {
 		t = LookupPrimitive(v.Type)
 	}
 	switch {
+	case t == Unit:
+		return "unit"
 	case t == Bool:
 		return strconv.FormatBool(v.Bool)
 	case t == Str:

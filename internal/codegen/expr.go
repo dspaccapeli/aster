@@ -218,9 +218,6 @@ func (e *Emitter) renderValue(eid ast.ExprID, consumed bool) string {
 		return fmt.Sprintf("aster_str_lit(%s, %d)", quoteCString(ex.Text), len(ex.Text))
 
 	case ast.ExprIdent:
-		if e.checked.UnitValues[eid] {
-			return "((AsterUnit)0)"
-		}
 		if cp := e.checked.CaptureIdents[eid]; cp != nil {
 			return e.capturedPlace(cp)
 		}

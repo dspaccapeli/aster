@@ -88,9 +88,12 @@ func TestUnitNameErrors(t *testing.T) {
 	for _, tc := range []struct{ name, src, want string }{
 		{"where a number is needed", "fn main() { let x: i32 = unit }", "cannot initialize \"x\" of type i32 with value of type unit"},
 		{"in a condition", "fn f() -> Result<unit, str> { return Result.Ok(unit) }\nfn main() { if f().unwrap() {} }", "if condition must be bool, got unit"},
-		{"assigned", "fn main() { unit = unit }", `cannot change value "unit"`},
-		{"passed as inout", "fn f(inout u: unit) {}\nfn main() { f(inout unit) }", `cannot change value "unit"`},
-		{"a constant", "const U = unit\nfn main() {}", "must be a number, bool, str or struct of constants, got unit"},
+		{"assigned", "fn main() { unit = unit }", `cannot change constant "unit"`},
+		{"passed as inout", "fn f(inout u: unit) {}\nfn main() { f(inout unit) }", `cannot change constant "unit"`},
+		{"a match without it", "fn main() { match unit {} }", "non-exhaustive match on unit"},
+		{"matched twice", "fn main() { match unit { unit => {}\n unit => {} } }", "duplicate pattern unit"},
+		{"a pattern for a number", "fn main() { match 3 { unit => {}\n _ => {} } }", "constant unit is of type unit and cannot match i32"},
+		{"a pattern where a variable hides it", "fn main() { let unit = 3\n match unit { unit => {}\n _ => {} } }", `"unit" is not a constant`},
 		{"another type", "fn main() { let x = i32 }", `undefined identifier "i32"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -43,7 +43,7 @@ func (c *Checker) registerBuiltinTraits() {
 	c.checked.Traits["Sendable"] = sendableTrait
 	c.builtinTraits["Sendable"] = sendableTrait
 
-	for _, pt := range []*Type{Bool, I8, I16, I32, I64, Isize, U8, U16, U32, U64, Usize, F32, F64, Str} {
+	for _, pt := range []*Type{Unit, Bool, I8, I16, I32, I64, Isize, U8, U16, U32, U64, Usize, F32, F64, Str} {
 		c.registerSynthesizedImpl(eq, pt, diag.Span{}).IsBuiltin = true
 		c.registerSynthesizedImpl(clone, pt, diag.Span{}).IsBuiltin = true
 		// Floats have no Hash: NaN is not equal to itself, so it could never be found again.

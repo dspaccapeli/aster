@@ -233,6 +233,7 @@ func (c *Checker) checkEnumPayloadCall(eid ast.ExprID, e, callee ast.Expr, enumT
 	if enumT == Invalid {
 		return Invalid
 	}
+	c.ensureMembers(enumT)
 	v, vIdx := enumT.VariantByName(callee.Text)
 	if v == nil {
 		c.diags.Add(callee.Span, "enum %s has no variant %q", enumT, callee.Text).WithCode(diag.NoSuchMember)
