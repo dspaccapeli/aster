@@ -7,6 +7,7 @@ import (
 )
 
 func (p *Parser) parseType() ast.TypeID {
+	p.refType()
 	tok := p.cur()
 	switch tok.Kind {
 	case lexer.At:
@@ -84,6 +85,12 @@ func (p *Parser) parseArrayType() ast.TypeID {
 	elem := p.parseType()
 	if elem == ast.NoType {
 		return ast.NoType
+	}
+	if rb := p.cur(); rb.Kind == lexer.RBracket {
+		p.advance()
+		span := lb.Span.To(rb.Span)
+		p.diags.Add(span, "an array type has a length, as in `[T; 4]`; a view of any number of elements is `Slice<T>`")
+		return p.file.AddType(ast.TypeExpr{Kind: ast.TypeNamed, Span: span, Name: "Slice", Args: []ast.TypeID{elem}})
 	}
 	semi, ok := p.expect(lexer.Semi)
 	if !ok {

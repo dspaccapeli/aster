@@ -194,6 +194,10 @@ func (p *Parser) declaredName() (lexer.Token, bool) {
 
 func (p *Parser) parseBinding(kind ast.StmtKind) ast.StmtID {
 	kw := p.advance()
+	if p.atMut() {
+		p.diags.Add(kw.Span.To(p.advance().Span), "Aster has no `mut`: a variable that changes is declared with `var`, as in `var %s = ...`", p.cur().Text)
+		kind = ast.StmtVar
+	}
 	name, ok := p.declaredName()
 	if !ok {
 		return ast.NoStmt

@@ -72,6 +72,8 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 				case lexer.KwSink:
 					p.advance()
 					mode = ast.ModeSink
+				case lexer.Amp:
+					mode = p.refArg()
 				}
 				arg := p.parseExpr(0)
 				if arg == ast.NoExpr {
@@ -203,6 +205,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 }
 
 func (p *Parser) parsePrefix() ast.ExprID {
+	p.refValue()
 	tok := p.cur()
 	switch tok.Kind {
 	case lexer.IntLit:
@@ -228,6 +231,9 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: "Self"})
 	case lexer.Ident:
 		p.advance()
+		if p.skipMacroBang(tok) && p.cur().Kind == lexer.LBracket {
+			return p.parsePrefix() // the elements of a `vec![...]`, not an index
+		}
 		// Struct literal: Name { field: expr, ... }
 		if p.allowStructLit && p.cur().Kind == lexer.LBrace {
 			return p.parseStructLit("", tok, tok.Span)

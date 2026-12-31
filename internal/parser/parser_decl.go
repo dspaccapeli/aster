@@ -581,7 +581,7 @@ func (p *Parser) parseParamsAndReturn() ([]ast.Param, ast.TypeID, diag.Span, boo
 	var params []ast.Param
 	for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
 		pStart := p.cur().Span
-		mode := p.parseParamMode()
+		mode := p.refParamName(p.parseParamMode())
 		if p.cur().Kind == lexer.KwSelf {
 			sTok := p.advance()
 			params = append(params, ast.Param{
@@ -599,6 +599,7 @@ func (p *Parser) parseParamsAndReturn() ([]ast.Param, ast.TypeID, diag.Span, boo
 			if _, ok := p.expect(lexer.Colon); !ok {
 				return nil, ast.NoType, pName.Span, false
 			}
+			mode = p.refParamType(pName.Text, mode)
 			pType := p.parseType()
 			if pType == ast.NoType {
 				return nil, ast.NoType, pName.Span, false
