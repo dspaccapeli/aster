@@ -66,7 +66,12 @@ func (e *Emitter) renderOpaqueStructLit(eid ast.ExprID, ex ast.Expr) string {
 		}
 	}
 	for _, d := range e.checked.Defaulted[eid] {
-		e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", e.fieldPlace(st, buf, d.Name), e.renderConst(d.Type, d.Value)))
+		place, value := e.fieldPlace(st, buf, d.Name), e.renderConst(d.Type, d.Value)
+		if opaque(d.Type) {
+			e.preStmts = append(e.preStmts, fmt.Sprintf("memcpy(%s, &%s, %s->size);", place, value, e.typeInfoExpr(d.Type)))
+		} else {
+			e.preStmts = append(e.preStmts, fmt.Sprintf("%s = %s;", place, value))
+		}
 	}
 	return buf
 }

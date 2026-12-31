@@ -85,7 +85,8 @@ func (p *Parser) parseArrayType() ast.TypeID {
 	if elem == ast.NoType {
 		return ast.NoType
 	}
-	if _, ok := p.expect(lexer.Semi); !ok {
+	semi, ok := p.expect(lexer.Semi)
+	if !ok {
 		return ast.NoType
 	}
 	prev := p.allowStructLit
@@ -104,6 +105,7 @@ func (p *Parser) parseArrayType() ast.TypeID {
 		Span:    lb.Span.To(rb.Span),
 		Args:    []ast.TypeID{elem},
 		LenExpr: lenExpr,
+		LenSpan: diag.Span{File: lb.Span.File, Start: semi.Span.End, End: rb.Span.Start},
 	})
 }
 

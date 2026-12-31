@@ -199,11 +199,10 @@ Float arithmetic follows IEEE 754, so dividing by zero gives an infinity or NaN.
 a value out of range becomes the nearest limit, and NaN becomes 0.
 
 #### 3.1.1 Constants
-`const NAME = expr`, optionally with a type, declares a constant. Its value is a number, `bool` or `str`
-computed at compile time from literals, operators, casts (also `Color.Red as i32`) and other constants. Unlike a literal, a constant has a fixed type: `const N = 8` is an `i32`, so write
-`const N: usize = 8` to use it as a `usize`. A constant whose value overflows its type is a compile error.
+`const NAME = expr`, optionally with a type, declares a constant. Its value is a number, `bool`, `str`, or a `struct` without an `impl Drop` whose fields are all constant-eligible, computed at compile time from literals (including struct literals), field reads on constants, operators, casts (also `Color.Red as i32`), and other constants. Unlike a literal, a constant has a fixed type: `const N = 8` is an `i32`, so write
+`const N: usize = 8` to use it as a `usize`. A constant whose value overflows its type is a compile error. Constant struct comparisons require structural `Eq` throughout the value, since custom `Eq` methods cannot run at compile time.
 
-Outside functions, a constant may also be `pub` (other packages use it as `pkg.NAME`), and top-level constants may refer to one another in any order of declaration.
+Outside functions, a constant may also be `pub` (other packages use it as `pkg.NAME`), and top-level constants may refer to one another in any order of declaration. A package may export a `pub const` of its own public struct even when that struct has private fields, letting callers use the constant without being able to construct arbitrary values of the struct.
 
 Inside a function or block, `const NAME = expr` (with no `pub` or attributes) is in scope in that block from its declaration onward, shadows any outer name (constant, parameter, or variable) as `let` does, can be used in `match` patterns, and is used by closures without being captured (§3.5). Its initializer still follows the same compile-time rules and cannot refer to variables (`let`, `var`, or parameters).
 
@@ -269,8 +268,8 @@ pub struct Conf { pub host: str, pub port: u16 = 80, pub retries: i32 = 3 }
 let c = Conf { host: "example.com", port: 8080 }     // retries is 3
 ```
 
-- A default follows the rules of a constant (§3.1.1): it is made of literals, operators, casts and constants, and its field is
-  a number, `bool` or `str`. So leaving a field out runs no code. A default cannot use the other fields.
+- A default follows the rules of a constant (§3.1.1): it is made of literals, field reads on constants, operators, casts and constants, and its field is
+  a number, `bool`, `str`, or a struct of constants. So leaving a field out runs no code. A default cannot use the other fields.
 - A field without a default has to be written, so adding one without to a struct is still an error at every literal.
 - A generic struct's fields can have defaults too, except those whose type is a type parameter.
 - A literal in another package can leave out `pub` fields only. A struct with a private field has no literal outside its
@@ -298,7 +297,8 @@ them from its payload: `Tree.Node(5)` is a `Tree<i32>`. Another package names th
 - `Tree` gets `impl<T: Eq> Eq for Tree<T>` by itself, and the same for `Hash`, `Clone` and `Display` (§6.1): an instance has the
   trait when its arguments do. `@copy` likewise makes `Tree<i32>` `@copy` and leaves `Tree<str>` move-only.
 - A `pub` generic type's fields, payloads and method signatures can use only `pub` names of its package, because other
-  packages see them. Its method bodies may use anything. Its private fields and methods stay private.
+  packages see them. Its method bodies may use anything. Its private fields and methods stay private. An array length in them
+  is part of the interface by its value, so it can go through private fields, as in `[T; SIZE.inner.n]`.
 
 ### 3.4 Type Inference
 Strictly **forward-only** (single pass, no unification or backtracking):
@@ -752,7 +752,7 @@ value whose type has an accessor `borrow as_slice(self) -> Slice<T>` (such as `V
 - Local `struct` and `enum` types support `@copy`, field defaults, generic type parameters, and structural traits (`Eq`, `Hash`, `Clone`, `core.Display`) just like top-level types, and cannot escape their enclosing function's signature or a closure's inferred return type.
 
 ### 5.1 Shallow `match`
-`match` inspects a single enum, integer, `bool` or `str` (no nested patterns or guards in v0.1):
+`match` inspects a single enum, struct implementing `Eq`, integer, `bool` or `str` (no nested patterns or guards in v0.1):
 ```sway
 match sink res {
     Result.Ok(val) => use_val(val),
@@ -766,8 +766,8 @@ match word {
 }
 ```
 - **Patterns:** a variant (`Result.Ok(val)`, `Result.Ok(_)`, `Red`, or `lib.Color.Red` for another package's enum), an integer or character
-  literal, `true`, `false`, a text, or `_`. A constant (`MAX`, `lib.MAX`) stands for its value, so that numbers and texts can have names; a name that is
-  no constant is an error, never a new variable. Text is compared by content. A value that two arms match is an error.
+  literal, `true`, `false`, a text, or `_`. A constant (`MAX`, `lib.MAX`) stands for its value, so that numbers, texts and structs can have names; a name that is
+  no constant is an error, never a new variable. Text is compared by content, and structs are compared with `Eq`. Duplicate patterns are errors. Different struct constants can overlap under custom `Eq`; in that case the first matching arm runs.
 - **Several patterns:** `'a' | 'b' => ...` runs the arm for any of them. Such an arm cannot bind a payload, but may leave it out: `A(_) | B(_)`.
 - **Owning match:** `match sink x` gives the variable `x` to the match, as passing `x` to a `sink` parameter gives it to a call, and a match on
   a temporary (`match make() { ... }`) owns it too. Each arm then owns what it matched: its binding owns the payload and
@@ -780,7 +780,7 @@ match word {
 - A borrowed non-`@copy` binding refers to the contents of the matched variable for the whole arm. Within that arm the variable, or
   the field that was matched, cannot be assigned, moved or passed as `inout`. Other fields can, and so can `_` arms and
   arms that bind a `@copy` payload. `return o` is allowed, because it ends the arm.
-- Exhaustiveness is checked against the enum's variant set. Integers and `str` need a `_` arm.
+- Exhaustiveness is checked against the enum's variant set. Integers, `str`, and structs need a `_` arm.
 
 ### 5.1.1 `let ... else`
 `let` with a pattern takes the payload out of one variant, and leaves if the value is another:
@@ -1065,6 +1065,9 @@ go on on another thread (§10.3).
 - Imports form a **strictly acyclic DAG** (`import "std/io"`). Cyclic imports are a compile error.
 - Every package depends on `std/core`, whose `Option` and `Result` it sees without importing it (§3.2).
 - Items are package-private by default; `pub` exports them.
+- What a package exports can use only its `pub` types and traits: in the `pub` fields of a `pub` struct, the payloads of a `pub`
+  enum, the signatures of `pub` functions and methods and of a `pub` trait's methods, and the type of a `pub const`. To hide what
+  a type is made of, make the type `pub` and its fields private: other packages can then hold and pass its values, but not look inside.
 - Compiling a package produces three artifacts in the build cache:
   1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures. A `pub` generic struct or
      enum is written as the source of its declaration and the signatures of its impl blocks, without method bodies. The impls

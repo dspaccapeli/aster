@@ -77,9 +77,10 @@ func (c *Checker) checkLocalStruct(did ast.DeclID, d ast.Decl) {
 	c.typeParams, c.curSelf = savedTP, savedSelf
 
 	c.checkLayout(t)
-	c.evalDefaultsFor(t, nil, d)
+	c.structDecls[t] = did
 	c.validateCopyAttrFor(t, d)
 	c.inferLocalStructTraits(t, d.Span)
+	c.evalDefaultsFor(t, d)
 }
 
 func (c *Checker) checkLocalEnum(did ast.DeclID, d ast.Decl) {
@@ -185,7 +186,7 @@ func (c *Checker) checkLocalTemplate(did ast.DeclID, d ast.Decl) {
 		c.checked.LocalTypes[did] = tm.Self
 		c.localDepth[tm.Self] = len(c.scopes) - 1
 		if d.Kind == ast.DeclStruct {
-			c.inTemplate(tm, nil, func() { c.evalDefaultsFor(tm.Self, tm, d) })
+			c.evalDefaultsFor(tm.Self, d)
 		}
 	}
 	for _, tr := range c.structural {

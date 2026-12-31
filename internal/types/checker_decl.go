@@ -110,8 +110,19 @@ func (c *Checker) validateCopyAttrFor(t *Type, d ast.Decl) {
 	})
 }
 
-func (c *Checker) resolveStructFields(d ast.Decl) {
-	c.resolveStructFieldsFor(c.checked.NamedTypes[d.Name], d)
+// ensureStructFields resolves a top-level struct before an array length can use one of its constants.
+func (c *Checker) ensureStructFields(t *Type) bool {
+	did, ok := c.structDecls[t]
+	if !ok || t.LocalID > 0 {
+		return true
+	}
+	if resolving, started := c.structFields[t]; started {
+		return !resolving
+	}
+	c.structFields[t] = true
+	c.inPackageDecl(func() { c.resolveStructFieldsFor(t, c.file.Decls[did]) })
+	c.structFields[t] = false
+	return true
 }
 
 func (c *Checker) resolveStructFieldsFor(t *Type, d ast.Decl) {
@@ -618,6 +629,9 @@ func (c *Checker) resolveType(tid ast.TypeID) *Type {
 		length, ok := c.evalArrayLen(te.LenExpr, te.Span)
 		if elem == Invalid || !ok {
 			return Invalid
+		}
+		if c.file == c.checked.File {
+			c.checked.arrayLens[tid] = length
 		}
 		return c.checked.InternArray(elem, length)
 	}

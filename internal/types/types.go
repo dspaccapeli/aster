@@ -100,6 +100,9 @@ type Type struct {
 	Lacks          map[string]string // for a declared type: the structural traits it does not have, by trait key, and why
 	LocalID        int               // non-zero for a function-local struct or enum
 	OriginLocalID  int               // non-zero for an instance of a function-local generic struct or enum
+
+	ConstEligible     bool // imported struct is const-eligible, including its private fields
+	ConstStructuralEq bool // imported struct compares all fields with synthesized Eq
 }
 
 // CopyOnUse reports whether reading a value of this type copies it without moving ownership:
@@ -434,6 +437,7 @@ type CheckedFile struct {
 	LocalFns         []ast.DeclID                      // function-local fn declarations in encounter order
 	LocalTypes       map[ast.DeclID]*Type              // function-local struct/enum DeclID -> *Type
 	ArmPatterns      map[ast.StmtID][][]MatchedPattern // per StmtMatch, what each pattern of each arm matches
+	MatchEq          map[ast.StmtID]*FnSig             // per StmtMatch on a struct, its Eq.eq method
 	// FrozenScrutinee marks the StmtMatch whose scrutinee is a place no arm can change: a variable bound by let, a
 	// parameter that is not inout, or a field of one. Generic code then reads its tag and payload where they are.
 	FrozenScrutinee map[ast.StmtID]bool
@@ -448,6 +452,8 @@ type CheckedFile struct {
 	UndefinedNames []string
 
 	imported map[string]*importedPkg // the packages that can be named in the source, by alias
+
+	arrayLens map[ast.TypeID]int64 // the lengths of the array types written in File
 
 	// ImportedGenerics are the generic functions of other packages by C symbol, in a release build.
 	ImportedGenerics map[string]*ImportedGeneric

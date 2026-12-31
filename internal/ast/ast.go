@@ -351,6 +351,7 @@ type TypeExpr struct {
 	Name       string
 	Args       []TypeID
 	LenExpr    ExprID      // for TypeArray: compile-time constant length expression N
+	LenSpan    diag.Span   // for TypeArray: all between the `;` and the `]`
 	Invoke     ParamMode   // for TypeFn: how a call uses the callable, as a method's self mode does
 	Sendable   bool        // for TypeFn: written @sendable
 	ParamModes []ParamMode // for TypeFn and TypeCFn, one for each of Args

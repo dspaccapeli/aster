@@ -36,8 +36,35 @@ func (e *Emitter) renderConst(t *types.Type, v *pkg.ConstValue) string {
 			return "(" + s + ")"
 		}
 		return s
+	case t.Kind == types.KindStruct:
+		return fmt.Sprintf("((%s)%s)", e.cType(t, false), e.renderConstFields(t, v))
 	}
 	return e.renderInt(t, v.Int)
+}
+
+// renderConstFields uses nested initializer lists so C can infer even private field types from the containing struct.
+func (e *Emitter) renderConstFields(t *types.Type, v *pkg.ConstValue) string {
+	if len(v.Fields) == 0 {
+		return "{ 0 }"
+	}
+	parts := make([]string, len(v.Fields))
+	for i, f := range v.Fields {
+		ft := types.Invalid
+		if field, _ := t.FieldByName(f.Name); field != nil {
+			ft = field.Type
+		}
+		var value string
+		if f.Value.Fields != nil {
+			value = e.renderConstFields(ft, f.Value)
+		} else {
+			if ft == types.Invalid {
+				ft = types.LookupPrimitive(f.Value.Type)
+			}
+			value = e.renderConst(ft, f.Value)
+		}
+		parts[i] = fmt.Sprintf(".%s = %s", mangleField(f.Name), value)
+	}
+	return "{ " + strings.Join(parts, ", ") + " }"
 }
 
 func (e *Emitter) renderInt(t *types.Type, v *big.Int) string {
@@ -92,7 +119,7 @@ func (e *Emitter) isPlace(eid ast.ExprID) bool {
 		if e.file.Exprs[ex.LHS].Kind == ast.ExprCall && e.checked.PlaceCall(ex.LHS) == nil {
 			return e.drops.Temps[ex.LHS] != ""
 		}
-		return e.checked.ConstExprs[eid] == nil && (e.file.Exprs[ex.LHS].Kind != ast.ExprField || e.isPlace(ex.LHS))
+		return e.checked.ConstExprs[eid] == nil && e.isPlace(ex.LHS)
 	case ast.ExprIndex:
 		// A byte of a str is a value.
 		return e.file.Exprs[ex.RHS].Kind != ast.ExprRange && e.checked.ConstExprs[eid] == nil && e.checked.ExprTypes[ex.LHS] != types.Str

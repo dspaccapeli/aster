@@ -299,11 +299,7 @@ func (c *Checker) registerGeneric(tm *Template) {
 		}
 		tm.Impls = append(tm.Impls, gi)
 	}
-	self := make([]*Type, len(tm.params))
-	for i, tp := range tm.params {
-		self[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i}
-	}
-	tm.Self = c.instantiate(tm, self, diag.Span{})
+	c.templateSelf(tm)
 	tm.state = 2
 	for len(tm.waiting) > 0 {
 		inst := tm.waiting[0]
@@ -312,6 +308,19 @@ func (c *Checker) registerGeneric(tm *Template) {
 	}
 	c.registering--
 	c.flushIfSettled()
+}
+
+// templateSelf is the instance with the template's own unbound type parameters.
+func (c *Checker) templateSelf(tm *Template) *Type {
+	if tm.Self == nil {
+		tm.Self = Invalid // the template may need one of its own defaults while resolving a field type
+		args := make([]*Type, len(tm.params))
+		for i, tp := range tm.params {
+			args[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i}
+		}
+		tm.Self = c.instantiate(tm, args, diag.Span{})
+	}
+	return tm.Self
 }
 
 func (c *Checker) registerGenericImpl(tm *Template, id ast.DeclID) *GenericImpl {
@@ -505,6 +514,13 @@ func (c *Checker) checkExportable(tm *Template) {
 	report := func(span diag.Span, what, name string) {
 		c.diags.Add(span, "%s %s is pub, so its fields, payloads and method signatures cannot use the private %s %q: other packages see them", tm.what(), tm.Name, what, name)
 	}
+	checkTypeName := func(span diag.Span, name string) {
+		if t := c.checked.NamedTypes[name]; t != nil && t.PkgPath == c.pkgPath && !t.Pub {
+			report(span, "type", name)
+		} else if other := c.templates[name]; other != nil && !other.Pub {
+			report(span, "type", name)
+		}
+	}
 	var checkType func(tid ast.TypeID, locals map[string]bool)
 	checkType = func(tid ast.TypeID, locals map[string]bool) {
 		if tid == ast.NoType {
@@ -512,11 +528,7 @@ func (c *Checker) checkExportable(tm *Template) {
 		}
 		te := tm.src.Types[tid]
 		if te.Kind == ast.TypeNamed && te.Pkg == "" && !locals[te.Name] {
-			if t := c.checked.NamedTypes[te.Name]; t != nil && t.PkgPath == c.pkgPath && !t.Pub {
-				report(te.Span, "type", te.Name)
-			} else if other := c.templates[te.Name]; other != nil && !other.Pub {
-				report(te.Span, "type", te.Name)
-			}
+			checkTypeName(te.Span, te.Name)
 		}
 		for _, a := range te.Args {
 			checkType(a, locals)
@@ -526,10 +538,16 @@ func (c *Checker) checkExportable(tm *Template) {
 		}
 		if te.Kind == ast.TypeArray && te.LenExpr != ast.NoExpr {
 			tm.src.AnyExpr(te.LenExpr, func(_ ast.ExprID, e ast.Expr) bool {
-				if e.Kind == ast.ExprIdent {
+				switch {
+				case e.Kind == ast.ExprIdent:
 					if cd := c.consts[e.Text]; cd != nil && !cd.decl.Pub {
 						report(e.Span, "constant", e.Text)
 					}
+				case e.Kind == ast.ExprStructLit && e.Pkg == "":
+					checkTypeName(e.Span, e.Text)
+				}
+				for _, a := range e.TypeArgs {
+					checkType(a, locals)
 				}
 				return false
 			})
@@ -566,6 +584,8 @@ func (c *Checker) checkExportable(tm *Template) {
 		}
 		for _, mid := range impl.Methods {
 			m := tm.src.Decls[mid]
+			locals := maps.Clone(locals)
+			checkBounds(m.TypeParams, locals)
 			for _, p := range m.Params {
 				checkType(p.Type, locals)
 			}

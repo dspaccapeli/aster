@@ -109,6 +109,9 @@ type StructIface struct {
 	Lacks       map[string]string `json:"lacks,omitempty"` // the structural traits it does not have, and why
 	Fields      []FieldIface      `json:"fields,omitempty"`
 	Methods     []FnIface         `json:"methods,omitempty"`
+
+	ConstEligible     bool `json:"const_eligible,omitempty"`
+	ConstStructuralEq bool `json:"const_structural_eq,omitempty"`
 }
 
 type VariantIface struct {

@@ -124,6 +124,9 @@ func (l *ifaceLoader) registerExports(iface *pkg.Interface) {
 			Lacks:       s.Lacks,
 			NotSendable: s.NotSendable,
 			Methods:     make(map[string]*FnSig),
+
+			ConstEligible:     s.ConstEligible,
+			ConstStructuralEq: s.ConstStructuralEq,
 		}
 	}
 	for _, en := range iface.Enums {
@@ -371,7 +374,7 @@ func (l *ifaceLoader) resolvePackage(iface *pkg.Interface) {
 		ip.fns[f.Name] = l.decodeFn(iface, ip, f, nil, nil)
 	}
 	for _, k := range iface.Consts {
-		if t, v := LookupPrimitive(k.Type), k.Decode(); t != nil && v != nil {
+		if t, v := l.resolveType(ip, k.Type, nil), k.Decode(); t != nil && t != Invalid && v != nil {
 			ip.consts[k.Name] = &Constant{Type: t, Value: v}
 		}
 	}
@@ -421,8 +424,11 @@ func (c *Checker) loadTemplate(t pkg.TemplateIface, ip *importedPkg, fs *diag.Fi
 }
 
 // signatureExcerpt is the source of declaration id without its method bodies, which are compiled where they are
-// declared (D3), and without the defaults of its fields, whose values the interface has. Its line is not recorded: an edit above it must not change the interface.
-func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Excerpt {
+// declared (D3), and without the defaults of its fields, whose values the interface has. An array length is given by its
+// value, since the expression may go through what is private, such as a field of a constant. Its line is not recorded: an
+// edit above it must not change the interface.
+func (cf *CheckedFile) signatureExcerpt(fs *diag.FileSet, id ast.DeclID) diag.Excerpt {
+	file := cf.File
 	d := file.Decls[id]
 	x := fs.Excerpt(d.Span)
 	pad := len(x.Text) - (d.Span.End - d.Span.Start)
@@ -435,13 +441,43 @@ func signatureExcerpt(fs *diag.FileSet, file *ast.File, id ast.DeclID) diag.Exce
 		sb.WriteString(text)
 		at = sp.End
 	}
+	var cutLens func(tid ast.TypeID)
+	cutLens = func(tid ast.TypeID) {
+		if tid == ast.NoType {
+			return
+		}
+		te := file.Types[tid]
+		for _, a := range te.Args {
+			cutLens(a)
+		}
+		switch te.Kind {
+		case ast.TypeFn, ast.TypeCFn:
+			cutLens(te.ReturnType)
+		case ast.TypeArray:
+			if n, ok := cf.arrayLens[tid]; ok {
+				cut(te.LenSpan, " "+strconv.FormatInt(n, 10))
+			}
+		}
+	}
+	for _, v := range d.Variants {
+		cutLens(v.Payload)
+	}
 	for _, f := range d.Fields {
+		cutLens(f.Type)
 		if f.Default != ast.NoExpr {
 			cut(diag.Span{Start: file.Types[f.Type].Span.End, End: file.Exprs[f.Default].Span.End}, "")
 		}
 	}
+	for _, a := range d.TargetArgs {
+		cutLens(a)
+	}
 	for _, mid := range d.Methods {
-		if m := file.Decls[mid]; m.Body != ast.NoStmt {
+		m := file.Decls[mid]
+		for _, p := range m.Params {
+			cutLens(p.Type)
+		}
+		cutLens(m.ReturnType)
+		if m.Body != ast.NoStmt {
 			stub := "{}"
 			if m.Panics { // calls depend on it (FnSig.CallLine)
 				stub = "{ panic() }"
@@ -581,6 +617,22 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		MentionType(iface, t)
 		return t.String()
 	}
+	var encodeConst func(name string, t *Type, v *pkg.ConstValue) pkg.ConstIface
+	encodeConst = func(name string, t *Type, v *pkg.ConstValue) pkg.ConstIface {
+		// A constant re-exported from another package may contain fields of types private to that package.
+		typ := v.Type
+		if t != Invalid {
+			typ = typeRef(t)
+		}
+		if v.Fields == nil {
+			return pkg.EncodeConst(name, typ, v)
+		}
+		fields := make([]pkg.ConstIface, len(v.Fields))
+		for i, f := range v.Fields {
+			fields[i] = encodeConst(f.Name, constFieldType(t, f.Name), f.Value)
+		}
+		return pkg.ConstIface{Name: name, Type: typ, Fields: fields}
+	}
 
 	for _, tm := range cf.Templates {
 		if !tm.Pub {
@@ -588,7 +640,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		}
 		ti := pkg.TemplateIface{Name: tm.Name, IsCopy: tm.Copy, Lacks: tm.Lacks}
 		for _, id := range append([]ast.DeclID{tm.decl}, tm.impls...) {
-			x := signatureExcerpt(fs, tm.src, id)
+			x := cf.signatureExcerpt(fs, id)
 			cf.mentionSource(iface, x)
 			ti.Source = append(ti.Source, x)
 		}
@@ -601,7 +653,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		}
 		for _, f := range tm.Self.Fields {
 			if v := tm.defaults[f.Name]; f.Pub && v != nil {
-				ti.Defaults = append(ti.Defaults, pkg.EncodeConst(f.Name, f.Type.Name, v))
+				ti.Defaults = append(ti.Defaults, encodeConst(f.Name, f.Type, v))
 			}
 		}
 		iface.Templates = append(iface.Templates, ti)
@@ -659,11 +711,14 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 				DropsParts:  t.partsNeedDrop(),
 				Lacks:       t.Lacks,
 				NotSendable: whyNotSendable(t),
+
+				ConstEligible:     t.isConst(),
+				ConstStructuralEq: cf.hasConstEq(t),
 			}
 			for _, f := range t.Fields {
 				fi := pkg.FieldIface{Pub: f.Pub, Name: f.Name, Type: typeRef(f.Type)}
 				if f.Pub && f.Default != nil {
-					k := pkg.EncodeConst(f.Name, f.Type.Name, f.Default)
+					k := encodeConst(f.Name, f.Type, f.Default)
 					fi.Default = &k
 				}
 				si.Fields = append(si.Fields, fi)
@@ -705,7 +760,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 	for _, did := range cf.File.Top {
 		d := cf.File.Decls[did]
 		if k := cf.Consts[d.Name]; d.Kind == ast.DeclConst && d.Pub && k != nil {
-			iface.Consts = append(iface.Consts, pkg.EncodeConst(d.Name, k.Type.Name, k.Value))
+			iface.Consts = append(iface.Consts, encodeConst(d.Name, k.Type, k.Value))
 		}
 		if (d.Kind != ast.DeclFn && d.Kind != ast.DeclExternFn) || !d.Pub {
 			continue

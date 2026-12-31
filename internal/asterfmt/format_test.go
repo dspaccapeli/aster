@@ -20,6 +20,21 @@ func TestFormatCanonical(t *testing.T) {
 		want string
 	}{
 		{
+			name: "struct literals in array lengths keep the parentheses that they need",
+			in: `struct S {
+    a: [i32;(Size {n:2}).n],
+    b: [[i32; ((Size {}).n)];1+(Size {}).n],
+    c: [bool; (Pair<i32,i32> { a:1,b:2 }==(PAIR)) as usize],
+}
+`,
+			want: `struct S {
+    a: [i32; (Size { n: 2 }).n],
+    b: [[i32; (Size {}).n]; 1 + (Size {}).n],
+    c: [bool; (Pair<i32, i32> { a: 1, b: 2 } == PAIR) as usize],
+}
+`,
+		},
+		{
 			name: "compile-time assertions stay next to constants",
 			in: `const N = 1
 const assert(N==

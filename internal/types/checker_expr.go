@@ -198,6 +198,11 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 				break
 			}
 		}
+		if !c.ensureStructFields(st) {
+			c.diags.Add(e.Span, "cannot use struct %s while resolving its fields", st)
+			t = Invalid
+			break
+		}
 		seen := make(map[string]bool)
 		for _, fi := range e.Fields {
 			if seen[fi.Name] {
@@ -228,7 +233,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			if !c.fieldVisible(st, fInfo) {
 				// Also if it has a default: whoever may leave a private field out can make a value that its package did not.
 				c.diags.Add(e.Span, "missing field %q in struct literal %s: it is private, so only package %s can write this literal", fInfo.Name, st.Name, c.declaringPkg(st)).WithCode(diag.MissingField)
-			} else if v := c.fieldDefault(st, fInfo); v != nil {
+			} else if v, hasDefault := c.fieldDefault(st, fInfo, e.Span); hasDefault {
 				defaulted = append(defaulted, FieldDefault{Name: fInfo.Name, Type: fInfo.Type, Value: v})
 			} else {
 				c.diags.Add(e.Span, "missing field %q in struct literal %s", fInfo.Name, st.Name).WithCode(diag.MissingField)

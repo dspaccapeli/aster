@@ -626,7 +626,7 @@ func (p *printer) formatType(tid ast.TypeID) {
 		p.writeByte('[')
 		p.formatType(t.Args[0])
 		p.writeString("; ")
-		p.formatExpr(t.LenExpr, 0)
+		p.formatHeaderExpr(t.LenExpr) // the parser takes no bare struct literal here either
 		p.writeByte(']')
 	case ast.TypeFn:
 		if t.Sendable {

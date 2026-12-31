@@ -429,8 +429,17 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	if scrutT == Invalid {
 		return
 	}
-	if scrutT.Kind != KindEnum && scrutT != Bool && scrutT != Str && !scrutT.IsInt() {
-		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, integers, bools and str, not %s; use if and ==", scrutT)
+	if scrutT.Kind == KindStruct {
+		eqTrait := c.builtinTraits["Eq"]
+		impl := c.checked.LookupTraitImpl(eqTrait.Key(), scrutT)
+		if impl == nil {
+			_, why := c.has(scrutT, eqTrait)
+			c.diags.Add(c.file.Exprs[s.Expr].Span, "match on %s requires Eq: type does not implement Eq%s", scrutT, because(why)).WithCode(diag.NotImplemented)
+			return
+		}
+		c.checked.MatchEq[sid] = impl.Methods["eq"]
+	} else if scrutT.Kind != KindEnum && scrutT != Bool && scrutT != Str && !scrutT.IsInt() {
+		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, structs with Eq, integers, bools and str, not %s; use if and ==", scrutT)
 		return
 	}
 	if s.Sink && c.file.Exprs[s.Expr].Kind != ast.ExprIdent {
@@ -439,6 +448,7 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 
 	matched := make([][]MatchedPattern, len(s.Arms))
 	seen := make(map[string]bool) // the patterns so far, as patternKey writes them
+	structuralEq := scrutT.Kind == KindStruct && c.checked.hasConstEq(scrutT)
 	for i, arm := range s.Arms {
 		c.pushScope()
 		for _, pat := range arm.Patterns {
@@ -447,7 +457,8 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 			if !ok {
 				continue
 			}
-			if key := patternKey(m, scrutT); seen[key] {
+			key := patternKey(m, scrutT, structuralEq)
+			if seen[key] {
 				c.diags.Add(pat.Span, "duplicate pattern %s", key).WithCode(diag.DuplicateName)
 			} else {
 				seen[key] = true
@@ -479,7 +490,7 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 	case seen["_"]:
 	case scrutT.Kind == KindEnum:
 		for i, v := range scrutT.Variants {
-			if !seen[patternKey(MatchedPattern{Variant: i}, scrutT)] {
+			if !seen[patternKey(MatchedPattern{Variant: i}, scrutT, false)] {
 				c.diags.Add(s.Span, "non-exhaustive match on %s: missing variant %q", scrutT, v.Name).WithCode(diag.NonExhaustiveMatch)
 			}
 		}
@@ -532,7 +543,7 @@ func (c *Checker) checkLetElse(sid ast.StmtID, s ast.Stmt) {
 }
 
 // patternKey writes what a pattern matches in a value of type t, the same for any two patterns that match the same.
-func patternKey(m MatchedPattern, t *Type) string {
+func patternKey(m MatchedPattern, t *Type, structuralEq bool) string {
 	switch {
 	case m.Variant >= 0:
 		return t.Variants[m.Variant].Name
@@ -542,6 +553,8 @@ func patternKey(m MatchedPattern, t *Type) string {
 		return strconv.FormatBool(m.Value.Bool)
 	case t == Str:
 		return strconv.Quote(m.Value.Str)
+	case t.Kind == KindStruct:
+		return formatConst(t, m.Value, structuralEq)
 	}
 	return m.Value.Int.String()
 }
