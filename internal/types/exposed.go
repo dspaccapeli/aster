@@ -26,13 +26,21 @@ func (c *Checker) checkExposedDecls() {
 		if sig == nil {
 			return // a duplicate, already reported
 		}
+		d := c.file.Decls[sig.DeclID]
+		for _, tp := range d.TypeParams {
+			for _, b := range tp.Bounds() {
+				if tr := c.checked.Traits[b]; tr != nil && tr.PkgPath == c.pkgPath && !tr.Pub {
+					c.diags.Add(tp.Span, "%s cannot use the private trait %q: other packages see it", what, b).WithCode(diag.NotExported)
+				}
+			}
+		}
 		for _, p := range sig.Params {
 			if !p.IsSelf {
 				c.checkExposed(p.Span, what, p.Type)
 			}
 		}
-		if ret := c.file.Decls[sig.DeclID].ReturnType; ret != ast.NoType {
-			c.checkExposed(c.file.Types[ret].Span, what, sig.Return)
+		if d.ReturnType != ast.NoType {
+			c.checkExposed(c.file.Types[d.ReturnType].Span, what, sig.Return)
 		}
 	}
 	for _, did := range c.file.Top {

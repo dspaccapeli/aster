@@ -7,7 +7,7 @@ import (
 	"aster-lang/internal/driver"
 )
 
-// What a package exports can use only its pub types. Inside, private ones can be used anywhere.
+// What a package exports can use only its pub types and traits. Inside, private ones can be used anywhere.
 func TestPrivateTypesStayInside(t *testing.T) {
 	t.Parallel()
 	code, out := buildAndRun(t, `
@@ -31,10 +31,11 @@ impl Box {
 
 impl Hidden { pub fn twice(self) -> Hidden { return Hidden { n: self.n * 2 } } }
 impl Inner for Box { fn go(self) -> Hidden { return self.inner() } }
+fn twice<T: Inner>(x: T) -> i32 { return x.go().twice().n }
 
 fn main() -> i32 {
     let b = Box { hidden: Hidden { n: 3 }, gen: Gen<Hidden> { x: Hidden { n: 4 } }, id: Option.None, f: |i| i }
-    return b.get() + b.go().twice().n
+    return b.get() + twice(b)
 }
 `)
 	if code != 13 {
@@ -56,13 +57,16 @@ func TestPrivateTypeExposed(t *testing.T) {
 		{"result", `pub fn f() -> Hidden { return Hidden { n: 1 } }`, `pub function "f" cannot use the private type "Hidden"`},
 		{"generic function", `pub fn f<T>(g: Gen<T>) {}`, `pub function "f" cannot use the private type "Gen"`},
 		{"method", "pub struct S { n: i32 }\nimpl S { pub fn m(self) -> Hidden { return Hidden { n: self.n } } }", `pub method "m" of S cannot use the private type "Hidden"`},
+		{"bound of a function", `pub fn f<T: Eq + Inner>(x: T) {}`, `pub function "f" cannot use the private trait "Inner"`},
+		{"bound of a method", "pub struct S { n: i32 }\nimpl S { pub fn m<T: Inner>(self, x: T) {} }", `pub method "m" of S cannot use the private trait "Inner"`},
+		{"bound of a method of a generic type", "pub struct S<T> { x: T }\nimpl<T> S<T> { fn m<U: Inner>(self, x: U) {} }", `generic struct S is pub, so its fields, payloads and method signatures cannot use the private trait "Inner"`},
 		{"trait", `pub trait Tr { fn m(self, h: Hidden) }`, `method "m" of pub trait Tr cannot use the private type "Hidden"`},
 		{"constant", `pub const VALUE = Hidden { n: 1 }`, `pub constant "VALUE" cannot use the private type "Hidden"`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{
-				"app/main.aster": "struct Hidden { n: i32 }\nstruct Gen<T> { x: T }\n" + tc.src + "\nfn main() {}\n",
+				"app/main.aster": "struct Hidden { n: i32 }\nstruct Gen<T> { x: T }\ntrait Inner { fn go(self) -> i32 }\n" + tc.src + "\nfn main() {}\n",
 			})
 			err := driver.CheckProject(root, "app", packageOptions(t))
 			if err == nil || !strings.Contains(err.Error(), tc.want) {

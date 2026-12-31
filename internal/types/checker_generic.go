@@ -584,6 +584,8 @@ func (c *Checker) checkExportable(tm *Template) {
 		}
 		for _, mid := range impl.Methods {
 			m := tm.src.Decls[mid]
+			locals := maps.Clone(locals)
+			checkBounds(m.TypeParams, locals)
 			for _, p := range m.Params {
 				checkType(p.Type, locals)
 			}

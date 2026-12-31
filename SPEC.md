@@ -1065,9 +1065,9 @@ go on on another thread (§10.3).
 - Imports form a **strictly acyclic DAG** (`import "std/io"`). Cyclic imports are a compile error.
 - Every package depends on `std/core`, whose `Option` and `Result` it sees without importing it (§3.2).
 - Items are package-private by default; `pub` exports them.
-- What a package exports can use only its `pub` types: in the `pub` fields of a `pub` struct, the payloads of a `pub` enum, the
-  signatures of `pub` functions and methods and of a `pub` trait's methods, and the type of a `pub const`. To hide what a type is
-  made of, make the type `pub` and its fields private: other packages can then hold and pass its values, but not look inside.
+- What a package exports can use only its `pub` types and traits: in the `pub` fields of a `pub` struct, the payloads of a `pub`
+  enum, the signatures of `pub` functions and methods and of a `pub` trait's methods, and the type of a `pub const`. To hide what
+  a type is made of, make the type `pub` and its fields private: other packages can then hold and pass its values, but not look inside.
 - Compiling a package produces three artifacts in the build cache:
   1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures. A `pub` generic struct or
      enum is written as the source of its declaration and the signatures of its impl blocks, without method bodies. The impls
