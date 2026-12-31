@@ -326,3 +326,21 @@ impl<@linear T: core.Encode> core.Encode for Vec<T> {
         out(core.Event.EndList)
     }
 }
+
+impl<T: core.Decode> core.Decode for Vec<T> {
+    fn decode(sink first: core.Event, next: inout fn() -> Result<core.Event, core.DecodeError>) -> Result<Vec<T>, core.DecodeError> {
+        match first {
+            Event.List(_) => {}
+            _ => return Result.Err(core.unexpected("a list", first))
+        }
+        var items = Vec<T>.new() // the number in List is what the text claims, so it reserves nothing
+        while true {
+            let e = next()?
+            match e {
+                Event.EndList => break
+                _ => items.push(T.decode(sink e, inout next)?)
+            }
+        }
+        return Result.Ok(items)
+    }
+}

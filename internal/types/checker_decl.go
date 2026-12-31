@@ -588,7 +588,12 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 		}
 	}
 
-	if traitInfo != nil && len(d.Methods) == 0 && traitInfo == c.preludeTrait("Encode") && (target.Kind == KindStruct || target.Kind == KindEnum) {
+	if len(d.Methods) == 1 && c.file.Decls[d.Methods[0]].Written {
+		c.asked = append(c.asked, &asked{traitInfo, target, d.Span})
+	}
+	// An imported generic type may ask for Decode, which its package wrote.
+	asks := traitInfo == c.preludeTrait("Encode") || traitInfo == c.preludeTrait("Decode") && c.home != nil
+	if traitInfo != nil && len(d.Methods) == 0 && asks && (target.Kind == KindStruct || target.Kind == KindEnum) {
 		c.askForImpl(d.Span, traitInfo, target, gi)
 		return
 	}
@@ -615,7 +620,7 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 			PkgPath: c.pkgPath,
 			Trait:   traitInfo,
 			Target:  target,
-			Methods: implMethods,
+			methods: implMethods,
 			Span:    d.Span,
 		})
 	}

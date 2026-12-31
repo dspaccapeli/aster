@@ -632,7 +632,7 @@ func (cf *CheckedFile) constStructuralEq(t *Type, seen map[*Type]bool) bool {
 		return false
 	}
 	if !impl.Synthesized {
-		method := impl.Methods["eq"]
+		method := cf.Methods(impl)["eq"]
 		if method == nil || method.Generic == nil || method.Generic.DeclID != ast.NoDecl {
 			return false
 		}

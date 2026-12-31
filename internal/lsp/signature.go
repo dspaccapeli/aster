@@ -182,7 +182,7 @@ func findMethodOnType(cf *types.CheckedFile, t *types.Type, name string) *types.
 		if impl.Target != t {
 			continue
 		}
-		for _, m := range impl.Methods {
+		for _, m := range cf.Methods(impl) {
 			if m.Name == name {
 				return m
 			}

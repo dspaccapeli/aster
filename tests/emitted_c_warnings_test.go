@@ -18,12 +18,14 @@ import "std/vec"
 
 pub struct Empty {}
 impl core.Encode for Empty {}
+impl core.Decode for Empty {}
 
 pub struct Pair<T> {
     pub a: T,
     pub b: T,
 }
 impl<T: core.Encode> core.Encode for Pair<T> {}
+impl<T: core.Decode> core.Decode for Pair<T> {}
 
 pub enum Shape {
     Dot,
@@ -31,6 +33,7 @@ pub enum Shape {
     Named(str),
 }
 impl core.Encode for Shape {}
+impl core.Decode for Shape {}
 
 pub struct Boxed<T> {
     pub item: T,
@@ -154,6 +157,7 @@ struct Config {
     empty: lib.Empty,
 }
 impl core.Encode for Config {}
+impl core.Decode for Config {}
 
 @copy
 struct Key {
@@ -190,6 +194,7 @@ enum Tree<T> {
     Of(T),
 }
 impl<T: core.Encode> core.Encode for Tree<T> {}
+impl<T: core.Decode> core.Decode for Tree<T> {}
 
 fn concrete_try_opt(x: Option<i32>) -> Option<i32> {
     let v = x?

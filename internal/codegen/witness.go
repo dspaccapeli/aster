@@ -188,7 +188,7 @@ func (e *Emitter) emitWitnessTable(impl *types.TraitImpl) {
 	thunkKind := symbolKind("TH", types.HasLocalType(t))
 	trsym := traitSym(e.pkgName, impl.Trait.PkgPath, impl.Trait.Name)
 	for _, tm := range impl.Trait.Methods {
-		sig := impl.Methods[tm.Name]
+		sig := e.checked.Methods(impl)[tm.Name]
 		thunkName := mangleTraitMember(e.pkgName, tsym, trsym, tm.Name, thunkKind)
 		var callArgs []string
 		for i, p := range tm.Params {
@@ -268,7 +268,7 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 	}
 	var ctx []string
 	kinds := "" // a 't' for each descriptor in ctx, a 'w' for each witness table
-	for _, m := range impl.Methods {
+	for _, m := range e.checked.Methods(impl) {
 		ctx = e.hiddenArgs(m.Generic.TypeParams, m.TypeArgs)
 		for _, tp := range m.Generic.TypeParams {
 			kinds += "t" + strings.Repeat("w", len(tp.Bounds))
@@ -281,7 +281,7 @@ func (e *Emitter) localWitness(impl *types.TraitImpl) string {
 	n := len(e.descs.names)
 	fields := []string{fmt.Sprintf(".ctx = &_gi%d", n)}
 	for _, m := range impl.Trait.Methods {
-		g := impl.Methods[m.Name].Generic
+		g := e.checked.Methods(impl)[m.Name].Generic
 		fields = append(fields, fmt.Sprintf(".m_%s = %s", m.Name, e.adapter(impl.Trait, m, g)))
 	}
 	wt := e.witnessType(impl.Trait)

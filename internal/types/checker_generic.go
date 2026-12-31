@@ -424,6 +424,7 @@ func (c *Checker) addInstanceMethods(tm *Template, inst *Type) {
 func (c *Checker) try(f func()) bool {
 	cf := c.checked
 	types, impls, diagMark, errs := len(cf.TypeOrder), len(cf.TraitImplOrder), len(c.diags.Diags), c.diags.ErrorCount()
+	undo := len(cf.undo)
 	f()
 	if c.diags.ErrorCount() == errs {
 		return true
@@ -436,6 +437,10 @@ func (c *Checker) try(f func()) bool {
 	maps.DeleteFunc(cf.NamedTypes, func(_ string, t *Type) bool { return gone[t] })
 	maps.DeleteFunc(cf.TraitImpls, func(_ TraitImplKey, impl *TraitImpl) bool { return gone[impl.Target] })
 	cf.TypeOrder, cf.TraitImplOrder = cf.TypeOrder[:types], cf.TraitImplOrder[:impls]
+	for _, f := range cf.undo[undo:] {
+		f() // they may mention what is gone
+	}
+	cf.undo = cf.undo[:undo]
 	return false
 }
 
@@ -461,35 +466,51 @@ func (c *Checker) flushIfSettled() {
 	if !c.boundsReady || c.resolvingInst > 0 || c.registering > 0 || len(c.deciding) > 0 {
 		return
 	}
-	for len(c.boundedImpls) > 0 {
-		f := c.boundedImpls[0]
-		c.boundedImpls = c.boundedImpls[1:]
-		f()
+	outermost := !c.flushing // otherwise the impl that is being added may be one of the unfilled
+	c.flushing = true
+	for len(c.boundedImpls) > 0 || outermost && len(c.unfilled) > 0 {
+		if len(c.boundedImpls) > 0 {
+			f := c.boundedImpls[0]
+			c.boundedImpls = c.boundedImpls[1:]
+			f()
+			continue
+		}
+		key := c.unfilled[0]
+		c.unfilled = c.unfilled[1:]
+		if impl := c.checked.TraitImpls[key]; impl != nil {
+			c.checked.Methods(impl)
+		}
+	}
+	if outermost {
+		c.flushing = false
 	}
 }
 
 // addInstanceImpl adds the methods of gi to inst, whose arguments bind gi's type parameters as bindings says.
 func (c *Checker) addInstanceImpl(gi *GenericImpl, inst *Type, bindings []*Type) {
-	methods := make(map[string]*FnSig)
-	for _, g := range gi.Methods {
-		s := c.instanceSig(g, inst, bindings)
-		switch {
-		case gi.Drop:
-			inst.HasDrop, inst.DropFn = true, s
-		case gi.Trait != nil:
-			methods[g.Name] = s
-		default:
-			inst.Methods[g.Name] = s
-		}
-	}
 	if gi.Trait == nil {
+		for _, g := range gi.Methods {
+			s := c.instanceSig(g, inst, bindings)
+			if gi.Drop {
+				inst.HasDrop, inst.DropFn = true, s
+			} else {
+				inst.Methods[g.Name] = s
+			}
+		}
 		return
+	}
+	fill := func() map[string]*FnSig {
+		methods := make(map[string]*FnSig)
+		for _, g := range gi.Methods {
+			methods[g.Name] = c.instanceSig(g, inst, bindings)
+		}
+		return methods
 	}
 	key := implKey(gi.Trait, inst)
 	if c.checked.TraitImpls[key] != nil {
 		return
 	}
-	c.checked.addImpl(key, &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, Methods: methods, Span: gi.Span, IsBuiltin: inst.Kind == KindArray})
+	c.checked.addImpl(key, &TraitImpl{PkgPath: c.pkgPath, Trait: gi.Trait, Target: inst, fill: fill, Span: gi.Span, IsBuiltin: inst.Kind == KindArray})
 }
 
 // instanceSig is generic method g as a method of inst: its signature with the arguments substituted.
@@ -687,7 +708,7 @@ func (c *Checker) lookupTrait(name string) *TraitInfo {
 
 func (c *Checker) lookupFn(name string) (*FnSig, bool) {
 	if c.home != nil {
-		sig, ok := c.home.fns[name]
+		sig, ok := c.importedFn(c.home, name)
 		return sig, ok
 	}
 	if v, _, ok := c.resolveLocal(name); ok {
@@ -834,7 +855,7 @@ func (c *Checker) hasStaticMethod(t *Type, name string) bool {
 		return !sig.HasSelf()
 	}
 	for _, impl := range c.checked.implsOf[t] {
-		if sig := impl.Methods[name]; sig != nil && !sig.HasSelf() {
+		if sig := c.checked.Methods(impl)[name]; sig != nil && !sig.HasSelf() {
 			return true
 		}
 	}

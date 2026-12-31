@@ -33,6 +33,11 @@ Some names you might expect to find here are built into the compiler instead:
 | `trait Display { fn write(self, inout b: Builder) }` | Text for people to read. Implemented here for the number types, `bool`, `str`, `unit`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`, `Err(e)`). A struct or enum has it when everything it holds does (`Point { x: 1, y: 2 }`), or implements `core.Display` itself |
 | `trait Encode { fn encode(self, out: inout fn(sink Event)) }` | What a value is made of, for libraries that write it in a format of their own (SPEC §6.1). `impl core.Encode for T {}` has the compiler write the method. Implemented for the number types, `bool`, `str`, `Option`, `Result`, `vec.Vec`, `map.Map` with `str` keys and `json.Value` |
 | `enum Event { Begin(str), Field(str), End, List(usize), EndList, None, Bool(bool), Int(i64), Uint(u64), Float(f64), Text(str) }` | What `encode` tells, in order |
+| `trait Decode { fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> }` | Makes a value from what `encode` tells (SPEC §6.1). `impl core.Decode for T {}` has the compiler write the method. The types of `std` with `Encode` have it |
+| `DecodeError` | `message`: why the value could not be read |
+| `Fields` | For a `decode` written by hand: `Fields.begin(sink first, of)`, then `next(next)` for the name of each field, `read(inout place, next)` or `skip(next)` for its value, `need(found, name)` for each that cannot be left out, and `end()?`, which gives the first error |
+| `read_variant(sink first, name, next)`, `read_payload(inout place, next)`, `unknown_variant(v, of)` | The same for an enum: which variant it is, its payload, and the error if there is no such variant |
+| `read_into(inout place, next)`, `skip_value(next)`, `unexpected(want, found)` | Read any value into an `Option`, or skip it; the error for a value that begins with the wrong event |
 | `to_str<T: Display>(v: T) -> str` | The text that `v` prints as |
 | `I8_MIN`, `I8_MAX`, …, `U64_MAX`, `ISIZE_MIN`, `ISIZE_MAX`, `USIZE_MAX` | Integer type bounds (`I8_MIN`/`MAX`, `I16_MIN`/`MAX`, `I32_MIN`/`MAX`, `I64_MIN`/`MAX`, `U8_MAX`, `U16_MAX`, `U32_MAX`, `U64_MAX`, `ISIZE_MIN`/`MAX`, `USIZE_MAX`) |
 | `Builder` | Puts text together, like Go's `strings.Builder` (below) |
@@ -334,7 +339,9 @@ io.println(doc)
 
 struct Point { x: i32, y: i32 }
 impl core.Encode for Point {}
+impl core.Decode for Point {}
 io.println(json.encode(Point { x: 1, y: 2 }))   // {"x":1,"y":2}
+let p = json.Decoder<Point>.decode("{\"x\":1,\"y\":2}")?
 ```
 
 | Item | Description |
@@ -343,6 +350,7 @@ io.println(json.encode(Point { x: 1, y: 2 }))   // {"x":1,"y":2}
 | `parse(s) -> Result<Value, Error>` | Reads one value. If an object has a name twice, the last one counts. Arrays and objects can be 128 deep |
 | `io.println(v)`, `core.to_str(v)` | The text for programs, without spaces. A `Float` that is infinite or NaN, which JSON does not have, becomes `null` |
 | `encode<T: core.Encode>(v: T) -> str` | The JSON of a value of any type with `core.Encode`: a struct is an object, a `Vec` an array, `None` is `null`, and a variant is `"Dot"` or `{"Circle":3}` |
+| `Decoder<T>.decode(s) -> Result<T, Error>` | Reads one value of a type with `core.Decode`, as strictly as `parse`. Members may be in any order, and those that `T` does not have are skipped |
 | `pretty(v) -> str` | The text for people, with two spaces per level |
 | `v[name]` | The member `name` of an object, to read or change. Panics if there is none; `v[name] = x` does not add one |
 | `get(name) -> Option<Value>` | A copy of the member, or `None` |

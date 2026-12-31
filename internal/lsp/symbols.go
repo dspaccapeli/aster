@@ -122,6 +122,9 @@ func declToDocumentSymbol(res *driver.AnalysisResult, d ast.Decl, rng Range) Doc
 		var children []DocumentSymbol
 		for _, mid := range d.Methods {
 			m := res.AST.Decls[mid]
+			if m.Written {
+				continue
+			}
 			_, mr := spanToLocation(fs, m.Span)
 			_, msel := spanToLocation(fs, semantic.IdentSpan(fs, m.Span, m.Name))
 			children = append(children, DocumentSymbol{

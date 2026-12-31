@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"aster-lang/internal/types"
@@ -23,7 +24,7 @@ func (e *Emitter) eachSynthesized(f func(impl *types.TraitImpl, sig *types.FnSig
 	for _, impl := range e.checked.TraitImplOrder {
 		if impl.Synthesized && !impl.Imported {
 			for _, tm := range impl.Trait.Methods {
-				f(impl, impl.Methods[tm.Name])
+				f(impl, e.checked.Methods(impl)[tm.Name])
 			}
 		}
 	}
@@ -33,6 +34,11 @@ func (e *Emitter) eachSynthesized(f func(impl *types.TraitImpl, sig *types.FnSig
 // primitive type are in every package that uses them.
 func private(impl *types.TraitImpl) bool {
 	return impl.IsBuiltin || !impl.Target.Pub
+}
+
+// implMethod is the method called name of t's impl of the trait with this key.
+func (e *Emitter) implMethod(trait string, t *types.Type, name string) *types.FnSig {
+	return e.checked.Methods(e.checked.LookupTraitImpl(trait, t))[name]
 }
 
 func (e *Emitter) emitSynthesizedMethod(impl *types.TraitImpl, sig *types.FnSig, linkage string) {
@@ -55,6 +61,8 @@ func (e *Emitter) emitSynthesizedMethod(impl *types.TraitImpl, sig *types.FnSig,
 		e.emitSynthHash(impl.Target)
 	case "Encode":
 		e.emitSynthEncode(impl, sig)
+	case "Decode":
+		e.emitArrayDecode(impl.Target, sig, false)
 	}
 	e.indent--
 	e.line("}")
@@ -281,13 +289,13 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 		e.line("return aster_str_eq(%s, %s);", a, b)
 	case types.KindArray:
 		e.emitArrayEq(t, func() string {
-			eqSig := e.checked.LookupTraitImpl("Eq", t.Elem).Methods["eq"]
+			eqSig := e.implMethod("Eq", t.Elem, "eq")
 			return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(eqSig), e.concreteElemArg(a, t.Elem), e.concreteElemArg(b, t.Elem))
 		})
 	case types.KindStruct, types.KindEnum:
 		e.emitEqBody(t, fmt.Sprintf("(%s).tag", a), fmt.Sprintf("(%s).tag", b), func(i int) string {
 			pt, member := partOf(t, i)
-			eqSig := e.checked.LookupTraitImpl("Eq", pt).Methods["eq"]
+			eqSig := e.implMethod("Eq", pt, "eq")
 			return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(eqSig), e.concretePartArg(a, pt, member), e.concretePartArg(b, pt, member))
 		})
 	default:
@@ -300,7 +308,7 @@ func (e *Emitter) cloneCall(t *types.Type, arg string) string {
 	if t == types.Unit {
 		return "0" // its clone returns nothing in C
 	}
-	return fmt.Sprintf("%s(%s)", e.fnCSymbol(e.checked.LookupTraitImpl("Clone", t).Methods["clone"]), arg)
+	return fmt.Sprintf("%s(%s)", e.fnCSymbol(e.implMethod("Clone", t, "clone")), arg)
 }
 
 func (e *Emitter) emitSynthClone(t *types.Type) {
@@ -341,7 +349,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 	case types.KindArray:
 		e.line("uint64_t h = aster_hash_u64(%d);", t.ArrayLen)
 		if t.ArrayLen > 0 {
-			hSig := e.checked.LookupTraitImpl("Hash", t.Elem).Methods["hash"]
+			hSig := e.implMethod("Hash", t.Elem, "hash")
 			e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
 			e.indent++
 			e.line("h = aster_hash_mix(h, %s(%s));", e.fnCSymbol(hSig), e.concreteElemArg(a, t.Elem))
@@ -352,7 +360,7 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 	case types.KindStruct, types.KindEnum:
 		e.emitHashBody(t, fmt.Sprintf("(%s).tag", a), func(i int) string {
 			pt, member := partOf(t, i)
-			hSig := e.checked.LookupTraitImpl("Hash", pt).Methods["hash"]
+			hSig := e.implMethod("Hash", pt, "hash")
 			return fmt.Sprintf("%s(%s)", e.fnCSymbol(hSig), e.concretePartArg(a, pt, member))
 		})
 	default:
@@ -373,7 +381,7 @@ func (e *Emitter) newDisplayWriter(tr *types.TraitInfo, sig *types.FnSig) *displ
 	name := tr.Methods[0].Name
 	return &displayWriter{
 		e:       e,
-		pushStr: e.fnCSymbol(e.checked.LookupTraitImpl(tr.Key(), types.Str).Methods[name]),
+		pushStr: e.fnCSymbol(e.implMethod(tr.Key(), types.Str, name)),
 		builder: mangleLocal(sig.Params[1].Name),
 	}
 }
@@ -464,20 +472,49 @@ func (e *Emitter) emitArrayEncode(sig *types.FnSig, t *types.Type, encodeElem fu
 	e.line("%s;", closureCallExpr(out, []string{"void*"}, []string{evEnd}))
 }
 
+// emitArrayDecode writes the body of sig, the core.Decode.decode of array t: core.read_array reads the elements into the
+// result. In generic code the result is at out_ret, if generic. The Decode of other types is written as Aster code
+// (types/decode.go).
+func (e *Emitter) emitArrayDecode(t *types.Type, sig *types.FnSig, generic bool) {
+	read, ret, elem := e.checked.ReadArray, sig.Return, []*types.Type{t.Elem}
+	var items, place string
+	if generic {
+		place = fmt.Sprintf("((uint8_t*)out_ret + %s)", payloadOffset(e.typeInfoExpr(ret)))
+		items = place
+	} else {
+		e.line("%s _r;", e.cType(ret, false))
+		items = fmt.Sprintf("&_r.%s", mangleField("Ok"))
+		place = fmt.Sprintf("&_r.%s", mangleField("Err"))
+	}
+	args := e.hiddenArgs(read.TypeParams, elem)
+	args = append(args, fmt.Sprintf("(%s)%s", e.cParamType(read.Params[0], false), items), strconv.FormatInt(t.ArrayLen, 10))
+	for _, p := range sig.Params {
+		args = append(args, mangleLocal(p.Name))
+	}
+	e.line("%s _e = %s(%s);", e.cType(read.Return, false), e.genericFn(read, elem), strings.Join(args, ", "))
+	e.line("if (_e.tag == 1) memcpy(%s, &_e.%s, sizeof(_e.%s));", place, mangleField("Err"), mangleField("Err"))
+	if generic {
+		e.line("*(uint32_t*)out_ret = _e.tag;")
+		return
+	}
+	e.line("_r.tag = _e.tag;")
+	e.line("return _r;")
+}
+
 func (e *Emitter) emitSynthDisplay(impl *types.TraitImpl, sig *types.FnSig) {
 	t := impl.Target
 	a := e.synthValAccess("self", t)
 	w := e.newDisplayWriter(impl.Trait, sig)
 	if t.Kind == types.KindArray {
 		e.emitArrayDisplay(t, w, func() string {
-			write := e.checked.LookupTraitImpl(impl.Trait.Key(), t.Elem).Methods[sig.Name]
+			write := e.implMethod(impl.Trait.Key(), t.Elem, sig.Name)
 			return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(write), e.concreteElemArg(a, t.Elem), w.builder)
 		})
 		return
 	}
 	w.value(t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int) string {
 		pt, member := partOf(t, i)
-		write := e.checked.LookupTraitImpl(impl.Trait.Key(), pt).Methods[sig.Name]
+		write := e.implMethod(impl.Trait.Key(), pt, sig.Name)
 		return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(write), e.concretePartArg(a, pt, member), w.builder)
 	})
 }
@@ -487,14 +524,14 @@ func (e *Emitter) emitSynthEncode(impl *types.TraitImpl, sig *types.FnSig) {
 	a := e.synthValAccess("self", t)
 	if t.Kind == types.KindArray {
 		e.emitArrayEncode(sig, t, func(out string) string {
-			enc := e.checked.LookupTraitImpl(impl.Trait.Key(), t.Elem).Methods[sig.Name]
+			enc := e.implMethod(impl.Trait.Key(), t.Elem, sig.Name)
 			return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(enc), e.concreteElemArg(a, t.Elem), out)
 		})
 		return
 	}
 	e.encodeValue(sig, t, t.Name, fmt.Sprintf("(%s).tag", a), func(i int, out string) string {
 		pt, member := partOf(t, i)
-		encode := e.checked.LookupTraitImpl(impl.Trait.Key(), pt).Methods[sig.Name]
+		encode := e.implMethod(impl.Trait.Key(), pt, sig.Name)
 		return fmt.Sprintf("%s(%s, %s)", e.fnCSymbol(encode), e.concretePartArg(a, pt, member), out)
 	})
 }
@@ -638,6 +675,8 @@ func (e *Emitter) inferredBody(gi *types.GenericImpl, g *types.FnSig) {
 			e.emitArrayEncode(g, t, func(out string) string {
 				return call(t.Elem, "(const uint8_t*)"+self+offset, out)
 			})
+		case "Decode":
+			e.emitArrayDecode(t, g, true)
 		case "Display":
 			w := e.newDisplayWriter(tr, g)
 			e.emitArrayDisplay(t, w, func() string {

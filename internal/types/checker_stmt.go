@@ -68,7 +68,11 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 	if len(sig.TypeParams) > 0 {
 		c.typeParams = make(map[string]*Type, len(sig.TypeParams))
 		for _, tp := range sig.TypeParams {
-			c.typeParams[tp.Name] = tp
+			name := tp.Name
+			if d.Written {
+				name = writtenParam + name
+			}
+			c.typeParams[name] = tp
 		}
 	}
 	c.pushScope()
@@ -448,7 +452,7 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 			c.diags.Add(c.file.Exprs[s.Expr].Span, "match on %s requires Eq: type does not implement Eq%s", scrutT, because(why)).WithCode(diag.NotImplemented)
 			return
 		}
-		c.checked.MatchEq[sid] = impl.Methods["eq"]
+		c.checked.MatchEq[sid] = c.checked.Methods(impl)["eq"]
 	} else if scrutT.Kind != KindEnum && scrutT != Unit && scrutT != Bool && scrutT != Str && !scrutT.IsInt() {
 		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, structs with Eq, integers, bool, str and unit, not %s; use if and ==", scrutT)
 		return
@@ -631,7 +635,7 @@ func (c *Checker) checkPattern(pat ast.Pattern, t *Type) (m MatchedPattern, ok b
 			ok := q[len(q)-1] == t.BaseName || q[len(q)-1] == t.Name
 			if len(q) == 2 && ok {
 				ip, isPkg := c.lookupImport(q[0])
-				ok = isPkg && ip.path == t.PkgPath
+				ok = isPkg && ip.path == t.DeclaringPkg()
 			}
 			if !ok {
 				c.diags.Add(pat.Span, "pattern enum %q does not match scrutinee type %s", strings.Join(q, "."), t).WithCode(diag.TypeMismatch)

@@ -167,6 +167,9 @@ func discoverFile(srcPath string, opts Options) ([]*pkg.Package, *pkg.Manifest, 
 
 // discover finds the packages that the entry package in entryDir needs, with the manifest of its project.
 func discover(entryDir string, opts Options, dopts pkg.DiscoverOptions) ([]*pkg.Package, *pkg.Manifest, string, error) {
+	if dir, err := filepath.Abs(entryDir); err == nil && stdImportPath(dopts.StdDir, dir) == pkg.Prelude {
+		dopts.EntryPkg = pkg.Prelude // under another name it would hide the Option that `?` is for behind one of its own
+	}
 	manifest, lockfile, err := loadManifestAndLock(entryDir)
 	if err != nil {
 		return nil, nil, "", diag.WithCode(diag.Manifest, err)

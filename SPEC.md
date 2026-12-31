@@ -229,7 +229,7 @@ const assert(
 ### 3.2 Built-in Compound Types
 - **`[T; N]`**: Value-type fixed-size array of `N` inline elements of type `T`, where `N` is a compile-time constant `usize` expression (`N >= 0`, including `const` identifiers and constant arithmetic; there are no const generics).
   - Stored inline by value (lowers in C11 to `struct { T data[N]; }`, or `struct { uint8_t _empty; }` when `N == 0`). Can be stored in structs, enums, `Option`, `Result`, returned from functions, and passed to generic functions.
-  - `@copy` when `T` is `@copy`; `Sendable` when `T` is `Sendable`; structural `Eq`, `Hash`, `Clone`, `core.Display` (formatted as `[e0, e1, ...]`), and `core.Encode` (encoded as `Event.List(N)` ... `Event.EndList`) when `T` implements them.
+  - `@copy` when `T` is `@copy`; `Sendable` when `T` is `Sendable`; structural `Eq`, `Hash`, `Clone`, `core.Display` (formatted as `[e0, e1, ...]`), `core.Encode` (encoded as `Event.List(N)` ... `Event.EndList`) and `core.Decode` (from a list of exactly `N`) when `T` implements them.
   - When `!T.CopyOnUse()`, elements are dropped deterministically in reverse order when the array is dropped. Partial moves out of array elements (`arr[i]`) are forbidden.
   - Construction: repeat literal `[val; N]` (requires `T` to be `@copy` or `str` when `N > 1`; any `T` is allowed when `N <= 1`), or array literal `[e1, e2, ...]` when the expected type is `[T; N]` with matching length `N` (standalone `[e1, e2, ...]` without `[T; N]` expected type remains a borrowed `Slice<T>`).
   - Operations: `.len() -> usize`, `.as_slice() -> Slice<T>` (borrowed view, writable when the array is mutable), bounds-checked `arr[i]` indexing (read/write), `arr[a..b]` sub-slicing returning `Slice<T>`, and `for x in arr` iteration.
@@ -1056,8 +1056,34 @@ io.println(json.encode(Conf { host: "a", port: 80 }))   // {"host":"a","port":80
 - It is an impl like one with a method, so a type may lead back to itself or have an `impl Drop`. A generic type says what it
   needs: `impl<T: core.Encode> core.Encode for Pair<T> {}`.
 - To leave out a field or to give it another name, write the method. `self.host.encode(inout out)` encodes a part.
-- An impl without methods means this for `core.Encode` only. For any other trait it is an error, unless the trait has none.
-- Only writing has a trait. JSON is read as a `json.Value`.
+- An impl without methods means this for `core.Encode` and `core.Decode` only. For any other trait it is an error, unless the trait has none.
+
+**`Decode`** (in `std/core`) is the way back: it makes a value from the events that `Encode` tells, so `json.Decoder<Conf>.decode(text)`
+reads what `json.encode` writes. It is asked for in the same way, and the compiler writes the method from the same fields, so the two
+agree after one is added or renamed:
+
+```sway
+trait Decode {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError>
+}
+
+struct Conf { host: str, port: u16 = 80, proxy: Option<str> }
+impl core.Decode for Conf {}
+
+let c = json.Decoder<Conf>.decode("{\"host\":\"a\"}")?   // Conf { host: a, port: 80, proxy: None }
+```
+
+- `first` is the first event of the value, and each call of `next` gives one more. `decode` takes all events of its value and none after them.
+- **Fields may be in any order.** A field that the type does not have is skipped, and if one is there twice, the last counts. One that is
+  missing is its default if it has one (§3.3), `None` if its type is written as an `Option`, and otherwise an error.
+- **Values have to fit.** An integer out of range is an error, and so is a number with a fraction for an integer. A float takes an integer too.
+  An array `[T; N]` needs a list of exactly `N`.
+- A format may leave out what its text does not say: the name in `Begin` may be empty and the number in `List` may be 0.
+- After an error, the parts that were read are dropped. So a `@linear` type cannot have the compiler write its `Decode`.
+- Everything that the type holds needs `Decode`; the types of `std` with `Encode` have it. A generic type says what it needs:
+  `impl<T: core.Decode> core.Decode for Pair<T> {}`.
+- It fills private fields, and does not call a function of the type that checks them. A type with rules for its values writes the method,
+  with `core.Fields` or `core.read_variant`, as `std/core/decode.aster` shows.
 
 **`Ord`** (`fn cmp(self, other: Self) -> i32`, in `std/core`) is the order of a type's values, and what `<`, `<=`, `>` and `>=`
 call: `a < b` is `a.cmp(b) < 0`, and so on. Nothing has it by itself, since fields do not say which of them comes first:
@@ -1084,8 +1110,8 @@ fn less<T: core.Ord>(a: T, b: T) -> bool { return a < b }
 - **Integers, `bool` and `str` have it; floats do not**, because `NaN` has no place in an order. The operators compare numbers
   directly, without `cmp`, so floats still have all four, but not in generic code that asks for `core.Ord`.
 
-> **Implementation note:** `Drop`, `Eq`, `Clone`, `Hash` and `Sendable` are known to the compiler. `Display`, `Encode` and `Ord`
-> are ordinary traits in `std/core`; the compiler writes the impls of `Display`, and those of `Encode` that have no methods, and calls `Ord` for the ordering operators.
+> **Implementation note:** `Drop`, `Eq`, `Clone`, `Hash` and `Sendable` are known to the compiler. `Display`, `Encode`, `Decode` and `Ord`
+> are ordinary traits in `std/core`; the compiler writes the impls of `Display`, and those of `Encode` and `Decode` that have no methods, and calls `Ord` for the ordering operators.
 
 **`Hash`** (`fn hash(self) -> u64`) is what `Map` keys need, with `Eq`. Integers, `bool`, `str` and `unit` have it; floats do not, because
 `NaN` is not equal to itself. Hashes depend on a random seed chosen when the program starts, so that someone who picks a
@@ -1549,7 +1575,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 
 | Package | Contents |
 | :--- | :--- |
-| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `to_str`, `Encode`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
+| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `to_str`, `Encode`, `Decode`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
 | `std/text` | Searching, trimming, splitting, joining, replacing and `format` over `str`; number parsing |
 | `std/io` | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line`; the `Reader` and `Writer` traits |
 | `std/mem` | `unsafe fn` allocation wrappers over `Ptr<unit>` and `Buffer`, an owned, bounds-checked byte buffer |
@@ -1560,7 +1586,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 | `std/time` | `Instant`, `SystemTime`, `Duration`, `sleep` |
 | `std/os` | Arguments, environment, working directory, exit; running other programs with `Command`, also in the background |
 | `std/fs` | Files, directories, links, temporary files, and paths |
-| `std/json` | `Value`, `parse` and `pretty`: reading and writing JSON; `encode`, for any type with `core.Encode` |
+| `std/json` | `Value`, `parse` and `pretty`: reading and writing JSON; `encode`, for any type with `core.Encode`, and `Decoder`, for any with `core.Decode` |
 | `std/sha256` | SHA-256 of a text, at once or in parts |
 | `std/test` | Test assertion helpers (`assert`, `eq`, `ne`, `fail`) and property tests (`check`) for `aster test` |
 

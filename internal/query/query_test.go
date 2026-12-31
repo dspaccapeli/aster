@@ -380,3 +380,16 @@ func TestExportsScopedInTreeDependency(t *testing.T) {
 	}
 	equal(t, "directory exports", names(exported), []string{"dep.greeting"})
 }
+
+// The method that the compiler writes for an impl names the fields of the type, but is not in the text.
+func TestWrittenMethodIsNotShown(t *testing.T) {
+	ix, root := checked(t, map[string]string{"app/main.aster": `import "std/core"
+struct Conf { host: str }
+impl core.Decode for Conf {}
+fn main() { _ = Conf { host: "a" }.host }
+`})
+	equal(t, "host", references(t, ix, root, "Conf.host"), []string{"app/main.aster:4:24", "app/main.aster:4:36"})
+	if found, _ := ix.Symbols("Conf.decode"); found != nil {
+		t.Errorf("found %q", names(found))
+	}
+}

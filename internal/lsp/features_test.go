@@ -255,6 +255,51 @@ func TestDocumentSymbolsHierarchy(t *testing.T) {
 	}
 }
 
+// The method that the compiler writes for an impl names the fields of the type, but is not in the text.
+func TestWrittenMethodIsNotShown(t *testing.T) {
+	c := startTestServer(t)
+	defer c.shutdownAndExit()
+	c.initialize()
+
+	uri := pathToURI(filepath.Join(t.TempDir(), "conf.aster"))
+	c.sendNotification("textDocument/didOpen", DidOpenTextDocumentParams{
+		TextDocument: TextDocumentItem{URI: uri, LanguageID: "aster", Version: 1, Text: `import "std/core"
+struct Conf { host: str, port: u16 = 80 }
+impl core.Decode for Conf {}
+fn show(c: Conf) -> str { return c.host }
+`},
+	})
+	if d := c.readDiagnostics(); len(d.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", d.Diagnostics)
+	}
+
+	c.sendRequest("textDocument/documentSymbol", DocumentSymbolParams{TextDocument: TextDocumentIdentifier{URI: uri}})
+	_, _, raw, rpcErr := c.readResponse()
+	var syms []DocumentSymbol
+	if err := json.Unmarshal(raw, &syms); rpcErr != nil || err != nil {
+		t.Fatalf("documentSymbol: %+v, %v", rpcErr, err)
+	}
+	if len(syms) != 3 || len(syms[1].Children) != 0 {
+		t.Errorf("want an impl without methods, got %+v", syms)
+	}
+
+	c.sendRequest("textDocument/rename", RenameParams{
+		TextDocument: TextDocumentIdentifier{URI: uri},
+		Position:     Position{Line: 3, Character: 36},
+		NewName:      "address",
+	})
+	_, _, raw, rpcErr = c.readResponse()
+	var edit WorkspaceEdit
+	if err := json.Unmarshal(raw, &edit); rpcErr != nil || err != nil {
+		t.Fatalf("rename: %+v, %v", rpcErr, err)
+	}
+	for _, e := range edit.Changes[uri] {
+		if e.Range.Start.Line == 2 {
+			t.Errorf("rename changes the impl: %+v", e)
+		}
+	}
+}
+
 func TestReferencesAndRename(t *testing.T) {
 	c := startTestServer(t)
 	defer c.shutdownAndExit()

@@ -215,7 +215,7 @@ func completeTypeStatic(cf *types.CheckedFile, t *types.Type) []CompletionItem {
 		if impl.Target != t {
 			continue
 		}
-		for _, m := range impl.Methods {
+		for _, m := range cf.Methods(impl) {
 			if !m.HasSelf() && !seen[m.Name] {
 				seen[m.Name] = true
 				items = append(items, CompletionItem{Label: m.Name, Kind: CompletionKindMethod, Detail: semantic.FormatFn(m)})
@@ -263,7 +263,7 @@ func completeTypeMembers(cf *types.CheckedFile, t *types.Type) []CompletionItem 
 		if impl.Target != t {
 			continue
 		}
-		for _, m := range impl.Methods {
+		for _, m := range cf.Methods(impl) {
 			if len(m.Params) > 0 && m.Params[0].IsSelf {
 				items = append(items, CompletionItem{
 					Label:  m.Name,

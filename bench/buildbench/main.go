@@ -9,6 +9,7 @@
 //	go run ./bench/buildbench -closures                 # functions that use every kind of callable
 //	go run ./bench/buildbench -types 60                 # packages of 60 structs and enums that only store data
 //	go run ./bench/buildbench -types 60 -encode         # the same, each with an impl core.Encode for the compiler to write
+//	go run ./bench/buildbench -types 60 -decode         # the same with core.Decode
 //	go run ./bench/buildbench -types 60 -traits         # the same, each compared, hashed, cloned and printed
 //	go run ./bench/buildbench -project examples/parallel_workers -entry app
 //	go run ./bench/buildbench -pkgs 20 -fns 150 -against  # the same project in Go and Rust too, with their own build commands
@@ -57,6 +58,7 @@ func main() {
 	nTypes := flag.Int("types", 0, "synthetic project: instead of functions, structs and enums per package")
 	traits := flag.Bool("traits", false, "with -types: compare, hash, clone and print each type")
 	encode := flag.Bool("encode", false, "with -types: ask for core.Encode for each type, without using it")
+	decode := flag.Bool("decode", false, "with -types: ask for core.Decode for each type, without using it")
 	derive := flag.Bool("derive", false, "with -types -traits: write @derive and debug_print(), for a compiler up to b599657")
 	project := flag.String("project", "", "benchmark this project directory instead of a synthetic one")
 	entry := flag.String("entry", "app", "with -project: the entry package (a directory of the project)")
@@ -93,7 +95,7 @@ func main() {
 		lines := 0
 		switch {
 		case *nTypes > 0:
-			lines = writeTypes(root, *nPkgs, *nTypes, *traits, *derive, *encode)
+			lines = writeTypes(root, *nPkgs, *nTypes, *traits, *derive, asked(*encode, *decode))
 		case *closures:
 			lines = writeClosures(root, *nPkgs, *nFns)
 		default:
@@ -348,11 +350,23 @@ func writeSource(path, text string) {
 	check(os.WriteFile(path, []byte(text), 0644))
 }
 
+// asked are the traits of std/core that each type asks for with an impl without methods.
+func asked(encode, decode bool) []string {
+	var traits []string
+	if encode {
+		traits = append(traits, "Encode")
+	}
+	if decode {
+		traits = append(traits, "Decode")
+	}
+	return traits
+}
+
 // writeTypes writes a chain of library packages that declare nTypes types each, and returns its number of lines. Out of
 // every 4 types, two are structs that hold others, one is an enum and one is a generic struct used with 3 type arguments.
 // Half of them are pub. Without traits the program only builds and reads values; with traits it also compares, hashes,
 // clones and prints one value of each type and instance.
-func writeTypes(root string, nPkgs, nTypes int, traits, derive, encode bool) int {
+func writeTypes(root string, nPkgs, nTypes int, traits, derive bool, asked []string) int {
 	lines := 0
 	write := func(path, text string) {
 		writeSource(path, text)
@@ -369,7 +383,7 @@ func writeTypes(root string, nPkgs, nTypes int, traits, derive, encode bool) int
 			fmt.Fprintf(&b, "import \"lib%d\"\n", k-1)
 		}
 		b.WriteString("import \"std/io\"\n")
-		if encode {
+		if len(asked) > 0 {
 			b.WriteString("import \"std/core\"\n")
 		}
 		var calls []string
@@ -388,9 +402,9 @@ func writeTypes(root string, nPkgs, nTypes int, traits, derive, encode bool) int
     return Line%[1]d { from: Point%[1]d { x: x, y: %[1]d, tag: 1 }, to: Point%[1]d { x: %[1]d, y: x, tag: 2 }, name: "l" }
 }
 `, i, attr, pub)
-			if encode {
-				fmt.Fprintf(&b, "impl core.Encode for Point%[1]d {}\nimpl core.Encode for Line%[1]d {}\nimpl core.Encode for Shape%[1]d {}\n"+
-					"impl<T: core.Encode> core.Encode for Pair%[1]d<T> {}\n", i)
+			for _, trait := range asked {
+				fmt.Fprintf(&b, "impl core.%[2]s for Point%[1]d {}\nimpl core.%[2]s for Line%[1]d {}\nimpl core.%[2]s for Shape%[1]d {}\n"+
+					"impl<T: core.%[2]s> core.%[2]s for Pair%[1]d<T> {}\n", i, trait)
 			}
 			// One function per type or instance.
 			use := func(name, value, read string) {

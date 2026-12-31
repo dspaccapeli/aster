@@ -59,6 +59,8 @@ type Checker struct {
 	home          *importedPkg            // the package whose generic struct is being instantiated, or nil for this one
 	pendingImpls  []func()                // impl registrations waiting until traits are known
 	boundedImpls  []func()                // impls with bounds, waiting until every other impl is known
+	unfilled      []TraitImplKey          // impls that a check relied on before they were added: they get their methods afterwards
+	flushing      bool                    // flushIfSettled is adding impls
 	implsReady    bool
 	boundsReady   bool    // every explicit impl is known
 	implsInferred bool    // so is every structural one
@@ -101,8 +103,6 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		Traits:           make(map[string]*TraitInfo),
 		TraitImpls:       make(map[TraitImplKey]*TraitImpl),
 		implsOf:          make(map[*Type][]*TraitImpl),
-		ExprTypes:        make([]*Type, len(file.Exprs)),
-		StmtTypes:        make([]*Type, len(file.Stmts)),
 		UnpackTypes:      make(map[ast.StmtID][]*Type),
 		VariantExprs:     make(map[ast.ExprID]VariantRef),
 		BuiltinMethods:   make(map[ast.ExprID]string),
@@ -156,6 +156,8 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 
 	c.registerBuiltinTraits()
 	c.loadImports(imports, fs)
+	c.writeDecodes()
+	cf.ExprTypes, cf.StmtTypes = make([]*Type, len(file.Exprs)), make([]*Type, len(file.Stmts))
 
 	// Pass 1a: register user struct/enum names (forward declarations). A generic struct is a
 	// template, instantiated on use.
@@ -278,6 +280,9 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 			c.checkFnBody(did, d)
 		case ast.DeclImpl:
 			for _, mid := range d.Methods {
+				if file.Decls[mid].Written && c.diags.HasErrors() {
+					continue // it is right if the rest is
+				}
 				c.checkFnBody(mid, file.Decls[mid])
 			}
 		}

@@ -172,6 +172,13 @@ pub fn get() -> i32 {
 			want: []string{"a", "b"}, code: 2, was: 4,
 		},
 		{
+			name: "a field of a type whose Decode the compiler writes",
+			a:    "import \"std/core\"\npub struct C { pub x: i32 = 4 }\nimpl core.Decode for C {}\n", edited: "import \"std/core\"\npub struct C { pub y: bool = true, pub x: i32 = 5 }\nimpl core.Decode for C {}\n",
+			b:    "import \"std/json\"\npub fn get() -> i32 { return json.Decoder<a.C>.decode(\"{}\").unwrap().x }",
+			app:  `fn main() -> i32 { return b.get() }`,
+			want: []string{"a", "b"}, code: 5, was: 4,
+		},
+		{
 			name: "the default of a private field",
 			a:    "pub struct C { x: i32 = 5 }\npub fn make() -> C { return C {} }\nimpl C { pub fn get(self) -> i32 { return self.x } }\n",
 			edited: "pub struct C { x: i32 = 6 }\npub fn make() -> C { return C {} }\n" +

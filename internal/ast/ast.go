@@ -149,6 +149,7 @@ type Decl struct {
 	TypeParams []TypeParam // generic DeclFn, DeclStruct, DeclEnum, DeclImpl
 	TargetArgs []TypeID    // DeclImpl: type arguments of the target, as in `impl<T> Vec<T>`
 	Borrow     bool        // DeclFn: a `borrow [i: I](self) -> T` accessor; Params are (self, i)
+	Written    bool        // DeclFn: the compiler wrote it for an impl that asks for it, `impl core.Decode for T {}`
 	Panics     bool        // DeclFn: its body calls `panic`, and not only in a closure
 	Params     []Param
 	ReturnType TypeID // NoType means unit
