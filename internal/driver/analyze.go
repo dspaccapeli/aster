@@ -8,7 +8,6 @@ import (
 	"sync"
 
 	"aster-lang/internal/ast"
-	"aster-lang/internal/borrow"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 	"aster-lang/internal/parser"
@@ -109,10 +108,8 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 		return &AnalysisResult{FileSet: fs, Diags: diags, AST: astFile}
 	}
 	entryPkg := filepath.Base(dir)
-	if absStd, err := filepath.Abs(stdDir); err == nil {
-		if rel, err := filepath.Rel(absStd, dir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-			entryPkg = "std/" + filepath.ToSlash(rel)
-		}
+	if path := stdImportPath(stdDir, dir); path != "" {
+		entryPkg = path
 	}
 
 	manifest, lockfile, manifestErr := loadManifestAndLock(dir)
@@ -212,17 +209,9 @@ func AnalyzeFile(srcPath string, overlays map[string][]byte, opts Options) *Anal
 
 	var checked *types.CheckedFile
 	if parseHadErrors {
-		// Best-effort type-checking on a partial AST so LSP completion/hover/signatureHelp
-		// keep working mid-edit without flooding diagnostics with cascading type errors.
-		func() {
-			defer func() { _ = recover() }()
-			checked = types.CheckWithImports(entryPkg, astFile, importsMap, fs, &diag.Bag{})
-		}()
+		checked = checkBrokenTree(entryPkg, astFile, importsMap, fs) // so that completion and hover work in the middle of an edit
 	} else {
-		checked = types.CheckWithImports(entryPkg, astFile, importsMap, fs, diags)
-		if !diags.HasErrors() {
-			borrow.Check(checked, diags)
-		}
+		checked, _ = checkTree(entryPkg, astFile, importsMap, fs, diags)
 	}
 
 	return &AnalysisResult{
@@ -278,22 +267,22 @@ func collectPackageFiles(absPath string, overlays map[string][]byte, readFile fu
 	}
 	sort.Strings(candidates)
 
-	// If more than one file in the directory defines `fn main`, treat absPath as a standalone file
-	// (e.g., a directory of example or test programs).
-	mainCount := 0
-	for _, p := range candidates {
-		data, err := readFile(p)
-		if err != nil {
-			continue
-		}
-		if hasFnMain(p, data) {
-			mainCount++
-		}
-	}
-	if mainCount > 1 {
+	if separatePrograms(candidates, readFile) {
 		return []string{absPath}
 	}
 	return candidates
+}
+
+// separatePrograms reports whether the files of a directory are programs of their own and not one package, such as examples:
+// more than one of them has a main.
+func separatePrograms(files []string, readFile func(string) ([]byte, error)) bool {
+	mains := 0
+	for _, file := range files {
+		if data, err := readFile(file); err == nil && hasFnMain(file, data) {
+			mains++
+		}
+	}
+	return mains > 1
 }
 
 func hasFnMain(filename string, src []byte) bool {

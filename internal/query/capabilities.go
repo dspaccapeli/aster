@@ -52,7 +52,7 @@ func (ix *Index) Capabilities(name string) (*Capabilities, Unchecked, error) {
 	t.root = root
 	open := false
 	if sig := t.sig(root); sig != nil {
-		open = slices.ContainsFunc(sig.Params, func(p types.ParamInfo) bool { return holdsCallable(p.Type, nil) })
+		open = slices.ContainsFunc(sig.Params, func(p types.ParamInfo) bool { return holdsCallable(p.Type) })
 	}
 	t.visit(call{to: root, open: open}, nil)
 	for len(t.queue) > 0 {
@@ -61,12 +61,7 @@ func (ix *Index) Capabilities(name string) (*Capabilities, Unchecked, error) {
 		t.follow(s)
 	}
 	res := &Capabilities{Of: sym, Found: t.found, Unresolved: t.unresolved}
-	slices.SortFunc(res.Found, func(a, b Capability) int {
-		if (a.Name == pkg.Unsafe) != (b.Name == pkg.Unsafe) {
-			return map[bool]int{true: -1, false: 1}[a.Name == pkg.Unsafe]
-		}
-		return strings.Compare(a.Name, b.Name)
-	})
+	slices.SortFunc(res.Found, func(a, b Capability) int { return pkg.CompareCapabilities(a.Name, b.Name) })
 	slices.SortFunc(res.Unresolved, func(a, b Unresolved) int { return cmp.Or(compareRanges(a.At, b.At), strings.Compare(a.Text, b.Text)) })
 	res.Unresolved = slices.Compact(res.Unresolved)
 	return res, t.unchecked, nil
@@ -420,7 +415,7 @@ func (w *walker) givesCallable(eid ast.ExprID) bool {
 		return false
 	}
 	typ := semantic.ExprType(w.cf, eid)
-	return typ != nil && holdsCallable(typ, nil)
+	return typ != nil && holdsCallable(typ)
 }
 
 // isLocalClosure reports whether an expression is a variable that a `let` in this function gives a closure or named function.
@@ -478,10 +473,10 @@ func (w *walker) implOf(trait typeKey, typ *types.Type, at diag.Span, seen []*ty
 	}
 	methods := w.impls[implKey{trait, w.typeKey(w.step.pkg, typ)}]
 	if methods == nil { // the compiler writes it, and it calls the impls of the parts
-		eachPart(typ, func(part *types.Type) { w.implOf(trait, part, at, seen) })
+		typ.EachPart(func(part *types.Type) { w.implOf(trait, part, at, seen) })
 		return
 	}
-	open := w.step.open && holdsCallable(typ, nil)
+	open := w.step.open && holdsCallable(typ)
 	for _, m := range methods {
 		w.calls = append(w.calls, call{m, at, open})
 	}
@@ -511,43 +506,21 @@ func (w *walker) dropPart(typ *types.Type, at diag.Span, seen map[*types.Type]bo
 		return
 	}
 	for _, m := range w.impls[implKey{typeKey{name: "Drop"}, w.typeKey(w.step.pkg, typ)}] {
-		w.calls = append(w.calls, call{m, at, w.step.open && holdsCallable(typ, nil)})
+		w.calls = append(w.calls, call{m, at, w.step.open && holdsCallable(typ)})
 	}
-	eachPart(typ, func(part *types.Type) { w.dropPart(part, at, seen) })
+	typ.EachPart(func(part *types.Type) { w.dropPart(part, at, seen) })
 	for _, arg := range typ.InstArgs { // a Vec<T> has its elements behind a pointer
 		w.dropPart(arg, at, seen)
 	}
 }
 
-// eachPart calls f with the types of what a value holds in place.
-func eachPart(t *types.Type, f func(*types.Type)) {
-	for _, field := range t.Fields {
-		f(field.Type)
-	}
-	for _, v := range t.Variants {
-		f(v.Payload)
-	}
-	if t.Kind == types.KindArray || t.Kind == types.KindSlice {
-		f(t.Elem)
-	}
-}
-
 // holdsCallable reports whether a value of type t can have a function value in it.
-func holdsCallable(t *types.Type, seen map[*types.Type]bool) bool {
-	if t == nil || seen[t] {
+func holdsCallable(t *types.Type) bool {
+	return t.Reaches(func(x *types.Type) bool {
+		switch x.Kind {
+		case types.KindFnLent, types.KindFnOwned, types.KindCFn, types.KindTypeParam, types.KindSelf:
+			return true
+		}
 		return false
-	}
-	if seen == nil {
-		seen = make(map[*types.Type]bool)
-	}
-	seen[t] = true
-	switch t.Kind {
-	case types.KindFnLent, types.KindFnOwned, types.KindCFn, types.KindTypeParam, types.KindSelf:
-		return true
-	case types.KindPtr:
-		return holdsCallable(t.Elem, seen)
-	}
-	found := slices.ContainsFunc(t.InstArgs, func(arg *types.Type) bool { return holdsCallable(arg, seen) })
-	eachPart(t, func(part *types.Type) { found = found || holdsCallable(part, seen) })
-	return found
+	})
 }

@@ -151,7 +151,7 @@ func notAllowedError(pkgs []*pkg.Package, manifest *pkg.Manifest) error {
 	}
 	diags := &diag.Bag{Stage: diag.CapabilityNotAllowed}
 	for depName, uses := range missing {
-		slices.SortFunc(uses, func(a, b capabilityUse) int { return compareCapabilities(a.name, b.name) })
+		slices.SortFunc(uses, func(a, b capabilityUse) int { return pkg.CompareCapabilities(a.name, b.name) })
 		names, list := make([]string, len(uses)), slices.Clone(manifest.Allow[depName])
 		for i, u := range uses {
 			names[i] = fmt.Sprintf("%q", u.name)
@@ -160,7 +160,7 @@ func notAllowedError(pkgs []*pkg.Package, manifest *pkg.Manifest) error {
 			}
 			list = append(list, u.name)
 		}
-		slices.SortFunc(list, compareCapabilities)
+		slices.SortFunc(list, pkg.CompareCapabilities)
 		d := diags.Add(uses[0].at, "%s does not allow %q to use %s", pkg.ManifestFile, depName, strings.Join(names, ", "))
 		for _, u := range uses[1:] {
 			d.Label(u.at, "%q is used here", u.name)
@@ -172,17 +172,6 @@ func notAllowedError(pkgs []*pkg.Package, manifest *pkg.Manifest) error {
 		d.Note("if you trust it with that, %s under [allow] in %s:\n%s", change, pkg.ManifestFile, allowLine(depName, list))
 	}
 	return diags.Err(fs)
-}
-
-// compareCapabilities puts pkg.Unsafe before the names of packages.
-func compareCapabilities(a, b string) int {
-	if (a == pkg.Unsafe) != (b == pkg.Unsafe) {
-		if a == pkg.Unsafe {
-			return -1
-		}
-		return 1
-	}
-	return strings.Compare(a, b)
 }
 
 // allowLine is a line of [allow].

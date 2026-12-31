@@ -77,6 +77,17 @@ type LockedDep struct {
 // Unsafe is what [allow] calls everything that Aster's rules do not cover: `unsafe`, `extern "C"`, C files and `link`.
 const Unsafe = "unsafe"
 
+// CompareCapabilities puts Unsafe before the names of packages.
+func CompareCapabilities(a, b string) int {
+	if (a == Unsafe) != (b == Unsafe) {
+		if a == Unsafe {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(a, b)
+}
+
 // Allows reports whether [allow] lets a dependency use Unsafe or import a package. An entry covers the packages below it.
 func (m *Manifest) Allows(depName, use string) bool {
 	return m != nil && coveredBy(m.Allow[depName], use) != ""

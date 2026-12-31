@@ -59,7 +59,7 @@ The language server and `aster query` ask the same thing of the same code, `sema
 ## Key Invariants
 
 - **Single version source**: `internal/version/version.go` (`version.Number`) is the only place the toolchain version is defined. CLI output, cache keys, and release metadata derive from it.
-- **Centralized type traversal**: Recursive operations over `*types.Type` must go through the shared walkers in `internal/types/types.go` (`walkType`, `anyType`, `mapType`, and `forEachMember`) rather than ad-hoc `switch t.Kind` loops, so new `TypeKind` variants are handled uniformly.
+- **Centralized type traversal**: Recursive operations over `*types.Type` must go through the shared walkers in `internal/types/walk.go` (`walkType`, `anyType`, `forEachMember`, and the exported `EachPart` and `Reaches`) and `mapType` in `types.go` rather than ad-hoc `switch t.Kind` loops, so new `TypeKind` variants are handled uniformly.
 - **Semantic predicates on `types.Type`**: Use `t.CopyOnUse()` (whether reading a value leaves the source place intact, i.e., `@copy` types and shared `str`) and `t.NonEscaping()` (types that are stack-bound views such as `Slice<T>` and lent callables) instead of duplicating kind checks across `types`, `borrow`, and `codegen`.
 - **No mutable side-channel maps or `KindInvalid` sentinels**: Pass analysis results explicitly through `types.CheckedFile` and `borrow.DropPlan`. Do not stash ad-hoc mutable state in global maps, and use the canonical `types.Invalid` singleton rather than inventing synthetic invalid-kind sentinels.
 - **Strict C11 runtime and stdlib**: `runtime/core.c` and all `std/*/*.c` files must compile cleanly under `-std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime` with both `clang` and `gcc`.

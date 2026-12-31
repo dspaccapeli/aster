@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"aster-lang/internal/ast"
 	"aster-lang/internal/borrow"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
@@ -52,6 +53,15 @@ type packageChecks map[packageCheckKey]*packageCheck
 // packageCheckKey tells apart packages by what their check depends on: the files, and what the import paths in them lead to.
 type packageCheckKey struct{ path, dir, files, imports string }
 
+// checkKey returns the key of p. ids has a number for each check of the packages before it, by import path.
+func checkKey(p *pkg.Package, ids map[string]int) packageCheckKey {
+	imports := make([]int, len(p.Imports))
+	for i, dep := range p.Imports {
+		imports[i] = ids[dep]
+	}
+	return packageCheckKey{p.ImportPath, p.Dir, strings.Join(p.Files, "\x00"), fmt.Sprint(imports)}
+}
+
 // packageCheck is what is kept of a checked package. Its syntax tree is not.
 type packageCheck struct {
 	id         int
@@ -66,11 +76,7 @@ func (c packageChecks) checkAll(pkgs []*pkg.Package, manifest *pkg.Manifest, war
 	ifaces := make(map[string]*pkg.Interface)
 	ids := make(map[string]int)
 	for _, p := range pkgs {
-		imports := make([]int, len(p.Imports))
-		for i, dep := range p.Imports {
-			imports[i] = ids[dep]
-		}
-		key := packageCheckKey{p.ImportPath, p.Dir, strings.Join(p.Files, "\x00"), fmt.Sprint(imports)}
+		key := checkKey(p, ids)
 		done := c[key]
 		if done == nil {
 			done = &packageCheck{id: len(c) + 1}
@@ -279,6 +285,25 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 		return nil, diags.Err(src.fs)
 	}
 
+	checked, drops := checkTree(p.ImportPath, astFile, importsOf(p, ifaces), src.fs, diags)
+	if drops == nil {
+		return nil, &checkError{err: diags.Err(src.fs), undefined: checked.UndefinedNames}
+	}
+	if diags.HasErrors() {
+		return nil, diags.Err(src.fs)
+	}
+	iface := interfaceOf(p, checked, src.fs, ifaces)
+	return &checkedPackage{
+		checked:    checked,
+		drops:      drops,
+		iface:      iface,
+		usesUnsafe: usesUnsafe(p, astFile),
+		warnings:   diags.Messages(src.fs, diag.SeverityWarning),
+	}, nil
+}
+
+// importsOf returns the interfaces that a package sees, by the names that it has for them.
+func importsOf(p *pkg.Package, ifaces map[string]*pkg.Interface) map[string]*pkg.Interface {
 	imports := make(map[string]*pkg.Interface, len(p.Imports))
 	for _, dep := range p.Imports {
 		if dep == pkg.Prelude {
@@ -289,25 +314,33 @@ func checkPackage(p *pkg.Package, src *packageSource, ifaces map[string]*pkg.Int
 		}
 		imports[pkg.ImportAlias(dep)] = ifaces[dep]
 	}
+	return imports
+}
+
+// checkTree type-checks the syntax tree of a package, and borrow-checks it if it has no errors up to then. Or else there is no
+// DropPlan. What the type checker found out is there in any case.
+func checkTree(path string, file *ast.File, imports map[string]*pkg.Interface, fs *diag.FileSet, diags *diag.Bag) (*types.CheckedFile, *borrow.DropPlan) {
 	diags.Stage = diag.Type
-	checked := types.CheckWithImports(p.ImportPath, astFile, imports, src.fs, diags)
+	checked := types.CheckWithImports(path, file, imports, fs, diags)
 	if diags.HasErrors() {
-		return nil, &checkError{err: diags.Err(src.fs), undefined: checked.UndefinedNames}
+		return checked, nil
 	}
 	diags.Stage = diag.Ownership
-	drops := borrow.Check(checked, diags)
-	if diags.HasErrors() {
-		return nil, diags.Err(src.fs)
-	}
-	iface := types.BuildInterface(p.ImportPath, checked, src.fs)
+	return checked, borrow.Check(checked, diags)
+}
+
+// checkBrokenTree is checkTree after syntax errors, for editors and queries. The tree has holes, so what the checker says about
+// it is of no use, and it can even fail, but it finds out much of what they need.
+func checkBrokenTree(path string, file *ast.File, imports map[string]*pkg.Interface, fs *diag.FileSet) (checked *types.CheckedFile) {
+	defer func() { _ = recover() }()
+	return types.CheckWithImports(path, file, imports, fs, &diag.Bag{})
+}
+
+// interfaceOf returns what other packages see of a package without errors.
+func interfaceOf(p *pkg.Package, checked *types.CheckedFile, fs *diag.FileSet, ifaces map[string]*pkg.Interface) *pkg.Interface {
+	iface := types.BuildInterface(p.ImportPath, checked, fs)
 	setDeps(iface, ifaces)
-	return &checkedPackage{
-		checked:    checked,
-		drops:      drops,
-		iface:      iface,
-		usesUnsafe: usesUnsafe(p, astFile),
-		warnings:   diags.Messages(src.fs, diag.SeverityWarning),
-	}, nil
+	return iface
 }
 
 func releaseTodoMessages(checked *types.CheckedFile, fs *diag.FileSet) []diag.Message {
@@ -449,4 +482,17 @@ func noteAbout(err *diag.Error, name, note string) error {
 	msgs[i].Notes = append(slices.Clone(msgs[i].Notes), note)
 	msgs[i].Rendered += "note: " + note + "\n"
 	return &diag.Error{Messages: msgs}
+}
+
+// stdImportPath returns the import path of the package in dir if it is one of std, or "".
+func stdImportPath(stdDir, dir string) string {
+	abs, err := filepath.Abs(stdDir)
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(abs, dir)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return ""
+	}
+	return "std/" + filepath.ToSlash(rel)
 }

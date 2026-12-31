@@ -2,19 +2,16 @@ package driver
 
 import (
 	"cmp"
-	"fmt"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"aster-lang/internal/borrow"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
 	"aster-lang/internal/parser"
 	"aster-lang/internal/pkg"
-	"aster-lang/internal/types"
 )
 
 // Workspace holds the packages in a directory and everything they import, checked like `aster check` does, but with their
@@ -120,13 +117,7 @@ func (w *Workspace) Import(path string) error {
 // loadDir loads the package in dir. If several files have a main, each is a program of its own.
 func (w *Workspace) loadDir(dir string) {
 	files, _ := filepath.Glob(filepath.Join(escapeGlob(dir), "*.aster"))
-	mains := 0
-	for _, file := range files {
-		if src, err := os.ReadFile(file); err == nil && hasFnMain(file, src) {
-			mains++
-		}
-	}
-	if mains > 1 {
+	if separatePrograms(files, os.ReadFile) {
 		for _, file := range files {
 			w.loadFile(file)
 		}
@@ -136,10 +127,8 @@ func (w *Workspace) loadDir(dir string) {
 	opts.TestMode = true
 	root, name := filepath.Dir(dir), filepath.Base(dir)
 	if stdDir, err := stdDirFor(opts, dir); err == nil {
-		if abs, err := filepath.Abs(stdDir); err == nil {
-			if rel, err := filepath.Rel(abs, dir); err == nil && rel != "." && filepath.IsLocal(rel) {
-				name = "std/" + filepath.ToSlash(rel) // so that it is the package that others import
-			}
+		if path := stdImportPath(stdDir, dir); path != "" {
+			name = path // so that it is the package that others import
 		}
 	}
 	pkgs, _, entry, err := discoverProject(root, name, opts)
@@ -222,11 +211,7 @@ func (w *Workspace) check(pkgs []*pkg.Package, entry string) {
 		byPath[p.ImportPath] = p
 	}
 	for _, p := range pkgs {
-		imports := make([]int, len(p.Imports))
-		for i, dep := range p.Imports {
-			imports[i] = ids[dep]
-		}
-		key := packageCheckKey{p.ImportPath, p.Dir, strings.Join(p.Files, "\x00"), fmt.Sprint(imports)}
+		key := checkKey(p, ids)
 		c := w.checks[key]
 		if c == nil {
 			c = w.checkOne(p, done, byPath)
@@ -267,47 +252,29 @@ func (w *Workspace) checkOne(p *pkg.Package, done map[string]*workspaceCheck, by
 	}
 	diags := &diag.Bag{Stage: diag.Syntax}
 	file := parser.Parse(src.file.ID, lexer.Scan(src.file, diags), diags)
-	res := &AnalysisResult{FileSet: src.fs, Diags: diags, AST: file, Packages: byPath, Imports: make(map[string]*pkg.Interface), PkgPath: p.ImportPath}
-	wp.Analysis = res
+	ifaces := make(map[string]*pkg.Interface)
+	for path, d := range done {
+		ifaces[path] = d.iface
+	}
 	for _, dep := range p.Imports {
-		d := done[dep]
-		if d.iface == nil {
-			if wp.Blocked = d.pkg; d.pkg.Blocked != nil {
-				wp.Blocked = d.pkg.Blocked
-			}
+		if d := done[dep]; d.iface == nil {
+			wp.Blocked = cmp.Or(d.pkg.Blocked, d.pkg)
 			break
 		}
-		if dep == pkg.Prelude {
-			res.Imports[types.PreludeAlias] = d.iface
-			if p.ImplicitPrelude {
-				continue
-			}
-		}
-		res.Imports[pkg.ImportAlias(dep)] = d.iface
 	}
-	switch {
-	case wp.Errors != nil || wp.Blocked != nil:
-	case diags.HasErrors():
-		func() {
-			defer func() { _ = recover() }() // the tree has holes, as in AnalyzeFile
-			res.Checked = types.CheckWithImports(p.ImportPath, file, res.Imports, src.fs, &diag.Bag{})
-		}()
-	default:
-		diags.Stage = diag.Type
-		res.Checked = types.CheckWithImports(p.ImportPath, file, res.Imports, src.fs, diags)
-		if !diags.HasErrors() {
-			diags.Stage = diag.Ownership
-			borrow.Check(res.Checked, diags)
+	res := &AnalysisResult{FileSet: src.fs, Diags: diags, AST: file, Packages: byPath, PkgPath: p.ImportPath}
+	wp.Analysis = res
+	if err == nil && wp.Blocked == nil {
+		res.Imports = importsOf(p, ifaces)
+		if diags.HasErrors() {
+			res.Checked = checkBrokenTree(p.ImportPath, file, res.Imports, src.fs)
+		} else {
+			res.Checked, _ = checkTree(p.ImportPath, file, res.Imports, src.fs, diags)
 		}
 	}
 	wp.Errors = append(wp.Errors, diags.Messages(src.fs, diag.SeverityError)...)
 	if len(wp.Errors) == 0 && wp.Blocked == nil {
-		c.iface = types.BuildInterface(p.ImportPath, res.Checked, src.fs)
-		ifaces := make(map[string]*pkg.Interface)
-		for path, d := range done {
-			ifaces[path] = d.iface
-		}
-		setDeps(c.iface, ifaces)
+		c.iface = interfaceOf(p, res.Checked, src.fs, ifaces)
 	}
 	return c
 }
