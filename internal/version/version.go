@@ -2,4 +2,4 @@
 package version
 
 // Number is the semantic version of the aster toolchain, without a leading "v".
-const Number = "0.0.9"
+const Number = "0.0.10"

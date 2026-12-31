@@ -29,7 +29,7 @@ aster --version
 
 Now go on to [your first program](learn/first-program.md).
 
-To install a certain version, name it: `curl -fsSL https://dspaccapeli.github.io/aster/install.sh | sh -s v0.0.9`. To install somewhere else, set `ASTER_HOME` to that folder first.
+To install a certain version, name it: `curl -fsSL https://dspaccapeli.github.io/aster/install.sh | sh -s v0.0.10`. To install somewhere else, set `ASTER_HOME` to that folder first.
 
 ## By hand
 

@@ -23,7 +23,7 @@ aster init hello && cd hello
 aster run
 ```
 
-> **Pre-alpha (`v0.0.9`).** The compiler, standard library, package manager (`[allow]` auditing), `aster test`, `aster lsp`, and [`@aster/task`](https://github.com/dspaccapeli/aster-task) / [`@aster/net`](https://github.com/dspaccapeli/aster-net) all work, but the language still changes between releases.
+> **Pre-alpha (`v0.0.10`).** The compiler, standard library, package manager (`[allow]` auditing), `aster test`, `aster lsp`, and [`@aster/task`](https://github.com/dspaccapeli/aster-task) / [`@aster/net`](https://github.com/dspaccapeli/aster-net) all work, but the language still changes between releases.
 
 ---
 
