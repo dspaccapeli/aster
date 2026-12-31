@@ -82,6 +82,7 @@ type DiscoverOptions struct {
 	RootDir        string
 	StdDir         string
 	EntryPkg       string
+	EntryDir       string // explicit directory for EntryPkg, if set
 	EntryFile      string
 	Manifest       *Manifest
 	Lockfile       *Lockfile
@@ -99,6 +100,12 @@ type DiscoveryError struct {
 
 func (e *DiscoveryError) Error() string { return e.Err.Error() }
 func (e *DiscoveryError) Unwrap() error { return e.Err }
+
+// EntryPackageError reports that discovery could not resolve the entry package's directory.
+type EntryPackageError struct{ Err error }
+
+func (e *EntryPackageError) Error() string { return e.Err.Error() }
+func (e *EntryPackageError) Unwrap() error { return e.Err }
 
 // Discover walks the package dependency graph starting at entryPkg, rejects import cycles,
 // and returns all reachable packages in topological order (dependencies before dependents).
@@ -287,6 +294,12 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	}
 
 	resolveDir := func(impPath string) (resolved, error) {
+		if impPath == opts.EntryPkg && opts.EntryDir != "" {
+			if !isDir(opts.EntryDir) {
+				return resolved{}, fmt.Errorf("package %q not found (looked in %s)", impPath, opts.EntryDir)
+			}
+			return resolved{dir: opts.EntryDir}, nil
+		}
 		if strings.HasPrefix(impPath, "std/") && opts.StdDir != "" {
 			sub := strings.TrimPrefix(impPath, "std/")
 			if hasPackageDir(opts.StdDir, sub) {
@@ -364,6 +377,9 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			res.dir, files = filepath.Dir(opts.EntryFile), []string{opts.EntryFile}
 		} else {
 			if res, err = resolveDir(impPath); err != nil {
+				if impPath == opts.EntryPkg {
+					return &EntryPackageError{Err: err}
+				}
 				return err
 			}
 			entries, err := os.ReadDir(res.dir)

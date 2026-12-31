@@ -27,6 +27,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir|./...] [--tests] [--json]")
 	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timings] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
 	fmt.Fprintln(w, "  aster query  symbol|references|exports|capabilities <name> [file.aster|pkg-dir|./...] [--json]")
+	fmt.Fprintln(w, "  aster doc    <pkg|pkg.Symbol>")
 	fmt.Fprintln(w, "  aster fmt    [file.aster|dir|./...] [--check] [--list] [--stdout]")
 	fmt.Fprintln(w, "  aster clean  [project-dir] [--global]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
@@ -42,6 +43,9 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  references     where one is used.")
 	fmt.Fprintln(w, "  exports        what other packages can use of a package, such as std/vec.")
 	fmt.Fprintln(w, "  capabilities   which of what [allow] restricts a function may use, also through others: unsafe, std/fs, ...")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "Doc prints the public API of a package, such as std/vec, @org/pkg, one of the project or ./dir, or of one name in it,")
+	fmt.Fprintln(w, "such as std/vec.Vec or std/vec.Vec.push.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "  --json         print the result on stdout as one JSON object: diagnostics with files, lines and columns,")
 	fmt.Fprintln(w, "                 for test what happened in each test, and for query the answer.")
@@ -241,6 +245,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runTestCmd(args[1:], stdout, stderr)
 	case "query":
 		return runQueryCmd(args[1:], stdout, stderr)
+	case "doc":
+		return runDocCmd(args[1:], stdout, stderr)
 	case "fmt":
 		return runFmtCmd(args[1:], os.Stdin, stdout, stderr)
 	case "clean":

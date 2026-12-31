@@ -97,7 +97,7 @@ Inside a checkout, `./aster` uses the local `std/` and `runtime/` automatically.
 
 | Path | Contents |
 | :--- | :--- |
-| `cmd/aster` | CLI (`build`, `run`, `check`, `test`, `fmt`, `fetch`, `vendor`, `query`, `lsp`, `init`, `env`) |
+| `cmd/aster` | CLI (`build`, `run`, `check`, `test`, `fmt`, `fetch`, `vendor`, `query`, `doc`, `lsp`, `init`, `env`) |
 | `internal/` | Compiler passes (`lexer`, `parser`, `ast`, `types`, `borrow`, `pkg`, `codegen`, `driver`, `semantic`, `query`, `lsp`) |
 | `runtime/`, `std/` | Minimal C11 runtime and portable standard library |
 | `site/` | Website and tutorial book |
