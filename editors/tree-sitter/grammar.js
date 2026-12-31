@@ -246,6 +246,7 @@ module.exports = grammar({
     ),
 
     type_parameter: $ => seq(
+      optional($.attribute), // @linear
       field('name', $.identifier),
       optional(seq(':', field('bounds', $.trait_bounds))),
     ),
@@ -321,8 +322,8 @@ module.exports = grammar({
         optional(seq('->', field('return_type', $._type))),
       );
       return choice(
-        prec(1, seq(optional($.attribute), signature)), // @sendable
-        seq(optional($.attribute), field('mode', $.param_mode), signature),
+        prec(1, seq(repeat($.attribute), signature)), // @sendable, @linear
+        seq(repeat($.attribute), field('mode', $.param_mode), signature),
       );
     },
 
@@ -354,6 +355,7 @@ module.exports = grammar({
     _statement: $ => choice(
       $.let_statement,
       $.let_else_statement,
+      $.let_unpack_statement,
       $.var_statement,
       $.const_statement,
       $.const_assertion,
@@ -389,6 +391,34 @@ module.exports = grammar({
       field('value', $._expression),
       'else',
       field('alternative', $.block),
+    ),
+
+    let_unpack_statement: $ => seq(
+      'let',
+      field('pattern', choice($.struct_pattern, $.array_pattern)),
+      '=',
+      optional('sink'),
+      field('value', $._expression),
+    ),
+
+    struct_pattern: $ => seq(
+      optional(seq(field('package', $.identifier), '.')),
+      field('name', $.identifier),
+      '{',
+      members($.field_pattern),
+      '}',
+    ),
+
+    // The variable gets the name of the field if no other is written. `_` drops the field.
+    field_pattern: $ => seq(
+      field('field', $.identifier),
+      optional(seq(':', field('binding', $.identifier))),
+    ),
+
+    array_pattern: $ => seq(
+      '[',
+      commaSep(field('binding', $.identifier)),
+      ']',
     ),
 
     var_statement: $ => seq(

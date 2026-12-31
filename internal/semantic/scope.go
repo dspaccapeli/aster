@@ -110,6 +110,14 @@ func LocalBinding(fs *diag.FileSet, file *ast.File, name string, off int) (diag.
 					best = IdentSpan(fs, cs.Span, cs.Name)
 					found = true
 				}
+				if cs.Kind == ast.StmtUnpack && cs.Span.End <= off {
+					for _, part := range cs.Unpack.Parts {
+						if part.Name == name {
+							best = part.NameSpan()
+							found = true
+						}
+					}
+				}
 				if cs.Kind == ast.StmtDecl {
 					d := file.Decls[cs.Decl]
 					if d.Kind == ast.DeclFn && d.Name == name {
@@ -132,7 +140,7 @@ func LocalBinding(fs *diag.FileSet, file *ast.File, name string, off int) (diag.
 				}
 				walkStmt(d.Body)
 			}
-		case ast.StmtLet, ast.StmtVar, ast.StmtConst:
+		case ast.StmtLet, ast.StmtUnpack, ast.StmtVar, ast.StmtConst:
 			walkExpr(s.Expr)
 		case ast.StmtAssign:
 			walkExpr(s.Target)
@@ -256,7 +264,7 @@ func localTypeDecl(file *ast.File, name string, off int) (ast.DeclID, bool) {
 			if d.Kind == ast.DeclFn {
 				walkStmt(d.Body)
 			}
-		case ast.StmtLet, ast.StmtVar, ast.StmtConst, ast.StmtReturn, ast.StmtExpr:
+		case ast.StmtLet, ast.StmtUnpack, ast.StmtVar, ast.StmtConst, ast.StmtReturn, ast.StmtExpr:
 			walkExpr(s.Expr)
 		case ast.StmtAssign:
 			walkExpr(s.Target)

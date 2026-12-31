@@ -421,6 +421,13 @@ func lookupInStmt(cf *types.CheckedFile, sid ast.StmtID, off int, name string) *
 					found = cf.StmtTypes[child]
 				}
 			}
+			if cs.Kind == ast.StmtUnpack {
+				for i, part := range cs.Unpack.Parts {
+					if part.Name == name && i < len(cf.UnpackTypes[child]) {
+						found = cf.UnpackTypes[child][i]
+					}
+				}
+			}
 			if spanCoversOrBefore(cs.Span, off) {
 				if t := lookupInStmt(cf, child, off, name); t != nil {
 					found = t
@@ -587,6 +594,12 @@ func collectStmtLocals(cf *types.CheckedFile, sid ast.StmtID, off int, out *[]Co
 					detail = cf.StmtTypes[child].String()
 				}
 				*out = append(*out, CompletionItem{Label: cs.Name, Kind: CompletionKindVariable, Detail: detail})
+			case ast.StmtUnpack:
+				for i, part := range cs.Unpack.Parts {
+					if part.Name != "_" && i < len(cf.UnpackTypes[child]) {
+						*out = append(*out, CompletionItem{Label: part.Name, Kind: CompletionKindVariable, Detail: cf.UnpackTypes[child][i].String()})
+					}
+				}
 			case ast.StmtConst:
 				detail := ""
 				if int(child) < len(cf.StmtTypes) && cf.StmtTypes[child] != nil {
@@ -682,6 +695,9 @@ func formatFnIface(fn pkg.FnIface) string {
 		for i, tp := range fn.TypeParams {
 			if i > 0 {
 				sb.WriteString(", ")
+			}
+			if tp.Linear {
+				sb.WriteString("@linear ")
 			}
 			sb.WriteString(tp.Name)
 			if tp.Bound != "" {

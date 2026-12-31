@@ -117,6 +117,9 @@ func (r *Resolver) Definition(off int) (Location, bool) {
 		if loc, found, inPattern := r.inPattern(i); inPattern {
 			return loc, found
 		}
+		if loc, found, inUnpack := r.inUnpack(i); inUnpack {
+			return loc, found
+		}
 		if r.inHeader(i) {
 			return r.typeOrTrait(r.qualifier(i), r.toks[i].Text, off)
 		}
@@ -219,6 +222,38 @@ func (r *Resolver) inPattern(i int) (loc Location, found, inPattern bool) {
 		}
 	}
 	return Location{}, false, false
+}
+
+// inUnpack resolves token i if it is before the `=` of a let that takes a value apart.
+func (r *Resolver) inUnpack(i int) (loc Location, found, inUnpack bool) {
+	cf, off := r.res.Checked, r.toks[i].Span.Start
+	for _, s := range cf.File.Stmts {
+		if s.Kind != ast.StmtUnpack || !Contains(s.Unpack.Span, off) {
+			continue
+		}
+		for _, part := range s.Unpack.Parts {
+			if !Contains(part.Span, off) {
+				continue
+			}
+			if t := ExprType(cf, s.Expr); t != nil && (part.Short() || !Contains(part.NameSpan(), off)) {
+				loc, found = r.member(t, part.Field)
+			}
+			return loc, found, true
+		}
+		loc, found = r.typeOrTrait(r.qualifier(i), r.toks[i].Text, off)
+		return loc, found, true
+	}
+	return Location{}, false, false
+}
+
+// NamesField reports whether the name at off is a field and also declares a variable, as `x` in
+// `let Point { x, y: _ } = p`. Its definition is the field.
+func (r *Resolver) NamesField(off int) bool {
+	return slices.ContainsFunc(r.res.Checked.File.Stmts, func(s ast.Stmt) bool {
+		return s.Kind == ast.StmtUnpack && slices.ContainsFunc(s.Unpack.Parts, func(part ast.UnpackPart) bool {
+			return part.Short() && Contains(part.Span, off)
+		})
+	})
 }
 
 // value resolves a name that stands alone: a variable, a function or a constant.

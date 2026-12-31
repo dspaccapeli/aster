@@ -146,7 +146,7 @@ func checkAgreement(t *testing.T, dir string, atLeast int) {
 				return !slices.ContainsFunc(p.Files, func(file string) bool { return strings.HasPrefix(use, pathToURI(file)+":") })
 			})
 			want = nil
-			locs, _ := computeReferences(res, s.At.File, Position{Line: s.At.Start.Line - 1, Character: s.At.Start.Column - 1}, false, nil, cache)
+			locs := referenceLocations(res, s.At.File, Position{Line: s.At.Start.Line - 1, Character: s.At.Start.Column - 1}, false, nil, cache)
 			for _, loc := range locs {
 				want = append(want, key(loc.URI, loc.Range.Start))
 			}

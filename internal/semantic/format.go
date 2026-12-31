@@ -38,6 +38,9 @@ func FormatFn(sig *types.FnSig) string {
 			if i > 0 {
 				sb.WriteString(", ")
 			}
+			if tp.Linear {
+				sb.WriteString("@linear ")
+			}
 			sb.WriteString(tp.Name)
 			var bounds []string
 			for _, b := range tp.Bounds {
