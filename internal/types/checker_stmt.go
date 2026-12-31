@@ -68,7 +68,11 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 	if len(sig.TypeParams) > 0 {
 		c.typeParams = make(map[string]*Type, len(sig.TypeParams))
 		for _, tp := range sig.TypeParams {
-			c.typeParams[tp.Name] = tp
+			name := tp.Name
+			if d.Written {
+				name = writtenParam + name
+			}
+			c.typeParams[name] = tp
 		}
 	}
 	c.pushScope()

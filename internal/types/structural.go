@@ -379,7 +379,11 @@ func (c *Checker) has(t *Type, tr *TraitInfo) (ok bool, why string) {
 	case t.Kind != KindStruct && t.Kind != KindEnum:
 		return false, ""
 	case t.InstArgs != nil:
-		return c.instanceHas(t, tr)
+		ok, why := c.instanceHas(t, tr)
+		if ok {
+			c.unfilled = append(c.unfilled, implKey(tr, t)) // as above, once it has the impl
+		}
+		return ok, why
 	case t.Imported || !slices.Contains(c.structural, tr):
 		return false, t.Lacks[tr.Key()]
 	}

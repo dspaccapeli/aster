@@ -466,10 +466,23 @@ func (c *Checker) flushIfSettled() {
 	if !c.boundsReady || c.resolvingInst > 0 || c.registering > 0 || len(c.deciding) > 0 {
 		return
 	}
-	for len(c.boundedImpls) > 0 {
-		f := c.boundedImpls[0]
-		c.boundedImpls = c.boundedImpls[1:]
-		f()
+	outermost := !c.flushing // otherwise the impl that is being added may be one of the unfilled
+	c.flushing = true
+	for len(c.boundedImpls) > 0 || outermost && len(c.unfilled) > 0 {
+		if len(c.boundedImpls) > 0 {
+			f := c.boundedImpls[0]
+			c.boundedImpls = c.boundedImpls[1:]
+			f()
+			continue
+		}
+		key := c.unfilled[0]
+		c.unfilled = c.unfilled[1:]
+		if impl := c.checked.TraitImpls[key]; impl != nil {
+			c.checked.Methods(impl)
+		}
+	}
+	if outermost {
+		c.flushing = false
 	}
 }
 

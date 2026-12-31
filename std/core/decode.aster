@@ -403,7 +403,7 @@ impl<T: Decode, E: Decode> Decode for Result<T, E> {
 }
 
 // What the compiler calls for an array: moves `count` values to `out`, or none if there is an error.
-pub unsafe fn read_array<T: Decode>(out: Ptr<T>, count: usize, first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<unit, DecodeError> {
+pub unsafe fn read_array<T: Decode>(out: Ptr<T>, count: usize, sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<unit, DecodeError> {
     var done: usize = 0
     match fill_array(out, count, inout done, first, inout next) {
         Result.Ok(_) => return Result.Ok(unit)

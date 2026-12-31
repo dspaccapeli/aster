@@ -93,6 +93,8 @@ fn main() -> i32 {
     show(json.Decoder<Node>.decode("{\"id\":1,\"kids\":[{\"id\":2,\"kids\":[]},{\"id\":3}]}"))
     show(json.Decoder<[Node; 2]>.decode("[{\"id\":2,\"kids\":[]}]"))
     show(json.Decoder<[Node; 1]>.decode("[{\"id\":2,\"kids\":[]},{\"id\":2,\"kids\":[]}]"))
+    show(json.Decoder<[i32; 2]>.decode("\"a long text with an escape \\n is on the heap\""))
+    show(json.Decoder<vec.Vec<[i32; 2]>>.decode("[\"a long text with an escape \\n is on the heap\"]"))
     show(json.Decoder<lib.Pair<str, [str; 2]>>.decode("{\"a\":\"a text that is not short\",\"b\":[[\"another that is not short\",\"and one more of those\"],[\"yet another long one\",3]]}"))
 
     show(json.Decoder<lib.Conf>.decode("{\"tags\":[]}"))
@@ -134,6 +136,8 @@ Ok(User { name: ada, password: none })
 -line 1, column 43: Node needs the field "kids"
 -line 1, column 20: expected a list of 2 values, found fewer
 -line 1, column 21: expected a list of 1 values, found more
+line 1, column 1: expected a list, found text
+line 1, column 2: expected a list, found text
 line 1, column 116: expected text, found 3
 line 1, column 11: Conf needs the field "host"
 line 2, column 9: expected an integer from 0 to 65535, found 65536
@@ -219,4 +223,126 @@ fn main() -> i32 {
 	if code, out := runSanitized(t, sanitizedPackage(t, root+"/app", "")); code != 0 || out != "Some(Box { x: Box { x: 3 } })\nSome(Other { b: Box { x: 4 } })\n" {
 		t.Fatalf("exit %d, output:\n%s", code, out)
 	}
+}
+
+// runDecode is what app prints, built in dev and in release.
+func runDecode(t *testing.T, app, want string) {
+	t.Helper()
+	root := writeProject(t, map[string]string{"lib/lib.aster": decodeLib, "app/main.aster": app})
+	for _, release := range []bool{false, true} {
+		opts := packageOptions(t)
+		opts.Release, opts.Output = release, root+"/bin"
+		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			t.Fatalf("release %v: %v", release, err)
+		}
+		if code, out := runSanitized(t, opts.Output); code != 0 || out != want {
+			t.Fatalf("release %v: exit %d, output:\n%s", release, code, out)
+		}
+	}
+}
+
+// The types that the decode of an inner instance mentions are known before the C types are written.
+func TestDecodeInstancesInInstances(t *testing.T) {
+	t.Parallel()
+	runDecode(t, `import "std/core"
+import "std/io"
+import "std/json"
+import "std/vec"
+struct Q { f: vec.Vec<Option<i32>> }
+impl core.Decode for Q {}
+fn main() { io.println(json.Decoder<Q>.decode("{}").is_ok()) }
+`, "false\n")
+	runDecode(t, `import "std/core"
+import "std/io"
+import "std/json"
+import "std/vec"
+import "lib"
+struct G<T> { x: T }
+impl<T: core.Encode> core.Encode for G<T> {}
+impl core.Encode for Q {}
+impl<T: core.Decode> core.Decode for G<T> {}
+struct Q { a: vec.Vec<Option<i32>>, b: vec.Vec<G<i32>>, c: Option<G<i32>>, d: G<Option<i32>>, e: G<G<i32>>, f: Option<Option<i32>>, g: G<vec.Vec<G<Option<i32>>>>, h: [Option<G<i32>>; 2], i: Result<G<i32>, Option<str>>, j: lib.Pair<Option<i32>, G<Option<str>>> }
+impl core.Decode for Q {}
+fn main() { io.println(json.encode(json.Decoder<Q>.decode("{\"a\":[1,null],\"b\":[{\"x\":1}],\"c\":{\"x\":2},\"d\":{\"x\":3},\"e\":{\"x\":{\"x\":4}},\"f\":5,\"g\":{\"x\":[{\"x\":6}]},\"h\":[null,{\"x\":7}],\"i\":{\"Err\":null},\"j\":{\"a\":8,\"b\":[{\"x\":\"k\"}]}}").unwrap())) }
+`, `{"a":[1,null],"b":[{"x":1}],"c":{"x":2},"d":{"x":3},"e":{"x":{"x":4}},"f":5,"g":{"x":[{"x":6}]},"h":[null,{"x":7}],"i":{"Err":null},"j":{"a":8,"b":[{"x":"k"}]}}
+`)
+}
+
+// The impl may give its type parameters the names of types that the fields have, and names may begin with __ as those that
+// the compiler writes at first.
+func TestDecodeKeepsNamesApart(t *testing.T) {
+	t.Parallel()
+	runDecode(t, `import "std/core"
+import "std/io"
+import "std/json"
+import "std/vec"
+struct A { q: i32 }
+impl core.Decode for A {}
+struct __T1 { a: i32, __f0: i32 = 4 }
+impl core.Decode for __T1 {}
+enum __E { __A, __U(i32) }
+impl core.Decode for __E {}
+struct W<T> { x: A = A { q: 3 }, y: T, a: __T1, b: vec.Vec<__T1>, e: vec.Vec<__E> }
+impl<A: core.Decode> core.Decode for W<A> {}
+enum K<T> { P(A), R(vec.Vec<T>) }
+impl<A: core.Decode> core.Decode for K<A> {}
+struct T1<T, U> { t: U, u: vec.Vec<T> }
+impl<U: core.Decode, T: core.Decode> core.Decode for T1<U, T> {}
+impl core.Encode for A {}
+impl core.Encode for __T1 {}
+impl core.Encode for __E {}
+impl<T: core.Encode> core.Encode for W<T> {}
+impl<T: core.Encode> core.Encode for K<T> {}
+impl<T: core.Encode, U: core.Encode> core.Encode for T1<T, U> {}
+fn main() {
+ io.println(json.encode(json.Decoder<W<bool>>.decode("{\"y\":true,\"a\":{\"a\":1},\"b\":[{\"a\":2,\"__f0\":9}],\"e\":[\"__A\",{\"__U\":1}]}").unwrap()))
+ io.println(json.encode(json.Decoder<K<bool>>.decode("{\"R\":[true]}").unwrap()))
+ io.println(json.encode(json.Decoder<K<bool>>.decode("{\"P\":{\"q\":1}}").unwrap()))
+ io.println(json.encode(json.Decoder<T1<bool, i32>>.decode("{\"t\":1,\"u\":[true]}").unwrap()))
+}
+`, `{"x":{"q":3},"y":true,"a":{"a":1,"__f0":4},"b":[{"a":2,"__f0":9}],"e":["__A",{"__U":1}]}
+{"R":[true]}
+{"P":{"q":1}}
+{"t":1,"u":[true]}
+`)
+}
+
+// A decode that goes on after an error does not make a text valid.
+func TestDecodeThatIgnoresAnError(t *testing.T) {
+	t.Parallel()
+	app, _, _ := strings.Cut(`import "std/core"
+import "std/io"
+import "std/json"
+import "std/vec"
+struct L { v: i32 }
+impl core.Decode for L {
+    fn decode(sink first: core.Event, next: inout fn() -> Result<core.Event, core.DecodeError>) -> Result<L, core.DecodeError> {
+        match vec.Vec<i32>.decode(sink first, inout next) {
+            Result.Ok(_) => return Result.Ok(L { v: 1 })
+            Result.Err(_) => return Result.Ok(L { v: 0 })
+        }
+    }
+}
+fn main() {
+    io.println(json.Decoder<L>.decode("[1,").is_ok())
+    io.println(json.Decoder<L>.decode("[1").is_ok())
+    io.println(json.parse("[1").is_ok())
+}
+`, "fn main()")
+	runDecode(t, app+`fn main() {
+    for text in ["[1]", "\"x\"", "[1", "[1,", "[1,}", "[\"a\",2]", "[1] 2"] {
+        match json.Decoder<L>.decode(text) {
+            Result.Ok(l) => io.println(l.v)
+            Result.Err(e) => io.println(e)
+        }
+    }
+}
+`, `1
+0
+line 1, column 3: expected , or ]
+line 1, column 4: expected a value
+line 1, column 4: expected a value
+line 1, column 5: the array or object here was not read to its end
+line 1, column 5: expected the end of the text
+`)
 }

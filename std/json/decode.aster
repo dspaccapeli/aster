@@ -16,6 +16,14 @@ impl<T: core.Decode> Decoder<T> {
         var value: Option<T> = Option.None
         match core.read_into(inout value, [r] || r.next()) {
             Result.Ok(_) => {
+                // A decode may go on after an error of next, or leave out a part of its value.
+                match r.wrong {
+                    Option.Some(at) => return Result.Err(Error { line: at.line, column: at.column, message: at.message })
+                    Option.None => {}
+                }
+                if !r.open.is_empty() {
+                    return Result.Err(r.p.error("the array or object here was not read to its end"))
+                }
                 r.p.skip_space()
                 if r.p.at < s.len() {
                     return Result.Err(r.p.error("expected the end of the text"))

@@ -488,12 +488,8 @@ func (e *Emitter) emitArrayDecode(t *types.Type, sig *types.FnSig, generic bool)
 	}
 	args := e.hiddenArgs(read.TypeParams, elem)
 	args = append(args, fmt.Sprintf("(%s)%s", e.cParamType(read.Params[0], false), items), strconv.FormatInt(t.ArrayLen, 10))
-	for i, p := range sig.Params {
-		arg := mangleLocal(p.Name)
-		if i == 0 {
-			arg = "&" + arg // read_array borrows it
-		}
-		args = append(args, arg)
+	for _, p := range sig.Params {
+		args = append(args, mangleLocal(p.Name))
 	}
 	e.line("%s _e = %s(%s);", e.cType(read.Return, false), e.genericFn(read, elem), strings.Join(args, ", "))
 	e.line("if (_e.tag == 1) memcpy(%s, &_e.%s, sizeof(_e.%s));", place, mangleField("Err"), mangleField("Err"))

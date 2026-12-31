@@ -59,6 +59,8 @@ type Checker struct {
 	home          *importedPkg            // the package whose generic struct is being instantiated, or nil for this one
 	pendingImpls  []func()                // impl registrations waiting until traits are known
 	boundedImpls  []func()                // impls with bounds, waiting until every other impl is known
+	unfilled      []TraitImplKey          // impls that a check relied on before they were added: they get their methods afterwards
+	flushing      bool                    // flushIfSettled is adding impls
 	implsReady    bool
 	boundsReady   bool    // every explicit impl is known
 	implsInferred bool    // so is every structural one

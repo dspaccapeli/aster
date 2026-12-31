@@ -48,8 +48,8 @@ func (c *Checker) writeDecodes() {
 }
 
 // decodeWriter puts together one core.Decode.decode. Names that begin with __ in what it writes are replaced: __T and __D
-// with a number stand for the type and the default of that field, or the payload of that variant, and the others become
-// variables that no source can name.
+// with a number stand for the type and the default of that field, or the payload of that variant, __U begins a name of the
+// source that begins with __ itself, and the others become variables that no source can name.
 type decodeWriter struct {
 	file      *ast.File
 	impl      ast.Decl
@@ -60,7 +60,15 @@ type decodeWriter struct {
 }
 
 func (w *decodeWriter) line(format string, args ...any) {
-	fmt.Fprintf(&w.sb, strings.ReplaceAll(format, "core.", w.core+".")+"\n", args...)
+	fmt.Fprintf(&w.sb, strings.ReplaceAll(format, "core.", inSource(w.core)+".")+"\n", args...)
+}
+
+// inSource is a name of the source as the writer writes it.
+func inSource(name string) string {
+	if strings.HasPrefix(name, "__") {
+		return "__U" + name
+	}
+	return name
 }
 
 func (w *decodeWriter) write() ast.DeclID {
@@ -105,10 +113,10 @@ func (w *decodeWriter) structBody() {
 		if f.Default == ast.NoExpr && !w.isOption(f.Type) {
 			w.line("__fields.need(__f%d.is_some(), %q)", i, f.Name)
 		}
-		inits[i] = fmt.Sprintf("%s: __f%d.unwrap()", f.Name, i)
+		inits[i] = fmt.Sprintf("%s: __f%d.unwrap()", inSource(f.Name), i)
 	}
 	w.line("__fields.end()?")
-	w.line("return core.Result.Ok(%s { %s })", name, strings.Join(inits, ", "))
+	w.line("return core.Result.Ok(%s { %s })", inSource(name), strings.Join(inits, ", "))
 }
 
 func (w *decodeWriter) enumBody() {
@@ -121,7 +129,7 @@ func (w *decodeWriter) enumBody() {
 			w.line("%q => {", v.Name)
 			w.line("var __p: core.Option<__T%d> = core.Option.None", i)
 			w.line("core.read_payload(inout __p, inout __next)?")
-			w.line("return core.Result.Ok(%s.%s(__p.unwrap()))", name, v.Name)
+			w.line("return core.Result.Ok(%s.%s(__p.unwrap()))", inSource(name), inSource(v.Name))
 			w.line("}")
 		}
 	}
@@ -131,7 +139,7 @@ func (w *decodeWriter) enumBody() {
 	w.line("match __v.name {")
 	for _, v := range w.target.Variants {
 		if v.Payload == ast.NoType {
-			w.line("%q => { return core.Result.Ok(%s.%s) }", v.Name, name, v.Name)
+			w.line("%q => { return core.Result.Ok(%s.%s) }", v.Name, inSource(name), inSource(v.Name))
 		}
 	}
 	w.line("_ => {}")
@@ -153,8 +161,12 @@ func (w *decodeWriter) parse() ast.DeclID {
 	at := diag.Span{File: w.impl.Span.File, Start: w.impl.Span.Start, End: w.impl.Span.Start}
 	for i := range toks {
 		toks[i].Span = at
-		if name, ok := strings.CutPrefix(toks[i].Text, "__"); ok && toks[i].Kind == lexer.Ident && !strings.ContainsAny(name[:1], "TD") {
-			toks[i].Text = WrittenName + name
+		if name, ok := strings.CutPrefix(toks[i].Text, "__"); ok && toks[i].Kind == lexer.Ident {
+			if source, ok := strings.CutPrefix(name, "U"); ok {
+				toks[i].Text = source
+			} else {
+				toks[i].Text = WrittenName + name
+			}
 		}
 	}
 	exprs, types := len(w.file.Exprs), len(w.file.Types)
@@ -163,12 +175,12 @@ func (w *decodeWriter) parse() ast.DeclID {
 		panic(fmt.Sprintf("types: the decode written for %s does not parse: %v\n%s", w.target.Name, diags.Diags, w.sb.String()))
 	}
 	for i := exprs; i < len(w.file.Exprs); i++ {
-		if n, ok := placeholder(w.file.Exprs[i].Text, "__D"); ok && w.file.Exprs[i].Kind == ast.ExprIdent {
+		if n, ok := placeholder(w.file.Exprs[i].Text, WrittenName+"D"); ok && w.file.Exprs[i].Kind == ast.ExprIdent {
 			w.file.Exprs[i] = w.file.Exprs[w.target.Fields[n].Default]
 		}
 	}
-	for i := types; i < len(w.file.Types); i++ {
-		if n, ok := placeholder(w.file.Types[i].Name, "__T"); ok {
+	for i, end := types, len(w.file.Types); i < end; i++ { // bound adds more
+		if n, ok := placeholder(w.file.Types[i].Name, WrittenName+"T"); ok {
 			part := w.file.Types[w.partType(n)]
 			w.file.Types[i] = w.bound(part)
 		}
@@ -196,22 +208,48 @@ func (w *decodeWriter) partType(i int) ast.TypeID {
 // bound is te, a type in the declaration of a generic type, as the impl sees it: with the impl's type arguments for the
 // type's parameters.
 func (w *decodeWriter) bound(te ast.TypeExpr) ast.TypeExpr {
+	if i := typeParam(w.target.TypeParams, te); i >= 0 {
+		return w.argument(w.file.Types[w.impl.TargetArgs[i]])
+	}
+	return w.mapParts(te, w.bound)
+}
+
+// argument is te, a type argument that the impl gives, with the names that its own type parameters have in the method.
+func (w *decodeWriter) argument(te ast.TypeExpr) ast.TypeExpr {
+	if typeParam(w.impl.TypeParams, te) >= 0 {
+		te.Name = writtenParam + te.Name
+		return te
+	}
+	return w.mapParts(te, w.argument)
+}
+
+// typeParam is the index of the type parameter that te names, or -1.
+func typeParam(params []ast.TypeParam, te ast.TypeExpr) int {
+	if te.Kind != ast.TypeNamed || te.Pkg != "" {
+		return -1
+	}
+	return slices.IndexFunc(params, func(p ast.TypeParam) bool { return p.Name == te.Name })
+}
+
+// mapParts is te with f applied to the types that it is made of.
+func (w *decodeWriter) mapParts(te ast.TypeExpr, f func(ast.TypeExpr) ast.TypeExpr) ast.TypeExpr {
 	if len(w.target.TypeParams) == 0 {
 		return te
 	}
-	if i := slices.IndexFunc(w.target.TypeParams, func(p ast.TypeParam) bool { return p.Name == te.Name }); i >= 0 && te.Pkg == "" && te.Kind == ast.TypeNamed {
-		return w.file.Types[w.impl.TargetArgs[i]]
-	}
 	args := make([]ast.TypeID, len(te.Args))
 	for i, a := range te.Args {
-		args[i] = w.file.AddType(w.bound(w.file.Types[a]))
+		args[i] = w.file.AddType(f(w.file.Types[a]))
 	}
 	te.Args = args
 	if te.ReturnType != ast.NoType && (te.Kind == ast.TypeFn || te.Kind == ast.TypeCFn) {
-		te.ReturnType = w.file.AddType(w.bound(w.file.Types[te.ReturnType]))
+		te.ReturnType = w.file.AddType(f(w.file.Types[te.ReturnType]))
 	}
 	return te
 }
 
 // WrittenName begins the names of the variables in code that the compiler writes. No identifier in the source does.
 const WrittenName = "0"
+
+// writtenParam begins the names of the impl's type parameters in such code, which has the types of the fields as the
+// declaration of the type has them. A type there may be called what the impl calls a parameter.
+const writtenParam = WrittenName + ":"
