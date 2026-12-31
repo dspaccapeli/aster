@@ -119,14 +119,24 @@ func signature(res *driver.AnalysisResult, did ast.DeclID) string {
 // head is the text of a declaration up to its body, on one line.
 func head(fs *diag.FileSet, sp diag.Span) string {
 	text, _, _ := strings.Cut(source(fs, sp), "{")
-	return strings.TrimSpace(text)
+	return strings.TrimSpace(strings.NewReplacer("( ", "(", ", )", ")", " )", ")").Replace(text)) // of a list on several lines
 }
 
-// source is the text of a span, with single spaces between its words.
+// source is the text of a span without comments, with single spaces between its words.
 func source(fs *diag.FileSet, sp diag.Span) string {
 	f := fs.File(sp.File)
 	if f == nil || sp.Start < 0 || sp.End > len(f.Src) || sp.End < sp.Start {
 		return ""
 	}
-	return strings.Join(strings.Fields(string(f.Src[sp.Start:sp.End])), " ")
+	var words []string
+	for line := range strings.Lines(string(f.Src[sp.Start:sp.End])) {
+		for i := range line {
+			if strings.HasPrefix(line[i:], "//") && strings.Count(line[:i], `"`)%2 == 0 { // not in a text
+				line = line[:i]
+				break
+			}
+		}
+		words = append(words, strings.Fields(line)...)
+	}
+	return strings.Join(words, " ")
 }
