@@ -26,19 +26,22 @@ func (p *Parser) parseType() ast.TypeID {
 		pkgQual := ""
 		typeName := tok.Text
 		end := tok.Span.End
-		if tok.Kind == lexer.Ident && p.cur().Kind == lexer.Dot {
-			p.advance()
+		for tok.Kind == lexer.Ident && (p.atPathSep() || pkgQual == "" && p.cur().Kind == lexer.Dot) {
+			p.acceptDot()
 			subTok, ok := p.expect(lexer.Ident)
 			if !ok {
 				return ast.NoType
 			}
-			pkgQual = tok.Text
+			pkgQual = typeName // of a Rust path, the last two names count
 			typeName = subTok.Text
 			end = subTok.Span.End
 		}
 		var args []ast.TypeID
 		if p.accept(lexer.Lt) {
 			for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
+				if p.skipLifetime() {
+					continue
+				}
 				arg := p.parseType()
 				if arg == ast.NoType {
 					break

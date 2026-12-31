@@ -108,6 +108,11 @@ func (l *Lexer) scanAll() []Token {
 
 		// Character literals: a number, written as the character with that code
 		if ch == '\'' {
+			if end, ok := l.lifetimeEnd(toks); ok {
+				l.pos = end
+				emit(Lifetime, string(l.src[start:end]), start, end)
+				continue
+			}
 			emit(IntLit, strconv.Itoa(int(l.scanChar())), start, l.pos)
 			continue
 		}
@@ -287,6 +292,42 @@ func (l *Lexer) skipBlockComment() {
 	if depth > 0 {
 		l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unterminated block comment")
 	}
+}
+
+// lifetimeEnd returns where the Rust lifetime at the cursor ends, such as `'a` in `<'a>` or `&'a str`, given the tokens
+// before it. It is none if it could be a character literal, right or wrong.
+func (l *Lexer) lifetimeEnd(toks []Token) (end int, ok bool) {
+	if !isIdentStart(l.peek(1)) || len(toks) == 0 {
+		return 0, false
+	}
+	end = l.pos + 2
+	for end < len(l.src) && isIdentCont(l.src[end]) {
+		end++
+	}
+	if end < len(l.src) && l.src[end] == '\'' {
+		return 0, false
+	}
+	prev := toks[len(toks)-1]
+	switch prev.Kind {
+	case Amp, Lt:
+		if prev.Span.End == l.pos {
+			return end, true
+		}
+	case Comma:
+		if len(toks) > 1 && toks[len(toks)-2].Kind == Lifetime {
+			return end, true
+		}
+	case Colon, Plus:
+		if string(l.src[l.pos:end]) == "'static" {
+			return end, true
+		}
+	}
+	for _, t := range toks {
+		if t.Kind == Lifetime && t.Text == string(l.src[l.pos:end]) {
+			return end, true
+		}
+	}
+	return 0, false
 }
 
 // scanChar scans a character literal and returns its value. A text holds bytes, and `s[i] == 'é'` could never be true,

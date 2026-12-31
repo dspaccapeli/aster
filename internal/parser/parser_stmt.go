@@ -41,7 +41,7 @@ func (p *Parser) parseStmts() []ast.StmtID {
 func (p *Parser) parseStmt() ast.StmtID {
 	switch p.cur().Kind {
 	case lexer.KwLet:
-		if next := p.peek(2).Kind; p.peek(1).Kind == lexer.Ident && (next == lexer.Dot || next == lexer.LParen) {
+		if next := p.peek(2).Kind; p.peek(1).Kind == lexer.Ident && (next == lexer.Dot || next == lexer.LParen || next == lexer.Colon && p.peek(3).Kind == lexer.Colon) {
 			return p.parseLetElse()
 		}
 		return p.parseBinding(ast.StmtLet)
@@ -85,6 +85,9 @@ func (p *Parser) parseStmt() ast.StmtID {
 	default:
 		if tok := p.cur(); tok.Kind == lexer.Ident && tok.Text == "_" && p.peek(1).Kind == lexer.Assign {
 			return p.parseDiscard()
+		}
+		if p.atShortDecl() {
+			return p.parseShortDecl()
 		}
 		lhs := p.parseExpr(0)
 		if lhs == ast.NoExpr {
@@ -475,7 +478,7 @@ func (p *Parser) parsePattern() (ast.Pattern, bool) {
 		}
 		names := []string{tok.Text} // up to three: pkg.Enum.Variant
 		end := tok.Span.End
-		for len(names) < 3 && p.accept(lexer.Dot) {
+		for len(names) < 3 && p.acceptDot() {
 			part, ok := p.expect(lexer.Ident)
 			if !ok {
 				return ast.Pattern{}, false

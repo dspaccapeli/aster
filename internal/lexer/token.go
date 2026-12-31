@@ -14,6 +14,7 @@ const (
 	IntLit   // decimal digits
 	FloatLit // decimal digits with a fraction or exponent
 	StrLit
+	Lifetime // 'a, of Rust: only there so that the parser can say that Aster has none
 
 	// Keywords
 	KwPub
@@ -162,6 +163,8 @@ func (k Kind) String() string {
 		return "float"
 	case StrLit:
 		return "string"
+	case Lifetime:
+		return "lifetime"
 	case KwPub:
 		return "pub"
 	case KwImport:

@@ -497,10 +497,9 @@ func (p *Parser) parseQualifiedName() (string, int, bool) {
 	if !ok {
 		return "", 0, false
 	}
-	if p.cur().Kind != lexer.Dot {
+	if !p.acceptDot() {
 		return tok.Text, tok.Span.End, true
 	}
-	p.advance()
 	sub, ok := p.expect(lexer.Ident)
 	if !ok {
 		return "", 0, false
@@ -513,13 +512,16 @@ func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 	var tparams []ast.TypeParam
 	if p.accept(lexer.Lt) {
 		for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
+			if p.skipLifetime() {
+				continue
+			}
 			tpTok, ok := p.expect(lexer.Ident)
 			if !ok {
 				return nil, false
 			}
 			bound := ""
 			end := tpTok.Span.End
-			if p.accept(lexer.Colon) {
+			if p.accept(lexer.Colon) && (!p.lifetimeBound() || p.accept(lexer.Plus)) {
 				if bound, end, ok = p.parseQualifiedName(); !ok {
 					return nil, false
 				}
@@ -527,6 +529,9 @@ func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 			var more []string
 			for bound != "" && p.cur().Kind == lexer.Plus {
 				p.advance()
+				if p.lifetimeBound() {
+					continue
+				}
 				b, e, ok := p.parseQualifiedName()
 				if !ok {
 					return nil, false
@@ -559,6 +564,9 @@ func (p *Parser) parseTypeArgs() ([]ast.TypeID, bool) {
 	}
 	p.advance()
 	for p.cur().Kind != lexer.Gt && p.cur().Kind != lexer.EOF {
+		if p.skipLifetime() {
+			continue
+		}
 		ta := p.parseType()
 		if ta == ast.NoType {
 			return nil, false
