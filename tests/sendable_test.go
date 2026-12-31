@@ -88,7 +88,7 @@ fn main() -> i32 {
     let t = thread.spawn([sink f] || f())
     t.join()`), noSay},
 		{"a plain closure as the thread's function", m(`let f: sink fn() -> i64 = || 1
-    let t = thread.spawn(f)`), `argument 1 to "spawn" has type sink fn() -> i64, expected @sendable sink fn() -> T`},
+    let t = thread.spawn(f)`), `argument 1 to "spawn" has type sink fn() -> i64, expected @sendable @linear sink fn() -> T`},
 		{"the thread's result", m(`let t = thread.spawn(|| tally())`), `"spawn" may use its T on another thread: ` + tallyWhy},
 		{"two closures that only read", m(`let x = tally()
     both([x] || x.bump(), [x] || x.bump())`), `cannot capture "x": ` + tallyWhy},

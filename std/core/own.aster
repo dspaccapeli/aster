@@ -10,13 +10,16 @@
 // vouch for it. An Own<T> can only be changed through `inout`: a method that takes plain `self` cannot write to it, so
 // several threads may read a type built on it, and the compiler knows that. It frees its memory when it is dropped, but
 // does not know which elements exist, so a type that holds it drops them first.
+//
+// A type like Vec also takes elements of a @linear type if its parameter says so, `Vec<@linear T>`. What drops elements
+// then goes in an impl for plain T, and a method that takes `sink self` uses up the elements and calls `free`.
 
-pub struct Own<T> {
+pub struct Own<@linear T> {
     p: Ptr<T>,
 }
 
 @because("one value holds the pointer, and only inout self methods change what it points at")
-unsafe impl<T: Sendable> Sendable for Own<T> {}
+unsafe impl<@linear T: Sendable> Sendable for Own<T> {}
 
 impl<T> Drop for Own<T> {
     fn drop(inout self) {
@@ -24,7 +27,7 @@ impl<T> Drop for Own<T> {
     }
 }
 
-impl<T> Own<T> {
+impl<@linear T> Own<T> {
     // No memory yet.
     pub fn empty() -> Own<T> {
         return Own<T> { p: Ptr<T>.null() }
@@ -43,10 +46,6 @@ impl<T> Own<T> {
     // Moves element i out, leaving it uninitialized.
     pub unsafe fn take(inout self, i: usize) -> T {
         return self.p.add(i).take()
-    }
-
-    pub unsafe fn drop_at(inout self, i: usize) {
-        self.p.add(i).drop_in_place()
     }
 
     // Moves n elements from index `from` to index `to`. The two ranges may overlap.
@@ -68,5 +67,17 @@ impl<T> Own<T> {
     // as `inout`, or the type is not safe to share.
     pub unsafe fn as_ptr(self) -> Ptr<T> {
         return self.p
+    }
+
+    // Frees the memory now. An Own of a @linear type is not dropped, so its owner calls this once no element is left.
+    pub unsafe fn free(sink self) {
+        let Own { p } = sink self
+        p.free()
+    }
+}
+
+impl<T> Own<T> {
+    pub unsafe fn drop_at(inout self, i: usize) {
+        self.p.add(i).drop_in_place()
     }
 }

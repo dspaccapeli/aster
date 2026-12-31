@@ -1,14 +1,17 @@
 // Option and Result are ordinary generic enums. Every package sees them by name, without importing std/core:
 // they are its prelude. The compiler knows them only for `?`, which returns None or the same Err early.
+//
+// One that can hold a value of a @linear type is @linear itself. The methods that may drop what it holds are in impls
+// of their own, for the other types.
 
 // A value that may be missing.
 @copy
-pub enum Option<T> {
+pub enum Option<@linear T> {
     Some(T),
     None,
 }
 
-impl<T> Option<T> {
+impl<@linear T> Option<T> {
     pub fn is_some(self) -> bool {
         match self {
             Option.Some(_) => { return true }
@@ -34,13 +37,6 @@ impl<T> Option<T> {
         }
     }
 
-    pub fn unwrap_or(sink self, sink fallback: T) -> T {
-        match sink self {
-            Option.Some(v) => { return v }
-            Option.None => { return fallback }
-        }
-    }
-
     pub fn unwrap_or_else(sink self, f: inout fn() -> T) -> T {
         match sink self {
             Option.Some(v) => { return v }
@@ -48,7 +44,7 @@ impl<T> Option<T> {
         }
     }
 
-    pub fn map<U>(sink self, f: inout fn(sink T) -> U) -> Option<U> {
+    pub fn map<@linear U>(sink self, f: inout fn(sink T) -> U) -> Option<U> {
         match sink self {
             Option.Some(v) => { return Option.Some(f(sink v)) }
             Option.None => { return Option.None }
@@ -63,14 +59,23 @@ impl<T> Option<T> {
     }
 }
 
+impl<T> Option<T> {
+    pub fn unwrap_or(sink self, sink fallback: T) -> T {
+        match sink self {
+            Option.Some(v) => { return v }
+            Option.None => { return fallback }
+        }
+    }
+}
+
 // The result of something that can fail: a value, or an error of type E.
 @copy
-pub enum Result<T, E> {
+pub enum Result<@linear T, @linear E> {
     Ok(T),
     Err(E),
 }
 
-impl<T, E> Result<T, E> {
+impl<@linear T, @linear E> Result<T, E> {
     pub fn is_ok(self) -> bool {
         match self {
             Result.Ok(_) => { return true }
@@ -96,13 +101,6 @@ impl<T, E> Result<T, E> {
         }
     }
 
-    pub fn unwrap_or(sink self, sink fallback: T) -> T {
-        match sink self {
-            Result.Ok(v) => { return v }
-            Result.Err(_) => { return fallback }
-        }
-    }
-
     pub fn unwrap_or_else(sink self, f: inout fn(sink E) -> T) -> T {
         match sink self {
             Result.Ok(v) => { return v }
@@ -110,21 +108,7 @@ impl<T, E> Result<T, E> {
         }
     }
 
-    pub fn ok(sink self) -> Option<T> {
-        match sink self {
-            Result.Ok(v) => { return Option.Some(v) }
-            Result.Err(_) => { return Option.None }
-        }
-    }
-
-    pub fn err(sink self) -> Option<E> {
-        match sink self {
-            Result.Ok(_) => { return Option.None }
-            Result.Err(e) => { return Option.Some(e) }
-        }
-    }
-
-    pub fn map<U>(sink self, f: inout fn(sink T) -> U) -> Result<U, E> {
+    pub fn map<@linear U>(sink self, f: inout fn(sink T) -> U) -> Result<U, E> {
         match sink self {
             Result.Ok(v) => { return Result.Ok(f(sink v)) }
             Result.Err(e) => { return Result.Err(e) }
@@ -134,10 +118,37 @@ impl<T, E> Result<T, E> {
     // The same `Ok`, or the error that f makes of this one. It lets `?` pass on an error of another type:
     //
     //     let text = fs.read_file(path).map_err(|e| ConfigError.Read(e))?
-    pub fn map_err<F>(sink self, f: inout fn(sink E) -> F) -> Result<T, F> {
+    pub fn map_err<@linear F>(sink self, f: inout fn(sink E) -> F) -> Result<T, F> {
         match sink self {
             Result.Ok(v) => { return Result.Ok(v) }
             Result.Err(e) => { return Result.Err(f(sink e)) }
+        }
+    }
+}
+
+impl<T, @linear E> Result<T, E> {
+    pub fn err(sink self) -> Option<E> {
+        match sink self {
+            Result.Ok(_) => { return Option.None }
+            Result.Err(e) => { return Option.Some(e) }
+        }
+    }
+}
+
+impl<@linear T, E> Result<T, E> {
+    pub fn ok(sink self) -> Option<T> {
+        match sink self {
+            Result.Ok(v) => { return Option.Some(v) }
+            Result.Err(_) => { return Option.None }
+        }
+    }
+}
+
+impl<T, E> Result<T, E> {
+    pub fn unwrap_or(sink self, sink fallback: T) -> T {
+        match sink self {
+            Result.Ok(v) => { return v }
+            Result.Err(_) => { return fallback }
         }
     }
 }

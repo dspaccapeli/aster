@@ -17,21 +17,21 @@ pub fn assert(cond: bool, msg: str) {
     }
 }
 
-pub fn eq<T: Eq + core.Display>(got: T, want: T) {
+pub fn eq<@linear T: Eq + core.Display>(got: T, want: T) {
     if !got.eq(want) {
         show("eq", got, ", want ", want)
         panic("test.eq failed")
     }
 }
 
-pub fn ne<T: Eq + core.Display>(got: T, not_want: T) {
+pub fn ne<@linear T: Eq + core.Display>(got: T, not_want: T) {
     if got.eq(not_want) {
         show("ne", got, ", expected != ", not_want)
         panic("test.ne failed")
     }
 }
 
-fn show<T: core.Display>(kind: str, got: T, relation: str, other: T) {
+fn show<@linear T: core.Display>(kind: str, got: T, relation: str, other: T) {
     let got_text = core.to_str(got)
     let other_text = core.to_str(other)
     io.print("assertion failed: got ")

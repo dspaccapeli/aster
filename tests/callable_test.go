@@ -1053,7 +1053,7 @@ fn e(g: G) { g.f() }`, `calling an inout fn changes what it captured, but "g" ca
 		{"a lent fn as a sink fn", `fn e(f: fn()) { run_sink(f) }`, lent("f")},
 		{"a lent inout fn as a sink fn", `fn e(f: inout fn()) -> sink fn() { return f }`, lent("f")},
 		{"an fn as an @sendable sink fn", m(`let f: fn() -> i32 = || 1
- let h = thread.spawn(f)`), `argument 1 to "spawn" has type fn() -> i32, expected @sendable sink fn() -> T`},
+ let h = thread.spawn(f)`), `argument 1 to "spawn" has type fn() -> i32, expected @sendable @linear sink fn() -> T`},
 		{"an fn variable where a sink fn may be put in", `fn slot_once(inout f: sink fn()) {}
 ` + m(`var f: fn() = || {}
  slot_once(inout f)`), `argument 1 to "slot_once" has type fn() -> unit, expected sink fn() -> unit`},
@@ -1179,7 +1179,7 @@ fn g(p: extern "C" fn(i32) -> i32) {}
 		{"copy struct with fn", `@copy
 struct C { f: fn() }`, `type "C" cannot be @copy because field "f" of type fn() -> unit is not @copy`},
 		{"thread spawn borrow", m(`let r = mk(1)
- let h = thread.spawn([r] || peek(r))`), "`[r]` only borrows \"r\", but this closure is kept as @sendable sink fn() -> _ and must own what it captures: write `[sink r]`"},
+ let h = thread.spawn([r] || peek(r))`), "`[r]` only borrows \"r\", but this closure is kept as @sendable @linear sink fn() -> _ and must own what it captures: write `[sink r]`"},
 		{"mutable callable non-sendable across thread", m(`var f: inout fn() -> i32 = || 1
  let h = thread.spawn([sink f] || f())`), `this closure may run on another thread, so it cannot capture "f": inout fn() -> i32 is not Sendable: it is a callable whose type does not say @sendable, inout fn() -> i32`},
 		{"a lent fn for a type parameter", `fn ap<T>(x: T) {}

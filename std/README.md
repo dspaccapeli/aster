@@ -72,6 +72,7 @@ elements are its holder's to drop. Nothing is bounds-checked, so all but `empty`
 | Item | Description |
 | :--- | :--- |
 | `Own<T>.empty()`, `resize(n)` | No memory; room for `n` elements, keeping those that fit |
+| `free(sink self)` | Frees the memory now, which an `Own` of a `@linear` type needs |
 | `write(i, sink v: T)`, `take(i) -> T`, `drop_at(i)`, `shift(from, to, n)` | Move an element in, out, drop it, or move `n` of them. They take `inout self` |
 | `own[i]`, `view(n)` | Element `i`; the first `n` as a `Slice<T>` |
 | `as_ptr()` | The `Ptr<T>`, for C. Writing through it without holding the value as `inout` is not safe |
@@ -126,6 +127,7 @@ Streaming traits & helpers (zero-copy `Slice<u8>` buffers):
 | `len`, `is_empty`, `capacity`, `reserve(n)`, `truncate(n)`, `clear` | Size. `reserve` makes room for `n` more elements |
 | `push(sink x: T)`, `pop() -> Option<T>`, `insert(i, sink x: T)`, `remove(i) -> T`, `swap(i, j)` | Changing it |
 | `v[i]`, `as_slice()` | Access. The slice is a view to pass to a function |
+| `drain_with(sink self, f: inout fn(sink T))` | Gives each element to `f`, from the first on, and frees the vector |
 | `sort()` | If `T` has `Ord`: the least first |
 | `sort_by(cmp: inout fn(T, T) -> i32)` | In the order that `cmp` gives, which works like `Ord.cmp`: `people.sort_by(\|a, b\| a.age.cmp(b.age))` |
 | `contains(x)`, `index_of(x) -> Option<usize>`, `eq` | If `T` has `Eq` |
@@ -134,6 +136,8 @@ Streaming traits & helpers (zero-copy `Slice<u8>` buffers):
 
 An index out of bounds panics. Sorting is stable, so elements that compare as equal keep their order. It takes about
 `n log n` comparisons at most, fewer where parts are in order already, and room for up to as many more elements meanwhile.
+
+A vector of a `@linear` type (SPEC §4.8) has everything but `truncate` and `clear`, which drop elements. It ends with `drain_with`.
 
 ## `std/map`
 
@@ -147,9 +151,13 @@ them in that order on every run.
 | `update(sink k: K, init: inout fn() -> V, f: inout fn(inout V))` | Single-lookup insert or update: runs `f(inout v)` if `k` is present, otherwise inserts `init()` |
 | `m[k]` | The value, to read or change (`m[k] += 1`). Panics if `k` is missing; `m[k] = v` does not add a key |
 | `contains(k)`, `remove(k) -> bool` | `remove` says whether `k` was there. The last entry takes the removed one's place |
+| `replace(sink k: K, sink v: V) -> Option<V>`, `take(k) -> Option<V>` | As `insert` and `remove`, but they give back the value that was there |
+| `drain_with(sink self, f: inout fn(sink K, sink V))` | Gives each key and value to `f`, in order, and frees the map |
 | `get(k) -> Option<V>` | A copy of the value, or `None`. Needs `V: Clone` |
 | `for e in m` | `e.key` and `e.value`, read-only (`as_slice()` returns a read-only `Slice<Entry<K, V>>`) |
 | `eq`, `clone` | The same keys with equal values, in any order; a copy |
+
+The values may be of a `@linear` type (SPEC §4.8), the keys not. Such a map has no `insert`, `remove` and `clear`, which can drop a value.
 
 ## `std/mem`
 
@@ -164,8 +172,8 @@ OS threads on top of `pthread`.
 
 | Item | Description |
 | :--- | :--- |
-| `spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. What it captures and returns must be `Sendable`. |
-| `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result |
+| `spawn<@linear T: Sendable>(sink f: @sendable @linear sink fn() -> T) -> JoinHandle<T>` | Runs `f` on a new thread: `thread.spawn([sink job] \|\| work(job))`. What `f` captures with `sink` moves to that thread, so the spawner cannot touch it afterwards. What it captures and returns must be `Sendable`. |
+| `JoinHandle<T>.join(sink self) -> T` | Waits and returns the thread function's result; dropping a `JoinHandle<T>` without joining detaches the thread, which finishes on its own and drops its result. If `T` is `@linear`, it has to be joined |
 | `Bound`, `Bound.new()` | A field for a type that must stay on the thread that made it, such as a window: `struct Window { id: i64, home: thread.Bound }` is not `Sendable`. `new` panics in a task, which can change threads |
 
 ## `std/sync`
@@ -184,12 +192,15 @@ move to threads with a `sink` capture, and what they share is freed with the las
 | `tx.send(sink v: T) -> Option<T>` | Queues `v`, waiting while the channel is full; `Some(v)` gives it back if no receiver is left |
 | `rx.recv() -> Option<T>` | The next value, waiting for one; `None` once every sender is gone and the queue is empty |
 | `rx.each(f: inout fn(sink T))` | Runs `f` on each value until the stream ends: `rx.each([sum] \|n\| { sum += n })` |
+| `rx.drain_with(sink self, f: inout fn(sink T))` | As `each`, and then gives up the receiver |
+| `tx.close(sink self)` | Gives up the sender. The stream ends with the last one |
 | `select(body: inout fn(inout Select)) -> bool` | Waits until one case named in `body` can run, runs it and returns `true`; `false` once every channel ended and there is no timeout. `body` may run several times, so it should only name cases. |
 | `s.recv<T>(rx: Receiver<T>, f: inout fn(sink T))` | A case: a value from `rx` |
 | `s.send<T>(tx: Sender<T>, f: inout fn() -> T)` | A case: sends the value returned by `f` once `tx` has room (`f` only runs if this case is chosen; pair with `Option.take()` for non-`@copy` values) |
 | `s.timeout(ms: u64, f: inout fn())` | A case: nothing for `ms` milliseconds; the earliest timeout counts, and `timeout(0, f)` is a default |
 
-`core.drop(sink x: T)` drops a handle early, as in `core.drop(sink tx)` to end a stream.
+`core.drop(sink x: T)` drops any handle early. If `T` is `@linear`, the ends of a channel are too: a receiver ends with
+`drain_with` and a sender with `close`. A `Mutex` and a `Shared` cannot hold such a `T` (SPEC §10.1).
 
 ## `std/time`
 
