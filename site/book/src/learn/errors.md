@@ -121,6 +121,8 @@ fn main() {
 ConfigError.Read(open: No such file or directory)
 ```
 
+A function that has nothing to give when it works returns `Result<unit, E>`, and ends with `return Result.Ok(unit)`. `fs.remove` and `fs.mkdir` are such functions.
+
 ## A failure can't be overlooked
 
 A call that gives a `Result` or an `Option` which nobody looks at is an error. Here nobody would notice that the file wasn't written:

@@ -71,11 +71,11 @@ impl core.Display for Error {
 }
 
 // What a C call that gives nothing returned: 0, or the negative of an error's code.
-fn done(op: Op, rc: i32) -> Result<bool, Error> {
+fn done(op: Op, rc: i32) -> Result<unit, Error> {
     if rc < 0 {
         return Result.Err(Error { op: op, code: 0 - rc })
     }
-    return Result.Ok(true)
+    return Result.Ok(unit)
 }
 
 // Command-line arguments passed to the program (args[0] is the program name).
@@ -102,12 +102,12 @@ pub fn env(name: str) -> Option<str> {
 }
 
 // Sets environment variable `name` to `value`.
-pub fn set_env(name: str, value: str) -> Result<bool, Error> {
+pub fn set_env(name: str, value: str) -> Result<unit, Error> {
     unsafe { return done(Op.SetEnv, aster_os_env_set(name, value)) }
 }
 
 // Removes environment variable `name`.
-pub fn unset_env(name: str) -> Result<bool, Error> {
+pub fn unset_env(name: str) -> Result<unit, Error> {
     unsafe { return done(Op.UnsetEnv, aster_os_env_unset(name)) }
 }
 
@@ -134,7 +134,7 @@ pub fn executable() -> Result<str, Error> {
 }
 
 // Changes the current working directory.
-pub fn chdir(path: str) -> Result<bool, Error> {
+pub fn chdir(path: str) -> Result<unit, Error> {
     unsafe { return done(Op.Chdir, aster_os_chdir(path)) }
 }
 

@@ -229,27 +229,27 @@ impl Child {
     }
 
     // Asks the program to end (SIGTERM). It may do something first, or go on. Does nothing if it has ended.
-    pub fn terminate(inout self) -> Result<bool, Error> {
+    pub fn terminate(inout self) -> Result<unit, Error> {
         return self.stop(false)
     }
 
     // Ends the program at once (SIGKILL). Programs that it started itself go on. Does nothing if it has ended.
-    pub fn kill(inout self) -> Result<bool, Error> {
+    pub fn kill(inout self) -> Result<unit, Error> {
         return self.stop(true)
     }
 
-    fn stop(inout self, now: bool) -> Result<bool, Error> {
+    fn stop(inout self, now: bool) -> Result<unit, Error> {
         if self.over {
-            return Result.Ok(true)
+            return Result.Ok(unit)
         }
         unsafe { return done(Op.Kill, aster_os_kill(self.pid, now)) }
     }
 
-    fn time_out(inout self) -> Result<bool, Error> {
+    fn time_out(inout self) -> Result<unit, Error> {
         self.kill()?
         unsafe { self.ended(aster_os_wait(self.pid, NEVER))? }
         self.exit = Option.Some(Exit.TimedOut)
-        return Result.Ok(true)
+        return Result.Ok(unit)
     }
 
     fn wait_until(inout self, deadline: i64) -> Result<Option<Exit>, Error> {
@@ -276,7 +276,7 @@ impl Child {
     }
 
     // Keeps what aster_os_wait returned once it is not RUNNING.
-    fn ended(inout self, how: i32) -> Result<bool, Error> {
+    fn ended(inout self, how: i32) -> Result<unit, Error> {
         self.over = true
         done(Op.Wait, how)?
         if how < SIGNALED {
@@ -284,7 +284,7 @@ impl Child {
         } else {
             self.exit = Option.Some(Exit.Signal(how - SIGNALED))
         }
-        return Result.Ok(true)
+        return Result.Ok(unit)
     }
 }
 
@@ -346,7 +346,7 @@ impl Pipe {
 
     // Writes all of `data`, and waits for the program to read if the pipe is full. It is an error if the program has closed the
     // stream, as when it has ended.
-    pub fn write(inout self, data: str) -> Result<bool, Error> {
+    pub fn write(inout self, data: str) -> Result<unit, Error> {
         unsafe { return done(Op.Write, core.min(aster_os_pipe_write(self.fd, data), 0) as i32) }
     }
 }

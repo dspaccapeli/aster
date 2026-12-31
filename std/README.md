@@ -215,10 +215,10 @@ Process arguments, environment variables, working directory, exit, and other pro
 | :--- | :--- |
 | `args() -> vec.Vec<str>` | Command-line arguments (`args[0]` is the program name) |
 | `env(name: str) -> Option<str>` | Value of environment variable `name`, or `None` if unset |
-| `set_env(name, value) -> Result<bool, Error>` | Sets an environment variable |
-| `unset_env(name) -> Result<bool, Error>` | Removes an environment variable |
+| `set_env(name, value) -> Result<unit, Error>` | Sets an environment variable |
+| `unset_env(name) -> Result<unit, Error>` | Removes an environment variable |
 | `cwd() -> Result<str, Error>` | Current working directory |
-| `chdir(path: str) -> Result<bool, Error>` | Changes the current working directory |
+| `chdir(path: str) -> Result<unit, Error>` | Changes the current working directory |
 | `executable() -> Result<str, Error>` | The path of the program that is running |
 | `find_program(name: str) -> Option<str>` | The path of a program, looked up in `$PATH` unless `name` has a `/` |
 | `exit(code: i32)` | Flushes stdio and terminates immediately with `code` |
@@ -283,8 +283,8 @@ Files, directories, and metadata. Dropping a `File` closes it.
 | `File.read_all(inout self) -> Result<str, Error>` | Reads from current offset until EOF |
 | `File.write(inout self, data: str) -> Result<usize, Error>` | Writes all of `data` |
 | `File.seek(inout self, offset: i64, whence: i32) -> Result<u64, Error>` | Moves offset using `SEEK_START`, `SEEK_CURRENT`, or `SEEK_END` |
-| `File.sync(inout self) -> Result<bool, Error>` | Flushes file data and metadata to disk (`fsync`) |
-| `File.lock(inout self) -> Result<bool, Error>` | Waits for an exclusive advisory lock on an open file or directory (`flock`); released when the `File` is dropped or the process exits. Advisory: only holds back processes that also ask for the lock |
+| `File.sync(inout self) -> Result<unit, Error>` | Flushes file data and metadata to disk (`fsync`) |
+| `File.lock(inout self) -> Result<unit, Error>` | Waits for an exclusive advisory lock on an open file or directory (`flock`); released when the `File` is dropped or the process exits. Advisory: only holds back processes that also ask for the lock |
 | `File.try_lock(inout self) -> Result<bool, Error>` | Like `lock`, without waiting: `Ok(true)` if acquired, `Ok(false)` if another process holds it |
 | `File.metadata(self) -> Result<Metadata, Error>` | Metadata for an open file |
 | `read_file`, `write_file`, `append_file` | Whole-file convenience functions |
