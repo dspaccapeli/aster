@@ -347,6 +347,9 @@ func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, rec
 		if elem == Invalid {
 			return Invalid, true
 		}
+		if elem.Linear {
+			c.rejectLinearArg(elem, "T", `"get"`, callee.Span)
+		}
 		for _, b := range sig.TypeParams[0].Bounds {
 			if ok, why := c.has(elem, b); !ok {
 				c.diags.Add(callee.Span, "type %s does not implement trait %q required by \"get\"%s", elem, b.Name, because(why)).WithCode(diag.NotImplemented)
@@ -660,7 +663,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 				fp.Type = c.checked.Substitute(fp.Type, bindings)
 				params[j] = fp
 			}
-			want = newFnType(p.Type.Kind, p.Type.Invoke, p.Type.Sendable, params, nil)
+			want = newFnType(p.Type.Kind, p.Type.Calling(), params, nil)
 			want.returnHint = c.hintOf(c.checked.Substitute(p.Type.FnReturn, bindings), func(_ int, arg *Type) bool { return !hasUnbound(arg, bindings) })
 		} else if isLambda && p.Type.isCallable() {
 			c.diags.Add(c.file.Exprs[a].Span, "cannot infer the closure's parameter types in call to %q: pass the argument that fixes the type parameter before the closure", sig.Name).WithCode(diag.CannotInfer)
@@ -671,7 +674,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 			// A named function gives the type parameters that its type fixes; resolve before checking so that it is
 			// checked against the type it is used as.
 			if fnSig := c.lookupNamedFnExpr(a); fnSig != nil {
-				as := newFnType(p.Type.Kind, p.Type.Invoke, p.Type.Sendable, fnSig.Params, fnSig.Return)
+				as := newFnType(p.Type.Kind, p.Type.Calling(), fnSig.Params, fnSig.Return)
 				if c.unify(p.Type, as, bindings) {
 					want = c.checked.Substitute(p.Type, bindings)
 				}
@@ -681,7 +684,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		reported = reported || got == Invalid
 		if want == nil && p.Mode != ast.ModeInout && got.weakensTo(p.Type) {
 			// It still has type parameters to give.
-			got = c.checked.InternFn(got.Kind, p.Type.Invoke, p.Type.Sendable, got.FnParams, got.FnReturn)
+			got = c.checked.InternFn(got.Kind, p.Type.Calling(), got.FnParams, got.FnReturn)
 		}
 		if !c.unify(p.Type, got, bindings) {
 			c.diags.Add(c.file.Exprs[a].Span, "argument %d to %q has type %s, expected %s", i+1, sig.Name, got, c.checked.Substitute(p.Type, bindings)).WithCode(diag.TypeMismatch)
@@ -700,6 +703,9 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		}
 		if c.noSlice(concrete, e.Span, fmt.Sprintf("be passed for the type parameter %s of %q", tp.Name, sig.Name)) == Invalid {
 			return Invalid
+		}
+		if concrete.Linear && !tp.Linear {
+			c.diags.Add(e.Span, "%s, but %q may drop its %s; %s", WhyLinear(concrete), sig.Name, tp.Name, HowToConsume(concrete, c.sourcePkg())).WithCode(diag.NotConsumed)
 		}
 		if tp.Sendable {
 			c.requireSendable(concrete, e.Span, fmt.Sprintf("%q may use its %s on another thread", sig.Name, tp.Name))
@@ -755,7 +761,7 @@ func (c *Checker) unify(pt, got *Type, bindings []*Type) bool {
 			return true
 		}
 	case KindFnLent, KindFnOwned, KindCFn:
-		if got.Kind != pt.Kind || pt.Invoke != got.Invoke || pt.Sendable != got.Sendable || len(pt.FnParams) != len(got.FnParams) {
+		if got.Kind != pt.Kind || pt.Calling() != got.Calling() || len(pt.FnParams) != len(got.FnParams) {
 			return false
 		}
 		for i, p := range pt.FnParams {

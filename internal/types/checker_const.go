@@ -220,7 +220,7 @@ func (t *Type) constEligible(seen map[*Type]bool, prepare func(*Type) bool) bool
 	if t.IsNumeric() || t == Bool || t == Str || t == Unit {
 		return true
 	}
-	if t.Kind != KindStruct && t.Kind != KindEnum || t.HasDrop {
+	if t.Kind != KindStruct && t.Kind != KindEnum || t.HasDrop || t.Linear {
 		return false
 	}
 	if t.Imported && t.ConstEligible {

@@ -62,6 +62,8 @@ func (c *Checker) checkLocalStruct(did ast.DeclID, d ast.Decl) {
 		Methods:  make(map[string]*FnSig),
 		LocalID:  c.nextLocalID,
 	}
+	t.Linear = hasAttr(d.Attrs, "linear")
+	t.LinearDecl = t.Linear
 	top := &c.typeScopes[len(c.typeScopes)-1]
 	if top.types == nil {
 		top.types = make(map[string]*Type)
@@ -79,6 +81,7 @@ func (c *Checker) checkLocalStruct(did ast.DeclID, d ast.Decl) {
 	c.checkLayout(t)
 	c.structDecls[t] = did
 	c.validateCopyAttrFor(t, d)
+	c.validateLinear(t, d)
 	c.inferLocalStructTraits(t, d.Span)
 	c.evalDefaultsFor(t, d)
 }
@@ -97,6 +100,8 @@ func (c *Checker) checkLocalEnum(did ast.DeclID, d ast.Decl) {
 		Methods:  make(map[string]*FnSig),
 		LocalID:  c.nextLocalID,
 	}
+	t.Linear = hasAttr(d.Attrs, "linear")
+	t.LinearDecl = t.Linear
 	top := &c.typeScopes[len(c.typeScopes)-1]
 	if top.types == nil {
 		top.types = make(map[string]*Type)
@@ -113,6 +118,7 @@ func (c *Checker) checkLocalEnum(did ast.DeclID, d ast.Decl) {
 
 	c.checkLayout(t)
 	c.validateCopyAttrFor(t, d)
+	c.validateLinear(t, d)
 	c.inferLocalStructTraits(t, d.Span)
 }
 
@@ -154,6 +160,7 @@ func (c *Checker) checkLocalTemplate(did ast.DeclID, d ast.Decl) {
 	tm := &Template{
 		Name:    d.Name,
 		Copy:    hasAttr(d.Attrs, "copy"),
+		Linear:  hasAttr(d.Attrs, "linear"),
 		Enum:    d.Kind == ast.DeclEnum,
 		src:     c.file,
 		decl:    did,
@@ -183,6 +190,7 @@ func (c *Checker) checkLocalTemplate(did ast.DeclID, d ast.Decl) {
 	c.registerGeneric(tm)
 
 	if tm.Self != nil {
+		c.validateLinear(tm.Self, d)
 		c.checked.LocalTypes[did] = tm.Self
 		c.localDepth[tm.Self] = len(c.scopes) - 1
 		if d.Kind == ast.DeclStruct {

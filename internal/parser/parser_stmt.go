@@ -41,6 +41,9 @@ func (p *Parser) parseStmts() []ast.StmtID {
 func (p *Parser) parseStmt() ast.StmtID {
 	switch p.cur().Kind {
 	case lexer.KwLet:
+		if p.atUnpack() {
+			return p.parseUnpack()
+		}
 		if next := p.peek(2).Kind; p.peek(1).Kind == lexer.Ident && (next == lexer.Dot || next == lexer.LParen) {
 			return p.parseLetElse()
 		}
@@ -237,6 +240,78 @@ func (p *Parser) parseDiscard() ast.StmtID {
 		Name: name.Text,
 		Type: ast.NoType,
 		Expr: value,
+	})
+}
+
+// atUnpack reports whether a let takes a value apart: `let P {`, `let pkg.P {` or `let [`.
+func (p *Parser) atUnpack() bool {
+	switch p.peek(1).Kind {
+	case lexer.LBracket:
+		return true
+	case lexer.Ident:
+		return p.peek(2).Kind == lexer.LBrace || p.peek(2).Kind == lexer.Dot && p.peek(3).Kind == lexer.Ident && p.peek(4).Kind == lexer.LBrace
+	}
+	return false
+}
+
+// parseUnpack parses `let P { a, b: x, c: _ } = [sink] v` and `let [a, _] = [sink] v`.
+func (p *Parser) parseUnpack() ast.StmtID {
+	kw := p.advance()
+	start := p.cur().Span
+	u := &ast.Unpack{}
+	closing := lexer.RBrace
+	if p.accept(lexer.LBracket) {
+		u.Array, closing = true, lexer.RBracket
+	} else {
+		u.Name = p.advance().Text
+		if p.accept(lexer.Dot) {
+			u.Qualifier, u.Name = []string{u.Name}, p.advance().Text
+		}
+		p.advance() // the brace
+	}
+	p.skipSemis()
+	for p.cur().Kind != closing && p.cur().Kind != lexer.EOF {
+		tok, ok := p.expect(lexer.Ident)
+		if !ok {
+			return ast.NoStmt
+		}
+		part := ast.UnpackPart{Name: tok.Text, Span: tok.Span}
+		if !u.Array {
+			part.Field = tok.Text
+			if p.accept(lexer.Colon) {
+				name, ok := p.expect(lexer.Ident)
+				if !ok {
+					return ast.NoStmt
+				}
+				part.Name, part.Span = name.Text, tok.Span.To(name.Span)
+			}
+		}
+		u.Parts = append(u.Parts, part)
+		p.skipSemis()
+		if !p.accept(lexer.Comma) {
+			break
+		}
+		p.skipSemis()
+	}
+	end, ok := p.expect(closing)
+	if !ok {
+		return ast.NoStmt
+	}
+	u.Span = start.To(end.Span)
+	if _, ok := p.expect(lexer.Assign); !ok {
+		return ast.NoStmt
+	}
+	sink := p.accept(lexer.KwSink)
+	value := p.parseExpr(0)
+	if value == ast.NoExpr {
+		return ast.NoStmt
+	}
+	return p.file.AddStmt(ast.Stmt{
+		Kind:   ast.StmtUnpack,
+		Span:   kw.Span.To(p.file.Exprs[value].Span),
+		Unpack: u,
+		Sink:   sink,
+		Expr:   value,
 	})
 }
 

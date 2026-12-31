@@ -105,6 +105,10 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		}
 		e.emitDropOps(e.drops.TempDrops[sid])
 
+	case ast.StmtUnpack:
+		e.emitUnpack(sid, s)
+		e.emitDropOps(e.drops.TempDrops[sid])
+
 	case ast.StmtAssign:
 		e.emitAssign(sid, s)
 		e.emitDropOps(e.drops.TempDrops[sid])
@@ -238,6 +242,62 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 		}
 		e.emitDropOps(e.drops.TempDrops[sid])
 	}
+}
+
+// emitUnpack emits a let that takes a struct or an array apart: the whole value first, and then its parts out of that.
+func (e *Emitter) emitUnpack(sid ast.StmtID, s ast.Stmt) {
+	t := e.checked.StmtTypes[sid]
+	val := e.renderConsumed(s.Expr)
+	e.flushPreStmts()
+	whole := e.freshTmp("whole")
+	e.line("%s", e.keep(t, whole, val))
+	if len(s.Unpack.Parts) == 0 {
+		e.line("(void)%s;", whole)
+	}
+	var unused []func()
+	for i, part := range s.Unpack.Parts {
+		pt := e.checked.UnpackTypes[sid][i]
+		if part.Name == "_" && !pt.NeedsDrop() {
+			e.line("(void)%s;", whole)
+			continue
+		}
+		var place string // the part, as fieldPlace gives one
+		switch {
+		case s.Unpack.Array && opaque(t):
+			place = fmt.Sprintf("((uint8_t*)%s + %d * %s->size)", whole, i, e.typeInfoExpr(pt))
+			if !opaque(pt) {
+				place = fmt.Sprintf("(*(%s*)%s)", e.cType(pt, false), place)
+			}
+		case s.Unpack.Array:
+			place = fmt.Sprintf("%s.data[%d]", whole, i)
+		case opaque(t):
+			place = e.fieldPlace(t, whole, part.Field)
+		default:
+			place = fmt.Sprintf("%s.%s", whole, mangleField(part.Field))
+		}
+		if part.Name == "_" {
+			if opaque(pt) {
+				unused = append(unused, func() { e.line("%s", e.dropPlaceStmt(pt, place)) })
+			} else {
+				unused = append(unused, func() { e.line("%s", e.dropPlaceStmt(pt, "&"+place)) })
+			}
+			continue
+		}
+		e.local(part.Name)
+		e.line("%s", e.keep(pt, mangleLocal(part.Name), place))
+		e.line("(void)%s;", mangleLocal(part.Name))
+	}
+	for _, drop := range unused { // a Drop can run any code, so the other parts are out by then
+		drop()
+	}
+}
+
+// keep declares name, of type t, holding val: a value, or a pointer to one that is opaque.
+func (e *Emitter) keep(t *types.Type, name, val string) string {
+	if opaque(t) {
+		return fmt.Sprintf("%s memcpy(%s, %s, %s->size);", e.opaqueStorage(t, name), name, val, e.typeInfoExpr(t))
+	}
+	return fmt.Sprintf("%s %s = %s;", e.cType(t, false), name, val)
 }
 
 func (e *Emitter) emitAssign(sid ast.StmtID, s ast.Stmt) {

@@ -74,10 +74,11 @@ const (
 )
 
 type TypeParam struct {
-	Name  string
-	Bound string   // optional flat trait bound (e.g. "Ord")
-	More  []string // further bounds, `T: Eq + Hash`
-	Span  diag.Span
+	Name   string
+	Linear bool     // written `@linear T`: T may be a type whose values have to be consumed
+	Bound  string   // optional flat trait bound (e.g. "Ord")
+	More   []string // further bounds, `T: Eq + Hash`
+	Span   diag.Span
 }
 
 // Bounds returns every trait the parameter is bounded by.
@@ -167,6 +168,7 @@ type StmtKind int
 const (
 	StmtBlock StmtKind = iota
 	StmtLet
+	StmtUnpack // let Point { x, y: _ } = p, or let [a, b] = pair
 	StmtVar
 	StmtConst
 	StmtAssign
@@ -214,6 +216,30 @@ func (a MatchArm) Binding() string {
 	return ""
 }
 
+// Unpack is what stands before the `=` of a let that takes a struct or an array apart.
+type Unpack struct {
+	Array     bool     // [a, b]
+	Qualifier []string // the package of the struct, if it is written
+	Name      string   // the struct
+	Parts     []UnpackPart
+	Span      diag.Span
+}
+
+// UnpackPart is a field of the struct or an element of the array, and the variable that gets it.
+type UnpackPart struct {
+	Field string // "" in an array
+	Name  string // "_" drops it; the field's own name if none is written
+	Span  diag.Span
+}
+
+// NameSpan covers the variable that gets the part.
+func (p UnpackPart) NameSpan() diag.Span {
+	return diag.Span{File: p.Span.File, Start: p.Span.End - len(p.Name), End: p.Span.End}
+}
+
+// Short reports whether the part is written as one name, `x`, which is the field and the variable.
+func (p UnpackPart) Short() bool { return p.Field != "" && p.Span == p.NameSpan() }
+
 type Stmt struct {
 	Kind     StmtKind
 	Span     diag.Span
@@ -221,12 +247,13 @@ type Stmt struct {
 	Type     TypeID     // optional annotation on Let/Var/Const
 	Target   ExprID     // Assign LHS place (Ident, Field, Index)
 	Op       lexer.Kind // Assign op (=, +=, <<=, ...)
-	Expr     ExprID     // Let/Var/Const/Assign rhs, Return value, If/While/Match scrutinee, For range, ExprStmt
+	Expr     ExprID     // Let/Unpack/Var/Const/Assign rhs, Return value, If/While/Match scrutinee, For range, ExprStmt
 	Body     StmtID     // If then-branch, While/For body
 	ElseBody StmtID     // If else-branch (Block or IfStmt, or NoStmt)
 	Stmts    []StmtID   // StmtBlock children
 	Unsafe   bool       // StmtBlock written `unsafe { ... }`
-	Sink     bool       // StmtMatch written `match sink x`: the match takes x and each arm owns what it matched
+	Sink     bool       // StmtMatch written `match sink x`: the match takes x and each arm owns what it matched; StmtUnpack: `= sink x`
+	Unpack   *Unpack    // StmtUnpack
 	LetElse  bool       // StmtMatch written `let P = x else { ... }`, see LetElseRest
 	Arms     []MatchArm // StmtMatch arms
 	Decl     DeclID     // StmtDecl: function-local fn, struct, enum, or compile-time assertion
@@ -354,6 +381,7 @@ type TypeExpr struct {
 	LenSpan    diag.Span   // for TypeArray: all between the `;` and the `]`
 	Invoke     ParamMode   // for TypeFn: how a call uses the callable, as a method's self mode does
 	Sendable   bool        // for TypeFn: written @sendable
+	Linear     bool        // for TypeFn: written @linear
 	ParamModes []ParamMode // for TypeFn and TypeCFn, one for each of Args
 	ReturnType TypeID      // for TypeFn and TypeCFn (NoType = unit)
 }

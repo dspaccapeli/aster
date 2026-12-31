@@ -81,6 +81,14 @@ func (p *printer) formatStmtInline(s ast.Stmt) {
 		}
 		p.writeString(" = ")
 		p.formatExpr(s.Expr, 0)
+	case ast.StmtUnpack:
+		p.writeString("let ")
+		p.formatUnpack(s)
+		p.writeString(" = ")
+		if s.Sink {
+			p.writeString("sink ")
+		}
+		p.formatExpr(s.Expr, 0)
 	case ast.StmtVar:
 		p.writeString("var ")
 		p.writeString(s.Name)
@@ -190,6 +198,60 @@ func (p *printer) formatStmtInline(s ast.Stmt) {
 		p.writeLineStart()
 		p.writeByte('}')
 	}
+}
+
+// formatUnpack writes what a let takes a value apart into, on one line unless it holds a comment or was split.
+func (p *printer) formatUnpack(s ast.Stmt) {
+	u := s.Unpack
+	for _, q := range u.Qualifier {
+		p.writeString(q)
+		p.writeByte('.')
+	}
+	open, closing, pad := "[", "]", ""
+	if !u.Array {
+		p.writeString(u.Name)
+		open, closing, pad = " {", "}", " "
+	}
+	p.writeString(open)
+	multiLine := p.hasCommentBetween(u.Span.Start, u.Span.End)
+	if n := len(u.Parts); n > 0 {
+		multiLine = multiLine || hasNewline(p.src, u.Span.Start, u.Parts[n-1].Span.Start)
+	} else {
+		pad = ""
+	}
+	if multiLine {
+		p.newline()
+		p.indent++
+	} else {
+		p.writeString(pad)
+	}
+	for i, part := range u.Parts {
+		if multiLine {
+			p.emitCommentsBefore(part.Span.Start, i > 0)
+			p.writeLineStart()
+		} else if i > 0 {
+			p.writeString(", ")
+		}
+		if part.Field != "" && part.Field != part.Name {
+			p.writeString(part.Field)
+			p.writeString(": ")
+		}
+		p.writeString(part.Name)
+		if multiLine {
+			p.writeByte(',')
+			p.emitTrailingComment(part.Span.End, nextStart(u.Parts, i, u.Span.End, func(part ast.UnpackPart) int { return part.Span.Start }))
+			p.newline()
+			p.lastEnd = max(p.lastEnd, part.Span.End)
+		}
+	}
+	if multiLine {
+		p.emitCommentsBefore(u.Span.End, len(u.Parts) > 0)
+		p.indent--
+		p.writeLineStart()
+	} else {
+		p.writeString(pad)
+	}
+	p.writeString(closing)
 }
 
 func (p *printer) formatPattern(pat ast.Pattern) {

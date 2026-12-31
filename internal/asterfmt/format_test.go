@@ -35,6 +35,41 @@ func TestFormatCanonical(t *testing.T) {
 `,
 		},
 		{
+			name: "linear types and values taken apart",
+			in: `@linear struct Tx { id: i64 }
+struct Box< @linear  T:Eq,U > { v: T }
+fn f(sink g:@sendable   @linear sink fn(), h: fn(@linear sink fn())) {
+  let Tx{id}=sink g
+  let lib . Tx {id:_ , log :log}=f( )
+  let Tx { } = f()
+  let [ a,_ , ]=sink b
+  let [] = c
+  let Tx {
+     id, // the number
+     // unused
+     log: _ }= sink t
+}
+`,
+			want: `@linear
+struct Tx { id: i64 }
+
+struct Box<@linear T: Eq, U> { v: T }
+
+fn f(sink g: @sendable @linear sink fn(), h: fn(@linear sink fn())) {
+    let Tx { id } = sink g
+    let lib.Tx { id: _, log } = f()
+    let Tx {} = f()
+    let [a, _] = sink b
+    let [] = c
+    let Tx {
+        id, // the number
+        // unused
+        log: _,
+    } = sink t
+}
+`,
+		},
+		{
 			name: "ignored values",
 			in: `fn f() {
   _=g( )

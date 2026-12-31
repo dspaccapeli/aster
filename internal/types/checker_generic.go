@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"aster-lang/internal/ast"
@@ -23,6 +24,8 @@ type Template struct {
 	Pub  bool
 	Copy bool // an instance is @copy if all its fields or payloads are
 	Enum bool
+	// Linear says that every instance is linear. One without it is if the argument for a parameter written `@linear T` is.
+	Linear bool
 	// Self is the struct applied to its own type parameters, as the code that drops any instance sees it.
 	Self *Type
 	// Impls are its impl blocks, in source order.
@@ -99,7 +102,7 @@ func (c *Checker) registerTemplate(did ast.DeclID, d ast.Decl) {
 		seen[tp.Name] = true
 	}
 	tm := &Template{
-		Name: d.Name, Pub: d.Pub, Copy: hasAttr(d.Attrs, "copy"), Enum: d.Kind == ast.DeclEnum,
+		Name: d.Name, Pub: d.Pub, Copy: hasAttr(d.Attrs, "copy"), Linear: hasAttr(d.Attrs, "linear"), Enum: d.Kind == ast.DeclEnum,
 		src: c.file, decl: did, params: d.TypeParams, pkgPath: c.pkgPath,
 	}
 	c.templates[d.Name] = tm
@@ -122,8 +125,13 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		return Invalid
 	}
 	names := make([]string, len(args))
-	generic := false
+	generic, linear := false, tm.Linear
 	for i, a := range args {
+		linear = linear || a.Linear
+		if a.Linear && !tm.params[i].Linear {
+			c.rejectLinearArg(a, tm.params[i].Name, tm.what()+" "+strconv.Quote(tm.Name), span)
+			return Invalid
+		}
 		if a.Kind == KindFnLent {
 			c.diags.Add(span, "%s is only lent for a call here, so it cannot be a type argument", a).WithCode(diag.BorrowEscapes)
 			return Invalid
@@ -166,6 +174,8 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		InstArgs:      args,
 		IsCopy:        tm.Copy && !generic, // in generic code every T is move-only
 		Methods:       make(map[string]*FnSig),
+		Linear:        linear,
+		LinearDecl:    tm.Linear,
 	}
 	c.checked.NamedTypes[key] = inst
 	c.checked.TypeOrder = append(c.checked.TypeOrder, inst)
@@ -316,7 +326,7 @@ func (c *Checker) templateSelf(tm *Template) *Type {
 		tm.Self = Invalid // the template may need one of its own defaults while resolving a field type
 		args := make([]*Type, len(tm.params))
 		for i, tp := range tm.params {
-			args[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i}
+			args[i] = &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Linear: tp.Linear}
 		}
 		tm.Self = c.instantiate(tm, args, diag.Span{})
 	}
@@ -394,8 +404,10 @@ func (c *Checker) addInstanceMethods(tm *Template, inst *Type) {
 			continue
 		}
 		bounded := false
-		for _, p := range gi.Params {
-			bounded = bounded || len(p.Bounds) > 0 || p.Sendable
+		for i, p := range gi.Params {
+			// A Drop is for every instance: the compiler never runs it for a linear one, but the code of the type itself
+			// that has emptied such a value may.
+			bounded = bounded || len(p.Bounds) > 0 || p.Sendable || bindings[i].Linear && !p.Linear && !gi.Drop
 		}
 		switch {
 		case !bounded:
@@ -832,13 +844,5 @@ func (c *Checker) hasStaticMethod(t *Type, name string) bool {
 // fieldVisible reports whether the code being checked may name field f of struct t: a private field
 // belongs to the package that declares the struct.
 func (c *Checker) fieldVisible(t *Type, f *FieldInfo) bool {
-	return f.Pub || c.declaringPkg(t) == c.sourcePkg()
-}
-
-// declaringPkg returns the package whose source declares t.
-func (c *Checker) declaringPkg(t *Type) string {
-	if t.OriginPkg != "" {
-		return t.OriginPkg
-	}
-	return t.PkgPath
+	return f.Pub || t.DeclaringPkg() == c.sourcePkg()
 }

@@ -10,7 +10,7 @@ func (p *Parser) parseType() ast.TypeID {
 	tok := p.cur()
 	switch tok.Kind {
 	case lexer.At:
-		return p.parseSendableType()
+		return p.parseMarkedFnType()
 	case lexer.LParen:
 		return p.parseGroupedType()
 	case lexer.LBracket:
@@ -167,26 +167,37 @@ func (p *Parser) parseSignature(t ast.TypeExpr) ast.TypeID {
 	return p.file.AddType(t)
 }
 
-// parseSendableType parses `@sendable sink fn() -> T`: a callable whose captures may be used from another thread.
-func (p *Parser) parseSendableType() ast.TypeID {
+// parseMarkedFnType parses `@sendable sink fn() -> T`, a callable whose captures may be used from another thread, and
+// `@linear sink fn() -> T`, one that must be called.
+func (p *Parser) parseMarkedFnType() ast.TypeID {
 	at := p.advance()
 	name, ok := p.expect(lexer.Ident)
 	if !ok {
 		return ast.NoType
 	}
-	if name.Text != "sendable" {
-		p.diags.Add(at.Span.To(name.Span), "unknown attribute @%s on a type; only @sendable may come before a callable type", name.Text)
+	mark := at.Span.To(name.Span)
+	if name.Text != "sendable" && name.Text != "linear" {
+		p.diags.Add(mark, "unknown attribute @%s on a type; only @sendable and @linear may come before a callable type", name.Text)
 	}
 	id := p.parseType()
 	if id == ast.NoType {
 		return id
 	}
 	t := &p.file.Types[id]
-	if t.Kind == ast.TypeFn {
-		t.Sendable = true
-		t.Span = at.Span.To(t.Span)
-	} else {
+	switch {
+	case t.Kind != ast.TypeFn && name.Text == "linear":
+		p.diags.Add(at.Span.To(t.Span), "@linear only applies to sink fn types here: other types say so where they are declared")
+	case t.Kind != ast.TypeFn:
 		p.diags.Add(at.Span.To(t.Span), "@sendable only applies to fn, inout fn and sink fn types: the compiler works it out for the others")
+	case name.Text == "linear" && t.Invoke != ast.ModeSink:
+		p.diags.Add(mark, "only a sink fn can be @linear: nothing says when the last call of another one is")
+	case name.Text == "linear":
+		t.Linear = true
+	case name.Text == "sendable":
+		t.Sendable = true
+	}
+	if t.Kind == ast.TypeFn {
+		t.Span = at.Span.To(t.Span)
 	}
 	return id
 }

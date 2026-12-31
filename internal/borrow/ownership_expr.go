@@ -206,9 +206,7 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 	invoke := info.Type.Invoke
 	for _, cp := range info.Captures {
 		if cp.Sink {
-			c.define(cp.Name, cp.Type, invoke == ast.ModeSink, invoke == ast.ModeInout)
-			top := c.scopes[len(c.scopes)-1]
-			top.slots[len(top.slots)-1].kept = invoke != ast.ModeSink
+			c.define(cp.Name, cp.Type, invoke == ast.ModeSink, invoke == ast.ModeInout, cp.Span).kept = invoke != ast.ModeSink
 		}
 	}
 	for _, p := range info.Params {
@@ -228,6 +226,7 @@ func (c *checker) checkLambda(eid ast.ExprID, e ast.Expr) {
 		// The body was checked against the holds above; the rest of the statement sees its writes.
 		for _, u := range cp.Uses {
 			if sl, _ := c.lookup(cp.Name); sl != nil && u.Written {
+				sl.settled = false
 				c.writes = append(c.writes, write{slot: sl, path: accessPath{root: cp.Name, fields: u.Fields}})
 			}
 		}
@@ -242,7 +241,7 @@ func copied(t *types.Type) bool { return t.CopyOnUse() }
 func (c *checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, info *types.LambdaInfo) {
 	if e.IsBlock {
 		if !c.checkStmt(e.Body) {
-			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
+			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase, exit{})
 		}
 	} else {
 		c.fullExpr(ast.NoStmt, func() {
@@ -251,7 +250,7 @@ func (c *checker) checkLambdaBody(eid ast.ExprID, e ast.Expr, info *types.Lambda
 			} else {
 				c.checkValueUse(e.RHS)
 			}
-			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase)
+			c.plan.LambdaDrops[eid] = c.collectDropsFrom(c.fnBase, exit{})
 		})
 	}
 }

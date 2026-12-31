@@ -42,6 +42,7 @@ const (
 	MoveOutOfBorrow Code = "move-out-of-borrow"
 	Aliasing        Code = "aliasing"
 	BorrowEscapes   Code = "borrow-escapes"
+	NotConsumed     Code = "not-consumed"
 
 	// Warnings.
 	UnusedImport   Code = "unused-import"

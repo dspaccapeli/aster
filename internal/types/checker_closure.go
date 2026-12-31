@@ -199,6 +199,8 @@ func (c *Checker) checkCapture(lc ast.LambdaCapture, t, as *Type) bool {
 		c.diags.Add(lc.Span, "a closure cannot own %q: it is only lent to this function, for the call", lc.Name).WithCode(diag.BorrowEscapes)
 	case owner && !lc.Sink:
 		c.diags.Add(lc.Span, "`[%s]` only borrows %q, but this closure is kept as %s and must own what it captures: write `[sink %s]`", lc.Name, lc.Name, as, lc.Name).WithCode(diag.BorrowEscapes)
+	case lc.Sink && t.Linear && !as.Linear:
+		c.diags.Add(lc.Span, "a closure of type %s may never be called, and would then drop %q: %s, so only an `@linear sink fn` can take it", as, lc.Name, WhyLinear(t)).WithCode(diag.NotConsumed)
 	default:
 		return true
 	}
@@ -328,12 +330,12 @@ func (c *Checker) namedFn(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type
 		c.diags.Add(e.Span, "unsafe function %q cannot be used as a value: call it from a function or closure that says why that is safe", e.Text)
 		return Invalid
 	}
-	own := c.checked.InternFn(KindFnOwned, ast.ModeLet, false, sig.Params, sig.Return)
+	own := c.checked.InternFn(KindFnOwned, Calling{}, sig.Params, sig.Return)
 	if expected == nil || !expected.isCallable() && expected.Kind != KindCFn {
 		c.checked.NamedCallables[eid] = sig
 		return own
 	}
-	if c.checked.InternFn(KindFnOwned, ast.ModeLet, false, expected.FnParams, expected.FnReturn) != own {
+	if c.checked.InternFn(KindFnOwned, Calling{}, expected.FnParams, expected.FnReturn) != own {
 		c.diags.Add(e.Span, "function %q is %s, but %s is expected", e.Text, own, expected).WithCode(diag.TypeMismatch)
 		return Invalid
 	}
@@ -385,7 +387,7 @@ func (c *Checker) lend(a ast.ExprID, i int, callMode ast.ParamMode, got, pt *Typ
 	} else if callMode == ast.ModeSink {
 		c.diags.Add(arg.Span, "argument %d to %q is only lent for the call: write it without 'sink'", i+1, fnName).WithCode(diag.ArgumentMode)
 	}
-	return c.checked.InternFn(KindFnLent, pt.Invoke, pt.Sendable, got.FnParams, got.FnReturn)
+	return c.checked.InternFn(KindFnLent, pt.Calling(), got.FnParams, got.FnReturn)
 }
 
 func (cp *Capture) noteWrite(span diag.Span) {

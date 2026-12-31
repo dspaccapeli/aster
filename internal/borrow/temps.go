@@ -32,11 +32,11 @@ func MatchValueName(sid ast.StmtID) string { return strconv.Itoa(int(sid)) + "m"
 func (c *checker) isOwnedRvalue(eid ast.ExprID) bool {
 	t, e := c.checked.ExprTypes[eid], c.file.Exprs[eid]
 	if t != nil && e.Kind == ast.ExprSliceLit && t.Kind == types.KindSlice { // it owns its elements, unlike any other slice; constants need no drop
-		return t.Elem.NeedsDrop() && slices.ContainsFunc(e.Args, func(a ast.ExprID) bool {
+		return (t.Elem.NeedsDrop() || t.Elem.Linear) && slices.ContainsFunc(e.Args, func(a ast.ExprID) bool {
 			return c.checked.ConstExprs[a] == nil && c.file.Exprs[a].Kind != ast.ExprStrLit
 		})
 	}
-	if t == nil || !t.NeedsDrop() {
+	if t == nil || !t.NeedsDrop() && !t.Linear {
 		return false
 	}
 	switch e.Kind {
@@ -60,18 +60,22 @@ func (c *checker) addTemp(eid ast.ExprID) *varSlot {
 func (c *checker) addTempOf(eid ast.ExprID, t *types.Type) *varSlot {
 	name := tempName(eid)
 	c.plan.Temps[eid] = name
-	c.define(name, t, true, false)
-	slots := c.scopes[len(c.scopes)-1].slots
-	return slots[len(slots)-1]
+	sl := c.define(name, t, true, false, c.file.Exprs[eid].Span)
+	sl.unnamed = true
+	return sl
 }
 
 // takeTemps removes the temporaries added to the innermost scope since mark and returns their drops.
+// Those of a return are left to its own drops.
 func (c *checker) takeTemps(mark int) []DropOp {
 	top := c.scopes[len(c.scopes)-1]
 	var ops []DropOp
 	for i := len(top.slots) - 1; i >= mark; i-- {
 		if sl := top.slots[i]; !sl.moved {
-			ops = append(ops, DropOp{Name: sl.dropName(), Type: sl.typ})
+			c.checkUsedUp(sl, exit{kind: exitStmt})
+			if ownsDrops(sl.typ) { // a linear one may not have
+				ops = append(ops, DropOp{Name: sl.dropName(), Type: sl.typ})
+			}
 		}
 	}
 	top.slots = top.slots[:mark]
@@ -103,7 +107,7 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 			c.checkRead(op.expr)
 			if ownsDroppable(info) {
 				t := info.Type
-				env := c.addTempOf(op.expr, c.checked.InternFn(types.KindFnOwned, t.Invoke, t.Sendable, t.FnParams, t.FnReturn))
+				env := c.addTempOf(op.expr, c.checked.InternFn(types.KindFnOwned, t.Calling(), t.FnParams, t.FnReturn))
 				pending = append(pending, env)
 				envs = append([]DropOp{{Name: env.name, Type: env.typ}}, envs...)
 			}
@@ -128,14 +132,14 @@ func (c *checker) checkOperands(ops []operand) (envs []DropOp) {
 			continue
 		}
 		c.checkValueUse(op.expr)
-		if !canReturn[i] || t == nil || !t.NeedsDrop() {
+		if !canReturn[i] || t == nil || !t.NeedsDrop() && !t.Linear {
 			continue
 		}
 		if e := c.file.Exprs[op.expr]; e.Kind == ast.ExprIdent && !c.plan.Copies[op.expr] {
 			// A moved variable: its own slot says so, so a nameless one stands in for it.
 			if sl, _ := c.lookup(e.Text); sl != nil {
 				top := c.scopes[len(c.scopes)-1]
-				p := &varSlot{typ: t, owned: true, dropAs: sl.name}
+				p := &varSlot{typ: t, owned: true, dropAs: sl.name, span: sl.span}
 				top.slots = append(top.slots, p)
 				pending = append(pending, p)
 			}

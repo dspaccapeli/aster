@@ -98,9 +98,12 @@ type Type struct {
 	VouchedIf      []*Type           // for an instance that is Vouched: the arguments that must be Sendable for it to hold
 	NotSendable    string            // for an imported type: why it is not Sendable, or ""
 	DropsParts     bool              // for an imported type: something it holds needs to be dropped
-	Lacks          map[string]string // for a declared type: the structural traits it does not have, by trait key, and why
-	LocalID        int               // non-zero for a function-local struct or enum
-	OriginLocalID  int               // non-zero for an instance of a function-local generic struct or enum
+	// Linear says that a value of this type must be used up: passed to something that takes it, never just dropped (see
+	// linear.go). LinearDecl says that its declaration does, and not only what the type is applied to.
+	Linear, LinearDecl bool
+	Lacks              map[string]string // for a declared type: the structural traits it does not have, by trait key, and why
+	LocalID            int               // non-zero for a function-local struct or enum
+	OriginLocalID      int               // non-zero for an instance of a function-local generic struct or enum
 
 	ConstEligible     bool // imported struct or enum is const-eligible, including its private fields
 	ConstStructuralEq bool // imported struct or enum compares all that it holds with synthesized Eq
@@ -418,6 +421,7 @@ type CheckedFile struct {
 	LocalFns         []ast.DeclID                      // function-local fn declarations in encounter order
 	LocalTypes       map[ast.DeclID]*Type              // function-local struct/enum DeclID -> *Type
 	ArmPatterns      map[ast.StmtID][][]MatchedPattern // per StmtMatch, what each pattern of each arm matches
+	UnpackTypes      map[ast.StmtID][]*Type            // per StmtUnpack, the types of its parts
 	MatchEq          map[ast.StmtID]*FnSig             // per StmtMatch on a struct, its Eq.eq method
 	// FrozenScrutinee marks the StmtMatch whose scrutinee is a place no arm can change: a variable bound by let, a
 	// parameter that is not inout, or a field of one. Generic code then reads its tag and payload where they are.
@@ -500,6 +504,7 @@ func (cf *CheckedFile) InternArray(elem *Type, length int64) *Type {
 		Elem:     elem,
 		ArrayLen: length,
 		IsCopy:   elem.IsCopy,
+		Linear:   elem.Linear && length > 0,
 	}
 	cf.NamedTypes[key] = t
 	if !ContainsTypeParam(t) {
@@ -693,11 +698,23 @@ type LambdaInfo struct {
 	Captures []*Capture // the capture list, in the order written
 }
 
+// Calling is what the type of an Aster callable says besides its signature.
+type Calling struct {
+	Invoke   ast.ParamMode // how a call uses it, as a method's self mode does
+	Sendable bool          // @sendable: another thread may use what it captured
+	Linear   bool          // @linear: it has to be called or passed on
+}
+
+// Calling gives how a callable of type t is called.
+func (t *Type) Calling() Calling {
+	return Calling{Invoke: t.Invoke, Sendable: t.Sendable, Linear: t.Linear}
+}
+
 // InternFn returns the canonical function type of the given kind, so that two mentions of one type are the same Type.
 // Its name is what .iface files hold and is told apart by how each parameter is taken (see paramString), but a lent
 // and an owned callable have the same one: the place that a type stands in says which it is.
-func (cf *CheckedFile) InternFn(kind Kind, invoke ast.ParamMode, sendable bool, params []ParamInfo, ret *Type) *Type {
-	t := newFnType(kind, invoke, sendable, params, ret)
+func (cf *CheckedFile) InternFn(kind Kind, call Calling, params []ParamInfo, ret *Type) *Type {
+	t := newFnType(kind, call, params, ret)
 	mentioned := []*Type{ret}
 	for _, p := range params {
 		mentioned = append(mentioned, p.Type)
@@ -716,7 +733,7 @@ func (cf *CheckedFile) InternFn(kind Kind, invoke ast.ParamMode, sendable bool, 
 	return t
 }
 
-func newFnType(kind Kind, invoke ast.ParamMode, sendable bool, params []ParamInfo, ret *Type) *Type {
+func newFnType(kind Kind, call Calling, params []ParamInfo, ret *Type) *Type {
 	parts := make([]string, len(params))
 	ps := make([]ParamInfo, len(params))
 	for i, p := range params {
@@ -727,23 +744,26 @@ func newFnType(kind Kind, invoke ast.ParamMode, sendable bool, params []ParamInf
 	if kind == KindCFn {
 		prefix = `extern "C" `
 	}
-	if sendable {
+	if call.Sendable {
 		prefix = "@sendable "
 	}
-	if invoke != ast.ModeLet {
-		prefix += invoke.String() + " "
+	if call.Linear {
+		prefix += "@linear "
+	}
+	if call.Invoke != ast.ModeLet {
+		prefix += call.Invoke.String() + " "
 	}
 	retName := "_"
 	if ret != nil {
 		retName = ret.String()
 	}
 	name := prefix + "fn(" + strings.Join(parts, ", ") + ") -> " + retName
-	return &Type{Kind: kind, Name: name, IsCopy: kind != KindFnOwned, FnParams: ps, FnReturn: ret, Invoke: invoke, Sendable: sendable}
+	return &Type{Kind: kind, Name: name, IsCopy: kind != KindFnOwned, FnParams: ps, FnReturn: ret, Invoke: call.Invoke, Sendable: call.Sendable, Linear: call.Linear}
 }
 
 // internLike returns the function type that differs from t only in its signature.
 func (cf *CheckedFile) internLike(t *Type, params []ParamInfo, ret *Type) *Type {
-	return cf.InternFn(t.Kind, t.Invoke, t.Sendable, params, ret)
+	return cf.InternFn(t.Kind, t.Calling(), params, ret)
 }
 
 // isCallable reports whether t is an Aster callable, lent or owned.
@@ -755,7 +775,7 @@ func (t *Type) isCallable() bool { return t.Kind == KindFnLent || t.Kind == Kind
 // only its owner can call a sink fn: that parameter borrows the value.
 func (cf *CheckedFile) asParam(mode ast.ParamMode, t *Type) *Type {
 	if t.Kind == KindFnOwned && mode == ast.ModeLet && t.Invoke != ast.ModeSink {
-		return cf.InternFn(KindFnLent, t.Invoke, t.Sendable, t.FnParams, t.FnReturn)
+		return cf.InternFn(KindFnLent, t.Calling(), t.FnParams, t.FnReturn)
 	}
 	return t
 }

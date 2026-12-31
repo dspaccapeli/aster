@@ -271,7 +271,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 				continue
 			}
 			if !c.fieldVisible(st, fInfo) {
-				c.diags.Add(fi.Span, "field %q of struct %s.%s is private", fi.Name, c.declaringPkg(st), st.BaseName).WithCode(diag.NotExported)
+				c.diags.Add(fi.Span, "field %q of struct %s.%s is private", fi.Name, st.DeclaringPkg(), st.BaseName).WithCode(diag.NotExported)
 			}
 			vt := c.checkExpr(fi.Expr, fInfo.Type)
 			if vt != Invalid && fInfo.Type != Invalid && vt != fInfo.Type {
@@ -286,7 +286,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			}
 			if !c.fieldVisible(st, fInfo) {
 				// Also if it has a default: whoever may leave a private field out can make a value that its package did not.
-				c.diags.Add(e.Span, "missing field %q in struct literal %s: it is private, so only package %s can write this literal", fInfo.Name, st.Name, c.declaringPkg(st)).WithCode(diag.MissingField)
+				c.diags.Add(e.Span, "missing field %q in struct literal %s: it is private, so only package %s can write this literal", fInfo.Name, st.Name, st.DeclaringPkg()).WithCode(diag.MissingField)
 			} else if v, hasDefault := c.fieldDefault(st, fInfo, e.Span); hasDefault {
 				defaulted = append(defaulted, FieldDefault{Name: fInfo.Name, Type: fInfo.Type, Value: v})
 			} else {
@@ -426,7 +426,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			break
 		}
 		if !c.fieldVisible(recvT, fInfo) {
-			c.diags.Add(e.Span, "field %q of struct %s.%s is private", e.Text, c.declaringPkg(recvT), recvT.BaseName).WithCode(diag.NotExported)
+			c.diags.Add(e.Span, "field %q of struct %s.%s is private", e.Text, recvT.DeclaringPkg(), recvT.BaseName).WithCode(diag.NotExported)
 		}
 		t = fInfo.Type
 
