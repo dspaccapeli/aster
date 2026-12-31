@@ -172,7 +172,7 @@ func (c *Checker) instantiate(tm *Template, args []*Type, span diag.Span) *Type 
 		Name:          name,
 		BaseName:      tm.Name,
 		InstArgs:      args,
-		IsCopy:        tm.Copy && !generic, // in generic code every T is move-only
+		IsCopy:        tm.Copy && !generic && !linear, // generic and linear values are move-only
 		Methods:       make(map[string]*FnSig),
 		Linear:        linear,
 		LinearDecl:    tm.Linear,

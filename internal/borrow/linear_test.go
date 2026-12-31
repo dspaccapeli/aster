@@ -71,6 +71,21 @@ func TestLinearAccepted(t *testing.T) {
     let t = r?
     t.commit()
     return Result.Ok(1) }`},
+		{"? always runs in a while condition", `fn f(sink r: Result<bool, Tx>, again: bool) -> Result<bool, Tx> {
+    while r? {
+        if again { continue }
+        break
+    }
+    return Result.Ok(true) }`},
+		{"? before the only break", `fn f(sink r: Result<bool, Tx>) -> Result<bool, Tx> {
+    while true {
+        let b = r?
+        if b { break }
+    }
+    return Result.Ok(true) }`},
+		{"a generic @copy type is move-only for a linear argument", `@copy struct Tag<@linear T> { id: i32 }
+fn f(sink tag: Tag<Tx>) { let Tag { id: _ } = sink tag }
+fn g(tag: Tag<i32>) -> Tag<i32> { return tag }`},
 		{"None needs nothing", `fn f() { let o = send(begin())
     match sink o {
         Option.Some(t) => t.commit()
@@ -213,6 +228,19 @@ fn f<@linear T: Closer>(sink x: T) {}`, []string{`T can be @linear; call close()
 		{"for a plain parameter", `fn f() { forget(begin()) }`, []string{`Tx is @linear, but "forget" may drop its T; call commit() or rollback(), or pass it on`}},
 		{"in a plain generic type", `struct Box<T> { v: T }
 fn f(b: Box<Tx>) {}`, []string{"Tx is @linear, but generic struct \"Box\" may drop its T: only a parameter written `@linear T` takes such a type"}},
+		{"a borrowed linear instance cannot be copied", `@copy struct Tag<@linear T> { id: i32 }
+fn f(tag: Tag<Tx>) -> Tag<Tx> { return tag }`, []string{`cannot move out of borrowed parameter "tag"`}},
+		{"a short-circuited && can skip ?", `fn f(sink r: Result<bool, Tx>, flag: bool) -> Result<bool, Tx> {
+    return Result.Ok(flag && r?) }`, []string{`"r" is not used up when this returns`}},
+		{"a short-circuited || can skip ?", `fn f(sink r: Result<bool, Tx>, flag: bool) -> Result<bool, Tx> {
+    return Result.Ok(flag || r?) }`, []string{`"r" is not used up when this returns`}},
+		{"a break can skip ?", `fn f(sink r: Result<bool, Tx>, stop: bool) -> Result<bool, Tx> {
+    while true {
+        if stop { break }
+        let b = r?
+        if b { break }
+    }
+    return Result.Ok(true) }`, []string{`"r" is not used up when this returns`}},
 		{"a method that drops", `fn f() { let t = find().unwrap_or(begin())
     t.commit() }`, []string{"Tx is @linear, and it may drop its T"}},
 		{"a holder that is not linear", `struct H { n: i32, t: Tx }`, []string{`type "H" must be @linear too, because of its field "t": Tx is @linear, and what H holds is dropped with it`}},

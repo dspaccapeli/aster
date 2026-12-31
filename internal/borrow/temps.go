@@ -207,10 +207,12 @@ func (c *checker) checkLazy(eid ast.ExprID, rhs ast.ExprID) {
 	if ops := c.takeTemps(mark); len(ops) > 0 {
 		c.plan.LazyDrops[eid] = ops
 	}
-	for _, sl := range c.disagreeing(before, c.snapshot()) {
+	after := c.snapshot()
+	for _, sl := range c.disagreeing(before, after) {
 		c.diags.Add(c.file.Exprs[rhs].Span, "conditional move: variable %q is moved only if the right side of %s runs", sl.name, c.file.Exprs[eid].Op).WithCode(diag.ConditionalMove).
 			Label(sl.movedAt, "value moved here")
 	}
+	c.merge(after, before)
 }
 
 // tryBaseSlot returns the variable or temporary that the operand of a `?` is read from, or nil.

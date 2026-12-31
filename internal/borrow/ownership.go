@@ -62,15 +62,18 @@ type checker struct {
 
 // body is the state of the function or closure body being checked.
 type body struct {
-	loopScopes []int // len(scopes) when entering each active loop
-	// loopExits holds, for each active loop, the variable states where its condition is false and at every `break` and
-	// `continue` that targets it. They are compared with the state on loop entry once the body is checked.
-	loopExits [][]map[*varSlot]varState
+	loops []loopFlow
 	// fnBase is the index of the first scope of the function or closure body being checked. Returns
 	// and `?` drop only the variables at or above it, so a closure never drops what it captured.
 	fnBase   int
 	inView   bool // the body of a `borrow name(self)` accessor
 	fnWrites int  // index of the first write made by the body
+}
+
+type loopFlow struct {
+	minScope int                     // len(scopes) on entry
+	exits    []map[*varSlot]varState // condition false or break
+	back     []map[*varSlot]varState // continue or end of body
 }
 
 // Check runs ownership, exclusivity, and deterministic Drop analysis across all functions and methods.
@@ -316,14 +319,16 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		return true
 
 	case ast.StmtBreak, ast.StmtContinue:
-		if len(c.loopScopes) > 0 {
-			minScope := c.loopScopes[len(c.loopScopes)-1]
+		if len(c.loops) > 0 {
+			loop := &c.loops[len(c.loops)-1]
 			kind := exitBreak
 			if s.Kind == ast.StmtContinue {
 				kind = exitContinue
+				loop.back = append(loop.back, c.snapshot())
+			} else {
+				loop.exits = append(loop.exits, c.snapshot())
 			}
-			c.plan.EarlyExits[sid] = c.collectDropsFrom(minScope, exit{kind, s.Span})
-			c.noteLoopExit()
+			c.plan.EarlyExits[sid] = c.collectDropsFrom(loop.minScope, exit{kind, s.Span})
 		}
 		return true
 
@@ -361,7 +366,11 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 	case ast.StmtWhile:
 		before := c.enterLoop()
 		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
-		c.noteLoopExit() // the condition is false: what it moved is gone, also if the body always returns
+		cond := c.file.Exprs[s.Expr]
+		if cond.Kind != ast.ExprBoolLit || !cond.BoolVal {
+			loop := &c.loops[len(c.loops)-1]
+			loop.exits = append(loop.exits, c.snapshot())
+		}
 		c.checkLoopBody(s, before)
 		return c.checked.Diverges(sid)
 
@@ -536,20 +545,13 @@ func (c *checker) checkAssign(sid ast.StmtID, s ast.Stmt) {
 
 // enterLoop starts tracking a loop and returns the variable states on entry.
 func (c *checker) enterLoop() map[*varSlot]varState {
-	c.loopScopes = append(c.loopScopes, len(c.scopes))
-	c.loopExits = append(c.loopExits, nil)
+	c.loops = append(c.loops, loopFlow{minScope: len(c.scopes)})
 	for _, sc := range c.scopes {
 		for _, sl := range sc.slots {
 			sl.settled = sl.settled && !sl.mutable // the next round can find something else in it
 		}
 	}
 	return c.snapshot()
-}
-
-// noteLoopExit records the variable states on a path that goes to the head or the end of the innermost loop.
-func (c *checker) noteLoopExit() {
-	top := len(c.loopExits) - 1
-	c.loopExits[top] = append(c.loopExits[top], c.snapshot())
 }
 
 // checkLoopBody checks a loop body and enforces the spec's merge rule (SPEC.md section 4.5) at the
@@ -563,10 +565,11 @@ func (c *checker) noteLoopExit() {
 // paths to agree rules that case out without runtime drop flags.
 func (c *checker) checkLoopBody(s ast.Stmt, before map[*varSlot]varState) {
 	terminated := c.checkStmt(s.Body)
-	paths := c.loopExits[len(c.loopExits)-1]
+	loop := c.loops[len(c.loops)-1]
 	if !terminated {
-		paths = append(paths, c.snapshot())
+		loop.back = append(loop.back, c.snapshot())
 	}
+	paths := append(loop.exits, loop.back...)
 	for _, sl := range c.disagreeing(before, paths...) {
 		if !sl.initiallyMoved {
 			c.diags.Add(sl.movedAt, "cannot move variable %q defined outside loop, unless this path returns: the loop, or the code after it, may still use it", sl.name).WithCode(diag.ConditionalMove)
@@ -576,8 +579,15 @@ func (c *checker) checkLoopBody(s ast.Stmt, before map[*varSlot]varState) {
 			Label(sl.movedAt, "value moved here")
 	}
 	c.restore(before)
-	c.loopExits = c.loopExits[:len(c.loopExits)-1]
-	c.loopScopes = c.loopScopes[:len(c.loopScopes)-1]
+	if s.Kind == ast.StmtWhile && len(loop.exits) > 0 {
+		// A path back to the condition must pass through it again before leaving.
+		for sl := range before {
+			sl.settled = !slices.ContainsFunc(loop.exits, func(state map[*varSlot]varState) bool {
+				return !state[sl].settled
+			})
+		}
+	}
+	c.loops = c.loops[:len(c.loops)-1]
 }
 
 // checkForEach checks `for x in v`. v is evaluated once, and a temporary lives until the loop is done. v cannot
