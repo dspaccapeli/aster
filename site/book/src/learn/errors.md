@@ -92,6 +92,35 @@ ParseError.BadNumber(lots)
 
 The `?` after `parse_points(parts[1])` is the short way to pass a failure on. If the result is `Ok`, the line goes on with the value inside. If it is `Err`, `parse_player` returns that error right there. `?` works on an `Option` too, in a function that returns an `Option`.
 
+`?` needs both functions to have the same error type. `map_err` makes one error out of another, so a function can say in its own terms what went wrong:
+
+```rust
+import "std/fs"
+import "std/io"
+import "std/json"
+
+enum ConfigError {
+    Read(fs.Error),
+    Parse(json.Error),
+}
+
+fn load(path: str) -> Result<json.Value, ConfigError> {
+    let text = fs.read_file(path).map_err(|e| ConfigError.Read(e))?
+    return json.parse(text).map_err(|e| ConfigError.Parse(e))
+}
+
+fn main() {
+    match load("missing.json") {
+        Result.Ok(_) => io.println("loaded"),
+        Result.Err(error) => io.println(error),
+    }
+}
+```
+
+```text
+ConfigError.Read(open: No such file or directory)
+```
+
 ## A failure can't be overlooked
 
 A call that gives a `Result` or an `Option` which nobody looks at is an error. Here nobody would notice that the file wasn't written:
