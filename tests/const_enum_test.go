@@ -42,6 +42,8 @@ import "lib"
 import "mid"
 
 struct Buf { d: [i32; SIZE as usize + (KIND == Kind.B) as usize] }
+struct Early { d: [i32; (Tag.Named(1) == Tag.Named(1)) as usize] }
+enum Tag { Named(i32) }
 const SIZE = Kind.C
 const KIND: Kind = Kind.B
 enum Kind { A, B, C }
@@ -68,7 +70,9 @@ fn is<T: Eq + Hash + Clone>(a: T, b: T) -> bool { return a == b && a.hash() == b
 fn u(x: unit) -> i32 { match x { unit => return 1 } }
 
 fn main() {
+    let early = Early { d: [0] }
     let b = Buf { d: [0; 3] }
+    io.println(early.d.len())
     io.println(b.d.len())
     let c = lib.Conf {}
     io.println(c)
@@ -122,7 +126,8 @@ fn dup<T: Clone + Eq>(x: T) -> bool {
 }
 `
 
-const constEnumWant = `3
+const constEnumWant = `1
+3
 Conf { level: Level.Info, name: None, mode: Mode.Fast, u: unit }
 Conf { level: Level.Named(n), name: Some(me), mode: Mode.Fast, u: unit }
 info
@@ -187,8 +192,12 @@ func TestConstEnumErrors(t *testing.T) {
 	t.Parallel()
 	const kinds = "a constant must be a number, bool, str, unit, or a struct or enum of constants, got "
 	const drop = "struct D {}\nimpl Drop for D { fn drop(inout self) {} }\nenum E { A, B(D) }\n"
+	const staticMethod = "enum E { A, B }\nimpl E { fn make() -> E { return E.A } }\n"
 	for _, tc := range []struct{ name, src, want string }{
 		{"a call in the payload", "fn f() -> i32 { return 1 }\nconst A = Option.Some(f())", "the value of a constant can only use literals"},
+		{"a static method in a constant", staticMethod + "const A = E.make()", "only enum variant constructors can be called"},
+		{"a static method in an assertion", staticMethod + "const assert(E.make() == E.B)", "only enum variant constructors can be called"},
+		{"a static method in a skipped branch", staticMethod + "const assert(true || E.make() == E.B)", "only enum variant constructors can be called"},
 		{"a payload that needs a drop", drop + "const A = E.A", kinds + "E"},
 		{"a payload that needs a drop, in an array length", "struct Z { d: [i32; (A == A) as usize] }\nconst A = E.A\n" + drop, kinds + "E"},
 		{"a pointer", "const A: Option<Ptr<i32>> = Option.None", kinds + "Option<Ptr<i32>>"},

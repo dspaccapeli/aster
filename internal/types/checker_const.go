@@ -283,7 +283,8 @@ func (c *Checker) evalArrayLen(expr ast.ExprID, span diag.Span) (int64, bool) {
 // that it is declared with, or nil. The result is nil if there is an error, which has then been reported.
 func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type, span diag.Span) *Constant {
 	var bad *ast.Expr
-	c.file.AnyExpr(value, func(_ ast.ExprID, e ast.Expr) bool {
+	var calls []ast.ExprID
+	c.file.AnyExpr(value, func(eid ast.ExprID, e ast.Expr) bool {
 		switch e.Kind {
 		case ast.ExprIdent:
 			if v, _, ok := c.resolveLocal(e.Text); ok && !v.isConst {
@@ -298,6 +299,7 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 		case ast.ExprCall: // Enum.Variant(payload)
 			if callee := c.file.Exprs[e.LHS]; callee.Kind == ast.ExprField {
 				if tm, t := c.enumNamed(c.file.Exprs[callee.LHS]); tm != nil || t != nil {
+					calls = append(calls, eid)
 					return false
 				}
 			}
@@ -314,6 +316,13 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 	t := c.checkExpr(value, want)
 	if t == Invalid || c.diags.ErrorCount() > before {
 		return nil
+	}
+	// Only a resolved variant constructor is allowed here. An enum can also qualify a static method.
+	for _, eid := range calls {
+		if _, ok := c.checked.VariantExprs[eid]; !ok {
+			c.diags.Add(c.file.Exprs[eid].Span, "only enum variant constructors can be called in the value of %s", what)
+			return nil
+		}
 	}
 	if want != nil && t != want {
 		if name == "" {

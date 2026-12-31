@@ -774,6 +774,9 @@ func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *
 	if recv.Kind == ast.ExprIdent {
 		if _, isPkg := c.lookupImport(recv.Text); !isPkg {
 			if pt := LookupPrimitive(recv.Text); pt != nil {
+				if pt == Unit && !c.hasStaticMethod(pt, name) {
+					return nil // unit also names a receiver value
+				}
 				return pt
 			}
 		}
@@ -803,12 +806,27 @@ func (c *Checker) staticCallTarget(recv ast.Expr, name string, expected *Type) *
 		return t
 	}
 	if t != nil && t.Kind == KindEnum {
+		if !c.ensureMembers(t) {
+			return nil // let the variant checker diagnose the cycle
+		}
 		if v, _ := t.VariantByName(name); v != nil {
 			return nil // an enum variant constructor
 		}
 		return t
 	}
 	return nil
+}
+
+func (c *Checker) hasStaticMethod(t *Type, name string) bool {
+	if sig := t.Methods[name]; sig != nil {
+		return !sig.HasSelf()
+	}
+	for _, impl := range c.checked.implsOf[t] {
+		if sig := impl.Methods[name]; sig != nil && !sig.HasSelf() {
+			return true
+		}
+	}
+	return false
 }
 
 // fieldVisible reports whether the code being checked may name field f of struct t: a private field

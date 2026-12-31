@@ -12,6 +12,8 @@ import "std/sync"
 import "std/vec"
 
 struct Both { u: unit, n: i32 }
+trait FromUnitType { fn from_unit_type() -> i32 }
+impl FromUnitType for unit { fn from_unit_type() -> i32 { return 6 } }
 
 fn check(n: i32) -> Result<unit, str> {
     if n < 0 { return Result.Err("negative") }
@@ -61,14 +63,17 @@ fn main() {
     _ = tx.send(unit)
     io.println(rx.recv().is_some())
     io.println(shadowed(4))
+    io.println(unit.clone())
+    io.println(unit.hash() == u.hash())
+    io.println(unit.from_unit_type())
     let unit = 5
-    io.println(unit)
+    io.println(unit.wrapping_add(1))
 }
 `
 
 func TestUnitName(t *testing.T) {
 	t.Parallel()
-	want := "negative\nnegative\nok\n1\n2\n3\ntrue\n3\n2\ntrue\n8\n5\n"
+	want := "negative\nnegative\nok\n1\n2\n3\ntrue\n3\n2\ntrue\n8\nunit\ntrue\n6\n6\n"
 	if code, got := buildAndRun(t, unitNameProgram); code != 0 || got != want {
 		t.Fatalf("exit code %d, got:\n%s\nwant:\n%s", code, got, want)
 	}
