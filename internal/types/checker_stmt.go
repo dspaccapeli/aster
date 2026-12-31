@@ -631,7 +631,7 @@ func (c *Checker) checkPattern(pat ast.Pattern, t *Type) (m MatchedPattern, ok b
 			ok := q[len(q)-1] == t.BaseName || q[len(q)-1] == t.Name
 			if len(q) == 2 && ok {
 				ip, isPkg := c.lookupImport(q[0])
-				ok = isPkg && ip.path == t.PkgPath
+				ok = isPkg && ip.path == t.DeclaringPkg()
 			}
 			if !ok {
 				c.diags.Add(pat.Span, "pattern enum %q does not match scrutinee type %s", strings.Join(q, "."), t).WithCode(diag.TypeMismatch)

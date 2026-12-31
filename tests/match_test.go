@@ -350,3 +350,36 @@ fn main() -> i32 {
 }
 `}, "1 right, longer than fifteen bytes only left deep, longer than fifteen bytes 24 text, longer than fifteen bytes \ntrue\n")
 }
+
+// A pattern may name the package of a generic enum, as it may that of any other.
+func TestMatchGenericEnumOfPackage(t *testing.T) {
+	t.Parallel()
+	const app = `import "std/core"
+import "std/io"
+import "a"
+import "b"
+fn show(o: Option<i32>, r: Result<i32, str>, t: a.Tree<i32>) {
+    match o { core.Option.Some(x) => io.println(x)  core.Option.None => io.println("none") }
+    match r { core.Result.Ok(x) => io.println(x)  core.Result.Err(e) => io.println(e) }
+    match t { PKG.Tree.Of(x) => io.println(x)  PKG.Tree.Leaf => io.println("leaf") }
+    let core.Option.Some(y) = o else { return }
+    io.println(y)
+}
+fn main() -> i32 {
+    show(Option.Some(1), Result.Err("bad"), a.Tree.Of(3))
+    show(Option.None, Result.Ok(2), a.Tree.Leaf)
+    return 0
+}
+`
+	project := func(pkg string) string {
+		const tree = "pub enum Tree<T> { Leaf, Of(T) }\n"
+		return writeProject(t, map[string]string{"a/a.aster": tree, "b/b.aster": tree, "app/main.aster": strings.ReplaceAll(app, "PKG", pkg)})
+	}
+	if code, out := runSanitized(t, sanitizedPackage(t, project("a")+"/app", "")); code != 0 || out != "1\nbad\n3\n1\nnone\n2\nleaf\n" {
+		t.Errorf("exit %d, output:\n%s", code, out)
+	}
+	const want = `pattern enum "b.Tree" does not match scrutinee type a.Tree<i32>`
+	if err := driver.CheckProject(project("b"), "app", packageOptions(t)); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("want an error containing %q, got: %v", want, err)
+	}
+}
