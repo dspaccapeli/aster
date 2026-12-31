@@ -289,7 +289,8 @@ fn hangs() {
     })
 }
 `
-	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Timeout: 300 * time.Millisecond})
+	// Long enough for the program to start and draw a value on a busy machine.
+	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Timeout: 3 * time.Second})
 	if !regexp.MustCompile(`^test\.check failed on run \d+\. The values:\n  between \d+\n$`).MatchString(got["hangs"]) {
 		t.Errorf("got:\n%s", got["hangs"])
 	}

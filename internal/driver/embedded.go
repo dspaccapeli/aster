@@ -175,13 +175,7 @@ func storeSourceTree(parent, hash string, read func() (sourceTree, error)) (stri
 		return "", cannot(err)
 	}
 	defer lock.Close()
-	for {
-		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
-		if !errors.Is(err, syscall.EINTR) {
-			break
-		}
-	}
-	if err != nil {
+	if err := flock(lock, syscall.LOCK_EX); err != nil {
 		return "", cannot(err)
 	}
 	if complete() {

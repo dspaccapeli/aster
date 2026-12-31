@@ -171,6 +171,34 @@ func TestCacheGCConcurrentSafe(t *testing.T) {
 	}
 }
 
+// A build may have just made a directory, or be about to link an object, that another build would prune.
+func TestCacheGCWaitsForOtherBuilds(t *testing.T) {
+	t.Parallel()
+	cacheDir := t.TempDir()
+	unlockFirst := lockCache(cacheDir)
+	unlockSecond := lockCache(cacheDir) // builds do not wait for each other
+
+	empty := filepath.Join(cacheDir, "abcd1234", "include")
+	if err := os.MkdirAll(empty, 0755); err != nil {
+		t.Fatal(err)
+	}
+	obj := filepath.Join(cacheDir, "abcd1234", "main.o")
+	writeTestFile(t, obj, "obj", time.Time{})
+	writeTestFile(t, filepath.Join(cacheDir, gcStampFile), "0.0.1\n", time.Time{})
+
+	unlockFirst()
+	lockCache(cacheDir)()
+	if !fileExists(empty) || !fileExists(obj) {
+		t.Fatal("pruned the cache while a build was using it")
+	}
+
+	unlockSecond()
+	lockCache(cacheDir)()
+	if fileExists(empty) || fileExists(obj) {
+		t.Fatal("did not prune the cache once no build was using it")
+	}
+}
+
 func TestCleanLocalMissingAndExisting(t *testing.T) {
 	t.Parallel()
 	projRoot := t.TempDir()

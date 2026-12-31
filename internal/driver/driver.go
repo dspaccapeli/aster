@@ -333,7 +333,7 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		baseCacheDir = filepath.Join(dir, ".aster-cache")
 	}
 	if err := os.MkdirAll(baseCacheDir, 0755); err == nil {
-		maybeGCCache(baseCacheDir)
+		defer lockCache(baseCacheDir)()
 	}
 
 	ccCfg := ResolveCC(opts.CC)

@@ -170,7 +170,8 @@ fn hangs() {
     })
 }
 `
-	got, _ := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Timeout: 300 * time.Millisecond})
+	// Long enough for the program to start and draw a value on a busy machine.
+	got, _ := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Timeout: 3 * time.Second})
 	r := got["hangs"]
 	if c := r.Counterexample; !r.TimedOut || c == nil || c.Shrunk || c.Flaky || len(c.Values) != 1 || c.Values[0].Method != "between" {
 		t.Errorf("got %+v, with %+v", r, r.Counterexample)

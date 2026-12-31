@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"aster-lang/internal/pkg"
@@ -95,12 +96,36 @@ func removeCacheDir(path string) (bool, error) {
 	return true, nil
 }
 
-// maybeGCCache performs silent, throttled, best-effort pruning of stale build artifacts
-// inside a local .aster-cache/ directory. It is called only from write/build commands.
-func maybeGCCache(cacheDir string) {
-	gcCache(cacheDir, time.Now())
+// lockCache prunes a local .aster-cache/ directory unless another build is using it, and then keeps other builds from
+// pruning it until the returned function is called. Pruning removes artifacts and empty directories, which a build may
+// have just made or be about to read. It is called only from write/build commands.
+//
+// The lock is on the directory itself, as in storeSourceTree. Where it cannot be locked, nothing is pruned.
+func lockCache(cacheDir string) (unlock func()) {
+	dir, err := os.Open(cacheDir)
+	if err != nil {
+		return func() {}
+	}
+	if flock(dir, syscall.LOCK_EX|syscall.LOCK_NB) == nil {
+		gcCache(cacheDir, time.Now())
+	}
+	// This waits only while another build prunes. That one may start between the two locks, before this build has made
+	// or looked for anything.
+	_ = flock(dir, syscall.LOCK_SH)
+	return func() { dir.Close() }
 }
 
+// flock locks an open file or directory, until it is closed.
+func flock(f *os.File, how int) error {
+	for {
+		err := syscall.Flock(int(f.Fd()), how)
+		if !errors.Is(err, syscall.EINTR) {
+			return err
+		}
+	}
+}
+
+// gcCache performs silent, throttled, best-effort pruning of stale build artifacts.
 func gcCache(cacheDir string, now time.Time) {
 	if cacheDir == "" {
 		return
