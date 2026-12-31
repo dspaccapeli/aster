@@ -44,7 +44,7 @@ fn main() {
 ```
 
 ```text
-main.aster:6:32: error: `[total]` only borrows "total", but this closure is kept as @sendable sink fn() -> _ and must own what it captures: write `[sink total]`
+main.aster:6:32: error: `[total]` only borrows "total", but this closure is kept as @sendable @linear sink fn() -> _ and must own what it captures: write `[sink total]`
  6 |     let worker = thread.spawn([total] || { total += 1 })
    |                                ^~~~~
 ```

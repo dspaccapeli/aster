@@ -75,6 +75,7 @@ character that takes several bytes in a text, such as `'é'`, is an error; compa
 ### 2.3 Attributes
 Compiler-recognized attributes use `@name` or `@name(...)`:
 - `@copy` — marks a `struct` or `enum` as trivially copyable.
+- `@linear` — on a `struct` or `enum`: its values have to be used up, and are never just dropped. Before a type parameter: such a type can stand for it. Before a `sink fn` type: the callable has to be called (§4.8).
 - `@sendable` — before a callable type, says that the callable may be used from another thread (§3.5, §6.3).
 - `@because("reason")` — the reason an `unsafe impl Sendable` must give (§6.3).
 - `@same_thread("reason")` — on a function that gives a closure to C, says that C runs it on the calling thread (§4.7).
@@ -109,14 +110,14 @@ ExternFnDecl= "extern" StringLit FnSig ;
 FnSig       = "fn" Ident [ TypeParams ] "(" [ ParamList ] ")" [ "->" Type ] ;
 
 TypeParams  = "<" TypeParam { "," TypeParam } ">" ;
-TypeParam   = Ident [ ":" [ Ident "." ] Ident { "+" [ Ident "." ] Ident } ] ;  (* bounds belong on functions and impl blocks *)
+TypeParam   = [ "@linear" ] Ident [ ":" [ Ident "." ] Ident { "+" [ Ident "." ] Ident } ] ;  (* bounds belong on functions and impl blocks *)
 
 ParamList   = Param { "," Param } ;
 Param       = [ ParamMode ] ( "self" | Ident ":" Type ) ;
 ParamMode   = "inout" | "sink" ;                  (* none: a read-only borrow, §4.3 *)
 
 Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
-            | [ "@sendable" ] [ ParamMode ] "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
+            | { "@sendable" | "@linear" } [ ParamMode ] "fn" "(" [ [ ParamMode ] Type { "," [ ParamMode ] Type } ] ")" [ "->" Type ]   (* §3.5 *)
             | "extern" StringLit "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]   (* a C function pointer, §7.2 *)
             | "(" Type ")" ;
 
@@ -127,13 +128,17 @@ ClosureParam= Ident [ ":" Type ] ;
 
 Block       = "{" { Stmt } "}" ;                    (* no implicit result: a function returns with `return`, §5.0 *)
 
-Stmt        = LetStmt | LetElse | VarStmt | ConstDecl | ConstAssert | LocalDecl | ReturnStmt | BreakStmt | ContinueStmt
+Stmt        = LetStmt | LetElse | LetUnpack | VarStmt | ConstDecl | ConstAssert | LocalDecl | ReturnStmt | BreakStmt | ContinueStmt
             | IfStmt | MatchStmt | WhileStmt | ForStmt | UnsafeStmt | Block
             | AssignStmt | DiscardStmt | ExprStmt ;
 LocalDecl   = [ Attributes ] ( StructDecl | EnumDecl | FnDecl ) ; (* §5.0.2 *)
 
 LetStmt     = "let" Ident [ ":" Type ] "=" Expr ;
 LetElse     = "let" VariantPat "=" [ "sink" ] Expr "else" Block ;   (* the block cannot fall through, §5.1.1 *)
+LetUnpack   = "let" ( StructPat | ArrayPat ) "=" [ "sink" ] Expr ;   (* §5.1.2 *)
+StructPat   = [ Ident "." ] Ident "{" [ FieldPat { "," FieldPat } [ "," ] ] "}" ;
+FieldPat    = Ident [ ":" Ident ] ;
+ArrayPat    = "[" [ Ident { "," Ident } [ "," ] ] "]" ;
 VarStmt     = "var" Ident [ ":" Type ] "=" Expr ;
 AssignStmt  = Place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) Expr ;
 DiscardStmt = "_" "=" Expr ;                       (* §5.5 *)
@@ -465,7 +470,8 @@ Take a `sink fn` to call it at most once, so that its closures may give away wha
 `-> R` may be left out for `unit`. Each parameter may have a mode of its own, which is about the argument:
 `fn(sink File)` can be called often and takes a file each time, `sink fn(File)` can be called once and reads one.
 
-`@sendable` before the type says that the callable may be used from another thread (see below). An
+`@sendable` before the type says that the callable may be used from another thread (see below). `@linear` before a
+`sink fn` says that it has to be called, so that its closures may take values that have to be used up (§4.8). An
 `extern "C" fn(A) -> R` is not one of these: it is a bare C function pointer (§7.2).
 
 **Parentheses.** A mode at the start of a parameter in a callable type belongs to the parameter, so `fn(sink fn())`
@@ -582,6 +588,8 @@ result must be exactly those of the type. It is move-only like any other, but th
 | `fn` | an owned `inout fn` | Yes, it moves |
 | `fn`, `inout fn` | an owned `sink fn` | Yes, it moves. What can be called often can be called once |
 | `@sendable fn` and so on | the same without `@sendable` | Yes, lent or moved |
+| `sink fn` | `@linear sink fn` | Yes, it moves. What need not be called may be |
+| `@linear sink fn` | `sink fn` | No: it could then be forgotten |
 | `inout fn` | `fn` | No: its calls change what it holds |
 | `sink fn` | `fn`, `inout fn` | No: they may be called again |
 | lent | owned | No |
@@ -659,7 +667,7 @@ Because references cannot be stored in variables/structs or returned from functi
   `h.f(inout h)` is an error, and `h.f(inout h.n)` is fine.
 
 ### 4.5 Whole-Value Moves & Deterministic `Drop`
-- **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. (Reassigning or mutating the field in place is allowed; `core.swap(inout a, inout b)` replaces a field while keeping the old value.)
+- **No partial moves:** Moving a non-`Copy` field out of a struct (`let x = s.field`) is a compile error. To get at all fields, take the whole value apart (§5.1.2). (Reassigning or mutating the field in place is allowed; `core.swap(inout a, inout b)` replaces a field while keeping the old value.)
 - **No conditional moves:** At any control-flow merge (`if`/`else`, loop back-edge), every local variable must have the **same** ownership state (`Alive` or `Moved`) along all incoming paths. Moving a variable in only one branch is a compile error.
   - A path that leaves a block skips that block's fallthrough merge (§5.0). A path ending in `return`, a call to `panic` or `todo`, or a `while true` with no `break` of its own reaches neither the loop head nor the code after the loop. Such a path may move a variable from outside the loop: `for x in xs { if x == key { return Found { key: key, at: buf } } }`. A path ending in `break` must agree with the other paths after the loop. A path ending in `continue` must agree with the other paths at the loop head.
   - *Result:* Zero runtime drop flags. Every variable's liveness is known statically at every program point.
@@ -717,6 +725,63 @@ takes responsibility:
   `@same_thread("qsort calls cmp before it returns")`. For other data, C's use of it is the caller's responsibility.
 - `unsafe impl Sendable` is a promise about a type (§6.3).
 - `unsafe` does not switch off any other check: types, ownership, exclusivity and drops apply inside the block.
+
+### 4.8 Values that must be used up (`@linear`)
+Some values have to be ended in a certain way: a transaction is committed or rolled back, a response is sent. Dropping one
+because a function returned early is a mistake. `@linear` on a `struct` or `enum` makes it an error (D29):
+```sway
+@linear
+pub struct Tx { id: i64 }
+
+impl Tx {
+    pub fn commit(sink self) -> Result<unit, str> {
+        let Tx { id } = sink self                  // uses the value up (§5.1.2)
+        return send("COMMIT", id)
+    }
+    pub fn rollback(sink self) { ... }
+}
+
+fn transfer(amount: i64) -> Result<unit, str> {
+    let tx = begin()
+    if amount <= 0 {
+        return Result.Err("not positive")          // error: "tx" is not used up when this returns
+    }
+    return tx.commit()
+}
+```
+- **Using up** a value is to pass it to a `sink` parameter or a `sink self` method, to return it, to store it in something that is linear too,
+  or to take it apart: a struct or an array with `let` (§5.1.2), an enum with a `match` or `let ... else` that owns it. Only the package that declares a `@linear` type can take
+  its values apart, so for all others the type's methods are the only ways to end one.
+- **An error** is every place where the value would be dropped instead: the end of its scope, a `return`, `break`, `continue` or `?`
+  that leaves it behind, the end of a statement for a temporary, `_ = tx`, and an assignment over it. An assignment to a variable that was used up is
+  fine, and `core.swap` exchanges two values. An assignment to a field or an element that is linear is always an error.
+- **Enums.** An arm that owns a value and binds nothing leaves its payload to be dropped, so the payload cannot be linear. In a `match` on
+  a `@linear` enum, `_` is an error: each variant is named. `None`, and an `Err` that is not linear, have nothing to use up, so after `let tx = open()?` only `tx` has.
+- **What holds one** is linear itself. A struct or enum with a linear field or payload must be marked `@linear` too. An array is linear if its elements are.
+- **No `@copy`, no `Drop`.** A `@linear` type cannot be either. It has no `Eq`, `Hash`, `Clone` or `Display` until it writes them, as a
+  type with a `Drop` (§6.1).
+
+**Generic code** may drop a `T`, so a linear type cannot stand for a plain type parameter. One that is written `@linear T` takes it, and the
+body then has to use up every `T`:
+```sway
+pub enum Option<@linear T> { Some(T), None }
+
+impl<@linear T> Option<T> { pub fn unwrap(sink self) -> T { ... } }
+impl<T> Option<T> { pub fn unwrap_or(sink self, sink fallback: T) -> T { ... } }   // drops one of the two
+```
+- An instance is linear if the argument for such a parameter is: `Option<Tx>` is, `Option<i32>` is not.
+- The methods of an `impl` whose parameter is not marked do not exist for a linear argument. An `impl Drop` needs no mark: it never runs for a
+  linear instance.
+- Generic code is still checked once and compiled once (§6.2). Nothing of this is there when the program runs.
+
+**Closures.** `[sink tx] || tx.rollback()` uses `tx` up only if it is called. So its type is `@linear sink fn()`, whose values have to be used up too: a call
+does that. No other callable can take a linear value. One that only borrows it, `[tx]`, can be of any type.
+
+**Behind a `Ptr`** the compiler does not see what is there (§4.7). `p.take()` gives a value that has to be used up. Before `p.free()`, `p.drop_in_place()` or `p.write(...)`,
+the `unsafe` code makes sure that no such value is lost.
+
+**Limits.** A path that ends in a panic, `todo()` or a loop without an end drops nothing and owes nothing, and a program can exit at any time. So this
+finds the paths on which code forgets a value. It is no promise that the running program ends every one.
 
 ---
 
@@ -810,6 +875,20 @@ match users.get(id) {
 - **Scope:** the name belongs to the block that the `let` is in, as with any other `let`, so the block cannot have another of the
   same name.
 
+### 5.1.2 Taking a value apart
+A `let` can take a whole struct or array and make a variable of each part:
+```sway
+let Point { x, y: height } = origin()     // x, and height for the field y
+let lib.Pair { first, second: _ } = sink pair
+let [a, b] = sink two                     // [T; 2]
+```
+- **Every part is named**, once. A field gives its name to the variable unless another follows a `:`. `_` drops the part, after the others are out.
+- **Ownership:** the `let` takes the value, and the variables own the parts. As in a `match`, a variable that moves is written with `sink`
+  (`= sink pair`), and a new value or a `@copy` variable without it. It takes a variable, not a field.
+- **Who may:** the package that declares the struct, and others if all its fields are `pub`. If it is `@linear`, only its own package (§4.8).
+- **With an `impl Drop`,** only its own package, and in `unsafe` code: its `drop` does not run, so the code after the `let` has to do that work.
+- A `Slice` only lends its elements and cannot be taken apart. There is no such form of `var`, and patterns do not nest.
+
 ### 5.2 `?` Propagation
 `expr?` is syntactic sugar:
 - On `Result<T, E>`: unwraps `Ok(v)` or executes `return Result.Err(e)`.
@@ -880,6 +959,7 @@ _ = file.write(data)      // ignores it
 - It also holds for the statement of a `match` arm, for what `?` gives (an `Option` inside a `Result`, say), and for a closure
   `|x| expr` that is expected to return `unit`. Ignoring the value there takes a block: `|x| { _ = expr }`.
 - In generic code, a value whose type is a type parameter is not checked, whatever the parameter stands for.
+- A value of a `@linear` type can be neither left unused nor given to `_` (§4.8).
 
 ---
 
@@ -1518,8 +1598,12 @@ jobs.each(|job| run(job))                  // until every sender is gone
 - `Receiver<T>.new(capacity)` makes a channel; `sender()` adds a sender. `send(sink v: T) -> Option<T>` waits while the
   channel is full and gives `v` back, as `Some(v)`, if no receiver is left. `recv() -> Option<T>` waits for a value and
   is `None` once the channel has had a sender and all of them are gone; `each(f)` loops until then. Several receivers
-  share one stream, each value going to one of them. There is no `close`: dropping the senders ends the stream.
+  share one stream, each value going to one of them. The stream ends when the senders are dropped, or given to `close()`.
 - Values still queued when the last handle goes are dropped.
+- **Values that must be used up** (§4.8) can go through a channel, whose handles are then linear as well. A receiver ends with
+  `drain_with(f)`, which gives `f` each value until the stream ends, and a sender with `close()`. So nothing is left in the queue. `thread.spawn` can
+  take and return such values too, and the `JoinHandle` has to be joined. A `Mutex` or `Shared` cannot hold one: which handle is the last
+  shows only when the program runs.
 
 - `sync.select(body)` waits on several channels. `body` gets a `Select` and names the cases: `s.recv(rx, f)` takes a
   value from `rx` and runs `f` with it, `s.send(tx, f)` sends what `f` returns once `tx` has room, and
@@ -1537,7 +1621,7 @@ while sync.select([jobs, quit, stop] |s| {
 
 ### 10.2 Borrowing across threads
 
-`thread.spawn` takes a `sink fn`, which owns what it captures, because the thread may outlive the call. A function that runs
+`thread.spawn` takes a `@linear sink fn`, which owns what it captures, because the thread may outlive the call. A function that runs
 closures on other threads and returns only when they are done can take `@sendable inout fn()` instead, and then they may
 borrow the caller's variables. The compiler checks their captures for `Sendable` (§6.3) and enforces exclusive access to
 overlapping places (§4.4). Results come back through captured variables. That the function really waits is a promise of the
