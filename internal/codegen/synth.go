@@ -295,6 +295,14 @@ func (e *Emitter) emitSynthEq(t *types.Type) {
 	}
 }
 
+// cloneCall is the C expression for a clone of arg, a part of type t.
+func (e *Emitter) cloneCall(t *types.Type, arg string) string {
+	if t == types.Unit {
+		return "0" // its clone returns nothing in C
+	}
+	return fmt.Sprintf("%s(%s)", e.fnCSymbol(e.checked.LookupTraitImpl("Clone", t).Methods["clone"]), arg)
+}
+
 func (e *Emitter) emitSynthClone(t *types.Type) {
 	a := e.synthValAccess("self", t)
 	switch t.Kind {
@@ -304,22 +312,22 @@ func (e *Emitter) emitSynthClone(t *types.Type) {
 			e.line("return (%s){ 0 };", ct)
 			return
 		}
-		clSig := e.checked.LookupTraitImpl("Clone", t.Elem).Methods["clone"]
 		e.line("%s _out;", ct)
 		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
 		e.indent++
-		e.line("_out.data[_i] = %s(%s);", e.fnCSymbol(clSig), e.concreteElemArg(a, t.Elem))
+		e.line("_out.data[_i] = %s;", e.cloneCall(t.Elem, e.concreteElemArg(a, t.Elem)))
 		e.indent--
 		e.line("}")
 		e.line("return _out;")
 	case types.KindStruct, types.KindEnum:
 		e.emitCloneBody(t, a, fmt.Sprintf("(%s).tag", a), false, func(i int) string {
 			pt, member := partOf(t, i)
-			clSig := e.checked.LookupTraitImpl("Clone", pt).Methods["clone"]
-			return fmt.Sprintf("%s(%s)", e.fnCSymbol(clSig), e.concretePartArg(a, pt, member))
+			return e.cloneCall(pt, e.concretePartArg(a, pt, member))
 		})
 	case types.KindStr:
 		e.line("return aster_str_retain(%s);", a)
+	case types.KindUnit:
+		e.line("(void)%s;", a) // a function that returns a unit is void in C
 	default:
 		e.line("return %s;", a)
 	}

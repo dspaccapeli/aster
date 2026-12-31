@@ -120,9 +120,9 @@ fn check(op: Op, n: i64) -> Result<u64, Error> {
 }
 
 // The same for a call that gives nothing.
-fn done(op: Op, rc: i32) -> Result<bool, Error> {
+fn done(op: Op, rc: i32) -> Result<unit, Error> {
     check(op, rc as i64)?
-    return Result.Ok(true)
+    return Result.Ok(unit)
 }
 
 // The same for a call that gives a path, or null after an error.
@@ -258,14 +258,14 @@ impl File {
     }
 
     // Flushes file data and metadata to disk.
-    pub fn sync(inout self) -> Result<bool, Error> {
+    pub fn sync(inout self) -> Result<unit, Error> {
         unsafe { return done(Op.Sync, aster_fs_sync(self.fd)) }
     }
 
     // Acquires an exclusive advisory lock on this file or directory, waiting until no other process holds it.
     // The lock ends when the File is dropped or the process exits. Advisory: it only holds back processes
     // that also ask for the lock.
-    pub fn lock(inout self) -> Result<bool, Error> {
+    pub fn lock(inout self) -> Result<unit, Error> {
         unsafe { return done(Op.Lock, aster_fs_lock(self.fd, true)) }
     }
 
@@ -329,22 +329,22 @@ pub fn exists(path: str) -> bool {
 }
 
 // Removes a file or symlink.
-pub fn remove(path: str) -> Result<bool, Error> {
+pub fn remove(path: str) -> Result<unit, Error> {
     unsafe { return done(Op.Remove, aster_fs_remove(path)) }
 }
 
 // Removes an empty directory.
-pub fn remove_dir(path: str) -> Result<bool, Error> {
+pub fn remove_dir(path: str) -> Result<unit, Error> {
     unsafe { return done(Op.Remove, aster_fs_remove_dir(path)) }
 }
 
 // Removes `path` and, if it is a directory, everything in it. Symlinks are removed, not followed. Succeeds if there is nothing.
-pub fn remove_all(path: str) -> Result<bool, Error> {
+pub fn remove_all(path: str) -> Result<unit, Error> {
     unsafe { return done(Op.Remove, aster_fs_remove_all(path)) }
 }
 
 // Makes a symlink at `path` that leads to `target`.
-pub fn symlink(target: str, path: str) -> Result<bool, Error> {
+pub fn symlink(target: str, path: str) -> Result<unit, Error> {
     unsafe { return done(Op.Symlink, aster_fs_symlink(target, path)) }
 }
 
@@ -354,12 +354,12 @@ pub fn read_link(path: str) -> Result<str, Error> {
 }
 
 // Renames or moves a file or directory.
-pub fn rename(from: str, to: str) -> Result<bool, Error> {
+pub fn rename(from: str, to: str) -> Result<unit, Error> {
     unsafe { return done(Op.Rename, aster_fs_rename(from, to)) }
 }
 
 // Creates a single directory.
-pub fn mkdir(path: str) -> Result<bool, Error> {
+pub fn mkdir(path: str) -> Result<unit, Error> {
     unsafe { return done(Op.Mkdir, aster_fs_mkdir(path)) }
 }
 
@@ -371,18 +371,18 @@ fn is_dir(path: str) -> bool {
 }
 
 // Creates a directory, unless `path` is one already.
-fn ensure_dir(path: str) -> Result<bool, Error> {
+fn ensure_dir(path: str) -> Result<unit, Error> {
     let made = mkdir(path)
     if made.is_err() && is_dir(path) {
-        return Result.Ok(true)
+        return Result.Ok(unit)
     }
     return made
 }
 
 // Creates `path` and any missing parent directories. Succeeds if `path` is already a directory.
-pub fn mkdir_all(path: str) -> Result<bool, Error> {
+pub fn mkdir_all(path: str) -> Result<unit, Error> {
     if is_dir(path) {
-        return Result.Ok(true)
+        return Result.Ok(unit)
     }
     for i in 1..path.len() {
         if path[i] == '/' {
@@ -425,17 +425,17 @@ pub fn read_dir(path: str) -> Result<vec.Vec<str>, Error> {
 //         if m.is_file() && fs.ext(path) == ".aster" { sources.push(path) }
 //         return fs.base(path) != "target"
 //     })?
-pub fn walk(path: str, visit: inout fn(str, Metadata) -> bool) -> Result<bool, Error> {
+pub fn walk(path: str, visit: inout fn(str, Metadata) -> bool) -> Result<unit, Error> {
     let m = symlink_metadata(path)?
     if !visit(path, m) || !m.is_dir() {
-        return Result.Ok(true)
+        return Result.Ok(unit)
     }
     var names = read_dir(path)?
     names.sort()
     for name in names {
         walk(join([path, name]), inout visit)?
     }
-    return Result.Ok(true)
+    return Result.Ok(unit)
 }
 
 // The directory for temporary files: the one that $TMPDIR names, or /tmp.

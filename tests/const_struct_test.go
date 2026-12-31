@@ -388,7 +388,7 @@ func TestConstStructErrors(t *testing.T) {
 		{
 			"struct with Drop in const",
 			"struct Res { id: i32 }\nimpl Drop for Res { fn drop(inout self) {} }\nconst R: Res = Res { id: 1 }",
-			"a constant must be a number, bool, str or struct of constants, got Res",
+			"a constant must be a number, bool, str, unit, or a struct or enum of constants, got Res",
 		},
 		{
 			"struct with Drop as default",
@@ -397,8 +397,8 @@ func TestConstStructErrors(t *testing.T) {
 		},
 		{
 			"struct with non-const field in const",
-			"struct Wrap { opt: Option<i32> }\nconst W: Wrap = Wrap { opt: Option.None }",
-			"a constant must be a number, bool, str or struct of constants, got Wrap",
+			"struct Wrap { opt: Option<Ptr<i32>> }\nconst W: Wrap = Wrap { opt: Option.None }",
+			"a constant must be a number, bool, str, unit, or a struct or enum of constants, got Wrap",
 		},
 		{
 			"const struct with runtime field",
@@ -485,7 +485,7 @@ const CYCLIC = S {}`,
 struct Size { n: usize }
 const SIZE = Size { n: 4 }
 impl Drop for Size { fn drop(inout self) {} }`,
-			"a constant must be a number, bool, str or struct of constants, got Size",
+			"a constant must be a number, bool, str, unit, or a struct or enum of constants, got Size",
 		},
 		{
 			"non-exhaustive struct match",

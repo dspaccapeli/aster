@@ -130,4 +130,14 @@ impl<T, E> Result<T, E> {
             Result.Err(e) => { return Result.Err(e) }
         }
     }
+
+    // The same `Ok`, or the error that f makes of this one. It lets `?` pass on an error of another type:
+    //
+    //     let text = fs.read_file(path).map_err(|e| ConfigError.Read(e))?
+    pub fn map_err<F>(sink self, f: inout fn(sink E) -> F) -> Result<T, F> {
+        match sink self {
+            Result.Ok(v) => { return Result.Ok(v) }
+            Result.Err(e) => { return Result.Err(f(sink e)) }
+        }
+    }
 }

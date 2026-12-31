@@ -73,7 +73,7 @@ type Checker struct {
 	fieldsReady   bool           // the fields of all declared types are resolved
 
 	structDecls     map[*Type]ast.DeclID // non-generic structs, for lazy field and default resolution
-	structFields    map[*Type]bool       // true while a declaration's fields are being resolved, false once done
+	membersOf       map[*Type]bool       // true while the fields or variants of a declaration are being resolved, false once done
 	defaultsState   map[*FieldInfo]bool  // true while a field's default is being evaluated, false once done
 	earlyConstEq    map[*Type]diag.Span  // comparisons evaluated before structural Eq was inferred
 	earlyConstTypes map[*Type]diag.Span  // struct types used before Drop impls were registered
@@ -147,7 +147,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		verdicts:      make(map[structuralKey]*verdict),
 
 		structDecls:     make(map[*Type]ast.DeclID),
-		structFields:    make(map[*Type]bool),
+		membersOf:       make(map[*Type]bool),
 		defaultsState:   make(map[*FieldInfo]bool),
 		earlyConstEq:    make(map[*Type]diag.Span),
 		earlyConstTypes: make(map[*Type]diag.Span),
@@ -164,7 +164,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 			c.registerTemplate(did, d)
 		} else if d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
 			c.registerTypeName(d)
-			if t := c.checked.NamedTypes[d.Name]; d.Kind == ast.DeclStruct && t != nil && t.Kind == KindStruct {
+			if t := c.checked.NamedTypes[d.Name]; t != nil {
 				if _, exists := c.structDecls[t]; !exists {
 					c.structDecls[t] = did
 				}
@@ -195,13 +195,9 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	for _, did := range file.Top {
 		d := file.Decls[did]
 		switch d.Kind {
-		case ast.DeclStruct:
+		case ast.DeclStruct, ast.DeclEnum:
 			if len(d.TypeParams) == 0 {
-				c.ensureStructFields(c.checked.NamedTypes[d.Name])
-			}
-		case ast.DeclEnum:
-			if len(d.TypeParams) == 0 {
-				c.resolveEnumVariants(d)
+				c.ensureMembers(c.checked.NamedTypes[d.Name])
 			}
 		case ast.DeclTrait:
 			c.registerTrait(d)

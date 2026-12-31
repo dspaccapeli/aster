@@ -107,7 +107,7 @@ func TestDefaultFieldErrors(t *testing.T) {
 		{"a constant of another type", "const N = 1\nstruct S { x: i64 = N }", `cannot initialize "x" of type i64 with value of type i32`},
 		{"too large", "struct S { x: u8 = 256 }", "256 does not fit in u8"},
 		{"a panic", "struct S { x: i32 = 1 / 0 }", "division by zero"},
-		{"an Option", "struct S { x: Option<i32> = Option.None }", `field "x" of type Option<i32> cannot have a default: a default is a constant`},
+		{"an Option of a type parameter", "struct S<T> { x: Option<T> = Option.None }", `field "x" of type Option<T> cannot have a default: a default is a constant`},
 		{"a type parameter", "struct S<T> { x: T = 1 }", `field "x" of type T cannot have a default`},
 		{"in a generic struct", "struct S<T> { x: T, n: i32 = true }", `cannot initialize "n" of type i32 with value of type bool`},
 		{"a field without one", "struct S { a: i32 = 1, b: i32 }\nfn f() { let s = S {} }", `missing field "b" in struct literal S`},
