@@ -40,7 +40,7 @@ func TestCacheGCThrottledWhenStampRecent(t *testing.T) {
 	oldFile := filepath.Join(cacheDir, "abcd1234", "stale.o")
 	writeTestFile(t, oldFile, "old obj", now.Add(-20*24*time.Hour))
 
-	gcCache(cacheDir, version.Number, now)
+	gcCache(cacheDir, now)
 
 	if !fileExists(oldFile) {
 		t.Fatalf("expected %s to remain when GC is throttled by recent %s", oldFile, gcStampFile)
@@ -70,7 +70,7 @@ func TestCacheGCTTLEvictionAndEmptyDirCleanup(t *testing.T) {
 	toolchainFile := filepath.Join(cacheDir, "toolchain", "deadbeef", "runtime", "runtime.h")
 	writeTestFile(t, toolchainFile, "runtime header", now.Add(-60*24*time.Hour))
 
-	gcCache(cacheDir, version.Number, now)
+	gcCache(cacheDir, now)
 
 	if fileExists(oldObj) {
 		t.Errorf("expected expired file %s to be removed", oldObj)
@@ -124,8 +124,7 @@ func TestCacheGCVersionChangePrunesArtifactsImmediately(t *testing.T) {
 	toolchainHeader := filepath.Join(cacheDir, "toolchain", "abc", "runtime", "runtime.h")
 	writeTestFile(t, toolchainHeader, "runtime", now.Add(-1*time.Minute))
 
-	nextVersion := "0.0.10"
-	gcCache(cacheDir, nextVersion, now)
+	gcCache(cacheDir, now)
 
 	for _, p := range artifacts {
 		if fileExists(p) {
@@ -142,8 +141,8 @@ func TestCacheGCVersionChangePrunesArtifactsImmediately(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read stamp: %v", err)
 	}
-	if strings.TrimSpace(string(got)) != nextVersion {
-		t.Errorf("stamp version = %q, want %q", strings.TrimSpace(string(got)), nextVersion)
+	if strings.TrimSpace(string(got)) != version.Number {
+		t.Errorf("stamp version = %q, want %q", strings.TrimSpace(string(got)), version.Number)
 	}
 }
 
@@ -162,7 +161,7 @@ func TestCacheGCConcurrentSafe(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			gcCache(cacheDir, version.Number, now)
+			gcCache(cacheDir, now)
 		}()
 	}
 	wg.Wait()

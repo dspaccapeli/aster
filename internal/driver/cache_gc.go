@@ -98,10 +98,10 @@ func removeCacheDir(path string) (bool, error) {
 // maybeGCCache performs silent, throttled, best-effort pruning of stale build artifacts
 // inside a local .aster-cache/ directory. It is called only from write/build commands.
 func maybeGCCache(cacheDir string) {
-	gcCache(cacheDir, version.Number, time.Now())
+	gcCache(cacheDir, time.Now())
 }
 
-func gcCache(cacheDir, curVersion string, now time.Time) {
+func gcCache(cacheDir string, now time.Time) {
 	if cacheDir == "" {
 		return
 	}
@@ -114,10 +114,10 @@ func gcCache(cacheDir, curVersion string, now time.Time) {
 	stampInfo, statErr := os.Stat(stampPath)
 	if statErr == nil {
 		data, readErr := os.ReadFile(stampPath)
-		if readErr == nil && strings.TrimSpace(string(data)) != curVersion {
+		if readErr == nil && strings.TrimSpace(string(data)) != version.Number {
 			pruneVersionArtifacts(cacheDir)
 			removeEmptySubdirs(cacheDir)
-			writeGCStamp(stampPath, curVersion, now)
+			writeGCStamp(stampPath, now)
 			return
 		}
 		if now.Sub(stampInfo.ModTime()) < gcInterval {
@@ -127,11 +127,11 @@ func gcCache(cacheDir, curVersion string, now time.Time) {
 
 	pruneExpiredFiles(cacheDir, now.Add(-gcMaxAge))
 	removeEmptySubdirs(cacheDir)
-	writeGCStamp(stampPath, curVersion, now)
+	writeGCStamp(stampPath, now)
 }
 
-func writeGCStamp(stampPath, curVersion string, now time.Time) {
-	if err := pkg.WriteFileAtomic(stampPath, []byte(curVersion+"\n"), 0644); err != nil {
+func writeGCStamp(stampPath string, now time.Time) {
+	if err := pkg.WriteFileAtomic(stampPath, []byte(version.Number+"\n"), 0644); err != nil {
 		return
 	}
 	_ = os.Chtimes(stampPath, now, now)
