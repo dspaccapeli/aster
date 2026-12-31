@@ -66,7 +66,7 @@ struct Work {
 
 fn producer(sink w: Work) -> i32 {
     for i in 0..w.count {
-        w.ch.send(1)
+        _ = w.ch.send(1)
         w.mu.lock(|n| { n += 1 })
         w.atom.add(1)
     }
@@ -86,8 +86,8 @@ fn main() -> i32 {
     var recv_sum = 0
     ch.each([recv_sum] |v| { recv_sum += v }) // until both producers are done
 
-    let _ = h1.join()
-    let _ = h2.join()
+    _ = h1.join()
+    _ = h2.join()
 
     let mu_val = mu.lock(|n| n)
     let atom_val = atom.load() as i32

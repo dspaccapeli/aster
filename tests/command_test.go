@@ -88,8 +88,8 @@ fn main() -> i32 {
     show(nothing.output())
 
     var c = sh("pwd; echo $ASTER_A; echo $ASTER_B; echo $ASTER_C")
-    let _ = os.set_env("ASTER_B", "from the parent")
-    let _ = os.set_env("ASTER_C", "from the parent")
+    _ = os.set_env("ASTER_B", "from the parent")
+    _ = os.set_env("ASTER_C", "from the parent")
     c.env("ASTER_A", "1")
     c.env("ASTER_B", "x=2")
     c.env("ASTER_A", "last")
@@ -214,7 +214,7 @@ func TestProgramSharesTheStreams(t *testing.T) {
 	src := commandPrelude + `
 fn main() -> i32 {
     io.print("first ")
-    let _ = sh("printf 'second '").run()
+    _ = sh("printf 'second '").run()
     io.println("third")
     return 0
 }
@@ -363,7 +363,7 @@ fn main() -> i32 {
     }
     for i in 0..all.len() {
         var gate = all[i].stdin.take().unwrap()
-        let _ = gate.write("go\n").unwrap()
+        _ = gate.write("go\n").unwrap()
     }
     for i in 0..all.len() { lengths(all[i].output()) }
 
@@ -493,7 +493,7 @@ fn main() -> i32 {
     time.sleep(time.Duration.from_millis(200))
     var c = sh("echo started")
     c.input("")
-    let _ = c.run()
+    _ = c.run()
     io.flush()
     io.println(reader.join())
     return 0

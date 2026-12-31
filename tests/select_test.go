@@ -20,8 +20,8 @@ fn main() -> i32 {
     let tw = words.sender()
     let h = thread.spawn([sink tn, sink tw] || {
         for i in 0..200 {
-            tn.send(i as i64)
-            tw.send("ab")
+            _ = tn.send(i as i64)
+            _ = tw.send("ab")
         }
         return 0
     })
@@ -47,8 +47,8 @@ fn main() -> i32 {
     var from_a = 0
     var from_b = 0
     for i in 0..1000 {
-        ta.send(1)
-        tb.send(2)
+        _ = ta.send(1)
+        _ = tb.send(2)
         sync.select([a, from_a, b, from_b] |s| {
             s.recv(a, [from_a] |v| { from_a += 1 })
             s.recv(b, [from_b] |v| { from_b += 1 })
@@ -78,7 +78,7 @@ fn main() -> i32 {
         s.recv(idle, [dflt] |v| { dflt = 1 })
         s.timeout(0, [dflt] || { dflt = 2 })
     })
-    keep.send(7)
+    _ = keep.send(7)
     sync.select([idle, dflt] |s| {
         s.recv(idle, [dflt] |v| { dflt += v })
         s.timeout(0, [dflt] || { dflt = 100 })
@@ -110,7 +110,7 @@ fn main() -> i32 {
     }
     core.drop(sink jobs)
     for j in 1..1001 {
-        submit.send(j as i64)
+        _ = submit.send(j as i64)
     }
     core.drop(sink submit)
     var handled = 0

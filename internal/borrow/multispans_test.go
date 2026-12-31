@@ -37,7 +37,7 @@ fn run(f: fn() -> i32) -> i32 { return f() }
 fn main() {
     let b = Box { v: 1 }
     consume(sink b)
-    let _ = run([b] || b.v)
+    _ = run([b] || b.v)
 }
 `,
 			want: []string{
@@ -127,7 +127,7 @@ fn main() {
     match m {
         Maybe.Some(b) => {
             m = Maybe.None
-            let _ = b.v
+            _ = b.v
         }
         Maybe.None => {}
     }

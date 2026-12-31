@@ -68,7 +68,7 @@ fn main() -> i32 {
         workers.push(thread.spawn([sink rx, sink tx] || {
             var handled = 0
             rx.each([tx, handled] |job| {
-                tx.send(job.n * job.n)
+                _ = tx.send(job.n * job.n)
                 handled += 1
             })
             return handled
@@ -76,7 +76,7 @@ fn main() -> i32 {
     }
     core.drop(sink jobs)
     for n in 1..101 {
-        submit.send(Job { n: n as i64 })
+        _ = submit.send(Job { n: n as i64 })
     }
     core.drop(sink submit) // the workers' streams end, and so does results once they are gone
     var total: i64 = 0
@@ -96,7 +96,7 @@ fn main() -> i32 {
     // Values still queued when the last handle goes are dropped.
     let pending = sync.Receiver<Job>.new(2)
     let p = pending.sender()
-    p.send(Job { n: -1 })
+    _ = p.send(Job { n: -1 })
     core.drop(sink p)
     core.drop(sink pending)
 

@@ -89,7 +89,7 @@ fn lines() {
         let s = text.join(xs.as_slice(), "\n")
         let got = text.lines(s)
         // A line break at the end does not start another line
-        if xs.len() > 0 && xs[xs.len() - 1] == "" { let _ = xs.pop() }
+        if xs.len() > 0 && xs[xs.len() - 1] == "" { _ = xs.pop() }
         test.eq(got.len(), xs.len())
         for i in 0..xs.len() { test.eq(got[i], xs[i]) }
         return true
@@ -111,9 +111,9 @@ fn numbers_as_text() {
 fn parsing_never_panics() {
     test.check(5000, |g| {
         let s = g.text("019-+.e nif")
-        let _ = text.parse_i64(s)
-        let _ = text.parse_u64(s)
-        let _ = text.parse_f64(s)
+        _ = text.parse_i64(s)
+        _ = text.parse_u64(s)
+        _ = text.parse_f64(s)
         return true
     })
 }
@@ -171,8 +171,8 @@ fn map_is_a_list_of_pairs() {
                 test.eq(m.remove(k), at.is_some())
                 match at {
                     Option.Some(i) => {
-                        let _ = keys.remove(i)
-                        let _ = values.remove(i)
+                        _ = keys.remove(i)
+                        _ = values.remove(i)
                     },
                     Option.None => {}
                 }

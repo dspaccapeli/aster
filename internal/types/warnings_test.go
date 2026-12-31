@@ -29,10 +29,10 @@ fn main() {
     let used = 1
     let unused = 2
     let _ignored = 3
-    let _ = 4
+    _ = 4
     var also_unused = 5
     const UNUSED_CONST: i32 = 6
-    let _ = used
+    _ = used
 }
 enum Maybe { No, Yes(i32) }
 fn unwrap(m: Maybe) -> i32 {

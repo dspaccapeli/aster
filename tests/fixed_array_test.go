@@ -355,7 +355,7 @@ func TestFixedArrayBoundsPanic(t *testing.T) {
 			src: `fn main() {
     let a: [i32; 3] = [1, 2, 3]
     var i: usize = 3
-    let _ = a[i]
+    _ = a[i]
 }
 `,
 			want: "index 3 out of bounds (len 3)",
@@ -365,7 +365,7 @@ func TestFixedArrayBoundsPanic(t *testing.T) {
 			src: `fn main() {
     let a: [i32; 0] = []
     var i: usize = 0
-    let _ = a[i]
+    _ = a[i]
 }
 `,
 			want: "index 0 out of bounds (len 0)",
@@ -384,7 +384,7 @@ func TestFixedArrayBoundsPanic(t *testing.T) {
 			src: `fn main() {
     let a: [i32; 3] = [1, 2, 3]
     var hi: usize = 4
-    let _ = a[1..hi].len()
+    _ = a[1..hi].len()
 }
 `,
 			want: "slice bounds 1..4 out of range for length 3",

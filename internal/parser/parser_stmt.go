@@ -83,6 +83,9 @@ func (p *Parser) parseStmt() ast.StmtID {
 	case lexer.KwFn, lexer.KwStruct, lexer.KwEnum, lexer.At, lexer.KwPub:
 		return p.parseLocalDecl()
 	default:
+		if tok := p.cur(); tok.Kind == lexer.Ident && tok.Text == "_" && p.peek(1).Kind == lexer.Assign {
+			return p.parseDiscard()
+		}
 		lhs := p.parseExpr(0)
 		if lhs == ast.NoExpr {
 			p.advance()
@@ -180,9 +183,18 @@ func isAssignOp(k lexer.Kind) bool {
 	}
 }
 
+// declaredName parses the name that a let, var or const declares.
+func (p *Parser) declaredName() (lexer.Token, bool) {
+	name, ok := p.expect(lexer.Ident)
+	if ok && name.Text == "_" {
+		p.diags.Add(name.Span, "`_` is not a name, so it cannot be declared; `_ = ...` ignores a value")
+	}
+	return name, ok
+}
+
 func (p *Parser) parseBinding(kind ast.StmtKind) ast.StmtID {
 	kw := p.advance()
-	name, ok := p.expect(lexer.Ident)
+	name, ok := p.declaredName()
 	if !ok {
 		return ast.NoStmt
 	}
@@ -208,6 +220,23 @@ func (p *Parser) parseBinding(kind ast.StmtKind) ast.StmtID {
 		Name: name.Text,
 		Type: typ,
 		Expr: rhs,
+	})
+}
+
+// parseDiscard parses `_ = x`, which evaluates x and drops what it gives: a let without a name.
+func (p *Parser) parseDiscard() ast.StmtID {
+	name := p.advance()
+	p.advance()
+	value := p.parseExpr(0)
+	if value == ast.NoExpr {
+		return ast.NoStmt
+	}
+	return p.file.AddStmt(ast.Stmt{
+		Kind: ast.StmtLet,
+		Span: name.Span.To(p.file.Exprs[value].Span),
+		Name: name.Text,
+		Type: ast.NoType,
+		Expr: value,
 	})
 }
 

@@ -187,7 +187,7 @@ func TestCoreErgonomicsRejections(t *testing.T) {
 		},
 		{
 			"Slice.get without Clone",
-			"struct NoClone { f: fn() }\nfn nop() {}\nfn main() -> i32 { let _ = [NoClone { f: nop }].get(0); return 0 }\n",
+			"struct NoClone { f: fn() }\nfn nop() {}\nfn main() -> i32 { _ = [NoClone { f: nop }].get(0); return 0 }\n",
 			`does not implement trait "Clone"`,
 		},
 	}

@@ -50,7 +50,7 @@ func (p *Parser) parseConstDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	if len(attrs) > 0 {
 		p.diags.Add(attrs[0].Span, "attributes are not supported on constants")
 	}
-	nameTok, ok := p.expect(lexer.Ident)
+	nameTok, ok := p.declaredName()
 	if !ok {
 		return ast.NoDecl
 	}

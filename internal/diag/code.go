@@ -28,6 +28,7 @@ const (
 	MissingReturn      Code = "missing-return"
 	MissingCapture     Code = "missing-capture"
 	OutOfRange         Code = "out-of-range"
+	UnusedResult       Code = "unused-result"
 	NonExhaustiveMatch Code = "non-exhaustive-match"
 	Immutable          Code = "immutable"
 	NeedsUnsafe        Code = "needs-unsafe"

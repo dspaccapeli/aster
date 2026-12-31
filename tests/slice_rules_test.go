@@ -62,7 +62,7 @@ func TestSliceRejections(t *testing.T) {
 		{"element out of a parameter", "fn f(r: R) { each([r], |r| {}) }", "cannot move out of borrowed"},
 		{"a literal in a let", body("let s = [1, 2]"), kept + ": it only lends its elements, to the call it is written in; to keep them, write `vec.from([...])`"},
 		{"a literal in a var with a type", body("var s: Slice<i32> = [1, 2]"), kept},
-		{"a literal in a let that is not used", body("let _ = [1]"), kept},
+		{"a literal in a let that is not used", body("_ = [1]"), kept},
 		{"an empty literal", body("let s: Slice<i32> = []"), "write `vec.Vec<i32>.new()`"},
 		{"a literal that cannot be cloned", body("let s = [mk(1)]"), "start with `vec.Vec<R>.new()` and add each with `.with(x)`"},
 		{"a literal passed inout", body("both([], inout [mk(1)])"), "invalid assignment target"},

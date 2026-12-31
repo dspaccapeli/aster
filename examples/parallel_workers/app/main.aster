@@ -18,7 +18,7 @@ struct Task {
 
 fn worker(sink t: Task) -> i32 {
     let res = geometry.dot(t.a, t.b)
-    t.results.send(res)
+    _ = t.results.send(res)
     t.sum.lock([res] |s| { s += res })
     t.done.add(1)
     return res

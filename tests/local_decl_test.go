@@ -274,7 +274,7 @@ pub fn generic_layout<T: Clone>(sink first: T, sink second: T) -> i32 {
     struct Box<T> { marker: i32, val: T }
     fn pass<U>(sink x: U) -> U { return x }
     let b = Box<T> { marker: 13, val: pass(sink second) }
-    let _ = a
+    _ = a
     let copy = b.clone()
     if b.marker != 13 || copy.marker != 13 { return 3 }
     return 0
@@ -437,7 +437,7 @@ fn main() -> i32 {
 fn main() -> i32 {
     {
         struct Hidden { x: i32 }
-        let _ = Hidden { x: 1 }
+        _ = Hidden { x: 1 }
     }
     let h = Hidden { x: 2 }
     return h.x
@@ -451,7 +451,7 @@ fn main() -> i32 {
 fn main() -> i32 {
     {
         fn hidden() -> i32 { return 1 }
-        let _ = hidden()
+        _ = hidden()
     }
     return hidden()
 }
@@ -475,7 +475,7 @@ fn main() -> i32 {
 			src: `
 fn call<R>(f: fn() -> R) -> R { return f() }
 fn main() -> i32 {
-    let _ = call(|| {
+    _ = call(|| {
         struct Secret { x: i32 }
         return Secret { x: 1 }
     })
@@ -489,7 +489,7 @@ fn main() -> i32 {
 			src: `
 fn outer<T>(sink x: T) -> i32 {
     struct Wrap { v: T }
-    let _ = x
+    _ = x
     return 0
 }
 fn main() -> i32 { return outer(1) }

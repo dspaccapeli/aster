@@ -701,7 +701,7 @@ fn main() -> i32 {
     u()
     let w: sink fn() -> i32 = u
     show("chain", w())
-    early()
+    _ = early()
 
     let x = "on a thread"
     let y: @sendable fn() -> i32 = [sink x] || x.len() as i32

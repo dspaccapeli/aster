@@ -221,14 +221,14 @@ fn exercise_ints_and_ptrs() -> i32 {
     let w1 = a.wrapping_add(b)
     let w2 = a.wrapping_sub(b)
     let w3 = a.wrapping_mul(b)
-    let _ = a.checked_add(b)
-    let _ = a.checked_sub(b)
-    let _ = a.checked_mul(b)
+    _ = a.checked_add(b)
+    _ = a.checked_sub(b)
+    _ = a.checked_mul(b)
 
     let ua: u64 = 42
     let ub: u64 = 7
     let uw = ua.wrapping_add(ub).wrapping_sub(1).wrapping_mul(2)
-    let _ = ua.checked_add(ub)
+    _ = ua.checked_add(ub)
 
     var p = Ptr<i32>.null()
     var first: i32 = 0
@@ -277,8 +277,8 @@ fn exercise_stdlib() -> i32 {
     // std/fs path helpers
     let cleaned = fs.clean("a/b/../c")
     let joined_path = fs.join([fs.dir("a/b/c.txt"), fs.base("a/b/c.txt")])
-    let _ = fs.ext("archive.tar.gz")
-    let _ = fs.rel("/a/b", "/a/c")
+    _ = fs.ext("archive.tar.gz")
+    _ = fs.rel("/a/b", "/a/c")
 
     // std/json
     let cfg = Config {
@@ -293,18 +293,18 @@ fn exercise_stdlib() -> i32 {
     let cfg2 = cfg.clone()
     let eq_ok = cfg == cfg2
     let encoded = json.encode(cfg)
-    let _ = json.parse(encoded)
+    _ = json.parse(encoded)
 
     // Recursive generic Tree + Encode
     let tree = Tree<i32>.Fork(vec.Vec<Tree<i32>>.new().with(Tree<i32>.Leaf).with(Tree<i32>.Of(1)))
-    let _ = json.encode(tree)
+    _ = json.encode(tree)
 
     // std/sha256
     let digest = sha256.hex(key_str)
 
     // std/time
     let dur = time.Duration.from_millis(10)
-    let _ = dur.as_nanos()
+    _ = dur.as_nanos()
 
     // std/sync & std/thread (Mutex + Channel)
     let mu = sync.Mutex<i32>.new(0)
@@ -313,7 +313,7 @@ fn exercise_stdlib() -> i32 {
     let tx = rx.sender()
     let h = thread.spawn([sink mu2, sink tx] || {
         mu2.lock(|n| { n += 1 })
-        let _ = tx.send(42)
+        _ = tx.send(42)
         return 1
     })
     var received = 0
@@ -329,7 +329,7 @@ fn exercise_stdlib() -> i32 {
     let th_res = h.join() + received
 
     // std/os
-    let _ = os.args()
+    _ = os.args()
 
     // extern "C"
     var cmp: i32 = 0
@@ -341,11 +341,11 @@ fn exercise_stdlib() -> i32 {
     }
 
     // Generic Drop + ?
-    let _ = lib.Boxed<Resource> { item: Resource { id: 7, label: "b" }, tag: 1 }
-    let _ = concrete_try_opt(Option.Some(1))
-    let _ = concrete_try_res(Result.Ok(2))
-    let _ = lib.generic_try_opt(Option.Some(3))
-    let _ = lib.generic_try_res(Result<i32, str>.Ok(4))
+    _ = lib.Boxed<Resource> { item: Resource { id: 7, label: "b" }, tag: 1 }
+    _ = concrete_try_opt(Option.Some(1))
+    _ = concrete_try_res(Result.Ok(2))
+    _ = lib.generic_try_opt(Option.Some(3))
+    _ = lib.generic_try_res(Result<i32, str>.Ok(4))
 
     return (m as i32) + sum + th_res
 }

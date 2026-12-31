@@ -129,13 +129,14 @@ Block       = "{" { Stmt } "}" ;                    (* no implicit result: a fun
 
 Stmt        = LetStmt | LetElse | VarStmt | ConstDecl | ConstAssert | LocalDecl | ReturnStmt | BreakStmt | ContinueStmt
             | IfStmt | MatchStmt | WhileStmt | ForStmt | UnsafeStmt | Block
-            | AssignStmt | ExprStmt ;
+            | AssignStmt | DiscardStmt | ExprStmt ;
 LocalDecl   = [ Attributes ] ( StructDecl | EnumDecl | FnDecl ) ; (* §5.0.2 *)
 
 LetStmt     = "let" Ident [ ":" Type ] "=" Expr ;
 LetElse     = "let" VariantPat "=" [ "sink" ] Expr "else" Block ;   (* the block cannot fall through, §5.1.1 *)
 VarStmt     = "var" Ident [ ":" Type ] "=" Expr ;
 AssignStmt  = Place ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=" | "<<=" | ">>=" ) Expr ;
+DiscardStmt = "_" "=" Expr ;                       (* §5.5 *)
 ReturnStmt  = "return" [ Expr ] ;
 WhileStmt   = "while" Expr Block ;
 ForStmt     = "for" Ident "in" Expr Block ;       (* a range a..b, a Slice<T>, or a value with as_slice() *)
@@ -524,7 +525,7 @@ variable that holds a callable is given away with `sink`, as any other: `thread.
 #### Writing a closure
 
 `|a, b| expr`, `|a| { statements }`, `|| expr`, each with a capture list before it if it uses variables from around it.
-A block returns with `return`; an expression is the result, or is discarded for `unit`. `return` and `?` leave the
+A block returns with `return`; an expression is the result, or is discarded for `unit`, as if it were a statement (§5.5). `return` and `?` leave the
 closure, and `break` and `continue` cannot cross it.
 
 A closure is written where a callable type is expected: an argument, a field, a `return`, a variable with its type. The
@@ -862,6 +863,21 @@ fn parse_token(raw: str) -> Result<i64, AuthError> {
 - In a dev build and in `aster check`, each one is a warning that says what type is expected there, for the packages of the project.
 - A release build rejects every `todo()` of the program and its packages, and says what type is expected there.
 - A function or variable named `todo` hides it.
+
+### 5.5 Unused results
+
+A `Result` or an `Option` may say that something failed, so an expression statement whose value is one of them is an error:
+```rust
+file.write(data)          // error: this Result<usize, fs.Error> is not used
+file.write(data)?         // passes the failure on
+_ = file.write(data)      // ignores it
+```
+- `_ = expr` evaluates `expr` and drops what it gives right away. A move-only variable is moved, as by
+  `let x = expr`. `_` is not a name: it cannot be read, and `let _`, `var _` and `const _` are errors.
+- The rule is the same for every function, with nothing to write where it is declared. Values of all other types can be left unused.
+- It also holds for the statement of a `match` arm, for what `?` gives (an `Option` inside a `Result`, say), and for a closure
+  `|x| expr` that is expected to return `unit`. Ignoring the value there takes a block: `|x| { _ = expr }`.
+- In generic code, a value whose type is a type parameter is not checked, whatever the parameter stands for.
 
 ---
 
@@ -1488,7 +1504,7 @@ let h = thread.spawn([sink t] || {
 })
 let jobs = sync.Receiver<Job>.new(64)      // a bounded channel
 let tx = jobs.sender()
-tx.send(sink job)                          // waits while 64 are queued
+_ = tx.send(sink job)                       // waits while 64 are queued
 jobs.each(|job| run(job))                  // until every sender is gone
 ```
 
