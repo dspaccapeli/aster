@@ -6,6 +6,7 @@ import (
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
+	"aster-lang/internal/lexer"
 	"aster-lang/internal/semantic"
 	"aster-lang/internal/types"
 )
@@ -121,15 +122,40 @@ func signature(res *driver.AnalysisResult, did ast.DeclID) string {
 
 // head is the text of a declaration up to its body, on one line.
 func head(fs *diag.FileSet, sp diag.Span) string {
-	text, _, _ := strings.Cut(source(fs, sp), "{")
-	return strings.TrimSpace(text)
+	return renderSource(fs, sp, true)
 }
 
-// source is the text of a span, with single spaces between its words.
+// source is the text of a span without comments, with single spaces between its words.
 func source(fs *diag.FileSet, sp diag.Span) string {
+	return renderSource(fs, sp, false)
+}
+
+func renderSource(fs *diag.FileSet, sp diag.Span, header bool) string {
 	f := fs.File(sp.File)
 	if f == nil || sp.Start < 0 || sp.End > len(f.Src) || sp.End < sp.Start {
 		return ""
 	}
-	return strings.Join(strings.Fields(string(f.Src[sp.Start:sp.End])), " ")
+	src := f.Src[sp.Start:sp.End]
+	tokens := lexer.Scan(&diag.File{Src: src}, &diag.Bag{})
+	var text strings.Builder
+	end := 0
+	prev := lexer.Illegal
+	for i, tok := range tokens {
+		if tok.Kind == lexer.EOF || header && tok.Kind == lexer.LBrace {
+			break
+		}
+		if tok.Kind == lexer.Semi && tok.Text == "\n" {
+			continue
+		}
+		if header && tok.Kind == lexer.Comma && tokens[i+1].Kind == lexer.RParen {
+			continue
+		}
+		space := end != 0 && end < tok.Span.Start
+		if space && (!header || prev != lexer.LParen && tok.Kind != lexer.RParen) {
+			text.WriteByte(' ')
+		}
+		text.Write(src[tok.Span.Start:tok.Span.End])
+		end, prev = tok.Span.End, tok.Kind
+	}
+	return text.String()
 }
