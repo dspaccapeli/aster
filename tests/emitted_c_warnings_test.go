@@ -79,6 +79,49 @@ pub fn generic_try_res<T, E>(sink x: Result<T, E>) -> Result<T, E> {
     return Result.Ok(v)
 }
 
+// A path that ends in a panic drops nothing, so C sees no use of what it owned.
+pub fn value_or_panic<T>(sink x: Result<T, vec.Vec<str>>) -> T {
+    match sink x {
+        Result.Ok(v) => return v
+        Result.Err(e) => panic("error")
+    }
+}
+
+pub fn panics_with_values(sink shape: Shape, c: bool) {
+    if c {
+        panic("shapes")
+    }
+    match sink shape {
+        Named(name) => panic("named")
+        Dot | Circle(_) => panic("other")
+    }
+}
+
+pub struct Diverging {}
+impl Diverging {
+    pub borrow by_panic(self) -> i32 {
+        panic("no value")
+        return 0
+    }
+
+    pub borrow by_loop(self) -> i32 {
+        while true {}
+        return 0
+    }
+}
+
+pub fn panic_with_local() {
+    let owned = Shape.Named("owned")
+    panic("no drop")
+}
+
+pub fn diverging_closure(n: i32) -> fn() -> i32 {
+    return [sink n] || {
+        panic("no result")
+        return n
+    }
+}
+
 pub fn default_shapes() -> vec.Vec<Shape> {
     return vec.from([Shape.Dot, Shape.Circle(5), Shape.Named("poly")])
 }

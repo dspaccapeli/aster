@@ -133,10 +133,7 @@ func (e *Emitter) closureParams(ps []types.ParamInfo) (params, prologue []string
 // emitClosureBody emits the statements of closure eid, whose function returns ret through out_ret.
 func (e *Emitter) emitClosureBody(eid ast.ExprID, ex ast.Expr, ret *types.Type) {
 	if ex.IsBlock {
-		for _, child := range e.file.Stmts[ex.Body].Stmts {
-			e.emitStmt(child)
-		}
-		e.emitDropOps(e.drops.BlockExits[ex.Body])
+		e.emitBlockContents(ex.Body)
 		e.emitDropOps(e.drops.LambdaDrops[eid])
 		return
 	}
@@ -400,9 +397,12 @@ func (e *Emitter) emitLambdaFn(fnName, envType string, info *types.LambdaInfo, h
 		// as for any closure that returns nothing, so give the write a place to go. Without it that call crashes.
 		e.line("AsterUnit _none;")
 		e.line("if (!out_ret) out_ret = &_none;")
+	} else {
+		e.line("(void)out_ret;")
 	}
 	if hasEnv {
 		e.line("%s* _env = (%s*)_envp;", envType, envType)
+		e.line("(void)_env;")
 		e.unpackHidden()
 	} else {
 		e.line("(void)_envp;")

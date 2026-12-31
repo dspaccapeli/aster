@@ -218,18 +218,17 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 	switch s.Kind {
 	case ast.StmtBlock:
 		c.pushScope()
-		terminated := false
-		for _, child := range s.Stmts {
+		defer c.popScope()
+		for i, child := range s.Stmts {
 			if c.checkStmt(child) {
-				terminated = true
-				break
+				if i+1 < len(s.Stmts) {
+					c.plan.BlockLength[sid] = i + 1
+				}
+				return true
 			}
 		}
-		if !terminated {
-			c.plan.BlockExits[sid] = c.collectDropsFrom(len(c.scopes) - 1)
-		}
-		c.popScope()
-		return terminated
+		c.plan.BlockExits[sid] = c.collectDropsFrom(len(c.scopes) - 1)
+		return false
 
 	case ast.StmtLet, ast.StmtVar:
 		c.fullExpr(sid, func() { c.checkValueUse(s.Expr) })
@@ -321,7 +320,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
 		c.noteLoopExit() // the condition is false: what it moved is gone, also if the body always returns
 		c.checkLoopBody(s, before)
-		return false
+		return c.checked.Diverges(sid)
 
 	case ast.StmtFor:
 		if _, each := c.checked.ForEach[sid]; each {
@@ -431,7 +430,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 
 	case ast.StmtExpr:
 		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
-		return c.checked.BuiltinMethods[s.Expr] == "todo"
+		return c.checked.Diverges(sid)
 	}
 	return false
 }
