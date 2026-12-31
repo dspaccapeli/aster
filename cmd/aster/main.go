@@ -26,6 +26,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir|./...] [--tests] [--json]")
 	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timings] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
+	fmt.Fprintln(w, "  aster query  symbol|references|exports|capabilities <name> [file.aster|pkg-dir|./...] [--json]")
 	fmt.Fprintln(w, "  aster fmt    [file.aster|dir|./...] [--check] [--list] [--stdout]")
 	fmt.Fprintln(w, "  aster clean  [project-dir] [--global]")
 	fmt.Fprintln(w, "  aster fetch  [project-dir]")
@@ -36,8 +37,14 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Build, run, check and test default to the current directory. For check and test, ./... is every package in it and below.")
 	fmt.Fprintln(w, "")
-	fmt.Fprintln(w, "  --json         print the result on stdout as one JSON object: diagnostics with files, lines and columns, and")
-	fmt.Fprintln(w, "                 for test what happened in each test.")
+	fmt.Fprintln(w, "Query, by default in ./..., with a name such as push, Vec.push or std/vec.Vec.push:")
+	fmt.Fprintln(w, "  symbol         where declarations are that have the name, and how they read.")
+	fmt.Fprintln(w, "  references     where one is used.")
+	fmt.Fprintln(w, "  exports        what other packages can use of a package, such as std/vec.")
+	fmt.Fprintln(w, "  capabilities   which of what [allow] restricts a function may use, also through others: unsafe, std/fs, ...")
+	fmt.Fprintln(w, "")
+	fmt.Fprintln(w, "  --json         print the result on stdout as one JSON object: diagnostics with files, lines and columns,")
+	fmt.Fprintln(w, "                 for test what happened in each test, and for query the answer.")
 	fmt.Fprintln(w, "  --tests        with check: check the *_test.aster files of the packages too.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Build profiles (build, run and test):")
@@ -232,6 +239,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runInitCmd(args[1:], stdout, stderr)
 	case "test":
 		return runTestCmd(args[1:], stdout, stderr)
+	case "query":
+		return runQueryCmd(args[1:], stdout, stderr)
 	case "fmt":
 		return runFmtCmd(args[1:], os.Stdin, stdout, stderr)
 	case "clean":

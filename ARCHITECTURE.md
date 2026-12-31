@@ -34,17 +34,27 @@ Diagnostics from every front-end stage accumulate in `internal/diag.Bag` with by
 
 | Package | Responsibility |
 | :--- | :--- |
-| `cmd/aster` | CLI entry point (`init`, `build`, `run`, `check`, `test`, `fmt`, `clean`, `fetch`, `vendor`, `lsp`, `env`) and embedded project templates. |
+| `cmd/aster` | CLI entry point (`init`, `build`, `run`, `check`, `test`, `fmt`, `clean`, `fetch`, `vendor`, `query`, `lsp`, `env`) and embedded project templates. |
 | `internal/version` | Single source of truth for the toolchain semantic version (`version.Number`). |
 | `internal/lexer`, `internal/ast`, `internal/parser`, `internal/diag` | Front-end syntax representation, lexing, parsing, and structured diagnostics. |
 | `internal/types` | Type system, type checker, trait/generic instantiation, structural/Sendable analysis, and cross-package interface bridging (`iface_bridge.go`). |
 | `internal/borrow` | Move semantics, call-site exclusivity (`exclusivity.go`), active borrow/view holds (`holds.go`), temporary lifetimes (`temps.go`), and deterministic `DropPlan` generation (`drop.go`, `ownership.go`, `ownership_expr.go`). |
 | `internal/codegen` | C11 code emission (`emitter.go`, `expr.go`, `stmt.go`, `types.go`, `closure.go`, `generic_ops.go`, `synth.go`, `witness.go`, `descriptor.go`, `pertype.go`, `package.go`, `ccall.go`, `mangle.go`). Consumes `types.CheckedFile` and `borrow.DropPlan` without mutating type-checker state. |
-| `internal/driver` | End-to-end build orchestration, incremental caching, C compiler/linker invocation (`cc.go`, `link.go`), C header/library integration (`cheader.go`, `clib.go`, `pcfile.go`), embedded `std/`/`runtime/` extraction (`embedded.go`), `aster check ./...` (`check_all.go`), and `aster test` runner (`test.go`, `property.go`, `testreport.go`). |
+| `internal/driver` | End-to-end build orchestration, incremental caching, C compiler/linker invocation (`cc.go`, `link.go`), C header/library integration (`cheader.go`, `clib.go`, `pcfile.go`), embedded `std/`/`runtime/` extraction (`embedded.go`), `aster check ./...` (`check_all.go`), the packages of a directory with their syntax trees and checker results for `aster query` (`workspace.go`), and `aster test` runner (`test.go`, `property.go`, `testreport.go`). |
 | `internal/pkg` | Project manifest (`aster.pkg`), lockfile (`aster.lock`), dependency graph resolution (`graph.go`), package fetching/vendoring (`fetch.go`), and package interface serialization (`iface.go`). |
 | `internal/asterfmt` | Canonical, comment-preserving source formatter (`aster fmt` and LSP `textDocument/formatting`). |
-| `internal/lsp` | Language Server Protocol implementation (`server.go`, `protocol.go`, `transport.go`, `hover.go`, `definition.go`, `completion.go`, `signature.go`, `symbols.go`) layered on `internal/driver` analysis. |
+| `internal/semantic` | What a name in the source refers to and where a declaration is used (`resolve.go`, `scope.go`), and how declarations read (`format.go`). Shared by `internal/lsp` and `internal/query`, and knows neither's output. |
+| `internal/query` | The answers of `aster query`: full names of declarations (`query.go`, `symbols.go`) and the calls that lead to restricted capabilities (`capabilities.go`). `cmd/aster/query.go` prints them. |
+| `internal/lsp` | Language Server Protocol implementation (`server.go`, `protocol.go`, `transport.go`, `hover.go`, `definition.go`, `completion.go`, `signature.go`, `symbols.go`) layered on `internal/driver` analysis and `internal/semantic`. |
 | `internal/trace` | Runtime panic stack-trace symbolizer invoked by compiled binaries via the hidden `aster trace` subcommand. |
+
+## Semantic Queries
+
+The language server and `aster query` ask the same thing of the same code, `semantic.Resolver`: which declaration a place in a checked package refers to. "Go to definition" is one such question, and references are the places with the declaration's name for which the answer is that declaration. A change to name resolution belongs there, and `internal/lsp/query_agreement_test.go` checks that both sides agree on every name in `std/`.
+
+- **Reused from the language server**: the resolver itself, the lookup of local bindings, the formatting of signatures, and what the checker already records in `types.CheckedFile` (`MethodCalls`, `PkgFnCalls`, `NamedCallables`, `DeclSigs` and so on). The query code has no resolver of its own, and `CheckedFile` got no new fields for it.
+- **Missing for references across packages**: the language server analyzes one package at a time and knows only the interfaces of the others. `driver.Workspace` keeps every package of a directory checked, and `Resolver.References` takes a declaration by its place, so it may be in another package. Some names in the source led nowhere before: patterns in `match`, bounds, the headers of `impl`, and the fields, variants and trait methods of other packages.
+- **Cost**: only `aster query` loads a workspace, each time from the source and without an index on disk, which takes about 0.1 s for all of `std/`. Builds and `aster check` do nothing for it.
 
 ## Key Invariants
 

@@ -77,7 +77,7 @@ Generics compile once per package in dev builds (and specialize per type in `--r
 
 - **[Learn Aster in 30 minutes](https://dspaccapeli.github.io/aster/book/learn/index.html)** — Primer, project layout, C interop, and guides for [Go](https://dspaccapeli.github.io/aster/book/learn/coming-from-go.html) and [Rust](https://dspaccapeli.github.io/aster/book/learn/coming-from-rust.html) developers.
 - **[examples/](examples)** — Small runnable programs (`pipeline`, `closures`, `generics_traits`, `c_interop`, `parallel_workers`).
-- **[docs/JSON.md](docs/JSON.md)** — The `--json` output of `aster check`, `build` and `test`, for editors, scripts and coding agents.
+- **[docs/JSON.md](docs/JSON.md)** — The `--json` output of `aster check`, `build`, `test` and `query`, for editors, scripts and coding agents.
 - **[SPEC.md](SPEC.md)** & **[docs/PRINCIPLES.md](docs/PRINCIPLES.md)** — Full language specification and design decisions (**P1–P7**, **D1–D24**).
 - **[std/README.md](std/README.md)** & **[bench/README.md](bench/README.md)** — Portable standard library and benchmarks vs. C, Go, and Rust.
 
@@ -97,8 +97,8 @@ Inside a checkout, `./aster` uses the local `std/` and `runtime/` automatically.
 
 | Path | Contents |
 | :--- | :--- |
-| `cmd/aster` | CLI (`build`, `run`, `check`, `test`, `fmt`, `fetch`, `vendor`, `lsp`, `init`, `env`) |
-| `internal/` | Compiler passes (`lexer`, `parser`, `ast`, `types`, `borrow`, `pkg`, `codegen`, `driver`, `lsp`) |
+| `cmd/aster` | CLI (`build`, `run`, `check`, `test`, `fmt`, `fetch`, `vendor`, `query`, `lsp`, `init`, `env`) |
+| `internal/` | Compiler passes (`lexer`, `parser`, `ast`, `types`, `borrow`, `pkg`, `codegen`, `driver`, `semantic`, `query`, `lsp`) |
 | `runtime/`, `std/` | Minimal C11 runtime and portable standard library |
 | `site/` | Website and tutorial book |
 | `editors/tree-sitter/` | Tree-sitter grammar and highlight queries |

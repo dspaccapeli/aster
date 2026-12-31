@@ -8,6 +8,7 @@ import (
 	"aster-lang/internal/asterfmt"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
+	"aster-lang/internal/semantic"
 	"aster-lang/internal/version"
 )
 
@@ -24,7 +25,7 @@ type Server struct {
 	transport   *Transport
 	opts        driver.Options
 	docs        map[string]*document // uri -> open document
-	depCache    depASTCache          // parsed ASTs of unchanged dependency files
+	depCache    semantic.ASTCache    // parsed ASTs of unchanged dependency files
 	initialized bool
 	shutdown    bool
 	exitCode    int
@@ -37,7 +38,7 @@ func NewServer(in io.Reader, out io.Writer, opts driver.Options) *Server {
 		transport: NewTransport(in, out),
 		opts:      opts,
 		docs:      make(map[string]*document),
-		depCache:  make(depASTCache),
+		depCache:  make(semantic.ASTCache),
 		exitCode:  1,
 	}
 }

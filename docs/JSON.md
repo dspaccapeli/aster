@@ -1,12 +1,13 @@
 # JSON output
 
-`aster check`, `aster build` and `aster test` print their result for programs, such as editors, scripts and coding agents, when
+`aster check`, `aster build`, `aster test` and `aster query` print their result for programs, such as editors, scripts and coding agents, when
 they get `--json`:
 
 ```sh
 aster check ./... --tests --json
 aster build app --json
 aster test ./... --json
+aster query references std/vec.Vec.push --json
 ```
 
 - The result is one object on one line of standard output, also when there are errors. Nothing else is printed there.
@@ -60,6 +61,7 @@ Every result has `ok` and `diagnostics`. Diagnostics are sorted by file, line, c
 | `type` | Any other mistake that the type checker finds |
 | `ownership` | Any other mistake that the ownership checker finds |
 | `undefined-name` | Nothing has this name |
+| `ambiguous-name` | Several declarations have this name, and `aster query` needs one of them |
 | `not-exported` | Another package does not have this, or keeps it private |
 | `no-such-member` | A type has no such field, method or variant |
 | `duplicate-name` | Something is declared or listed twice |
@@ -158,3 +160,118 @@ A field that does not apply is left out. The values in `assertion` are texts, as
 | `shrunk` | Whether these are the smallest values found. A test that does not end is not shrunk |
 | `flaky` | `true` if the test did not fail again with the same values, so there are none here. Left out otherwise |
 | `truncated` | `true` if there are more values than are listed. Left out otherwise |
+
+## `aster query`
+
+`aster query` answers questions about the declarations in a project. It needs no network, no build and no language server, but
+finds the same as an editor does with one:
+
+```sh
+aster query symbol push                      # which declarations are called that, and how they read
+aster query references std/vec.Vec.push      # where one is used
+aster query exports std/vec                  # what other packages can use of a package
+aster query capabilities app.main            # which restricted capabilities a function may use
+```
+
+After the name comes what to look at: a directory, a directory with `/...` for each package in it and below, or a file. Without
+it that is `./...`. The `*_test.aster` files belong to it.
+
+**Names.** The full name of a declaration is its package, the type or trait if it belongs to one, and its own name, as in
+`app.main`, `std/vec.Vec.push` or `shapes.Shade.Dark`. Packages are called by their path from the project's root, `std/...` or
+`@org/pkg`. The end of a full name is enough, such as `Vec.push` or `push`. A few names need more:
+
+- If a type has methods of the same name from several traits, theirs have the trait in them: `app.Point.Area.size`.
+- If a type has a field and a method of the same name, the method's ends in `()`: `std/io.Error.code()`. `()` can follow any
+  function's name, and then only functions and methods are found.
+
+Names are looked up in the packages asked about and in those that they import. A package of `std` or a dependency that nothing
+imports is found if the name starts with its path. Variables, parameters and what is declared inside a function have no full
+name, so they cannot be asked for, and they are never mixed up with a declaration that they hide.
+
+**Names that are missing or ambiguous.** Then `ok` is `false`, the exit status is 1, and `diagnostics` has an error without a
+place, with the code `undefined-name` (`import` for the package of `exports`) or `ambiguous-name`. `candidates` lists the
+declarations that an ambiguous name could mean; ask again with the full name of one. Nothing is ever chosen silently. A name
+that is a full name means that declaration, also if others end with it. `symbol` is for finding names, so it lists all of them
+and that is no error.
+
+**Packages with errors.** The answer is still given, from what could be checked, but it may lack something. So `ok` is `false`,
+`diagnostics` has the errors, and `not_checked` names the packages that were not checked, since one that they import has errors.
+Only packages that matter for the question count: those that have the name in them for `references`, and those that the calls
+lead to for `capabilities`.
+
+| Field | Meaning |
+| :--- | :--- |
+| `version` | `1`. It goes up when a field changes its meaning or goes away, but not when one is added |
+| `query`, `name` | What was asked |
+| `not_checked` | The packages that were not checked. Left out if there are none |
+| `candidates` | The declarations that an ambiguous name could mean. Left out otherwise |
+| `symbols` | For `symbol`, the declarations found, sorted by name. For `exports`, those that other packages can use, in the order of the source |
+| `package` | For `exports`, the name of the package |
+| `symbol` | For `references` and `capabilities`, the declaration that the name means |
+| `references` | For `references`, each place with `file`, `start` and `end`, sorted. The declaration itself is not among them. Only the packages asked about are searched, not those that they import |
+| `capabilities`, `complete`, `unresolved` | For `capabilities`, below |
+
+```json
+{
+  "name": "lib.Point.area",
+  "kind": "method",
+  "package": "lib",
+  "pub": true,
+  "trait": "lib.Area",
+  "signature": "fn area(self) -> i32",
+  "file": "/home/me/shop/lib/lib.aster",
+  "start": { "line": 8, "column": 26 },
+  "end": { "line": 8, "column": 30 }
+}
+```
+
+| Field of a symbol | Meaning |
+| :--- | :--- |
+| `name`, `package` | Its full name, and the package that declares it |
+| `kind` | `"function"`, `"method"`, `"struct"`, `"enum"`, `"trait"`, `"const"`, `"field"` or `"variant"` |
+| `pub` | Whether other packages can use it, if they can use the type that it belongs to |
+| `trait` | The trait whose `impl` a method is in. Left out for all others |
+| `signature` | How it reads, on one line and without its body |
+| `file`, `start`, `end` | The place of its name |
+
+### Capabilities
+
+`aster query capabilities` says which of the things that [`[allow]`](../SPEC.md) lists for a dependency a function may use, by
+itself or through the functions it calls: `unsafe`, and the packages that are `restricted`, such as `std/fs`. It asks for every
+function what `[allow]` asks only for dependencies. It is there to inform: it allows and forbids nothing.
+
+```json
+{
+  "capabilities": [
+    {
+      "name": "std/fs",
+      "path": ["app.main", "lib.wipe", "std/fs.remove"],
+      "file": "/home/me/shop/lib/lib.aster",
+      "start": { "line": 9, "column": 30 },
+      "end": { "line": 9, "column": 36 }
+    }
+  ],
+  "complete": false,
+  "unresolved": [
+    {
+      "function": "lib.each",
+      "message": "calls the function value `f`, which may come from the caller",
+      "file": "/home/me/shop/lib/lib.aster",
+      "start": { "line": 10, "column": 27 },
+      "end": { "line": 10, "column": 28 }
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| :--- | :--- |
+| `capabilities` | Each one once. `path` is the shortest way to it, from the function asked about, and the place is that of the last call, or of the `unsafe` |
+| `complete` | `false` if something in `unresolved` or a package with errors may hide more. An incomplete answer alone is no error: `ok` stays `true` |
+| `unresolved` | The calls that depend on the caller of the function or on C: of a function value that it gets, of methods of its type parameters, or through a pointer to a C function |
+
+- A closure counts for the function that it is written in, and a function passed as a value for the one that passes it, whether
+  or not they are called in the end. So do `drop` methods for the function that has the value. Branches that never run count too.
+- `unsafe` inside `std` is left out, since `[allow]` does not ask about `std` either.
+- An empty and complete answer only says that none of these capabilities was found. It does not say that the function is pure or
+  deterministic: it may still print, read the time, panic or never end.
