@@ -91,6 +91,7 @@ type Type struct {
 	Bounds         []*TraitInfo      // for KindTypeParam: the traits it is bounded by, `T: Eq + Hash`
 	FnParams       []ParamInfo       // for the function kinds
 	FnReturn       *Type             // for the function kinds
+	returnHint     *enumHint         // for the type expected of a closure whose FnReturn is not known yet
 	Invoke         ast.ParamMode     // for KindFnLent and KindFnOwned: how a call uses it, as a method's self mode does
 	Sendable       bool              // for KindFnLent and KindFnOwned: @sendable; for KindTypeParam: it has a Sendable bound
 	Vouched        bool              // its package says `unsafe impl Sendable`

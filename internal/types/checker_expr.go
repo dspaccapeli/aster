@@ -68,9 +68,46 @@ func (c *Checker) enumInstanceFor(tm *Template, e ast.Expr, expected *Type) (*Ty
 	return nil, true
 }
 
-// inferVariant checks payload arg of variant name of generic enum tm, whose arguments are not known otherwise, and
-// returns the instance whose payload has the argument's type.
-func (c *Checker) inferVariant(tm *Template, name string, arg ast.ExprID, span diag.Span) *Type {
+// enumHint is what is known of the instance of a generic enum that a closure returns before its type is known: some of
+// the arguments, with nil for the others.
+type enumHint struct {
+	tm   *Template
+	args []*Type
+}
+
+// hintOf is the hint that t gives, an instance of a generic enum of whose arguments only those are known that known says.
+// It is nil if t is no such type.
+func (c *Checker) hintOf(t *Type, known func(i int, arg *Type) bool) *enumHint {
+	if t == nil || t.Kind != KindEnum || t.InstArgs == nil {
+		return nil
+	}
+	h := &enumHint{tm: c.templateOf(t), args: make([]*Type, len(t.InstArgs))}
+	for i, a := range t.InstArgs {
+		if known(i, a) {
+			h.args[i] = a
+		}
+	}
+	return h
+}
+
+// checkTryReturn checks that `?` on a value of type opT can return its None or Err from a function that returns ret.
+func (c *Checker) checkTryReturn(opT, ret *Type, span diag.Span) bool {
+	switch {
+	case ret == Invalid:
+		return false
+	case opT.IsOption && !ret.IsOption:
+		c.diags.Add(span, "operator '?' on %s requires enclosing function to return Option<...>, got %s", opT, ret).WithCode(diag.TypeMismatch)
+		return false
+	case opT.IsResult && (!ret.IsResult || ret.ErrType != opT.ErrType):
+		c.diags.Add(span, "operator '?' on %s requires enclosing function to return Result<..., %s>, got %s", opT, opT.ErrType, ret).WithCode(diag.TypeMismatch)
+		return false
+	}
+	return true
+}
+
+// inferVariant checks payload arg of variant name of generic enum tm, which expression eid builds and whose arguments are
+// not known otherwise, and returns the instance whose payload has the argument's type.
+func (c *Checker) inferVariant(tm *Template, name string, eid, arg ast.ExprID, span diag.Span) *Type {
 	c.registerGeneric(tm)
 	v, _ := tm.Self.VariantByName(name)
 	if v == nil {
@@ -81,15 +118,30 @@ func (c *Checker) inferVariant(tm *Template, name string, arg ast.ExprID, span d
 		c.diags.Add(span, "cannot tell which %s<...> this builds: write %s<Type>.%s or use it where the type is known (a typed let, a return, an argument)", tm.Name, tm.Name, name).WithCode(diag.CannotInfer)
 		return Invalid
 	}
-	got := c.checkExpr(arg, nil)
+	bindings := make([]*Type, len(tm.params))
+	useHint := func() {
+		if hint := c.returnHint(eid); hint != nil && hint.tm == tm {
+			for i, a := range hint.args {
+				if bindings[i] == nil {
+					bindings[i] = a
+				}
+			}
+		}
+	}
+	useHint()
+	var want *Type
+	if !hasUnbound(v.Payload, bindings) {
+		want = c.checked.Substitute(v.Payload, bindings)
+	}
+	got := c.checkExpr(arg, want)
 	if got == Invalid {
 		return Invalid
 	}
-	bindings := make([]*Type, len(tm.params))
 	if !c.unify(v.Payload, got, bindings) {
-		c.diags.Add(c.file.Exprs[arg].Span, "variant %s.%s payload expects %s, got %s", tm.Name, name, v.Payload, got).WithCode(diag.TypeMismatch)
+		c.diags.Add(c.file.Exprs[arg].Span, "variant %s.%s payload expects %s, got %s", tm.Name, name, c.checked.Substitute(v.Payload, bindings), got).WithCode(diag.TypeMismatch)
 		return Invalid
 	}
+	useHint() // a `?` in the payload can have said more
 	for _, b := range bindings {
 		if b == nil {
 			c.diags.Add(span, "cannot tell which %s<...> this builds: write %s<Type>.%s(...)", tm.Name, tm.Name, name).WithCode(diag.CannotInfer)
@@ -311,7 +363,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 		if enumT, infer := c.resolveEnumQualifier(c.file.Exprs[e.LHS], expected); enumT != nil || infer {
 			if infer {
 				tm, _ := c.enumNamed(c.file.Exprs[e.LHS])
-				enumT = c.inferVariant(tm, e.Text, ast.NoExpr, e.Span)
+				enumT = c.inferVariant(tm, e.Text, eid, ast.NoExpr, e.Span)
 			}
 			if enumT == Invalid {
 				t = Invalid
@@ -435,23 +487,20 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			t = Invalid
 			break
 		}
-		switch {
-		case opT.IsOption:
-			if !c.curFn.Return.IsOption {
-				c.diags.Add(e.Span, "operator '?' on %s requires enclosing function to return Option<...>, got %s", opT, c.curFn.Return).WithCode(diag.TypeMismatch)
-				t = Invalid
-			} else {
-				t = opT.Elem
-			}
-		case opT.IsResult:
-			if !c.curFn.Return.IsResult || c.curFn.Return.ErrType != opT.ErrType {
-				c.diags.Add(e.Span, "operator '?' on %s requires enclosing function to return Result<..., %s>, got %s", opT, opT.ErrType, c.curFn.Return).WithCode(diag.TypeMismatch)
-				t = Invalid
-			} else {
-				t = opT.Elem
-			}
-		default:
+		if !opT.IsOption && !opT.IsResult {
 			c.diags.Add(e.Span, "operator '?' requires Option or Result, got %s", opT).WithCode(diag.TypeMismatch)
+			t = Invalid
+			break
+		}
+		t = opT.Elem
+		if c.curFn.InferReturn {
+			// What the closure returns is known at its end, so whether it can return this None or Err is checked there.
+			ctx := c.lambdas[len(c.lambdas)-1]
+			ctx.tries = append(ctx.tries, tryUse{opT, e.Span})
+			if ctx.hint == nil {
+				ctx.hint = c.hintOf(opT, func(i int, _ *Type) bool { return i > 0 })
+			}
+		} else if !c.checkTryReturn(opT, c.curFn.Return, e.Span) {
 			t = Invalid
 		}
 

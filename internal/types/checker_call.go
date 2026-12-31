@@ -228,7 +228,7 @@ func (c *Checker) checkEnumPayloadCall(eid ast.ExprID, e, callee ast.Expr, enumT
 			checked = e.Args[0]
 		}
 		tm, _ := c.enumNamed(c.file.Exprs[callee.LHS])
-		enumT = c.inferVariant(tm, callee.Text, checked, e.Span)
+		enumT = c.inferVariant(tm, callee.Text, eid, checked, e.Span)
 	}
 	if enumT == Invalid {
 		return Invalid
@@ -661,6 +661,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 				params[j] = fp
 			}
 			want = newFnType(p.Type.Kind, p.Type.Invoke, p.Type.Sendable, params, nil)
+			want.returnHint = c.hintOf(c.checked.Substitute(p.Type.FnReturn, bindings), func(_ int, arg *Type) bool { return !hasUnbound(arg, bindings) })
 		} else if isLambda && p.Type.isCallable() {
 			c.diags.Add(c.file.Exprs[a].Span, "cannot infer the closure's parameter types in call to %q: pass the argument that fixes the type parameter before the closure", sig.Name).WithCode(diag.CannotInfer)
 			c.checkExpr(a, Invalid)
