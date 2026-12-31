@@ -256,7 +256,7 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 			c.curFn.InferReturn = false
 		}
 		if ret != Unit && ret != Invalid && !c.checked.Diverges(e.Body) {
-			c.diags.Add(e.Span, "closure returns %s, but it can reach its end without returning: add a `return` or `panic`", ret).WithCode(diag.MissingReturn)
+			c.missingReturn(e.Span, e.Body, "closure returns %s", ret)
 		}
 	} else if inferRet {
 		ret = c.checkExpr(e.RHS, nil)

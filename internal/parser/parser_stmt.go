@@ -39,9 +39,10 @@ func (p *Parser) parseStmts() []ast.StmtID {
 }
 
 func (p *Parser) parseStmt() ast.StmtID {
+	p.skipRustAttrs()
 	switch p.cur().Kind {
 	case lexer.KwLet:
-		if next := p.peek(2).Kind; p.peek(1).Kind == lexer.Ident && (next == lexer.Dot || next == lexer.LParen) {
+		if next := p.peek(2).Kind; p.peek(1).Kind == lexer.Ident && (next == lexer.Dot || next == lexer.LParen || next == lexer.Colon && p.peek(3).Kind == lexer.Colon) {
 			return p.parseLetElse()
 		}
 		return p.parseBinding(ast.StmtLet)
@@ -85,6 +86,12 @@ func (p *Parser) parseStmt() ast.StmtID {
 	default:
 		if tok := p.cur(); tok.Kind == lexer.Ident && tok.Text == "_" && p.peek(1).Kind == lexer.Assign {
 			return p.parseDiscard()
+		}
+		if p.atRustLoop() {
+			return p.parseLoop()
+		}
+		if p.atShortDecl() {
+			return p.parseShortDecl()
 		}
 		lhs := p.parseExpr(0)
 		if lhs == ast.NoExpr {
@@ -194,6 +201,10 @@ func (p *Parser) declaredName() (lexer.Token, bool) {
 
 func (p *Parser) parseBinding(kind ast.StmtKind) ast.StmtID {
 	kw := p.advance()
+	if p.atMut() {
+		p.diags.Add(kw.Span.To(p.advance().Span), "Aster has no `mut`: a variable that changes is declared with `var`, as in `var %s = ...`", p.cur().Text)
+		kind = ast.StmtVar
+	}
 	name, ok := p.declaredName()
 	if !ok {
 		return ast.NoStmt
@@ -320,6 +331,9 @@ func (p *Parser) parseHeaderExpr() ast.ExprID {
 
 func (p *Parser) parseIf() ast.StmtID {
 	kw := p.advance()
+	if p.cur().Kind == lexer.KwLet {
+		return p.parseLetCondition(kw)
+	}
 	cond := p.parseHeaderExpr()
 	if cond == ast.NoExpr {
 		return ast.NoStmt
@@ -351,6 +365,9 @@ func (p *Parser) parseIf() ast.StmtID {
 
 func (p *Parser) parseWhile() ast.StmtID {
 	kw := p.advance()
+	if p.cur().Kind == lexer.KwLet {
+		return p.parseLetCondition(kw)
+	}
 	cond := p.parseHeaderExpr()
 	if cond == ast.NoExpr {
 		return ast.NoStmt
@@ -370,6 +387,9 @@ func (p *Parser) parseWhile() ast.StmtID {
 
 func (p *Parser) parseFor() ast.StmtID {
 	kw := p.advance()
+	if p.skipGoFor(kw) {
+		return ast.NoStmt
+	}
 	varTok, ok := p.expect(lexer.Ident)
 	if !ok {
 		return ast.NoStmt
@@ -471,7 +491,7 @@ func (p *Parser) parsePattern() (ast.Pattern, bool) {
 		}
 		names := []string{tok.Text} // up to three: pkg.Enum.Variant
 		end := tok.Span.End
-		for len(names) < 3 && p.accept(lexer.Dot) {
+		for len(names) < 3 && p.acceptDot() {
 			part, ok := p.expect(lexer.Ident)
 			if !ok {
 				return ast.Pattern{}, false

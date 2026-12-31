@@ -108,6 +108,11 @@ func (l *Lexer) scanAll() []Token {
 
 		// Character literals: a number, written as the character with that code
 		if ch == '\'' {
+			if end, ok := l.lifetimeEnd(toks); ok {
+				l.pos = end
+				emit(Lifetime, string(l.src[start:end]), start, end)
+				continue
+			}
 			emit(IntLit, strconv.Itoa(int(l.scanChar())), start, l.pos)
 			continue
 		}
@@ -120,6 +125,12 @@ func (l *Lexer) scanAll() []Token {
 			} else {
 				emit(Illegal, "", start, l.pos)
 			}
+			continue
+		}
+
+		if l.atIncDec(toks) {
+			l.pos += 2
+			emit(IncDec, string(l.src[start:l.pos]), start, l.pos)
 			continue
 		}
 
@@ -241,6 +252,10 @@ func (l *Lexer) scanAll() []Token {
 		case ';':
 			emit(Semi, ";", start, l.pos)
 		default:
+			if ch == '#' && (l.peek(0) == '[' || l.peek(0) == '!' && l.peek(1) == '[') {
+				emit(Hash, "#", start, l.pos)
+				continue
+			}
 			l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unexpected character %q", ch)
 			emit(Illegal, string(ch), start, l.pos)
 		}
@@ -287,6 +302,65 @@ func (l *Lexer) skipBlockComment() {
 	if depth > 0 {
 		l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unterminated block comment")
 	}
+}
+
+// atIncDec reports whether the cursor is on the `++` or `--` of `i++`: right after an operand and at the end of a
+// statement, where no operand follows, as one does in `a--b`, which is `a - -b`.
+func (l *Lexer) atIncDec(toks []Token) bool {
+	ch := l.src[l.pos]
+	if ch != '+' && ch != '-' || l.peek(1) != ch || len(toks) == 0 {
+		return false
+	}
+	if prev := toks[len(toks)-1]; !prev.Kind.CanEndStmt() || prev.Span.End != l.pos {
+		return false
+	}
+	i := 2
+	for l.peek(i) == ' ' || l.peek(i) == '\t' || l.peek(i) == '\r' {
+		i++
+	}
+	switch l.peek(i) {
+	case 0, '\n', ';', '{', '}', ')', ',':
+		return true
+	case '/':
+		return l.peek(i+1) == '/'
+	}
+	return false
+}
+
+// lifetimeEnd returns where the Rust lifetime at the cursor ends, such as `'a` in `<'a>` or `&'a str`, given the tokens
+// before it. It is none if it could be a character literal, right or wrong.
+func (l *Lexer) lifetimeEnd(toks []Token) (end int, ok bool) {
+	if !isIdentStart(l.peek(1)) || len(toks) == 0 {
+		return 0, false
+	}
+	end = l.pos + 2
+	for end < len(l.src) && isIdentCont(l.src[end]) {
+		end++
+	}
+	if end < len(l.src) && l.src[end] == '\'' {
+		return 0, false
+	}
+	prev := toks[len(toks)-1]
+	switch prev.Kind {
+	case Amp, Lt:
+		if prev.Span.End == l.pos {
+			return end, true
+		}
+	case Comma:
+		if len(toks) > 1 && toks[len(toks)-2].Kind == Lifetime {
+			return end, true
+		}
+	case Colon, Plus:
+		if string(l.src[l.pos:end]) == "'static" {
+			return end, true
+		}
+	}
+	for _, t := range toks {
+		if t.Kind == Lifetime && t.Text == string(l.src[l.pos:end]) {
+			return end, true
+		}
+	}
+	return 0, false
 }
 
 // scanChar scans a character literal and returns its value. A text holds bytes, and `s[i] == 'é'` could never be true,

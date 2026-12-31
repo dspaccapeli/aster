@@ -506,7 +506,7 @@ func (c *Checker) checkFreeCall(eid ast.ExprID, e, callee ast.Expr) *Type {
 		case "println", "print", "eprintln", "eprint":
 			c.diags.Add(callee.Span, "undefined function %q; did you mean io.%s? Add: import \"std/io\"", callee.Text, callee.Text).WithCode(diag.UndefinedName)
 		default:
-			c.diags.Add(callee.Span, "undefined function %q", callee.Text).WithCode(diag.UndefinedName)
+			c.diags.Add(callee.Span, "undefined function %q%s", callee.Text, c.valueHint(callee.Text)).WithCode(diag.UndefinedName)
 		}
 		for _, a := range e.Args {
 			c.checkExpr(a, nil)

@@ -72,6 +72,8 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 				case lexer.KwSink:
 					p.advance()
 					mode = ast.ModeSink
+				case lexer.Amp:
+					mode = p.refArg()
 				}
 				arg := p.parseExpr(0)
 				if arg == ast.NoExpr {
@@ -99,13 +101,17 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 		}
 
 		// Postfix field access: expr.field (or qualified struct literal: pkg.Type { ... })
-		if p.accept(lexer.Dot) {
+		if p.skipCallTypeArgs() || p.skipIncDec() {
+			continue
+		}
+		if p.acceptDot() {
 			fTok, ok := p.expect(lexer.Ident)
 			if !ok {
 				return ast.NoExpr
 			}
 			// A generic type of another package: vec.Vec<i32>.new() or vec.Vec<i32> { ... }
 			var targs []ast.TypeID
+			p.skipTurbofish()
 			if p.cur().Kind == lexer.Lt && p.file.Exprs[lhs].Kind == ast.ExprIdent && p.genericTypeExprAhead() {
 				targs, _ = p.parseTypeArgs()
 			}
@@ -178,6 +184,9 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 		for ; width > 0; width-- {
 			p.advance()
 		}
+		if op == lexer.DotDot {
+			p.skipInclusive()
+		}
 		rhs := p.parseExpr(prec)
 		if rhs == ast.NoExpr {
 			return ast.NoExpr
@@ -203,6 +212,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 }
 
 func (p *Parser) parsePrefix() ast.ExprID {
+	p.refValue()
 	tok := p.cur()
 	switch tok.Kind {
 	case lexer.IntLit:
@@ -228,6 +238,10 @@ func (p *Parser) parsePrefix() ast.ExprID {
 		return p.file.AddExpr(ast.Expr{Kind: ast.ExprIdent, Span: tok.Span, Text: "Self"})
 	case lexer.Ident:
 		p.advance()
+		if p.skipMacroBang(tok) && p.cur().Kind == lexer.LBracket {
+			return p.parsePrefix() // the elements of a `vec![...]`, not an index
+		}
+		p.skipTurbofish()
 		// Struct literal: Name { field: expr, ... }
 		if p.allowStructLit && p.cur().Kind == lexer.LBrace {
 			return p.parseStructLit("", tok, tok.Span)
@@ -281,6 +295,8 @@ func (p *Parser) parsePrefix() ast.ExprID {
 			Span: tok.Span.To(rb.Span),
 			Args: elems,
 		})
+	case lexer.KwIf, lexer.KwMatch:
+		return p.parseStmtAsValue()
 	case lexer.Pipe, lexer.OrOr:
 		return p.parseLambda()
 
@@ -485,10 +501,10 @@ func (p *Parser) genericTypeExprAhead() bool {
 				depth--
 				if depth == 0 {
 					next := p.peek(i + 1).Kind
-					return next == lexer.Dot || (next == lexer.LBrace && p.allowStructLit)
+					return next == lexer.Dot || next == lexer.Colon && p.peek(i+2).Kind == lexer.Colon || (next == lexer.LBrace && p.allowStructLit)
 				}
 			}
-		case lexer.Ident, lexer.KwSelfType, lexer.Comma, lexer.Dot, lexer.At, lexer.KwFn, lexer.KwExtern, lexer.StrLit, lexer.KwInout, lexer.KwSink, lexer.LParen, lexer.RParen, lexer.Arrow:
+		case lexer.Ident, lexer.KwSelfType, lexer.Comma, lexer.Dot, lexer.At, lexer.KwFn, lexer.KwExtern, lexer.StrLit, lexer.KwInout, lexer.KwSink, lexer.LParen, lexer.RParen, lexer.Arrow, lexer.Lifetime:
 		default:
 			if brackets == 0 {
 				return false
