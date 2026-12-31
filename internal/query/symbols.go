@@ -25,10 +25,12 @@ func declared(p *driver.WorkspacePackage) []*Symbol {
 		s.inTest = strings.HasSuffix(s.At.File, "_test.aster")
 		s.Name = p.Name + "." + s.base
 		if owner != "" {
-			s.Name = p.Name + "." + owner + "." + s.base
+			s.Name = p.Name + "." + semantic.BareName(owner) + "." + s.base
 		}
+		s.short = s.Name
 		if s.Trait != "" {
-			s.long = p.Name + "." + owner + "." + semantic.BareName(s.Trait) + "." + s.base
+			s.long = p.Name + "." + semantic.BareName(owner) + "." + semantic.BareName(s.Trait) + "." + s.base
+			s.qualified = p.Name + "." + owner + "." + s.Trait + "." + s.base
 		}
 		out = append(out, &s)
 	}
@@ -89,7 +91,7 @@ func declared(p *driver.WorkspacePackage) []*Symbol {
 					s.Pub = d.TraitName != "Drop" && visible(d.TraitName) // nobody can call drop
 				}
 				s.exported = s.Pub && visible(d.Name)
-				add(s, semantic.BareName(d.Name), m.Span)
+				add(s, d.Name, m.Span)
 			}
 		}
 	}

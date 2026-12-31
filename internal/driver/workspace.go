@@ -18,12 +18,18 @@ import (
 // syntax trees and what the checker found out about them. It is for `aster query`: no build makes one.
 type Workspace struct {
 	base   string // absolute; package names start from here where there is no aster.pkg
+	from   string // target directory for locating the manifest
 	opts   Options
 	checks map[packageCheckKey]*workspaceCheck
-	byKey  map[string]*WorkspacePackage
+	byKey  map[workspacePackageKey]*WorkspacePackage
 }
 
-// WorkspacePackage is a package of a Workspace. There is one for each directory, however many packages import it.
+// workspacePackageKey keeps scoped dependencies distinct from the same sources scanned as local packages.
+type workspacePackageKey struct {
+	place, scope string
+}
+
+// WorkspacePackage is a package of a Workspace. There is one for each directory and source scope.
 type WorkspacePackage struct {
 	*pkg.Package
 	// Name says which package it is wherever it is imported: std/vec, @org/pkg/sub, or the path from the project's root.
@@ -56,10 +62,11 @@ func LoadWorkspace(target string, opts Options) (*Workspace, error) {
 		return nil, err
 	}
 	opts.scanned = make(map[string][]pkg.ImportRef)
-	w := &Workspace{base: base, opts: opts, checks: make(map[packageCheckKey]*workspaceCheck), byKey: make(map[string]*WorkspacePackage)}
+	w := &Workspace{base: base, from: base, opts: opts, checks: make(map[packageCheckKey]*workspaceCheck), byKey: make(map[workspacePackageKey]*WorkspacePackage)}
 	switch {
 	case !info.IsDir():
-		w.base = filepath.Dir(filepath.Dir(base))
+		w.from = filepath.Dir(base)
+		w.base = filepath.Dir(w.from)
 		w.loadFile(base)
 	case recursive:
 		dirs, err := packageDirs(base, func(dir string) bool {
@@ -99,14 +106,18 @@ func (w *Workspace) Imported(from *WorkspacePackage, path string) *WorkspacePack
 		return from
 	}
 	if p := from.Analysis.Packages[path]; p != nil {
-		return w.byKey[absPath(p.Dir)]
+		return w.byKey[workspacePackageKey{absPath(p.Dir), p.SourceBase}]
 	}
 	return nil
 }
 
 // Import loads a package by its import path as well, such as one of std that no package of the target imports.
 func (w *Workspace) Import(path string) error {
-	pkgs, _, _, err := discoverProject(w.base, path, w.opts)
+	stdDir, err := stdDirFor(w.opts, w.from)
+	if err != nil {
+		return err
+	}
+	pkgs, _, _, err := discover(w.from, w.opts, pkg.DiscoverOptions{RootDir: w.base, StdDir: stdDir, EntryPkg: path})
 	if err != nil {
 		return err
 	}
@@ -177,7 +188,7 @@ func (w *Workspace) addUnchecked(key, dir string, files []string, err error) {
 		FileSet: src.fs, Diags: ignored, PkgPath: p.ImportPath,
 		AST: parser.Parse(src.file.ID, lexer.Scan(src.file, ignored), ignored),
 	}
-	w.byKey[key] = p
+	w.byKey[workspacePackageKey{place: key}] = p
 }
 
 // nameOf returns WorkspacePackage.Name. alone says that p is one file out of a directory.
@@ -228,8 +239,9 @@ func (w *Workspace) check(pkgs []*pkg.Package, entry string) {
 				c.pkg.Name = w.nameOf(p, true)
 			}
 		}
-		if have := w.byKey[place]; have == nil || c.pkg.Target && !have.Target {
-			w.byKey[place] = c.pkg
+		workspaceKey := workspacePackageKey{place, p.SourceBase}
+		if have := w.byKey[workspaceKey]; have == nil || c.pkg.Target && !have.Target {
+			w.byKey[workspaceKey] = c.pkg
 		}
 	}
 }

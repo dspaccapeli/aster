@@ -96,8 +96,9 @@ type typeKey struct {
 type implKey struct{ trait, target typeKey }
 
 type memberKey struct {
-	pkg                *driver.WorkspacePackage
-	owner, trait, name string
+	pkg          *driver.WorkspacePackage
+	owner, trait typeKey
+	name         string
 }
 
 // body is what a function has in it, without the functions declared inside.
@@ -135,11 +136,7 @@ func newTracer(ix *Index) *tracer {
 		if sig == nil {
 			continue
 		}
-		key := memberKey{pkg: s.pkg, trait: sig.TraitName, name: sig.Name}
-		if sig.OwnerType != nil {
-			key.owner = semantic.TypeName(sig.OwnerType)
-		}
-		t.members[key] = s.decl
+		t.members[t.memberKey(s.pkg, s.pkg, sig)] = s.decl
 		if sig.TraitName != "" {
 			impl := implKey{t.traitKey(s.pkg, sig.TraitPkg, sig.TraitName), t.typeKey(s.pkg, sig.OwnerType)}
 			t.impls[impl] = append(t.impls[impl], f)
@@ -177,6 +174,14 @@ func (t *tracer) typeKey(from *driver.WorkspacePackage, typ *types.Type) typeKey
 	return key
 }
 
+func (t *tracer) memberKey(from, owner *driver.WorkspacePackage, sig *types.FnSig) memberKey {
+	key := memberKey{pkg: owner, name: sig.Name, trait: t.traitKey(from, sig.TraitPkg, sig.TraitName)}
+	if sig.OwnerType != nil {
+		key.owner = t.typeKey(from, sig.OwnerType)
+	}
+	return key
+}
+
 // declOf finds the declaration of a function that p calls. A method that the compiler writes has none.
 func (t *tracer) declOf(p *driver.WorkspacePackage, sig *types.FnSig) (fn, bool) {
 	if sig.Generic != nil {
@@ -192,11 +197,7 @@ func (t *tracer) declOf(p *driver.WorkspacePackage, sig *types.FnSig) (fn, bool)
 	if owner == p && sig.LocalID > 0 {
 		return fn{p, sig.DeclID}, true
 	}
-	key := memberKey{pkg: owner, trait: sig.TraitName, name: sig.Name}
-	if sig.OwnerType != nil {
-		key.owner = semantic.TypeName(sig.OwnerType)
-	}
-	id, ok := t.members[key]
+	id, ok := t.members[t.memberKey(p, owner, sig)]
 	return fn{owner, id}, ok
 }
 

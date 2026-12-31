@@ -42,13 +42,15 @@ type Symbol struct {
 	Signature string
 	At        diag.Range // its name
 
-	pkg      *driver.WorkspacePackage
-	decl     ast.DeclID // of functions and methods, or else NoDecl
-	span     diag.Span
-	base     string // its name alone
-	long     string // Name with the trait, or "" if there is none
-	exported bool
-	inTest   bool
+	pkg       *driver.WorkspacePackage
+	decl      ast.DeclID // of functions and methods, or else NoDecl
+	span      diag.Span
+	base      string // its name alone
+	short     string // Name before disambiguation
+	long      string // Name with the trait, or "" if there is none
+	qualified string // spelling with receiver and trait import aliases
+	exported  bool
+	inTest    bool
 }
 
 // Index has the symbols of a workspace.
@@ -104,7 +106,7 @@ func (ix *Index) reindex() {
 	}
 	count := make(map[string]int)
 	for _, s := range ix.symbols {
-		count[s.Name]++
+		count[s.short]++
 		if s.Trait != "" && s.pkg.Analysis.Checked != nil {
 			if sig := s.pkg.Analysis.Checked.DeclSigs[s.decl]; sig != nil && sig.TraitPkg != "" {
 				if from := ix.ws.Imported(s.pkg, sig.TraitPkg); from != nil {
@@ -113,16 +115,20 @@ func (ix *Index) reindex() {
 			}
 		}
 	}
+	longCount := make(map[string]int)
 	for _, s := range ix.symbols {
-		if count[s.Name] > 1 && s.long != "" {
-			count[s.Name]--
+		if count[s.short] > 1 && s.long != "" {
 			s.Name = s.long
-			count[s.Name]++
 		}
+		longCount[s.Name]++
 	}
 	for _, s := range ix.symbols {
-		if count[s.Name] > 1 && s.Kind == Method {
-			s.Name += "()"
+		if longCount[s.Name] > 1 && s.Kind == Method {
+			if s.qualified != "" && s.qualified != s.Name {
+				s.Name = s.qualified
+			} else {
+				s.Name += "()"
+			}
 		}
 	}
 	slices.SortStableFunc(ix.symbols, func(a, b *Symbol) int { return cmp.Or(strings.Compare(a.Name, b.Name), compareRanges(a.At, b.At)) })
@@ -176,9 +182,9 @@ func (ix *Index) find(name string, want func(*Symbol) bool) []*Symbol {
 		switch {
 		case s.Name == name:
 			ranks[0] = append(ranks[0], s)
-		case have == bare || s.long == bare && bare != "":
+		case have == bare || s.short == bare || s.long == bare && bare != "":
 			ranks[1] = append(ranks[1], s)
-		case ends(have, bare):
+		case ends(have, bare) || ends(s.short, bare):
 			ranks[2] = append(ranks[2], s)
 		case ends(s.long, bare):
 			ranks[3] = append(ranks[3], s)
@@ -273,17 +279,24 @@ func mentions(p *driver.WorkspacePackage, name string) bool {
 // path is an import path, the end of one, or a directory that starts with a dot or slash.
 func (ix *Index) Exports(path string) (string, []*Symbol, Unchecked, error) {
 	ix.load(path)
-	var exact, found []*driver.WorkspacePackage
+	var exact, dirs, found []*driver.WorkspacePackage
 	for _, p := range ix.pkgs {
 		switch {
-		case p.Name == path || isPath(path) && sameDir(p.Dir, path):
+		case p.Name == path:
 			exact = append(exact, p)
+		case isPath(path) && sameDir(p.Dir, path):
+			dirs = append(dirs, p)
 		case ends(p.Name, path):
 			found = append(found, p)
 		}
 	}
 	if exact != nil {
 		found = exact
+	} else if dirs != nil {
+		found = dirs
+		if slices.ContainsFunc(dirs, func(p *driver.WorkspacePackage) bool { return p.Target }) {
+			found = slices.DeleteFunc(dirs, func(p *driver.WorkspacePackage) bool { return !p.Target })
+		}
 	}
 	if len(found) == 0 {
 		return "", nil, Unchecked{}, &Failure{Code: diag.Import, Text: fmt.Sprintf("no package is called %q", path)}

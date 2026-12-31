@@ -309,3 +309,74 @@ func TestPackagesWithErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestSameNamedReceivers(t *testing.T) {
+	ix, root := checked(t, map[string]string{
+		"a/a.aster": "pub struct Job { pub n: i32 }\n",
+		"b/b.aster": "pub struct Job { pub n: i32 }\n",
+		"app/main.aster": `import "std/fs"
+import "a"
+import "b"
+pub trait Run { fn run(self) }
+impl Run for a.Job { fn run(self) { _ = fs.remove("x") } }
+impl Run for b.Job { fn run(self) { _ = self.n } }
+fn first() { let job = a.Job { n: 1 }; job.run() }
+fn second() { let job = b.Job { n: 1 }; job.run() }
+`,
+		"client/main.aster": `import "app"
+import "b"
+fn main() {
+    let job = b.Job { n: 1 }
+    job.run()
+}
+`,
+	})
+	const first = "app.a.Job.Run.run"
+	const second = "app.b.Job.Run.run"
+	equal(t, first, references(t, ix, root, first), []string{"app/main.aster:7:44"})
+	equal(t, second, references(t, ix, root, second), []string{"app/main.aster:8:45", "client/main.aster:5:9"})
+	equal(t, "app.first", capabilities(t, ix, "app.first"), []string{"std/fs: app.first > " + first + " > std/fs.remove"})
+	equal(t, "app.second", capabilities(t, ix, "app.second"), nil)
+}
+
+func TestSameNamedTraits(t *testing.T) {
+	ix, _ := checked(t, map[string]string{
+		"a/a.aster": "pub trait Run { fn run(self) }\n",
+		"b/b.aster": "pub trait Run { fn run(self) }\n",
+		"app/main.aster": `import "a"
+import "b"
+struct Job { n: i32 }
+impl a.Run for Job { fn run(self) { _ = self.n } }
+impl b.Run for Job { fn run(self) { _ = self.n } }
+`,
+	})
+	_, _, _, err := ix.References("app.Job.run")
+	var failure *Failure
+	if !errors.As(err, &failure) || failure.Code != diag.AmbiguousName {
+		t.Fatalf("app.Job.run: %v", err)
+	}
+	want := []string{"app.Job.a.Run.run", "app.Job.b.Run.run"}
+	equal(t, "candidates", names(failure.Candidates), want)
+	for _, name := range want {
+		found, _ := ix.Symbols(name)
+		equal(t, name, names(found), []string{name})
+	}
+}
+
+func TestExportsScopedInTreeDependency(t *testing.T) {
+	ix, root := checked(t, map[string]string{
+		"aster.pkg":      "[deps]\n\"@test/dep\" = { path = \"dep\" }\n",
+		"dep/dep.aster":  "pub fn greeting() {}\n",
+		"app/main.aster": "fn main() {}\n",
+	})
+	name, exported, _, err := ix.Exports("@test/dep")
+	if err != nil || name != "@test/dep" {
+		t.Fatalf("@test/dep: %q, %v", name, err)
+	}
+	equal(t, "scoped exports", names(exported), []string{"@test/dep.greeting"})
+	name, exported, _, err = ix.Exports(filepath.Join(root, "dep"))
+	if err != nil || name != "dep" {
+		t.Fatalf("dep: %q, %v", name, err)
+	}
+	equal(t, "directory exports", names(exported), []string{"dep.greeting"})
+}

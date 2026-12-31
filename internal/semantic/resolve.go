@@ -348,9 +348,21 @@ func (r *Resolver) function(sig *types.FnSig) (Location, bool) {
 	}
 	owner := ""
 	if sig.OwnerType != nil {
-		owner = TypeName(sig.OwnerType)
+		owner = r.sourceName(sig.PkgPath, TypePkg(sig.OwnerType), TypeName(sig.OwnerType))
 	}
-	return r.elsewhere(sig.PkgPath, owner, sig.TraitName, sig.Name, true)
+	trait := r.sourceName(sig.PkgPath, sig.TraitPkg, sig.TraitName)
+	return r.elsewhere(sig.PkgPath, owner, trait, sig.Name, true)
+}
+
+// sourceName spells a type or trait as seen in the package containing its use.
+func (r *Resolver) sourceName(in, path, name string) string {
+	if path == "" || path == in {
+		return name
+	}
+	if p := r.res.Packages[in]; p != nil && p.ImplicitPrelude && path == pkg.Prelude {
+		return name
+	}
+	return pkg.ImportAlias(path) + "." + name
 }
 
 func (r *Resolver) traitMethod(tr *types.TraitInfo, m *types.FnSig) (Location, bool) {
@@ -425,7 +437,7 @@ func findDecl(file *ast.File, owner, trait, name string, method bool) (diag.Span
 			}
 			continue
 		}
-		if BareName(d.Name) != owner || d.Kind == ast.DeclImpl && BareName(d.TraitName) != trait {
+		if d.Name != owner || d.Kind == ast.DeclImpl && d.TraitName != trait {
 			continue
 		}
 		if method {

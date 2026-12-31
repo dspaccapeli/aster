@@ -180,7 +180,9 @@ it that is `./...`. The `*_test.aster` files belong to it.
 `app.main`, `std/vec.Vec.push` or `shapes.Shade.Dark`. Packages are called by their path from the project's root, `std/...` or
 `@org/pkg`. The end of a full name is enough, such as `Vec.push` or `push`. A few names need more:
 
-- If a type has methods of the same name from several traits, theirs have the trait in them: `app.Point.Area.size`.
+- If a type has methods of the same name from several traits, their names include the trait, as in `app.Point.Area.size`.
+  If the receiver or trait names still collide, use the import-qualified names shown in the candidates, such as
+  `app.Point.geometry.Area.size`.
 - If a type has a field and a method of the same name, the method's ends in `()`: `std/io.Error.code()`. `()` can follow any
   function's name, and then only functions and methods are found.
 
