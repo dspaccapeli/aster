@@ -156,6 +156,9 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			t = c.useConst(eid, k)
 		} else if sig, ok := c.lookupFn(e.Text); ok && len(sig.TypeParams) == 0 {
 			t = c.namedFn(eid, e, sig, expected)
+		} else if !ok && e.Text == "unit" {
+			c.checked.UnitValues[eid] = true
+			t = Unit
 		} else {
 			c.recordUndefined(e.Text)
 			c.diags.Add(e.Span, "undefined identifier %q", e.Text).WithCode(diag.UndefinedName)

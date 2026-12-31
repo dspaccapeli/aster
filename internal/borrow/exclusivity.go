@@ -22,7 +22,7 @@ type accessPath struct {
 
 func extractPath(checked *types.CheckedFile, eid ast.ExprID, mode ast.ParamMode) accessPath {
 	e := checked.File.Exprs[eid]
-	if checked.ConstExprs[eid] != nil || checked.NamedCallables[eid] != nil || checked.CFnPointers[eid] != nil {
+	if checked.ConstExprs[eid] != nil || checked.NamedCallables[eid] != nil || checked.CFnPointers[eid] != nil || checked.UnitValues[eid] {
 		return accessPath{mode: mode, span: e.Span} // a value with no storage to share
 	}
 	switch e.Kind {

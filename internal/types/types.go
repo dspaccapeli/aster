@@ -430,6 +430,7 @@ type CheckedFile struct {
 	PkgFnCalls       map[ast.ExprID]*FnSig // resolved cross-package or local function call signatures
 	NamedCallables   map[ast.ExprID]*FnSig // a named function used as an Aster callable
 	CFnPointers      map[ast.ExprID]*FnSig // a named function used as an extern "C" fn pointer
+	UnitValues       map[ast.ExprID]bool   // the name `unit` where it stands for the value of that type
 	Lent             map[ast.ExprID]bool   // an owned callable passed for a parameter that is lent one
 	TraitMethodCalls map[ast.ExprID]TraitMethodRef
 	GenericCalls     map[ast.ExprID][]*Type            // concrete type args per generic function call

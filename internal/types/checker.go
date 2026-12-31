@@ -112,6 +112,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		ForEach:          make(map[ast.StmtID]*FnSig),
 		NamedCallables:   make(map[ast.ExprID]*FnSig),
 		CFnPointers:      make(map[ast.ExprID]*FnSig),
+		UnitValues:       make(map[ast.ExprID]bool),
 		Lent:             make(map[ast.ExprID]bool),
 		TraitMethodCalls: make(map[ast.ExprID]TraitMethodRef),
 		GenericCalls:     make(map[ast.ExprID][]*Type),

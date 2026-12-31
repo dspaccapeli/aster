@@ -159,7 +159,9 @@ VariantPat  = [ [ Ident "." ] Ident "." ] Ident [ "(" Ident ")" ] ;   (* a varia
 - Unsigned integers: `u8`, `u16`, `u32`, `u64`, `usize`
 - Floating point: `f32`, `f64`
 - `unit`. It has one value, which a call that returns nothing gives, and it can be stored, passed and used as a type
-  argument like any other: `let x = work()`, `Option<unit>`. It takes 1 byte, so every type has size `>= 1`.
+  argument like any other: `let x = work()`, `Option<unit>`. The name `unit` is also that value, as in `return Result.Ok(unit)`
+  from a function that returns `Result<unit, E>`; a variable, constant or function of that name hides the value, not the type. It takes 1 byte, so every
+  type has size `>= 1`.
 - `Ptr<T>`: an unchecked typed pointer, also `@copy`, the primitive that library types such as vectors are built from.
   Allocating, initialising, dropping and freeing what it points at is entirely the holder's job, so every
   operation except `null()` and `is_null()` needs an unsafe context (§4.7). `Ptr<unit>` is an opaque pointer, C's `void*`.

@@ -414,6 +414,8 @@ func (c *Checker) notAssignable(target ast.ExprID, name string) {
 	what := "function"
 	if c.checked.ConstExprs[target] != nil {
 		what = "constant"
+	} else if c.checked.UnitValues[target] {
+		what = "value"
 	}
 	c.diags.Add(c.file.Exprs[target].Span, "cannot change %s %q", what, name).WithCode(diag.Immutable)
 }
