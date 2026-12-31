@@ -321,7 +321,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
 		c.noteLoopExit() // the condition is false: what it moved is gone, also if the body always returns
 		c.checkLoopBody(s, before)
-		return false
+		return c.checked.Diverges(sid)
 
 	case ast.StmtFor:
 		if _, each := c.checked.ForEach[sid]; each {
@@ -431,7 +431,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 
 	case ast.StmtExpr:
 		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
-		return c.checked.BuiltinMethods[s.Expr] == "todo"
+		return c.checked.Diverges(sid)
 	}
 	return false
 }

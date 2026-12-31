@@ -320,3 +320,52 @@ fn main() -> i32 {
 		})
 	}
 }
+
+// What a path moved before it ended in a panic is still owned, and dropped once, on the paths that go on.
+func TestMoveBeforePanicDropsOnce(t *testing.T) {
+	t.Parallel()
+	code, out := buildAndRun(t, `
+extern "C" fn putchar(c: i32) -> i32
+
+struct Resource { tag: i32 }
+
+impl Drop for Resource {
+    fn drop(inout self) {
+        unsafe { putchar(self.tag) }
+    }
+}
+
+fn consume(sink r: Resource) {}
+
+fn give<T>(sink x: T) {}
+
+fn branch(c: bool) {
+    let a = Resource { tag: 65 } // 'A'
+    if c {
+        consume(sink a)
+        panic("branch")
+    }
+    unsafe { putchar(49) } // '1': a is still alive
+}
+
+fn or_default<T>(sink x: Option<T>, sink other: T) -> T {
+    match sink x {
+        Option.Some(v) => return v
+        Option.None => {
+            give(sink other)
+            panic("none")
+        }
+    }
+}
+
+fn main() -> i32 {
+    branch(false)
+    let b = or_default(Option.Some(Resource { tag: 66 }), Resource { tag: 67 }) // drops 'C'
+    unsafe { putchar(50) } // '2'
+    return b.tag
+}
+`)
+	if code != 66 || out != "1AC2B" {
+		t.Fatalf("got exit code %d and drops %q, want 66 and %q", code, out, "1AC2B")
+	}
+}

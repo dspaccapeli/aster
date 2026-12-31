@@ -416,6 +416,9 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 			} else {
 				e.line("%s %s = %s%s%s;", e.cType(v.Payload, false), mangleLocal(binding), tmp, member, mangleField(v.Name))
 			}
+			if v.Payload.NeedsDrop() {
+				e.line("(void)%s;", mangleLocal(binding)) // unused in an arm that ends in a panic, which drops nothing
+			}
 			e.indent--
 			show = e.local(binding)
 			if member == "->" && !v.Payload.IsCopy {
@@ -435,6 +438,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 			} else {
 				e.line("%s %s = %s;", e.cType(scrutT, false), mangleLocal(borrow.MatchValueName(sid)), tmp)
 			}
+			e.line("(void)%s;", mangleLocal(borrow.MatchValueName(sid))) // as above
 		}
 		e.emitStmt(arm.Body)
 		if ad := e.drops.ArmDrops[sid]; i < len(ad) {

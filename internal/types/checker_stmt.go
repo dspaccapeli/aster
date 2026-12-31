@@ -80,7 +80,7 @@ func (c *Checker) checkFnBody(did ast.DeclID, d ast.Decl) {
 		})
 	}
 	c.checkStmt(d.Body)
-	if sig.Return != Unit && sig.Return != Invalid && !c.cannotFallThrough(d.Body) {
+	if sig.Return != Unit && sig.Return != Invalid && !c.checked.Diverges(d.Body) {
 		c.diags.Add(d.Span, "function %q returns %s, but it can reach its end without returning: add a `return` or `panic`", d.Name, sig.Return).WithCode(diag.MissingReturn)
 	}
 	c.popScope()
@@ -528,7 +528,7 @@ func (c *Checker) checkLetElse(sid ast.StmtID, s ast.Stmt) {
 	}
 
 	c.checkStmt(other.Body)
-	if !c.cannotFallThrough(other.Body) {
+	if !c.checked.Diverges(other.Body) {
 		c.diags.Add(other.Span, "the else block of a let can reach its end, but there is no value to go on with: end it with `return`, `break`, `continue` or `panic`").WithCode(diag.MissingReturn)
 	}
 
@@ -687,40 +687,41 @@ func (c *Checker) checkForEach(sid ast.StmtID, s ast.Stmt) {
 	c.popScope()
 }
 
-// cannotFallThrough reports whether control can never reach the statement after sid. A function or
+// Diverges reports whether control can never reach the statement after sid. A function or
 // block closure that returns a value must end in such a statement, or it would hand its caller
 // whatever happens to be in memory. So must the else block of a let, which has no value for the statements after it.
+// The borrow checker asks the same: what a path moved does not count after it if the path never gets there.
 //
 // The rule is structural, like Go's "terminating statements": conditions are not evaluated, except
 // that the literal `while true` loops until something inside it leaves.
-func (c *Checker) cannotFallThrough(sid ast.StmtID) bool {
+func (c *CheckedFile) Diverges(sid ast.StmtID) bool {
 	if sid == ast.NoStmt {
 		return false
 	}
-	s := c.file.Stmts[sid]
+	s := c.File.Stmts[sid]
 	switch s.Kind {
 	case ast.StmtReturn, ast.StmtBreak, ast.StmtContinue: // the loops around the last two are never looked into
 		return true
 	case ast.StmtExpr:
-		return c.isPanicCall(s.Expr) || c.checked.BuiltinMethods[s.Expr] == "todo"
+		return c.isPanicCall(s.Expr) || c.BuiltinMethods[s.Expr] == "todo"
 	case ast.StmtBlock:
 		for _, child := range s.Stmts {
-			if c.cannotFallThrough(child) {
+			if c.Diverges(child) {
 				return true
 			}
 		}
 	case ast.StmtIf:
-		return c.cannotFallThrough(s.Body) && c.cannotFallThrough(s.ElseBody)
+		return c.Diverges(s.Body) && c.Diverges(s.ElseBody)
 	case ast.StmtMatch:
 		// checkMatch has already required the arms to be exhaustive.
 		for _, arm := range s.Arms {
-			if !c.cannotFallThrough(arm.Body) {
+			if !c.Diverges(arm.Body) {
 				return false
 			}
 		}
 		return len(s.Arms) > 0
 	case ast.StmtWhile:
-		cond := c.file.Exprs[s.Expr]
+		cond := c.File.Exprs[s.Expr]
 		return cond.Kind == ast.ExprBoolLit && cond.BoolVal && !c.breaksLoop(s.Body)
 	}
 	return false
@@ -728,11 +729,11 @@ func (c *Checker) cannotFallThrough(sid ast.StmtID) bool {
 
 // breaksLoop reports whether sid holds a `break` that leaves the loop whose body it is part of.
 // A `break` in a nested loop belongs to that loop, so the search does not enter one.
-func (c *Checker) breaksLoop(sid ast.StmtID) bool {
+func (c *CheckedFile) breaksLoop(sid ast.StmtID) bool {
 	if sid == ast.NoStmt {
 		return false
 	}
-	s := c.file.Stmts[sid]
+	s := c.File.Stmts[sid]
 	switch s.Kind {
 	case ast.StmtBreak:
 		return true
@@ -755,11 +756,11 @@ func (c *Checker) breaksLoop(sid ast.StmtID) bool {
 }
 
 // isPanicCall reports whether eid calls the built-in panic, which aborts the program.
-func (c *Checker) isPanicCall(eid ast.ExprID) bool {
-	e := c.file.Exprs[eid]
+func (c *CheckedFile) isPanicCall(eid ast.ExprID) bool {
+	e := c.File.Exprs[eid]
 	if e.Kind != ast.ExprCall {
 		return false
 	}
-	callee := c.file.Exprs[e.LHS]
+	callee := c.File.Exprs[e.LHS]
 	return callee.Kind == ast.ExprIdent && callee.Text == "panic"
 }

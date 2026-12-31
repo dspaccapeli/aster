@@ -512,3 +512,63 @@ fn t() { var r = mk(1)  r.merge(r) }`,
 		t.Run(name, func(t *testing.T) { mustFail(t, prelude+src, "aliasing violation") })
 	}
 }
+
+func TestMoveBeforePathEndsIsNotConditional(t *testing.T) {
+	for name, end := range map[string]string{
+		"return":            `return`,
+		"panic":             `panic("x")`,
+		"todo":              `todo()`,
+		"endless loop":      `while true {}`,
+		"panic in a block":  `{ panic("x") }`,
+		"panic in branches": `if c { panic("x") } else { while true {} }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := mustPass(t, prelude+`
+fn t(c: bool, e: E) {
+    let r = mk(1)
+    if c {
+        take(sink r)
+        `+end+`
+    }
+    match e {
+        E.A => {
+            take(sink r)
+            `+end+`
+        }
+        E.B => {}
+    }
+    for i in 0..3 {
+        if i == 1 {
+            take(sink r)
+            `+end+`
+        }
+    }
+    peek(r)
+}
+`)
+			_, d := a.fn(t, "t")
+			if got := names(a.plan.BlockExits[d.Body]); got != "r" {
+				t.Errorf("drops at the end = %q, want r, which the path that goes on still owns", got)
+			}
+		})
+	}
+}
+
+func TestMoveBeforeLoopThatCanEndIsConditional(t *testing.T) {
+	for name, loop := range map[string]string{
+		"break":     `while true { if c { break } }`,
+		"condition": `while c {}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			mustFail(t, prelude+`
+fn t(c: bool) {
+    let r = mk(1)
+    if c {
+        take(sink r)
+        `+loop+`
+    }
+}
+`, "conditional move")
+		})
+	}
+}
