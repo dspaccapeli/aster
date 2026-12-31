@@ -212,7 +212,7 @@ func hoverStmt(res *driver.AnalysisResult, off int) *Hover {
 					case ast.StmtConst:
 						kw = "const"
 					}
-					if s.Discard {
+					if s.Name == "_" {
 						return makeHover(res.FileSet, nameSp, fmt.Sprintf("%s: %s", s.Name, t))
 					}
 					return makeHover(res.FileSet, nameSp, fmt.Sprintf("%s %s: %s", kw, s.Name, t))

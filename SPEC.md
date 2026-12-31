@@ -872,8 +872,8 @@ file.write(data)          // error: this Result<usize, fs.Error> is not used
 file.write(data)?         // passes the failure on
 _ = file.write(data)      // ignores it
 ```
-- `_ = expr` evaluates `expr` and drops what it gives right away. It is `let _ = expr`, so a move-only variable is moved, and `_` is no
-  variable that could be read.
+- `_ = expr` evaluates `expr` and drops what it gives right away. A move-only variable is moved, as by
+  `let x = expr`. `_` is not a name: it cannot be read, and `let _`, `var _` and `const _` are errors.
 - The rule is the same for every function, with nothing to write where it is declared. Values of all other types can be left unused.
 - It also holds for the statement of a `match` arm, for what `?` gives (an `Option` inside a `Result`, say), and for a closure
   `|x| expr` that is expected to return `unit`. Ignoring the value there takes a block: `|x| { _ = expr }`.

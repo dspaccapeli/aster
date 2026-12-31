@@ -71,7 +71,7 @@ func (p *printer) formatStmtInline(s ast.Stmt) {
 	case ast.StmtBlock:
 		p.formatBlock(s)
 	case ast.StmtLet:
-		if !s.Discard {
+		if s.Name != "_" { // else it is `_ = x`
 			p.writeString("let ")
 		}
 		p.writeString(s.Name)

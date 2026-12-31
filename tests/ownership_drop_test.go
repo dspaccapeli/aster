@@ -152,7 +152,7 @@ fn try_fail() -> Option<i32> {
 fn main() -> i32 {
     var r = Resource { tag: 65 } // 'A'
     replace(inout r, 66)         // drops 'A', now 'B'
-    let _ = try_fail()           // drops 'T'
+    _ = try_fail()           // drops 'T'
     return 42                    // drops 'B'
 }
 `

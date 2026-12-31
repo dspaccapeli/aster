@@ -168,7 +168,7 @@ fn max<T: Ord>(sink a: T, sink b: T) -> T {
     return b
 }
 fn main() -> i32 {
-    let _ = max(NoOrd { x: 1 }, NoOrd { x: 2 })
+    _ = max(NoOrd { x: 1 }, NoOrd { x: 2 })
     return 0
 }
 `,

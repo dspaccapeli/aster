@@ -23,11 +23,11 @@ fn run(mode: str, path: str) -> Result<i32, fs.Error> {
         f.lock()?
         io.println("locked")
         io.flush()
-        let _ = io.read_line()
+        _ = io.read_line()
         core.drop(sink f)
         io.println("dropped")
         io.flush()
-        let _ = io.read_line()
+        _ = io.read_line()
         return Result.Ok(0)
     }
     if mode == "wait" {

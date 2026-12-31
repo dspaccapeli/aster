@@ -270,7 +270,7 @@ func TestLocalConstErrors(t *testing.T) {
 		},
 		{
 			"capture_local_const_in_closure",
-			"fn apply(f: fn(i32) -> i32, x: i32) -> i32 { return f(x) }\n" + stmt("const K = 5\nlet _ = apply([K] |x| x + K, 1)"),
+			"fn apply(f: fn(i32) -> i32, x: i32) -> i32 { return f(x) }\n" + stmt("const K = 5\n_ = apply([K] |x| x + K, 1)"),
 			`is not a variable, so a closure uses it without capturing it`,
 		},
 		{

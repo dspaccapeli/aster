@@ -32,7 +32,7 @@ fn main() -> i32 {
         while at < all.len() {
             let end = core.min(at + step, all.len())
             h.update(all[at..end])
-            let _ = h.digest() // which changes nothing
+            _ = h.digest() // which changes nothing
             at = end
         }
         if h.hex() != whole || h.digest().len() != 32 { io.println(step) }

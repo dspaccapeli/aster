@@ -217,7 +217,7 @@ func (a MatchArm) Binding() string {
 type Stmt struct {
 	Kind     StmtKind
 	Span     diag.Span
-	Name     string     // Let, Var, Const, For loop variable
+	Name     string     // Let, Var, Const, For loop variable; "_" for a Let written `_ = x`, which declares nothing
 	Type     TypeID     // optional annotation on Let/Var/Const
 	Target   ExprID     // Assign LHS place (Ident, Field, Index)
 	Op       lexer.Kind // Assign op (=, +=, <<=, ...)
@@ -227,7 +227,6 @@ type Stmt struct {
 	Stmts    []StmtID   // StmtBlock children
 	Unsafe   bool       // StmtBlock written `unsafe { ... }`
 	Sink     bool       // StmtMatch written `match sink x`: the match takes x and each arm owns what it matched
-	Discard  bool       // StmtLet written `_ = x`, which is `let _ = x`
 	LetElse  bool       // StmtMatch written `let P = x else { ... }`, see LetElseRest
 	Arms     []MatchArm // StmtMatch arms
 	Decl     DeclID     // StmtDecl: function-local fn, struct, enum, or compile-time assertion

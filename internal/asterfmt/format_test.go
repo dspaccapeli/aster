@@ -35,16 +35,14 @@ func TestFormatCanonical(t *testing.T) {
 `,
 		},
 		{
-			name: "ignored values keep the form they are written in",
+			name: "ignored values",
 			in: `fn f() {
   _=g( )
-  let _=g()
   match x { 1=>_=g(), _=>{ _ = h()? } }
 }
 `,
 			want: `fn f() {
     _ = g()
-    let _ = g()
     match x {
         1 => _ = g()
         _ => { _ = h()? }

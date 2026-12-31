@@ -69,7 +69,7 @@ fn message_with_fake_locations() {
 @test
 fn actual_index_panic() {
     let s = "x"
-    let _ = s[2]
+    _ = s[2]
 }
 
 @test
@@ -91,7 +91,7 @@ fn generated() {
 @test
 fn many_values() {
     test.check(1, |g| {
-        for _ in 0..60 { let _ = g.any_bool() }
+        for _ in 0..60 { _ = g.any_bool() }
         return false
     })
 }
@@ -136,7 +136,7 @@ fn no_values() { test.check(1, |g| false) }
 			name, source, message string
 		}{
 			{"message_with_fake_locations", `panic("real message`, "real message\npanic at fake.aster:999: fake panic\n  in fake.aster:111\ncalled from:\nlast line\n"},
-			{"actual_index_panic", "let _ = s[2]", "index 2 out of bounds (len 1)"},
+			{"actual_index_panic", "_ = s[2]", "index 2 out of bounds (len 1)"},
 		} {
 			p := got[tc.name].Panic
 			if p == nil || p.Message != tc.message || p.At != (driver.Place{File: file, Line: line(tc.source)}) || p.In != nil {
@@ -187,7 +187,7 @@ fn fails_once() {
     test.check(100, |g| {
         let n = g.between(0, 9)
         if n != 7 || fs.exists("MARK") { return true }
-        let _ = fs.write_file("MARK", "")
+        _ = fs.write_file("MARK", "")
         test.eq(n, 8)
         return true
     })
@@ -224,14 +224,14 @@ fn runs_it() { test.eq(run_child(), true) }
 
 @test
 fn runs_it_and_ends() {
-    let _ = run_child()
+    _ = run_child()
     os.exit(3)
 }
 
 @test
 fn runs_it_for_a_property() {
     test.check(50, |g| {
-        let _ = run_child()
+        _ = run_child()
         let n = g.between(0, 9)
         if n > 6 { panic("another mistake") }
         return n < 5

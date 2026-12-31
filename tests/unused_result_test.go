@@ -101,6 +101,7 @@ func TestDiscardUnderSanitizers(t *testing.T) {
 func TestUnusedResultErrors(t *testing.T) {
 	t.Parallel()
 	const unused = " is not used, so a failure would go unnoticed"
+	const notName = "`_` is not a name, so it cannot be declared"
 	for _, tc := range []struct {
 		name, body, want string // an empty want is no error
 	}{
@@ -119,7 +120,12 @@ func TestUnusedResultErrors(t *testing.T) {
 		{"a closure that returns it", "_ = call(|| make(1))", ""},
 		{"a panic instead", "make(1).unwrap()", ""},
 		{"todo", "todo()", ""},
-		{"let _", "let _ = make(1)", ""},
+
+		{"let _", "let _ = 1", notName},
+		{"let _ with a type", "let _: i64 = 1", notName},
+		{"var _", "var _ = 1", notName},
+		{"const _", "const _ = 1", notName},
+		{"a top-level const _", "return Result.Ok(2)\n}\nconst _ = 1\nfn g() -> Result<i64, str> {", notName},
 
 		{"reading _", "_ = make(1)\n_ = _", `undefined`},
 		{"changing _", "_ += 1", `undefined`},

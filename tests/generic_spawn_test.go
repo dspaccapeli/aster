@@ -59,7 +59,7 @@ fn main() -> i32 {
     // 4. Detached thread.JoinHandle<DropCounter>: result is dropped automatically on completion
     let det_drops = sync.Atomic.new(0)
     let dd1 = det_drops.clone()
-    let _ = thread.spawn([sink dd1] || {
+    _ = thread.spawn([sink dd1] || {
         time.sleep(time.Duration.from_millis(10))
         return DropCounter { id: 7, tag: build_greeting("detached-th"), drops: dd1 }
     })
