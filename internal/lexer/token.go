@@ -15,6 +15,8 @@ const (
 	FloatLit // decimal digits with a fraction or exponent
 	StrLit
 	Lifetime // 'a, of Rust: only there so that the parser can say that Aster has none
+	Hash     // the # of a Rust attribute, #[...] or #![...], likewise
+	IncDec   // ++ or -- after an operand, likewise
 
 	// Keywords
 	KwPub
@@ -140,7 +142,7 @@ func (k Kind) CanEndStmt() bool {
 	switch k {
 	case Ident, IntLit, FloatLit, StrLit, KwTrue, KwFalse, KwSelf, KwSelfType,
 		KwReturn, KwBreak, KwContinue,
-		RParen, RBrace, RBracket, Question:
+		RParen, RBrace, RBracket, Question, IncDec:
 		return true
 	default:
 		return false
@@ -165,6 +167,10 @@ func (k Kind) String() string {
 		return "string"
 	case Lifetime:
 		return "lifetime"
+	case Hash:
+		return "#"
+	case IncDec:
+		return "++ or --"
 	case KwPub:
 		return "pub"
 	case KwImport:

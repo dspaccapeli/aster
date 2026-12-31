@@ -39,6 +39,7 @@ func (p *Parser) parseStmts() []ast.StmtID {
 }
 
 func (p *Parser) parseStmt() ast.StmtID {
+	p.skipRustAttrs()
 	switch p.cur().Kind {
 	case lexer.KwLet:
 		if next := p.peek(2).Kind; p.peek(1).Kind == lexer.Ident && (next == lexer.Dot || next == lexer.LParen || next == lexer.Colon && p.peek(3).Kind == lexer.Colon) {
@@ -85,6 +86,9 @@ func (p *Parser) parseStmt() ast.StmtID {
 	default:
 		if tok := p.cur(); tok.Kind == lexer.Ident && tok.Text == "_" && p.peek(1).Kind == lexer.Assign {
 			return p.parseDiscard()
+		}
+		if p.atWord("loop", lexer.LBrace) {
+			return p.parseLoop()
 		}
 		if p.atShortDecl() {
 			return p.parseShortDecl()
@@ -327,6 +331,9 @@ func (p *Parser) parseHeaderExpr() ast.ExprID {
 
 func (p *Parser) parseIf() ast.StmtID {
 	kw := p.advance()
+	if p.cur().Kind == lexer.KwLet {
+		return p.parseLetCondition(kw)
+	}
 	cond := p.parseHeaderExpr()
 	if cond == ast.NoExpr {
 		return ast.NoStmt
@@ -358,6 +365,9 @@ func (p *Parser) parseIf() ast.StmtID {
 
 func (p *Parser) parseWhile() ast.StmtID {
 	kw := p.advance()
+	if p.cur().Kind == lexer.KwLet {
+		return p.parseLetCondition(kw)
+	}
 	cond := p.parseHeaderExpr()
 	if cond == ast.NoExpr {
 		return ast.NoStmt
@@ -377,6 +387,9 @@ func (p *Parser) parseWhile() ast.StmtID {
 
 func (p *Parser) parseFor() ast.StmtID {
 	kw := p.advance()
+	if p.skipGoFor(kw) {
+		return ast.NoStmt
+	}
 	varTok, ok := p.expect(lexer.Ident)
 	if !ok {
 		return ast.NoStmt

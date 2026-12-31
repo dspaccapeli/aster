@@ -31,6 +31,19 @@ func (c *Checker) typeHint(name string) string {
 	return fmt.Sprintf("; did you mean %s?", t.written) + c.importHint(t.alias, t.path)
 }
 
+// valueHint says, for the end of an error about the undefined name of a value or function, what was probably meant.
+func (c *Checker) valueHint(name string) string {
+	switch name {
+	case "Some":
+		return "; did you mean Option.Some(...)?"
+	case "None":
+		return "; did you mean Option.None?"
+	case "Ok", "Err":
+		return fmt.Sprintf("; did you mean Result.%s(...)?", name)
+	}
+	return c.typeHint(name)
+}
+
 // importHint says to import the package at path, unless the file already does.
 func (c *Checker) importHint(alias, path string) string {
 	// Not lookupImport, which would count the import as used.

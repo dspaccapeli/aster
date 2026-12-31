@@ -55,6 +55,28 @@ func TestRustAndGoSyntaxHints(t *testing.T) {
 		{"lifetime argument", "fn f(x: S<'_, i32>) {}", "no lifetimes: leave `'_` out"},
 		{"lifetime bound", "fn f<T: 'static>(x: T) {}", "no lifetimes: leave `'static` out"},
 		{"lifetime after a bound", "fn f<T: Eq + 'static>(x: T) {}", "no lifetimes: leave `'static` out"},
+		{"use", "use std::collections::HashMap;\nimport \"std/io\"\nfn f() {}", "write `import \"std/map\"`"},
+		{"use after an import", "import \"std/io\"\nuse std::fs::{\n    self,\n    File\n};\nfn f() {}", "write `import \"std/fs\"`"},
+		{"pub use", "pub use other::Thing\nfn f() {}", "Aster has no `use`"},
+		{"derive", "#[derive(Debug, Clone)]\nstruct P { x: i32 }", "a struct or enum has Eq, Hash, Clone"},
+		{"derive Copy", "fn g() {}\n#[derive(Clone, Copy)]\npub struct P { x: i32 }", "write `@copy`"},
+		{"test attribute", "#[test]\nfn f() {}", "write `@test`"},
+		{"attribute of a file", "#![allow(dead_code)]\nimport \"std/io\"\nfn f() {}", "leave it out"},
+		{"attributes inside", "enum E {\n    #[default]\n    A,\n}", "leave it out"},
+		{"attribute of a statement", "fn f() {\n    #[allow(unused)]\n    let x = 1\n}", "leave it out"},
+		{"if as a value", "fn f() {\n    let y = if x == 1 { 1 } else if z { 2 } else { P { a: 3 } }\n    g(y)\n}", "`if` is a statement"},
+		{"match as a value", "fn f() -> i32 {\n    return match x { 1 => 2, _ => 3 } + 1\n}", "`match` is a statement"},
+		{"if as an argument", "fn f() { g(if x { 1 } else { 2 }, 3) }", "`if` is a statement"},
+		{"if let", "fn f() {\n    if let Option.Some(v) = x { g(v) } else if y { h() } else { i() }\n}", "`let Option.Some(v) = x else { return }`"},
+		{"while let", "fn f() {\n    while let Some(v) = xs.pop() { g(v) }\n}", "`while true { let Option.Some(v) = x else { break } ... }`"},
+		{"for with a counter", "fn f() {\n    for i := 0; i < n; i++ {\n        g(i)\n    }\n}", "write `for i in 0..n { ... }`"},
+		{"for with range", "fn f() {\n    for i := range xs { g(i) }\n}", "write `for x in xs { ... }`"},
+		{"for with an index", "fn f() {\n    for i, x := range xs { g(i, x) }\n}", "`for i in 0..xs.len() { ... }`"},
+		{"for without end", "fn f() {\n    for { break }\n}", "`while true { ... }`"},
+		{"loop", "fn f() {\n    loop {\n        break\n    }\n}", "write `while true { ... }`"},
+		{"++", "fn f() {\n    x.n++\n    g()\n}", "write `x += 1`"},
+		{"--", "fn f() { x-- }", "write `x -= 1`"},
+		{"..=", "fn f() {\n    for i in 0..=n { g(i) }\n}", "write `0..n + 1`"},
 		{"other macro", "fn f() { my_macro!(1) }", "there is no `my_macro!`: call a function"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,6 +86,11 @@ func TestRustAndGoSyntaxHints(t *testing.T) {
 			}
 			if n := strings.Count(errs, "error: "); n != 1 {
 				t.Errorf("expected 1 error, got %d:\n%s", n, errs)
+			}
+			// Code that is still being typed must not make the parser panic or loop.
+			for end := range tc.src {
+				parse(tc.src[:end])
+				parse(tc.src[end:])
 			}
 		})
 	}
@@ -85,7 +112,8 @@ func TestRustSyntaxIsReadAsWhatItStandsFor(t *testing.T) {
 	}
 }
 
-func TestMutIsAnOrdinaryName(t *testing.T) {
+func TestWordsOfOtherLanguagesAreOrdinaryNames(t *testing.T) {
+	mustParse(t, "fn use(loop: i32, range: i32) -> i32 {\n    let x = loop--range\n    for i in 0..range { use(loop, i) }\n    return loop - -x\n}")
 	mustParse(t, "fn f(mut: i32) -> i32 {\n    let y = mut & mut\n    var mut = y\n    mut = !mut\n    return g(mut, !(mut))\n}")
 }
 

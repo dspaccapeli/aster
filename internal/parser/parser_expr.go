@@ -101,7 +101,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 		}
 
 		// Postfix field access: expr.field (or qualified struct literal: pkg.Type { ... })
-		if p.skipCallTypeArgs() {
+		if p.skipCallTypeArgs() || p.skipIncDec() {
 			continue
 		}
 		if p.acceptDot() {
@@ -183,6 +183,9 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 		}
 		for ; width > 0; width-- {
 			p.advance()
+		}
+		if op == lexer.DotDot {
+			p.skipInclusive()
 		}
 		rhs := p.parseExpr(prec)
 		if rhs == ast.NoExpr {
@@ -292,6 +295,8 @@ func (p *Parser) parsePrefix() ast.ExprID {
 			Span: tok.Span.To(rb.Span),
 			Args: elems,
 		})
+	case lexer.KwIf, lexer.KwMatch:
+		return p.parseStmtAsValue()
 	case lexer.Pipe, lexer.OrOr:
 		return p.parseLambda()
 

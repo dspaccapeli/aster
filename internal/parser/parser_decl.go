@@ -8,6 +8,7 @@ import (
 
 func (p *Parser) parseAttrs() []ast.Attr {
 	var attrs []ast.Attr
+	p.skipRustAttrs()
 	for p.cur().Kind == lexer.At {
 		at := p.advance()
 		nameTok, ok := p.expect(lexer.Ident)
@@ -41,6 +42,7 @@ func (p *Parser) parseAttrs() []ast.Attr {
 			Span: diag.Span{File: at.Span.File, Start: at.Span.Start, End: end},
 		})
 		p.skipSemis()
+		p.skipRustAttrs()
 	}
 	return attrs
 }
@@ -241,6 +243,7 @@ func (p *Parser) parseStructDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	var fields []ast.FieldDecl
 	p.skipSemis()
 	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		p.skipRustAttrs()
 		fPub := p.accept(lexer.KwPub)
 		fName, ok := p.expect(lexer.Ident)
 		if !ok {
@@ -357,6 +360,7 @@ func (p *Parser) parseEnumDecl(pub bool, attrs []ast.Attr) ast.DeclID {
 	var variants []ast.VariantDecl
 	p.skipSemis()
 	for p.cur().Kind != lexer.RBrace && p.cur().Kind != lexer.EOF {
+		p.skipRustAttrs()
 		vName, ok := p.expect(lexer.Ident)
 		if !ok {
 			break

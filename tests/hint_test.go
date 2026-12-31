@@ -38,9 +38,15 @@ fn main() {
     test.eq(x, 2)
     test.ne(x, 3)
     if !(x == 2) { panic("...") }
+    for i in 0..x + 1 { io.print(i) }
+    var xs = vec.from([5, 6])
+    while true {
+        let Option.Some(v) = xs.pop() else { break }
+        io.print(v)
+    }
 }
 `)
-	if want := "2\n7\n0\n1 of 2\nbuilt\n"; code != 0 || out != want {
+	if want := "2\n7\n0\n1 of 2\nbuilt\n01265"; code != 0 || out != want {
 		t.Fatalf("exit code %d, output:\n%s\nwant:\n%s", code, out, want)
 	}
 }

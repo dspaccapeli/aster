@@ -75,7 +75,12 @@ func (p *Parser) accept(k lexer.Kind) bool {
 
 func (p *Parser) parseFile() {
 	p.skipSemis()
-	for p.cur().Kind == lexer.KwImport {
+	p.skipRustAttrs()
+	for p.cur().Kind == lexer.KwImport || p.atWord("use", lexer.Ident) {
+		if p.cur().Kind != lexer.KwImport {
+			p.skipUse()
+			continue
+		}
 		impTok := p.advance()
 		pathTok, ok := p.expect(lexer.StrLit)
 		if ok {
@@ -128,6 +133,10 @@ func (p *Parser) parseFile() {
 				id = p.parseConstDecl(pub, attrs)
 			}
 		default:
+			if p.atWord("use", lexer.Ident) {
+				p.skipUse()
+				continue
+			}
 			p.diags.Add(p.cur().Span, "expected top-level declaration, got %s", p.cur().Kind)
 			p.advance()
 			p.skipSemis()

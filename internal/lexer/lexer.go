@@ -128,6 +128,12 @@ func (l *Lexer) scanAll() []Token {
 			continue
 		}
 
+		if l.atIncDec(toks) {
+			l.pos += 2
+			emit(IncDec, string(l.src[start:l.pos]), start, l.pos)
+			continue
+		}
+
 		// Operators & delimiters
 		l.pos++
 		switch ch {
@@ -246,6 +252,10 @@ func (l *Lexer) scanAll() []Token {
 		case ';':
 			emit(Semi, ";", start, l.pos)
 		default:
+			if ch == '#' && (l.peek(0) == '[' || l.peek(0) == '!' && l.peek(1) == '[') {
+				emit(Hash, "#", start, l.pos)
+				continue
+			}
 			l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unexpected character %q", ch)
 			emit(Illegal, string(ch), start, l.pos)
 		}
@@ -292,6 +302,29 @@ func (l *Lexer) skipBlockComment() {
 	if depth > 0 {
 		l.diags.Add(diag.Span{File: l.fileID, Start: start, End: l.pos}, "unterminated block comment")
 	}
+}
+
+// atIncDec reports whether the cursor is on the `++` or `--` of `i++`: right after an operand and at the end of a
+// statement, where no operand follows, as one does in `a--b`, which is `a - -b`.
+func (l *Lexer) atIncDec(toks []Token) bool {
+	ch := l.src[l.pos]
+	if ch != '+' && ch != '-' || l.peek(1) != ch || len(toks) == 0 {
+		return false
+	}
+	if prev := toks[len(toks)-1]; !prev.Kind.CanEndStmt() || prev.Span.End != l.pos {
+		return false
+	}
+	i := 2
+	for l.peek(i) == ' ' || l.peek(i) == '\t' || l.peek(i) == '\r' {
+		i++
+	}
+	switch l.peek(i) {
+	case 0, '\n', ';', '{', '}', ')', ',':
+		return true
+	case '/':
+		return l.peek(i+1) == '/'
+	}
+	return false
 }
 
 // lifetimeEnd returns where the Rust lifetime at the cursor ends, such as `'a` in `<'a>` or `&'a str`, given the tokens
