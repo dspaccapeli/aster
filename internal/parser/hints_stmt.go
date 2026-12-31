@@ -208,8 +208,14 @@ func (p *Parser) atRustLoop() bool {
 	for p.peek(i).Kind == lexer.Semi {
 		i++
 	}
-	return p.peek(i).Kind != lexer.RBrace &&
-		!(p.peek(i).Kind == lexer.Ident && p.peek(i+1).Kind == lexer.Colon && p.peek(i+2).Kind != lexer.Colon)
+	switch p.peek(i).Kind {
+	case lexer.RBrace:
+		return false
+	case lexer.Ident:
+		return p.peek(i+1).Kind != lexer.Colon || p.peek(i+2).Kind == lexer.Colon
+	default:
+		return true
+	}
 }
 
 // parseLoop reports the `loop { ... }` of Rust and parses it as `while true { ... }`.
