@@ -195,7 +195,11 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 			st, ok = c.lookupNamedType(e.Text)
 			if !ok || st.Kind != KindStruct {
 				c.recordUndefined(e.Text)
-				c.diags.Add(e.Span, "unknown struct %q%s", e.Text, c.typeHint(e.Text)).WithCode(diag.UndefinedName)
+				hint := c.typeHint(e.Text)
+				if !ok && e.Text == "loop" && len(e.Fields) == 0 {
+					hint = "; to write a loop without end, use `while true { ... }`"
+				}
+				c.diags.Add(e.Span, "unknown struct %q%s", e.Text, hint).WithCode(diag.UndefinedName)
 				t = Invalid
 				break
 			}

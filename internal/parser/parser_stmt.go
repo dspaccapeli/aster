@@ -87,7 +87,7 @@ func (p *Parser) parseStmt() ast.StmtID {
 		if tok := p.cur(); tok.Kind == lexer.Ident && tok.Text == "_" && p.peek(1).Kind == lexer.Assign {
 			return p.parseDiscard()
 		}
-		if p.atWord("loop", lexer.LBrace) {
+		if p.atRustLoop() {
 			return p.parseLoop()
 		}
 		if p.atShortDecl() {

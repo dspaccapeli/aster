@@ -15,6 +15,8 @@ import "std/text"
 import "std/vec"
 
 struct Stock { items: vec.Vec<i32>, names: map.Map<str, i32> }
+struct loop { value: i32 }
+impl loop { fn show(self) { io.println(self.value) } }
 
 fn first(xs: Slice<i32>) -> i32 { return xs[0] }
 fn grow(inout x: i32) { x += 1 }
@@ -44,9 +46,13 @@ fn main() {
         let Option.Some(v) = xs.pop() else { break }
         io.print(v)
     }
+    io.println("")
+    loop { value: 11 }.show()
+    let result = Result<i32, str>.Ok(42)
+    match result { Result.Ok(value) => { io.println(value) }, _ => {} }
 }
 `)
-	if want := "2\n7\n0\n1 of 2\nbuilt\n01265"; code != 0 || out != want {
+	if want := "2\n7\n0\n1 of 2\nbuilt\n01265\n11\n42\n"; code != 0 || out != want {
 		t.Fatalf("exit code %d, output:\n%s\nwant:\n%s", code, out, want)
 	}
 }

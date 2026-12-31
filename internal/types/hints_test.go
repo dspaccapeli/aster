@@ -51,6 +51,17 @@ func TestOwnTypesGetNoHint(t *testing.T) {
 	}
 }
 
+func TestEmptyRustLoopHint(t *testing.T) {
+	fs, diags := checkWithBag("fn f() { loop {} }", nil)
+	if got := diags.Format(fs); !strings.Contains(got, "use `while true { ... }`") {
+		t.Errorf("expected a loop hint, got:\n%s", got)
+	}
+	fs, diags = checkWithBag("struct loop {}\nfn f() { loop {} }", nil)
+	if diags.HasErrors() {
+		t.Errorf("unexpected errors for an empty struct literal:\n%s", diags.Format(fs))
+	}
+}
+
 func TestMissingReturnPointsOutLastExpressions(t *testing.T) {
 	const note = "note: a block has no value of its own: if this is the result, write `return` before it"
 	for _, tc := range []struct {

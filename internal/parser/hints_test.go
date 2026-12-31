@@ -68,7 +68,10 @@ func TestRustAndGoSyntaxHints(t *testing.T) {
 		{"match as a value", "fn f() -> i32 {\n    return match x { 1 => 2, _ => 3 } + 1\n}", "`match` is a statement"},
 		{"if as an argument", "fn f() { g(if x { 1 } else { 2 }, 3) }", "`if` is a statement"},
 		{"if let", "fn f() {\n    if let Option.Some(v) = x { g(v) } else if y { h() } else { i() }\n}", "`let Option.Some(v) = x else { return }`"},
+		{"if let Ok", "fn f() { if let Ok(value) = x { g(value) } }", "`let Result.Ok(value) = x else { return }`"},
+		{"if let qualified", "fn f() { if let pkg.Event.Ready(value) = x { g(value) } }", "`match x { pkg.Event.Ready(value) => { ... }, _ => { ... } }`"},
 		{"while let", "fn f() {\n    while let Some(v) = xs.pop() { g(v) }\n}", "`while true { let Option.Some(v) = x else { break } ... }`"},
+		{"while let Err", "fn f() { while let Err(error) = x { g(error) } }", "`while true { let Result.Err(error) = x else { break } ... }`"},
 		{"for with a counter", "fn f() {\n    for i := 0; i < n; i++ {\n        g(i)\n    }\n}", "write `for i in 0..n { ... }`"},
 		{"for with range", "fn f() {\n    for i := range xs { g(i) }\n}", "write `for x in xs { ... }`"},
 		{"for with an index", "fn f() {\n    for i, x := range xs { g(i, x) }\n}", "`for i in 0..xs.len() { ... }`"},
@@ -115,6 +118,8 @@ func TestRustSyntaxIsReadAsWhatItStandsFor(t *testing.T) {
 func TestWordsOfOtherLanguagesAreOrdinaryNames(t *testing.T) {
 	mustParse(t, "fn use(loop: i32, range: i32) -> i32 {\n    let x = loop--range\n    for i in 0..range { use(loop, i) }\n    return loop - -x\n}")
 	mustParse(t, "fn f(mut: i32) -> i32 {\n    let y = mut & mut\n    var mut = y\n    mut = !mut\n    return g(mut, !(mut))\n}")
+	mustParse(t, "struct loop { value: i32 }\nfn f() { loop {\n    value: 1\n}.show() }")
+	mustParse(t, "struct loop {}\nfn f() { loop {}.show() }")
 }
 
 func TestRustPathsAndLifetimesAreReadAsWhatTheyStandFor(t *testing.T) {

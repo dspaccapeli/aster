@@ -1,8 +1,8 @@
 package parser
 
 import (
-	"fmt"
 	"slices"
+	"strings"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/lexer"
@@ -113,19 +113,7 @@ func (p *Parser) parseLetCondition(kw lexer.Token) ast.StmtID {
 		return ast.NoStmt
 	}
 	value := p.parseHeaderExpr()
-	hint := "`match x { %s => { ... }, _ => {} }`, or `let %s = x else { return }` to go on with what it holds"
-	if kw.Kind == lexer.KwWhile {
-		hint = "`while true { let %s = x else { break } ... }`"
-	}
-	name := "Option.Some(v)"
-	if pat.Kind == ast.PatVariant && pat.Binding == "" {
-		name = "Option.None"
-	}
-	args := []any{name, name}
-	if kw.Kind == lexer.KwWhile {
-		args = args[:1]
-	}
-	p.diags.Add(kw.Span.To(let.Span), "Aster has no `%s let`: write %s", kw.Text, fmt.Sprintf(hint, args...))
+	p.diags.Add(kw.Span.To(let.Span), "Aster has no `%s let`: %s", kw.Text, letConditionHint(kw.Kind, pat))
 	if value == ast.NoExpr {
 		return ast.NoStmt
 	}
@@ -153,6 +141,41 @@ func (p *Parser) parseLetCondition(kw lexer.Token) ast.StmtID {
 	})
 }
 
+func letConditionHint(kind lexer.Kind, pat ast.Pattern) string {
+	pattern := "<pattern>"
+	letElse := false
+	if pat.Kind == ast.PatVariant {
+		enum := strings.Join(pat.Qualifier, ".")
+		if enum == "" {
+			switch pat.Name {
+			case "Some", "None":
+				enum = "Option"
+			case "Ok", "Err":
+				enum = "Result"
+			}
+		}
+		pattern = pat.Name
+		if enum != "" {
+			pattern = enum + "." + pattern
+		}
+		if pat.Binding != "" {
+			pattern += "(" + pat.Binding + ")"
+		}
+		letElse = pat.Binding != "" || enum == "Option" || enum == "Result"
+	}
+	if kind == lexer.KwWhile {
+		if letElse {
+			return "write `while true { let " + pattern + " = x else { break } ... }`"
+		}
+		return "write `while true { match x { " + pattern + " => { ... }, _ => { break } } }`"
+	}
+	hint := "write `match x { " + pattern + " => { ... }, _ => { ... } }`"
+	if letElse {
+		hint += ", or `let " + pattern + " = x else { return }` to go on with what it holds"
+	}
+	return hint
+}
+
 // skipGoFor reports a loop of Go, whose `for` was just parsed, moves past it, and says whether there was one.
 func (p *Parser) skipGoFor(kw lexer.Token) bool {
 	hint := ""
@@ -174,6 +197,19 @@ func (p *Parser) skipGoFor(kw lexer.Token) bool {
 
 func isRange(t lexer.Token) bool {
 	return t.Kind == lexer.Ident && t.Text == "range"
+}
+
+// atRustLoop leaves field initializers and empty literals to the Aster expression parser.
+func (p *Parser) atRustLoop() bool {
+	if !p.atWord("loop", lexer.LBrace) {
+		return false
+	}
+	i := 2
+	for p.peek(i).Kind == lexer.Semi {
+		i++
+	}
+	return p.peek(i).Kind != lexer.RBrace &&
+		!(p.peek(i).Kind == lexer.Ident && p.peek(i+1).Kind == lexer.Colon && p.peek(i+2).Kind != lexer.Colon)
 }
 
 // parseLoop reports the `loop { ... }` of Rust and parses it as `while true { ... }`.
