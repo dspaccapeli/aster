@@ -16,11 +16,45 @@ import (
 // with its captures, as the mode of self does for a method: read them, change them, or use them up.
 
 type lambdaCtx struct {
-	base     int // scopes[:base] are outside this closure
-	info     *LambdaInfo
-	byName   map[string]*Capture
-	missing  []*Capture // what the body uses without listing it, taken as borrowed so that the rest can be checked
-	returned *Type      // with an inferred return type: what the first `return` gave
+	base    int // scopes[:base] are outside this closure
+	info    *LambdaInfo
+	byName  map[string]*Capture
+	missing []*Capture // what the body uses without listing it, taken as borrowed so that the rest can be checked
+
+	// With an inferred return type:
+	returned *Type      // what the first `return` gave
+	failed   bool       // a value it returns has an error, which has been reported
+	hint     *enumHint  // what is known of the type before that
+	value    ast.ExprID // the returned expression being checked
+	tries    []tryUse   // the uses of `?`, to check once the type is known
+}
+
+// tryUse is a `?` on a value of type operand.
+type tryUse struct {
+	operand *Type
+	span    diag.Span
+}
+
+// returnHint is what is known of the type that expression eid must have, if eid is what a closure with an inferred return
+// type returns.
+func (c *Checker) returnHint(eid ast.ExprID) *enumHint {
+	if len(c.lambdas) == 0 || !c.curFn.InferReturn {
+		return nil
+	}
+	if ctx := c.lambdas[len(c.lambdas)-1]; ctx.value == eid {
+		return ctx.hint
+	}
+	return nil
+}
+
+// checkReturned checks x, a value returned by a closure whose return type is inferred.
+func (c *Checker) checkReturned(ctx *lambdaCtx, x ast.ExprID) *Type {
+	saved := ctx.value
+	ctx.value = x
+	t := c.checkExpr(x, ctx.returned)
+	ctx.value = saved
+	ctx.failed = ctx.failed || t == Invalid
+	return t
 }
 
 func (c *Checker) resolveLocal(name string) (localVar, int, bool) {
@@ -165,6 +199,8 @@ func (c *Checker) checkCapture(lc ast.LambdaCapture, t, as *Type) bool {
 		c.diags.Add(lc.Span, "a closure cannot own %q: it is only lent to this function, for the call", lc.Name).WithCode(diag.BorrowEscapes)
 	case owner && !lc.Sink:
 		c.diags.Add(lc.Span, "`[%s]` only borrows %q, but this closure is kept as %s and must own what it captures: write `[sink %s]`", lc.Name, lc.Name, as, lc.Name).WithCode(diag.BorrowEscapes)
+	case lc.Sink && t.Linear && !as.Linear:
+		c.diags.Add(lc.Span, "a closure of type %s may never be called, and would then drop %q: %s, so only an `@linear sink fn` can take it", as, lc.Name, WhyLinear(t)).WithCode(diag.NotConsumed)
 	default:
 		return true
 	}
@@ -205,6 +241,7 @@ func (c *Checker) missingCaptures(e ast.Expr, expected *Type, ctx *lambdaCtx) {
 func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bool {
 	info, ret := ctx.info, expected.FnReturn
 	inferRet := ret == nil
+	ctx.value, ctx.hint = ast.NoExpr, expected.returnHint
 	c.lambdas = append(c.lambdas, ctx)
 	savedFn, savedLoop, savedUnsafe := c.curFn, c.loopDepth, c.unsafeDepth
 	c.curFn = &FnSig{Name: "<closure>", Params: expected.FnParams, Return: ret, InferReturn: inferRet}
@@ -259,7 +296,7 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 			c.missingReturn(e.Span, e.Body, "closure returns %s", ret)
 		}
 	} else if inferRet {
-		ret = c.checkExpr(e.RHS, nil)
+		ret = c.checkReturned(ctx, e.RHS)
 	} else {
 		bt := c.checkExpr(e.RHS, ret)
 		if ret == Unit {
@@ -270,6 +307,13 @@ func (c *Checker) checkLambdaBody(e ast.Expr, expected *Type, ctx *lambdaCtx) bo
 		}
 	}
 	if inferRet {
+		if !ctx.failed {
+			for _, try := range ctx.tries {
+				if !c.checkTryReturn(try.operand, ret, try.span) {
+					return false
+				}
+			}
+		}
 		if ret == Invalid || !c.checkNoEscape(ret, ctx.base, e.Span) {
 			return false
 		}
@@ -286,12 +330,12 @@ func (c *Checker) namedFn(eid ast.ExprID, e ast.Expr, sig *FnSig, expected *Type
 		c.diags.Add(e.Span, "unsafe function %q cannot be used as a value: call it from a function or closure that says why that is safe", e.Text)
 		return Invalid
 	}
-	own := c.checked.InternFn(KindFnOwned, ast.ModeLet, false, sig.Params, sig.Return)
+	own := c.checked.InternFn(KindFnOwned, Calling{}, sig.Params, sig.Return)
 	if expected == nil || !expected.isCallable() && expected.Kind != KindCFn {
 		c.checked.NamedCallables[eid] = sig
 		return own
 	}
-	if c.checked.InternFn(KindFnOwned, ast.ModeLet, false, expected.FnParams, expected.FnReturn) != own {
+	if c.checked.InternFn(KindFnOwned, Calling{}, expected.FnParams, expected.FnReturn) != own {
 		c.diags.Add(e.Span, "function %q is %s, but %s is expected", e.Text, own, expected).WithCode(diag.TypeMismatch)
 		return Invalid
 	}
@@ -343,7 +387,7 @@ func (c *Checker) lend(a ast.ExprID, i int, callMode ast.ParamMode, got, pt *Typ
 	} else if callMode == ast.ModeSink {
 		c.diags.Add(arg.Span, "argument %d to %q is only lent for the call: write it without 'sink'", i+1, fnName).WithCode(diag.ArgumentMode)
 	}
-	return c.checked.InternFn(KindFnLent, pt.Invoke, pt.Sendable, got.FnParams, got.FnReturn)
+	return c.checked.InternFn(KindFnLent, pt.Calling(), got.FnParams, got.FnReturn)
 }
 
 func (cp *Capture) noteWrite(span diag.Span) {
@@ -409,11 +453,11 @@ func (c *Checker) noteFieldChain(eid ast.ExprID) {
 // inferReturn checks a `return` in a closure whose return type comes from its body: the first `return` decides it, and
 // the others must agree.
 func (c *Checker) inferReturn(s ast.Stmt) {
+	ctx := c.lambdas[len(c.lambdas)-1]
 	got := Unit
 	if s.Expr != ast.NoExpr {
-		got = c.checkExpr(s.Expr, nil)
+		got = c.checkReturned(ctx, s.Expr)
 	}
-	ctx := c.lambdas[len(c.lambdas)-1]
 	switch {
 	case got == Invalid:
 	case ctx.returned == nil:

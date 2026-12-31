@@ -259,7 +259,7 @@ func (c *Checker) checkAttrs(d ast.Decl) {
 			c.diags.Add(attr.Span, "@same_thread goes on a function that gives something to C")
 		case attr.Name != "because" && attr.Name != "same_thread" && d.Kind == ast.DeclImpl:
 			c.diags.Add(attr.Span, "unsupported attribute @%s on an impl", attr.Name)
-		case d.Kind == ast.DeclTrait, attr.Name != "copy" && (d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum):
+		case d.Kind == ast.DeclTrait, attr.Name != "copy" && attr.Name != "linear" && (d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum):
 			c.diags.Add(attr.Span, "unsupported attribute @%s on %q", attr.Name, d.Name)
 		}
 	}
@@ -289,17 +289,17 @@ func (c *Checker) weakened(got, want *Type) *Type {
 	if got == nil || want == nil || !got.weakensTo(want) {
 		return got
 	}
-	if c.checked.InternFn(got.Kind, want.Invoke, want.Sendable, got.FnParams, got.FnReturn) == want {
+	if c.checked.InternFn(got.Kind, want.Calling(), got.FnParams, got.FnReturn) == want {
 		return want
 	}
 	return got
 }
 
 // weakensTo reports whether a callable like t can be kept as one like want, whatever their parameters: an @sendable one
-// as one that is not, and an owned one as one whose holder may call it less freely, from fn to inout fn to sink fn. One
+// as one that is not, one that need not be called as an @linear one, and an owned one as one whose holder may call it less freely, from fn to inout fn to sink fn. One
 // that is lent as an inout fn goes through lend.
 func (t *Type) weakensTo(want *Type) bool {
-	if !t.isCallable() || t.Kind != want.Kind || want.Sendable && !t.Sendable {
+	if !t.isCallable() || t.Kind != want.Kind || want.Sendable && !t.Sendable || t.Linear && !want.Linear {
 		return false
 	}
 	return t.Invoke == want.Invoke ||

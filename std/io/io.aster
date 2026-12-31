@@ -45,21 +45,21 @@ pub fn read_line() -> Option<str> {
 //
 // Anything that implements core.Display prints: text, numbers, bool, Option, Result, and structs and enums.
 
-pub fn print<T: core.Display>(v: T) {
+pub fn print<@linear T: core.Display>(v: T) {
     write(1, v, false)
 }
 
-pub fn println<T: core.Display>(v: T) {
+pub fn println<@linear T: core.Display>(v: T) {
     write(1, v, true)
 }
 
 // --- stderr ---
 
-pub fn eprint<T: core.Display>(v: T) {
+pub fn eprint<@linear T: core.Display>(v: T) {
     write(2, v, false)
 }
 
-pub fn eprintln<T: core.Display>(v: T) {
+pub fn eprintln<@linear T: core.Display>(v: T) {
     write(2, v, true)
 }
 
@@ -68,7 +68,7 @@ pub fn flush() {
 }
 
 // One write for the whole text, the line ending included.
-fn write<T: core.Display>(fd: i32, v: T, nl: bool) {
+fn write<@linear T: core.Display>(fd: i32, v: T, nl: bool) {
     var b = core.Builder.new()
     b.push(v)
     if nl {
@@ -129,7 +129,7 @@ impl Writer for core.Builder {
 }
 
 // Writes the entire slice to w, looping on short writes.
-pub fn write_all<W: Writer>(inout w: W, buf: Slice<u8>) -> Result<usize, Error> {
+pub fn write_all<@linear W: Writer>(inout w: W, buf: Slice<u8>) -> Result<usize, Error> {
     var off: usize = 0
     while off < buf.len() {
         let n = w.write_buf(buf[off..buf.len()])?
@@ -142,7 +142,7 @@ pub fn write_all<W: Writer>(inout w: W, buf: Slice<u8>) -> Result<usize, Error> 
 }
 
 // Copies all bytes from r to w until EOF (read_buf returns 0), returning total bytes copied.
-pub fn copy<R: Reader, W: Writer>(inout r: R, inout w: W) -> Result<usize, Error> {
+pub fn copy<@linear R: Reader, @linear W: Writer>(inout r: R, inout w: W) -> Result<usize, Error> {
     let chunk_size: usize = 8192
     unsafe {
         let buf = Ptr<u8>.alloc(chunk_size)
@@ -152,7 +152,7 @@ pub fn copy<R: Reader, W: Writer>(inout r: R, inout w: W) -> Result<usize, Error
     }
 }
 
-fn copy_through<R: Reader, W: Writer>(inout r: R, inout w: W, inout buf: Slice<u8>) -> Result<usize, Error> {
+fn copy_through<@linear R: Reader, @linear W: Writer>(inout r: R, inout w: W, inout buf: Slice<u8>) -> Result<usize, Error> {
     var total: usize = 0
     while true {
         let n = r.read_buf(inout buf)?

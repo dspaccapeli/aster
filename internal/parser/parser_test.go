@@ -670,3 +670,49 @@ func TestBorrowStartsNoType(t *testing.T) {
 		}
 	}
 }
+
+func TestUnpack(t *testing.T) {
+	file := mustParse(t, `fn f() {
+    let P { a, b: _ } = sink p
+    let lib.P {
+        a: x
+    } = make()
+    let [m, _, n] = arr
+}`)
+	stmts := file.Stmts[file.Decls[file.Top[0]].Body].Stmts
+	names := func(u *ast.Unpack) string {
+		var parts []string
+		for _, p := range u.Parts {
+			parts = append(parts, p.Field+":"+p.Name)
+		}
+		return strings.Join(append(append([]string(nil), u.Qualifier...), u.Name), ".") + " " + strings.Join(parts, " ")
+	}
+	for i, want := range []struct {
+		names       string
+		array, sink bool
+	}{{"P a:a b:_", false, true}, {"lib.P a:x", false, false}, {" :m :_ :n", true, false}} {
+		s := file.Stmts[stmts[i]]
+		if s.Kind != ast.StmtUnpack || names(s.Unpack) != want.names || s.Unpack.Array != want.array || s.Sink != want.sink {
+			t.Errorf("statement %d parsed as %+v, %+v", i, s, s.Unpack)
+		}
+	}
+	mustFail(t, "fn f() { let P { a: 1 } = p }", "expected identifier")
+	mustFail(t, "fn f() { let P { a } }", "expected =")
+	mustFail(t, "fn f() { let [a, b = p }", "expected ]")
+}
+
+func TestLinearSyntax(t *testing.T) {
+	file := mustParse(t, "@linear struct A<@linear T, U> {}\nfn f(g: @linear @sendable sink fn(), h: sink fn()) {}")
+	a := file.Decls[file.Top[0]]
+	if len(a.Attrs) != 1 || a.Attrs[0].Name != "linear" || !a.TypeParams[0].Linear || a.TypeParams[1].Linear {
+		t.Fatalf("@linear parsed as %+v", a)
+	}
+	params := file.Decls[file.Top[1]].Params
+	if g, h := file.Types[params[0].Type], file.Types[params[1].Type]; !g.Linear || !g.Sendable || h.Linear {
+		t.Fatalf("closure types parsed as %+v and %+v", g, h)
+	}
+	mustFail(t, "fn f(x: @linear i32) {}", "@linear only applies to sink fn")
+	mustFail(t, "fn f(x: @linear inout fn()) {}", "only a sink fn can be @linear")
+	mustFail(t, "fn f(x: @once sink fn()) {}", "unknown attribute @once on a type")
+	mustFail(t, "fn f<@copy T>() {}", "unknown attribute @copy on a type parameter")
+}

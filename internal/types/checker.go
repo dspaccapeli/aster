@@ -103,6 +103,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 		implsOf:          make(map[*Type][]*TraitImpl),
 		ExprTypes:        make([]*Type, len(file.Exprs)),
 		StmtTypes:        make([]*Type, len(file.Stmts)),
+		UnpackTypes:      make(map[ast.StmtID][]*Type),
 		VariantExprs:     make(map[ast.ExprID]VariantRef),
 		BuiltinMethods:   make(map[ast.ExprID]string),
 		MethodCalls:      make(map[ast.ExprID]*FnSig),
@@ -229,7 +230,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	for _, did := range file.Top {
 		d := file.Decls[did]
 		if d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
-			c.validateCopyAttr(d)
+			c.validateDeclAttrs(did, d)
 		}
 	}
 	c.boundsReady = true

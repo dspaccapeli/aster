@@ -519,6 +519,17 @@ func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 			if p.skipLifetime() {
 				continue
 			}
+			start := p.cur().Span
+			linear := false
+			if p.accept(lexer.At) {
+				attr, ok := p.expect(lexer.Ident)
+				if !ok {
+					return nil, false
+				}
+				if linear = attr.Text == "linear"; !linear {
+					p.diags.Add(start.To(attr.Span), "unknown attribute @%s on a type parameter; only @linear may come before one", attr.Text)
+				}
+			}
 			tpTok, ok := p.expect(lexer.Ident)
 			if !ok {
 				return nil, false
@@ -544,10 +555,11 @@ func (p *Parser) parseTypeParams() ([]ast.TypeParam, bool) {
 				end = e
 			}
 			tparams = append(tparams, ast.TypeParam{
-				Name:  tpTok.Text,
-				Bound: bound,
-				More:  more,
-				Span:  diag.Span{File: tpTok.Span.File, Start: tpTok.Span.Start, End: end},
+				Name:   tpTok.Text,
+				Linear: linear,
+				Bound:  bound,
+				More:   more,
+				Span:   diag.Span{File: start.File, Start: start.Start, End: end},
 			})
 			if !p.accept(lexer.Comma) {
 				break

@@ -326,7 +326,7 @@ impl Gen {
         return self.bits() % n
     }
 
-    fn show<T: core.Display>(inout self, name: str, v: T) {
+    fn show<@linear T: core.Display>(inout self, name: str, v: T) {
         if self.mode != SHOW { return }
         self.shown += 1
         if self.shown > MAX_SHOWN + 1 { return }

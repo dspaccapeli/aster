@@ -84,6 +84,7 @@ Every result has `ok` and `diagnostics`. Diagnostics are sorted by file, line, c
 | `not-sendable` | A value cannot go to another thread |
 | `use-after-move` | A value is used after it was given away |
 | `conditional-move` | A value is given away on some paths only |
+| `not-consumed` | A value of a `@linear` type is dropped, or could be |
 | `move-out-of-borrow` | A value is given away that is only lent |
 | `aliasing` | A value is changed while something else in the same call, statement, loop or `match` uses it |
 | `borrow-escapes` | A slice or a lent callable is kept for longer than the call it is lent for |

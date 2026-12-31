@@ -7,6 +7,9 @@
 //         return 0
 //     })
 //     _ = tx.send(sink job)
+//
+// A channel can carry values of a @linear type. Its handles are @linear then: a receiver ends with drain_with, which
+// takes what is still queued, and a sender with close.
 
 extern "C" fn aster_chan_new(cap: usize) -> Ptr<unit>
 extern "C" fn aster_chan_add(raw: Ptr<unit>, sender: bool)
@@ -19,20 +22,20 @@ extern "C" fn aster_chan_wait(raw: Ptr<unit>, for_room: bool)
 extern "C" fn aster_chan_free(raw: Ptr<unit>)
 
 // The receiving end of a channel. Several receivers, made with clone(), share the values: each goes to one of them.
-pub struct Receiver<T> {
+pub struct Receiver<@linear T> {
     raw: Ptr<unit>, // the ring's positions and stamps, the waiters and the counts (chan.c)
     buf: Ptr<T>, // the queued values
 }
 
 // The sending end. The stream ends, after the values already sent, once the channel has had a sender and every one
 // of them is gone.
-pub struct Sender<T> {
+pub struct Sender<@linear T> {
     raw: Ptr<unit>,
     buf: Ptr<T>,
 }
 
 // What the last handle of a channel does: drop the values nobody received, and free the buffer and the block.
-unsafe fn free_channel<T>(raw: Ptr<unit>, buf: Ptr<T>) {
+unsafe fn free_channel<@linear T>(raw: Ptr<unit>, buf: Ptr<T>) {
     while true {
         let i = aster_chan_try_recv(raw)
         if i < 0 {
@@ -46,10 +49,10 @@ unsafe fn free_channel<T>(raw: Ptr<unit>, buf: Ptr<T>) {
 }
 
 @because("a value is moved into a slot that one sender claimed, and out by one receiver; chan.c orders the two")
-unsafe impl<T> Sendable for Receiver<T> {}
+unsafe impl<@linear T> Sendable for Receiver<T> {}
 
 @because("a value is moved into a slot that one sender claimed, and out by one receiver; chan.c orders the two")
-unsafe impl<T> Sendable for Sender<T> {}
+unsafe impl<@linear T> Sendable for Sender<T> {}
 
 impl<T> Drop for Receiver<T> {
     fn drop(inout self) {
@@ -71,7 +74,7 @@ impl<T> Drop for Sender<T> {
     }
 }
 
-impl<T> Clone for Receiver<T> {
+impl<@linear T> Clone for Receiver<T> {
     fn clone(self) -> Receiver<T> {
         unsafe {
             aster_chan_add(self.raw, false)
@@ -80,7 +83,7 @@ impl<T> Clone for Receiver<T> {
     }
 }
 
-impl<T> Clone for Sender<T> {
+impl<@linear T> Clone for Sender<T> {
     fn clone(self) -> Sender<T> {
         unsafe {
             aster_chan_add(self.raw, true)
@@ -89,7 +92,7 @@ impl<T> Clone for Sender<T> {
     }
 }
 
-impl<T: Sendable> Receiver<T> {
+impl<@linear T: Sendable> Receiver<T> {
     // A channel that holds up to capacity values that were sent and not yet received.
     pub fn new(capacity: usize) -> Receiver<T> {
         if capacity == 0 {
@@ -99,7 +102,7 @@ impl<T: Sendable> Receiver<T> {
     }
 }
 
-impl<T> Receiver<T> {
+impl<@linear T> Receiver<T> {
     // A sender for this channel.
     pub fn sender(self) -> Sender<T> {
         unsafe {
@@ -136,9 +139,21 @@ impl<T> Receiver<T> {
             }
         }
     }
+
+    // As `each`, and then gives up this receiver. Once the stream has ended nothing is queued anymore, so this is how a
+    // receiver of a @linear type ends.
+    pub fn drain_with(sink self, f: inout fn(sink T)) {
+        self.each(inout f)
+        unsafe {
+            let Receiver { raw, buf } = sink self
+            if aster_chan_remove(raw, false) {
+                free_channel(raw, buf)
+            }
+        }
+    }
 }
 
-impl<T> Sender<T> {
+impl<@linear T> Sender<T> {
     // Queues v, waiting while the channel is full. Returns None once v is queued, or Some(v), giving it back, if no
     // receiver is left to take it.
     pub fn send(self, sink v: T) -> Option<T> {
@@ -154,6 +169,17 @@ impl<T> Sender<T> {
             self.buf.add(i as usize).write(sink v)
             aster_chan_sent(self.raw, i as usize)
             return Option.None
+        }
+    }
+
+    // Gives up this sender. The stream ends with the last one. A sender of a @linear type ends this way; any other also
+    // when it is dropped.
+    pub fn close(sink self) {
+        unsafe {
+            let Sender { raw, buf } = sink self
+            if aster_chan_remove(raw, true) {
+                free_channel(raw, buf)
+            }
         }
     }
 }

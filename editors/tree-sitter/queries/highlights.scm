@@ -136,6 +136,17 @@
 (variant_pattern
   binding: (identifier) @variable)
 
+(struct_pattern
+  package: (identifier) @module)
+(struct_pattern
+  name: (identifier) @type)
+(field_pattern
+  field: (identifier) @property)
+(field_pattern
+  binding: (identifier) @variable)
+(array_pattern
+  binding: (identifier) @variable)
+
 ; Operators
 [
   "+"

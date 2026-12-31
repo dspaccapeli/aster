@@ -326,7 +326,7 @@ func (s *Server) handleReferences(msg rpcMessage) {
 		_ = s.sendResult(msg.ID, []Location{})
 		return
 	}
-	locs, _ := computeReferences(doc.analysis, doc.path, params.Position, params.Context.IncludeDeclaration, s.overlays(), s.depCache)
+	locs := referenceLocations(doc.analysis, doc.path, params.Position, params.Context.IncludeDeclaration, s.overlays(), s.depCache)
 	if locs == nil {
 		locs = []Location{}
 	}

@@ -76,6 +76,7 @@ type GenericUse struct {
 type TemplateIface struct {
 	Name   string         `json:"name"`
 	IsCopy bool           `json:"is_copy,omitempty"`
+	Linear bool           `json:"linear,omitempty"`
 	Source []diag.Excerpt `json:"source"`
 	// Inferred are the structural traits it has without an impl block in Source, and Lacks says why it does not have
 	// the others, by trait. Importers take both as they are.
@@ -106,6 +107,7 @@ type StructIface struct {
 	HasDrop     bool              `json:"has_drop,omitempty"`    // it has a Drop of its own
 	DropsParts  bool              `json:"drops_parts,omitempty"` // something it holds needs to be dropped
 	NotSendable string            `json:"not_sendable,omitempty"`
+	Linear      bool              `json:"linear,omitempty"`
 	Lacks       map[string]string `json:"lacks,omitempty"` // the structural traits it does not have, and why
 	Fields      []FieldIface      `json:"fields,omitempty"`
 	Methods     []FnIface         `json:"methods,omitempty"`
@@ -125,6 +127,7 @@ type EnumIface struct {
 	HasDrop     bool              `json:"has_drop,omitempty"`    // it has a Drop of its own
 	DropsParts  bool              `json:"drops_parts,omitempty"` // a payload needs to be dropped
 	NotSendable string            `json:"not_sendable,omitempty"`
+	Linear      bool              `json:"linear,omitempty"`
 	Lacks       map[string]string `json:"lacks,omitempty"` // the structural traits it does not have, and why
 	Variants    []VariantIface    `json:"variants,omitempty"`
 	Methods     []FnIface         `json:"methods,omitempty"`
@@ -134,9 +137,10 @@ type EnumIface struct {
 }
 
 type TypeParamIface struct {
-	Name  string   `json:"name"`
-	Bound string   `json:"bound,omitempty"`
-	More  []string `json:"more,omitempty"` // further bounds
+	Name   string   `json:"name"`
+	Linear bool     `json:"linear,omitempty"`
+	Bound  string   `json:"bound,omitempty"`
+	More   []string `json:"more,omitempty"` // further bounds
 }
 
 type ParamIface struct {

@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -505,5 +506,99 @@ func TestDocumentFormatting(t *testing.T) {
 	want := "fn main() {\n    let x = 1 + 2\n}\n"
 	if edits[0].NewText != want {
 		t.Fatalf("formatted text mismatch:\n--- got ---\n%s--- want ---\n%s", edits[0].NewText, want)
+	}
+}
+
+// `x` in `let Point { x, y: h } = p` is the field and declares a variable.
+func TestUnpackNavigation(t *testing.T) {
+	c := startTestServer(t)
+	defer c.shutdownAndExit()
+	c.initialize()
+
+	uri := pathToURI(filepath.Join(t.TempDir(), "main.aster"))
+	src := strings.Join([]string{
+		"struct Point { x: i32, y: i32 }",
+		"fn f(sink p: Point) -> i32 {",
+		"    let Point { x, y: h } = sink p",
+		"    return x + h",
+		"}",
+	}, "\n") + "\n"
+	c.sendNotification("textDocument/didOpen", DidOpenTextDocumentParams{
+		TextDocument: TextDocumentItem{URI: uri, LanguageID: "aster", Version: 1, Text: src},
+	})
+	if d := c.readDiagnostics(); len(d.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", d.Diagnostics)
+	}
+	request := func(method string, params, result any) {
+		t.Helper()
+		c.sendRequest(method, params)
+		_, _, raw, rpcErr := c.readResponse()
+		if rpcErr != nil {
+			t.Fatalf("%s: %+v", method, rpcErr)
+		}
+		if err := json.Unmarshal(raw, result); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	doc := TextDocumentIdentifier{URI: uri}
+	at := func(line, char int) TextDocumentPositionParams {
+		return TextDocumentPositionParams{TextDocument: doc, Position: Position{Line: line, Character: char}}
+	}
+
+	for _, tc := range []struct {
+		name string
+		at   TextDocumentPositionParams
+		want string
+	}{
+		{"a field's own name", at(2, 16), "let x: i32"},
+		{"another name", at(2, 22), "let h: i32"},
+	} {
+		var hover Hover
+		request("textDocument/hover", tc.at, &hover)
+		if !strings.Contains(hover.Contents.Value, tc.want) {
+			t.Errorf("hover over %s: %+v, want %q", tc.name, hover, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		at   TextDocumentPositionParams
+		want Position
+	}{
+		{"x", at(3, 11), Position{Line: 2, Character: 16}},
+		{"h", at(3, 15), Position{Line: 2, Character: 22}},
+		{"the field y", at(2, 19), Position{Line: 0, Character: 23}},
+		{"Point", at(2, 9), Position{Line: 0, Character: 7}},
+	} {
+		var loc Location
+		request("textDocument/definition", tc.at, &loc)
+		if loc.Range.Start != tc.want {
+			t.Errorf("definition of %s at %+v, want %+v", tc.name, loc.Range.Start, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		at   TextDocumentPositionParams
+		want []string
+	}{
+		{"the variable", at(3, 11), []string{"2:16 x: z", "3:11 z"}},
+		{"the field", at(0, 15), []string{"0:15 z", "2:16 z: x"}},
+		{"another name", at(3, 15), []string{"2:22 z", "3:15 z"}},
+	} {
+		var edit WorkspaceEdit
+		request("textDocument/rename", RenameParams{TextDocument: doc, Position: tc.at.Position, NewName: "z"}, &edit)
+		var got []string
+		for _, e := range edit.Changes[uri] {
+			got = append(got, fmt.Sprintf("%d:%d %s", e.Range.Start.Line, e.Range.Start.Character, e.NewText))
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("renaming %s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	var items []CompletionItem
+	request("textDocument/completion", CompletionParams{TextDocument: doc, Position: Position{Line: 3, Character: 11}}, &items)
+	for _, want := range []string{"x", "h"} {
+		if !slices.ContainsFunc(items, func(it CompletionItem) bool { return it.Label == want && it.Detail == "i32" }) {
+			t.Errorf("completion has no %q", want)
+		}
 	}
 }

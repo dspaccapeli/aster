@@ -68,7 +68,12 @@ func (c *checker) holdsScope(check func()) {
 func (c *checker) fullExpr(sid ast.StmtID, check func()) {
 	mark := c.tempMark()
 	c.holdsScope(check)
-	if ops := c.takeTemps(mark); len(ops) > 0 && sid != ast.NoStmt {
+	if sid == ast.NoStmt { // the exit has dropped them
+		top := c.scopes[len(c.scopes)-1]
+		top.slots = top.slots[:mark]
+		return
+	}
+	if ops := c.takeTemps(mark); len(ops) > 0 {
 		c.plan.TempDrops[sid] = ops
 	}
 }
@@ -115,6 +120,7 @@ func (c *checker) noteWrite(slot *varSlot, path accessPath, owner ast.ExprID, ve
 		return
 	}
 	c.checkHolds(slot, path, owner, verb, span)
+	slot.settled = false
 	c.writes = append(c.writes, write{slot: slot, path: path})
 }
 
@@ -123,9 +129,10 @@ func (c *checker) noteWrite(slot *varSlot, path accessPath, owner ast.ExprID, ve
 func (c *checker) checkTry(eid ast.ExprID, e ast.Expr, asValue bool) {
 	opT := c.checked.ExprTypes[e.LHS]
 	slot, path := c.holdPath(e.LHS)
+	leave := exit{exitTry, e.Span}
 	if opT == nil || opT.IsCopy {
 		c.checkRead(e.LHS)
-		c.plan.TryDrops[eid] = c.collectDropsFrom(c.fnBase)
+		c.plan.TryDrops[eid] = c.collectDropsFrom(c.fnBase, leave)
 		return
 	}
 
@@ -145,10 +152,15 @@ func (c *checker) checkTry(eid ast.ExprID, e ast.Expr, asValue bool) {
 		c.moveOwner = eid
 		c.checkValueUse(e.LHS)
 		c.moveOwner = saved
-		c.plan.TryDrops[eid] = c.collectDropsFrom(c.fnBase)
+		c.plan.TryDrops[eid] = c.collectDropsFrom(c.fnBase, leave)
 	} else {
 		c.checkRead(e.LHS)
-		c.plan.TryDrops[eid] = c.tryExitDrops(e, slot)
+		c.plan.TryDrops[eid] = c.tryExitDrops(e, slot, leave)
+		if payload != nil && !payload.Linear {
+			if sl := c.trySlot(e.LHS); sl != nil {
+				sl.settled = true // from here on it is a Some or an Ok
+			}
+		}
 	}
 	if slot != nil && payload != nil && !payload.IsCopy {
 		c.holds = append(c.holds, hold{kind: holdTry, slot: slot, path: path, owner: eid})
@@ -157,13 +169,15 @@ func (c *checker) checkTry(eid ast.ExprID, e ast.Expr, asValue bool) {
 
 // tryExitDrops returns the drops for the early return of a `?` that borrows its operand. On that path a
 // Result's error leaves with the return, so a variable operand counts as moved there and only there.
-func (c *checker) tryExitDrops(e ast.Expr, slot *varSlot) []DropOp {
+func (c *checker) tryExitDrops(e ast.Expr, slot *varSlot, leave exit) []DropOp {
 	opT := c.checked.ExprTypes[e.LHS]
-	if !opT.IsResult || opT.ErrType.IsCopy {
-		return c.collectDropsFrom(c.fnBase)
-	}
-	if slot == nil && !opT.ErrType.NeedsDrop() {
-		return c.collectDropsFrom(c.fnBase) // out of a temporary that has nothing to drop
+	if !opT.IsResult || opT.ErrType.IsCopy || slot == nil && !opT.ErrType.NeedsDrop() && !opT.ErrType.Linear {
+		// What it holds on that path, None or an error to copy or without a drop, need not be used up.
+		if sl := c.trySlot(e.LHS); sl != nil {
+			defer func(settled bool) { sl.settled = settled }(sl.settled)
+			sl.settled = true
+		}
+		return c.collectDropsFrom(c.fnBase, leave)
 	}
 	base, sIdx := c.tryBaseSlot(e.LHS)
 	if base == nil || !base.owned || sIdx < c.fnBase {
@@ -176,7 +190,7 @@ func (c *checker) tryExitDrops(e ast.Expr, slot *varSlot) []DropOp {
 	}
 	saved := base.moved
 	base.moved = true
-	ops := c.collectDropsFrom(c.fnBase)
+	ops := c.collectDropsFrom(c.fnBase, leave)
 	base.moved = saved
 	return ops
 }

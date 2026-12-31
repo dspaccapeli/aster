@@ -11,6 +11,9 @@
 // Every type here is a handle: clone() gives another handle to the same mutex, value or channel, and what they share
 // is freed with the last one. Handles move to other threads or tasks with `sink`, like any value. The value in a Mutex
 // is reached only inside lock's closure, which cannot keep it.
+//
+// A Mutex or a Shared holds no value of a @linear type: which handle is the last one shows only when the program runs, so
+// nothing could say who has to use the value up. A channel passes such a value on to one owner.
 
 extern "C" fn aster_handle_retain(raw: Ptr<unit>)
 extern "C" fn aster_handle_release(raw: Ptr<unit>) -> bool
@@ -85,7 +88,7 @@ impl<T: Sendable> Mutex<T> {
 impl<T> Mutex<T> {
     // Runs f with the lock held and gives back its result. Other threads wait meanwhile. Locking the same mutex again
     // inside f panics.
-    pub fn lock<R>(self, f: inout fn(inout T) -> R) -> R {
+    pub fn lock<@linear R>(self, f: inout fn(inout T) -> R) -> R {
         unsafe { aster_mutex_lock(self.raw) }
         var s = Slot<T> { p: self.value }
         let r = f(inout s.value())
@@ -134,7 +137,7 @@ impl<T: Sendable> Shared<T> {
 
 impl<T> Shared<T> {
     // Runs f with the value and gives back its result.
-    pub fn read<R>(self, f: inout fn(T) -> R) -> R {
+    pub fn read<@linear R>(self, f: inout fn(T) -> R) -> R {
         let s = Slot<T> { p: self.value }
         return f(s.value())
     }

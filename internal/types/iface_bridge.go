@@ -123,6 +123,8 @@ func (l *ifaceLoader) registerExports(iface *pkg.Interface) {
 			DropsParts:  s.DropsParts,
 			Lacks:       s.Lacks,
 			NotSendable: s.NotSendable,
+			Linear:      s.Linear,
+			LinearDecl:  s.Linear,
 			Methods:     make(map[string]*FnSig),
 
 			ConstEligible:     s.ConstEligible,
@@ -142,6 +144,8 @@ func (l *ifaceLoader) registerExports(iface *pkg.Interface) {
 			DropsParts:  en.DropsParts,
 			Lacks:       en.Lacks,
 			NotSendable: en.NotSendable,
+			Linear:      en.Linear,
+			LinearDecl:  en.Linear,
 			Methods:     make(map[string]*FnSig),
 
 			ConstEligible:     en.ConstEligible,
@@ -190,6 +194,7 @@ func (l *ifaceLoader) resolveType(ip *importedPkg, name string, tparams map[stri
 	}
 	fnName, isC := strings.CutPrefix(name, `extern "C" `)
 	fnName, sendable := strings.CutPrefix(fnName, "@sendable ")
+	fnName, linear := strings.CutPrefix(fnName, "@linear ")
 	invoke, fnName := cutMode(fnName)
 	if inner, retName, ok := splitFnName(fnName); ok {
 		var params []ParamInfo
@@ -203,7 +208,7 @@ func (l *ifaceLoader) resolveType(ip *importedPkg, name string, tparams map[stri
 		if isC {
 			kind = KindCFn
 		}
-		return l.c.checked.InternFn(kind, invoke, sendable, params, l.resolveType(ip, retName, tparams))
+		return l.c.checked.InternFn(kind, Calling{invoke, sendable, linear}, params, l.resolveType(ip, retName, tparams))
 	}
 	if name == "Self" {
 		return SelfType
@@ -415,7 +420,7 @@ func (l *ifaceLoader) resolvePackage(iface *pkg.Interface) {
 func (c *Checker) loadTemplate(t pkg.TemplateIface, ip *importedPkg, fs *diag.FileSet) *Template {
 	src := fs.AddExcerpts(t.Source)
 	file := parser.Parse(src.ID, lexer.Scan(src, c.diags), c.diags)
-	tm := &Template{Name: t.Name, Pub: true, Copy: t.IsCopy, src: file, pkgPath: ip.path, home: ip}
+	tm := &Template{Name: t.Name, Pub: true, Copy: t.IsCopy, Linear: t.Linear, src: file, pkgPath: ip.path, home: ip}
 	for _, did := range file.Top {
 		if d := file.Decls[did]; d.Kind == ast.DeclStruct || d.Kind == ast.DeclEnum {
 			tm.decl, tm.params, tm.Enum = did, d.TypeParams, d.Kind == ast.DeclEnum
@@ -520,7 +525,7 @@ func decodeTypeParams(in []pkg.TypeParamIface, resolveTrait func(string) *TraitI
 			bounds = append(bounds, tr)
 		}
 		bounds, send := splitSendable(bounds)
-		tp := &Type{Kind: KindTypeParam, Name: p.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send}
+		tp := &Type{Kind: KindTypeParam, Name: p.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send, Linear: p.Linear}
 		tps = append(tps, tp)
 		tpMap[p.Name] = tp
 	}
@@ -563,7 +568,7 @@ func encodeTrait(pkgPath string, tr *TraitInfo) string {
 
 // EncodeTypeParam describes type parameter tp in the interface of package pkgPath.
 func EncodeTypeParam(pkgPath string, tp *Type) pkg.TypeParamIface {
-	tpi := pkg.TypeParamIface{Name: tp.Name}
+	tpi := pkg.TypeParamIface{Name: tp.Name, Linear: tp.Linear}
 	for i, b := range tp.Bounds {
 		if i == 0 {
 			tpi.Bound = encodeTrait(pkgPath, b)
@@ -625,7 +630,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 		if !tm.Pub {
 			continue
 		}
-		ti := pkg.TemplateIface{Name: tm.Name, IsCopy: tm.Copy, Lacks: tm.Lacks}
+		ti := pkg.TemplateIface{Name: tm.Name, IsCopy: tm.Copy, Linear: tm.Linear, Lacks: tm.Lacks}
 		for _, id := range append([]ast.DeclID{tm.decl}, tm.impls...) {
 			x := cf.signatureExcerpt(fs, id)
 			cf.mentionSource(iface, x)
@@ -698,6 +703,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 				DropsParts:  t.partsNeedDrop(),
 				Lacks:       t.Lacks,
 				NotSendable: whyNotSendable(t),
+				Linear:      t.Linear,
 
 				ConstEligible:     t.isConst(),
 				ConstStructuralEq: cf.hasConstEq(t),
@@ -720,6 +726,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 				DropsParts:  t.partsNeedDrop(),
 				Lacks:       t.Lacks,
 				NotSendable: whyNotSendable(t),
+				Linear:      t.Linear,
 
 				ConstEligible:     t.isConst(),
 				ConstStructuralEq: cf.hasConstEq(t),

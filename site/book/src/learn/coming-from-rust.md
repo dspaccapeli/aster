@@ -12,6 +12,7 @@ You already know ownership, `Drop`, `match`, `Option`, `Result` and `?`. The mai
 | `String`, `&str`, `Arc<str>` | `str`, which can't change and is shared with a count |
 | `#[derive(PartialEq, Hash, Clone)]` | nothing: a type has them if its fields do |
 | `#[derive(Clone, Copy)]` | `@copy` |
+| `#[must_use]` on a type | `@linear`, which is an error on every path that forgets the value |
 | `Fn`, `FnMut`, `FnOnce` | `fn()`, `inout fn()`, `sink fn()` |
 | `move \|\| ...` | `[sink x] \|\| ...`, for each variable |
 | `Send` and `Sync` | `Sendable` |

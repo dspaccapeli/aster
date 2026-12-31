@@ -74,6 +74,8 @@ func (c *Checker) registerTypeName(d ast.Decl) {
 		IsCopy:   hasAttr(d.Attrs, "copy"),
 		Methods:  make(map[string]*FnSig),
 	}
+	t.Linear = hasAttr(d.Attrs, "linear")
+	t.LinearDecl = t.Linear
 	c.checked.NamedTypes[d.Name] = t
 	c.checked.TypeOrder = append(c.checked.TypeOrder, t)
 }
@@ -87,8 +89,18 @@ func hasAttr(attrs []ast.Attr, name string) bool {
 	return false
 }
 
-func (c *Checker) validateCopyAttr(d ast.Decl) {
-	c.validateCopyAttrFor(c.checked.NamedTypes[d.Name], d)
+// validateDeclAttrs checks @copy and @linear on a struct or enum, whose parts and impls are known by now.
+func (c *Checker) validateDeclAttrs(did ast.DeclID, d ast.Decl) {
+	if tm := c.templates[d.Name]; tm != nil {
+		if tm.decl == did {
+			c.validateLinear(tm.Self, d)
+		}
+		return
+	}
+	if t := c.checked.NamedTypes[d.Name]; t != nil {
+		c.validateCopyAttrFor(t, d)
+		c.validateLinear(t, d)
+	}
 }
 
 func (c *Checker) validateCopyAttrFor(t *Type, d ast.Decl) {
@@ -365,7 +377,7 @@ func (c *Checker) addTypeParams(tps []ast.TypeParam, first int) []*Type {
 			c.diags.Add(tp.Span, "duplicate type parameter %q", tp.Name).WithCode(diag.DuplicateName)
 		}
 		bounds, send := splitSendable(bounds)
-		tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send}
+		tpt := &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds, Sendable: send, Linear: tp.Linear}
 		c.typeParams[tp.Name] = tpt
 		tparams = append(tparams, tpt)
 	}
@@ -726,7 +738,7 @@ func (c *Checker) resolveFnType(te ast.TypeExpr) *Type {
 		return Invalid
 	}
 	if te.Kind == ast.TypeFn {
-		return c.checked.InternFn(KindFnOwned, te.Invoke, te.Sendable, params, ret)
+		return c.checked.InternFn(KindFnOwned, Calling{te.Invoke, te.Sendable, te.Linear}, params, ret)
 	}
 	for i, p := range params {
 		if p.Mode != ast.ModeLet {
@@ -744,7 +756,7 @@ func (c *Checker) resolveFnType(te ast.TypeExpr) *Type {
 	if !valid {
 		return Invalid
 	}
-	return c.checked.InternFn(KindCFn, ast.ModeLet, false, params, ret)
+	return c.checked.InternFn(KindCFn, Calling{}, params, ret)
 }
 
 // CanBeCFunctionPointer reports whether a named function can be used as an extern "C" fn value.

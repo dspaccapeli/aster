@@ -262,6 +262,9 @@ func (p *printer) formatTypeParams(tps []ast.TypeParam) {
 		if i > 0 {
 			p.writeString(", ")
 		}
+		if tp.Linear {
+			p.writeString("@linear ")
+		}
 		p.writeString(tp.Name)
 		bounds := tp.Bounds()
 		if len(bounds) > 0 {
@@ -632,6 +635,9 @@ func (p *printer) formatType(tid ast.TypeID) {
 		if t.Sendable {
 			p.writeString("@sendable ")
 		}
+		if t.Linear {
+			p.writeString("@linear ")
+		}
 		if t.Invoke != ast.ModeLet {
 			p.writeString(t.Invoke.String())
 			p.writeByte(' ')
@@ -670,7 +676,7 @@ func (p *printer) formatFnTypeParams(t ast.TypeExpr) {
 		argType := p.file.Types[a]
 		// Parenthesize an inner callable type with an explicit invoke mode so it is not
 		// parsed as the enclosing parameter's mode (e.g. `fn((inout fn()))` or `fn(sink (sink fn()))`).
-		needParen := argType.Kind == ast.TypeFn && !argType.Sendable && argType.Invoke != ast.ModeLet
+		needParen := argType.Kind == ast.TypeFn && !argType.Sendable && !argType.Linear && argType.Invoke != ast.ModeLet
 		if needParen {
 			p.writeByte('(')
 		}

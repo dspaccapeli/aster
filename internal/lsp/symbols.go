@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
@@ -141,25 +142,31 @@ func declToDocumentSymbol(res *driver.AnalysisResult, d ast.Decl, rng Range) Doc
 	return DocumentSymbol{}
 }
 
-// computeReferences reports the package references and whether the declaration is in the package.
-func computeReferences(res *driver.AnalysisResult, targetPath string, pos Position, includeDecl bool, overlays map[string][]byte, cache semantic.ASTCache) ([]Location, bool) {
-	r := newResolver(res, overlays, cache)
+// computeReferences finds the references in the package to the name at pos, and its declaration if that is in the package.
+func computeReferences(res *driver.AnalysisResult, targetPath string, pos Position, overlays map[string][]byte, cache semantic.ASTCache) (r *semantic.Resolver, spans []diag.Span, decl *diag.Span) {
+	r = newResolver(res, overlays, cache)
 	if r == nil {
-		return nil, false
+		return nil, nil, nil
 	}
 	off, ok := positionToOffset(res.FileSet, res.Checked.File.FileID, targetPath, pos)
 	if !ok {
-		return nil, false
+		return r, nil, nil
 	}
 	name, at, ok := r.IdentAt(off)
 	if !ok {
-		return nil, false
+		return r, nil, nil
 	}
 	def, ok := r.Definition(off)
 	if !ok {
 		def = semantic.Location{Files: res.FileSet, Span: at} // the cursor may be on the declaration
 	}
-	spans, decl := r.References(def, name)
+	spans, decl = r.References(def, name)
+	return r, spans, decl
+}
+
+// referenceLocations gives the references to the name at pos, with its declaration if includeDecl.
+func referenceLocations(res *driver.AnalysisResult, targetPath string, pos Position, includeDecl bool, overlays map[string][]byte, cache semantic.ASTCache) []Location {
+	_, spans, decl := computeReferences(res, targetPath, pos, overlays, cache)
 	if includeDecl && decl != nil {
 		spans = append(spans, *decl)
 		slices.SortFunc(spans, func(a, b diag.Span) int { return a.Start - b.Start })
@@ -170,7 +177,7 @@ func computeReferences(res *driver.AnalysisResult, targetPath string, pos Positi
 			locs = append(locs, *loc)
 		}
 	}
-	return locs, decl != nil
+	return locs
 }
 
 // computeRename renames the symbol at pos across all references in the current package.
@@ -178,16 +185,26 @@ func computeRename(res *driver.AnalysisResult, targetPath string, pos Position, 
 	if !isValidIdent(newName) {
 		return nil, fmt.Errorf("invalid identifier %q", newName)
 	}
-	locs, hasDeclaration := computeReferences(res, targetPath, pos, true, overlays, cache)
-	if !hasDeclaration {
+	r, spans, decl := computeReferences(res, targetPath, pos, overlays, cache)
+	if decl == nil {
 		return nil, nil
 	}
 	changes := make(map[string][]TextEdit)
-	for _, loc := range locs {
-		changes[loc.URI] = append(changes[loc.URI], TextEdit{
-			Range:   loc.Range,
-			NewText: newName,
-		})
+	edit := func(sp diag.Span, format string) {
+		loc := spanToLSPLocation(res.FileSet, sp)
+		if loc == nil {
+			return
+		}
+		text := newName
+		if r.NamesField(sp.Start) { // `x` in `let Point { x } = p` names two things, and one is renamed
+			old, _, _ := r.IdentAt(sp.Start)
+			text = strings.NewReplacer("OLD", old, "NEW", newName).Replace(format)
+		}
+		changes[loc.URI] = append(changes[loc.URI], TextEdit{Range: loc.Range, NewText: text})
+	}
+	edit(*decl, "OLD: NEW")
+	for _, sp := range spans {
+		edit(sp, "NEW: OLD")
 	}
 	return &WorkspaceEdit{Changes: changes}, nil
 }

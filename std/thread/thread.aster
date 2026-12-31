@@ -9,14 +9,14 @@ extern "C" fn aster_thread_release(h: Ptr<unit>)
 extern "C" fn aster_in_task() -> bool
 
 // A running thread returning a value of type T. Dropping it without join detaches the thread,
-// which finishes on its own and drops its result.
-pub struct JoinHandle<T> {
+// which finishes on its own and drops its result. One whose result is of a @linear type has to be joined.
+pub struct JoinHandle<@linear T> {
     raw: Ptr<unit>,
     slot: Ptr<T>,
 }
 
 @because("the thread writes the result before join returns, and only join, which uses the handle up, reads it")
-unsafe impl<T> Sendable for JoinHandle<T> {}
+unsafe impl<@linear T> Sendable for JoinHandle<T> {}
 
 impl<T> Drop for JoinHandle<T> {
     fn drop(inout self) {
@@ -24,20 +24,23 @@ impl<T> Drop for JoinHandle<T> {
     }
 }
 
-impl<T> JoinHandle<T> {
+impl<@linear T> JoinHandle<T> {
     pub fn join(sink self) -> T {
         unsafe {
-            aster_thread_join_any(self.raw)
-            return self.slot.take()
+            let JoinHandle { raw, slot } = sink self
+            aster_thread_join_any(raw)
+            let result = slot.take()
+            aster_thread_release(raw)
+            return result
         }
     }
 }
 
 // Runs f on a new thread. What f captures moves to that thread: `thread.spawn([sink job] || work(job))`.
-pub fn spawn<T: Sendable>(sink f: @sendable sink fn() -> T) -> JoinHandle<T> {
+pub fn spawn<@linear T: Sendable>(sink f: @sendable @linear sink fn() -> T) -> JoinHandle<T> {
     unsafe {
         let slot = Ptr<T>.alloc(1)
-        let fp = Ptr<@sendable sink fn() -> T>.alloc(1)
+        let fp = Ptr<@sendable @linear sink fn() -> T>.alloc(1)
         fp.write(sink f)
         let raw = aster_thread_spawn_any(fp.as_raw(), slot.as_raw(), slot.type_info())
         fp.free()

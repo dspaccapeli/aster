@@ -8,6 +8,9 @@
 // Keys need Eq and Hash. Entries are kept one after another in the order they were added, with a separate
 // table of positions, so a loop sees them in that order. remove moves the last entry into the removed one's
 // place.
+//
+// The values may be of a @linear type. `replace` and `take` give back what `insert` and `remove` would drop, and
+// `drain_with` empties the map.
 
 import "std/core"
 import "std/vec"
@@ -20,18 +23,18 @@ fn pack_slot(h: u64, p: usize) -> u64 {
     return (h & TAG_MASK) | (((p + 1) as u64) & INDEX_MASK)
 }
 
-pub struct Entry<K, V> {
+pub struct Entry<K, @linear V> {
     pub key: K,
     pub value: V,
 }
 
-impl<K: Clone, V: Clone> Clone for Entry<K, V> {
+impl<K: Clone, @linear V: Clone> Clone for Entry<K, V> {
     fn clone(self) -> Entry<K, V> {
         return Entry<K, V> { key: self.key.clone(), value: self.value.clone() }
     }
 }
 
-pub struct Map<K, V> {
+pub struct Map<K, @linear V> {
     entries: vec.Vec<Entry<K, V>>,
     // The hash of each entry's key, so that growing does not hash again.
     hashes: vec.Vec<u64>,
@@ -41,7 +44,7 @@ pub struct Map<K, V> {
     slots: vec.Vec<u64>,
 }
 
-impl<K, V> Map<K, V> {
+impl<K, @linear V> Map<K, V> {
     pub fn new() -> Map<K, V> {
         return Map<K, V> { entries: vec.Vec.new(), hashes: vec.Vec.new(), slots: vec.Vec.new() }
     }
@@ -54,15 +57,18 @@ impl<K, V> Map<K, V> {
         return self.entries.is_empty()
     }
 
-    pub fn clear(inout self) {
-        self.entries.clear()
-        self.hashes.clear()
-        self.slots.clear()
-    }
-
     // The entries, in order, for `for e in m`.
     pub borrow as_slice(self) -> Slice<Entry<K, V>> {
         return self.entries.as_slice()
+    }
+
+    // Gives each key and its value to `f`, in order, and frees the map. A map of a @linear type ends this way.
+    pub fn drain_with(sink self, f: inout fn(sink K, sink V)) {
+        let Map { entries, hashes: _, slots: _ } = sink self
+        entries.drain_with([f] |e| {
+            let Entry { key, value } = sink e
+            f(sink key, sink value)
+        })
     }
 
     fn place(inout self, p: usize, h: u64) {
@@ -149,7 +155,7 @@ impl<K, V> Map<K, V> {
     }
 }
 
-impl<K: Eq + Hash, V> Map<K, V> {
+impl<K: Eq + Hash, @linear V> Map<K, V> {
     // The position of k's entry, given its precomputed hash h.
     fn find_with_hash(self, k: K, h: u64) -> Option<usize> {
         if self.entries.is_empty() {
@@ -190,17 +196,19 @@ impl<K: Eq + Hash, V> Map<K, V> {
         return self.find(k).is_some()
     }
 
-    // Adds k with value v, or gives k the value v if it is there already.
-    pub fn insert(inout self, sink k: K, sink v: V) {
+    // Adds k with value v, or gives k the value v if it is there already, and then returns the value it had.
+    pub fn replace(inout self, sink k: K, sink v: V) -> Option<V> {
         let h = k.hash()
         match self.find_with_hash(k, h) {
             Option.Some(p) => {
-                self.entries[p].value = v
-                return
+                var old = v
+                core.swap(inout self.entries[p].value, inout old)
+                return Option.Some(old)
             },
             Option.None => {},
         }
         self.insert_new(h, sink k, sink v)
+        return Option.None
     }
 
     // Single-lookup insert or update: if k is present, runs f on its value; otherwise inserts init()
@@ -218,13 +226,19 @@ impl<K: Eq + Hash, V> Map<K, V> {
         self.insert_new(h, sink k, sink v)
     }
 
-    // Removes k and its value, if it is there, and says whether it was.
-    pub fn remove(inout self, k: K) -> bool {
-        var p: usize = 0
+    // Removes k and returns its value, or None if k is not there.
+    pub fn take(inout self, k: K) -> Option<V> {
         match self.find(k) {
-            Option.Some(q) => { p = q },
-            Option.None => { return false },
+            Option.Some(p) => {
+                let Entry { key: _, value } = self.take_entry(p)
+                return Option.Some(value)
+            },
+            Option.None => { return Option.None },
         }
+    }
+
+    // Moves entry p out, and the last one into its place.
+    fn take_entry(inout self, p: usize) -> Entry<K, V> {
         self.free_slot(self.slot_of(p))
         let last = self.entries.len() - 1
         if p != last {
@@ -236,9 +250,8 @@ impl<K: Eq + Hash, V> Map<K, V> {
             self.entries.swap(p, last)
             self.hashes.swap(p, last)
         }
-        self.entries.truncate(last)
         self.hashes.truncate(last)
-        return true
+        return self.entries.pop().unwrap()
     }
 
     // m[k]: the value of k, to read or change. Panics if k is not there.
@@ -250,7 +263,41 @@ impl<K: Eq + Hash, V> Map<K, V> {
     }
 }
 
-impl<K: Eq + Hash, V: Clone> Map<K, V> {
+impl<K, V> Map<K, V> {
+    pub fn clear(inout self) {
+        self.entries.clear()
+        self.hashes.clear()
+        self.slots.clear()
+    }
+}
+
+impl<K: Eq + Hash, V> Map<K, V> {
+    // Adds k with value v, or gives k the value v if it is there already.
+    pub fn insert(inout self, sink k: K, sink v: V) {
+        let h = k.hash()
+        match self.find_with_hash(k, h) {
+            Option.Some(p) => {
+                self.entries[p].value = v
+                return
+            },
+            Option.None => {},
+        }
+        self.insert_new(h, sink k, sink v)
+    }
+
+    // Removes k and its value, if it is there, and says whether it was.
+    pub fn remove(inout self, k: K) -> bool {
+        match self.find(k) {
+            Option.Some(p) => {
+                _ = self.take_entry(p)
+                return true
+            },
+            Option.None => { return false },
+        }
+    }
+}
+
+impl<K: Eq + Hash, @linear V: Clone> Map<K, V> {
     // A copy of k's value, or None if k is not there.
     pub fn get(self, k: K) -> Option<V> {
         match self.find(k) {
@@ -260,7 +307,7 @@ impl<K: Eq + Hash, V: Clone> Map<K, V> {
     }
 }
 
-impl<K: Eq + Hash, V: Eq> Eq for Map<K, V> {
+impl<K: Eq + Hash, @linear V: Eq> Eq for Map<K, V> {
     // The same keys with equal values, in any order.
     fn eq(self, other: Map<K, V>) -> bool {
         if self.len() != other.len() {
@@ -280,14 +327,14 @@ impl<K: Eq + Hash, V: Eq> Eq for Map<K, V> {
     }
 }
 
-impl<K: Clone, V: Clone> Clone for Map<K, V> {
+impl<K: Clone, @linear V: Clone> Clone for Map<K, V> {
     fn clone(self) -> Map<K, V> {
         return Map<K, V> { entries: self.entries.clone(), hashes: self.hashes.clone(), slots: self.slots.clone() }
     }
 }
 
 // A map from text has a part for each entry. Other maps have no Encode, since the parts of a value are named by text.
-impl<V: core.Encode> core.Encode for Map<str, V> {
+impl<@linear V: core.Encode> core.Encode for Map<str, V> {
     fn encode(self, out: inout fn(sink core.Event)) {
         out(core.Event.Begin("Map"))
         for e in self {

@@ -9,14 +9,14 @@ extern "C" fn aster_now_ms() -> i64
 extern "C" fn aster_select_seed() -> u64
 extern "C" fn aster_select_wait(recv_chans: Ptr<Ptr<unit>>, n_recv: usize, send_chans: Ptr<Ptr<unit>>, n_send: usize, deadline: i64)
 
-enum Polled<T> {
+enum Polled<@linear T> {
     Value(T),
     Empty,
     Ended,
 }
 
 // What a select finds without waiting.
-fn poll<T>(rx: Receiver<T>) -> Polled<T> {
+fn poll<@linear T>(rx: Receiver<T>) -> Polled<T> {
     unsafe {
         let i = aster_chan_try_recv(rx.raw)
         if i == -1 {
@@ -139,7 +139,7 @@ impl Select {
     }
 
     // A case that takes a value from rx and runs f with it.
-    pub fn recv<T>(inout self, rx: Receiver<T>, f: inout fn(sink T)) {
+    pub fn recv<@linear T>(inout self, rx: Receiver<T>, f: inout fn(sink T)) {
         let i = self.index
         self.index += 1
         if self.mode != 1 || self.done || !self.turn(i) {
@@ -160,7 +160,7 @@ impl Select {
     }
 
     // A case that sends the value returned by f into tx once tx has room. f only runs if the send is chosen.
-    pub fn send<T>(inout self, tx: Sender<T>, f: inout fn() -> T) {
+    pub fn send<@linear T>(inout self, tx: Sender<T>, f: inout fn() -> T) {
         let i = self.index
         self.index += 1
         if self.mode != 1 || self.done || !self.turn(i) {

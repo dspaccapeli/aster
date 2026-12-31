@@ -281,7 +281,7 @@ fn escape_start(c: u8) -> str {
 }
 
 // The JSON of any value whose type has core.Encode, without spaces. A struct is an object, a Vec an array and Option.None null.
-pub fn encode<T: core.Encode>(v: T) -> str {
+pub fn encode<@linear T: core.Encode>(v: T) -> str {
     var b = core.Builder.with_capacity(256)
     var comma = false
     v.encode([b, comma] |e| { write_event(e, inout b, inout comma) })

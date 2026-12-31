@@ -5,13 +5,14 @@
 //     scores[0] += 1
 //
 // Elements are dropped when they are replaced, when the vector shrinks and when it is dropped itself.
+// A vector of a @linear type drops nothing: it is emptied with `drain_with`, or stays in use.
 // Indexing, `insert`, `remove` and `swap` panic if an index is out of bounds.
 
 import "std/core"
 
 const SORT_BLOCK: usize = 16 // elements that are sorted by insertion, which is fastest for so few
 
-pub struct Vec<T> {
+pub struct Vec<@linear T> {
     items: core.Own<T>, // the first count elements exist
     count: usize,
     cap: usize,
@@ -23,7 +24,7 @@ impl<T> Drop for Vec<T> {
     }
 }
 
-impl<T> Vec<T> {
+impl<@linear T> Vec<T> {
     // An empty vector. It allocates nothing until the first element is added.
     pub fn new() -> Vec<T> {
         return Vec<T> { items: core.Own<T>.empty(), count: 0, cap: 0 }
@@ -130,16 +131,16 @@ impl<T> Vec<T> {
         }
     }
 
-    // Drops elements from the end until at most `n` are left. Keeps the capacity.
-    pub fn truncate(inout self, n: usize) {
-        while self.count > n {
-            self.count -= 1
-            unsafe { self.items.drop_at(self.count) }
+    // Gives each element to `f`, from the first on, and frees the vector. A vector of a @linear type ends this way.
+    pub fn drain_with(sink self, f: inout fn(sink T)) {
+        var v = self
+        unsafe {
+            for i in 0..v.count {
+                f(v.items.take(i))
+            }
+            let Vec { items, count: _, cap: _ } = sink v
+            items.free()
         }
-    }
-
-    pub fn clear(inout self) {
-        self.truncate(0)
     }
 
     pub borrow [i: usize](self) -> T {
@@ -180,6 +181,7 @@ impl<T> Vec<T> {
             }
             width *= 2
         }
+        unsafe { left.free() }
     }
 
     // Sorts the elements from lo to hi, which are few, by inserting each into those before it.
@@ -233,14 +235,28 @@ impl<T> Vec<T> {
     }
 }
 
-impl<T: Ord> Vec<T> {
+impl<T> Vec<T> {
+    // Drops elements from the end until at most `n` are left. Keeps the capacity.
+    pub fn truncate(inout self, n: usize) {
+        while self.count > n {
+            self.count -= 1
+            unsafe { self.items.drop_at(self.count) }
+        }
+    }
+
+    pub fn clear(inout self) {
+        self.truncate(0)
+    }
+}
+
+impl<@linear T: Ord> Vec<T> {
     // Puts the elements in order, the least first. Equal ones keep their order. See `sort_by`.
     pub fn sort(inout self) {
         self.sort_by(|a, b| a.cmp(b))
     }
 }
 
-impl<T: Eq> Vec<T> {
+impl<@linear T: Eq> Vec<T> {
     pub fn contains(self, x: T) -> bool {
         return self.index_of(x).is_some()
     }
@@ -256,7 +272,7 @@ impl<T: Eq> Vec<T> {
     }
 }
 
-impl<T: Clone> Vec<T> {
+impl<@linear T: Clone> Vec<T> {
     // A copy of element i, or None if i is out of bounds. v[i] panics instead.
     pub fn get(self, i: usize) -> Option<T> {
         if i >= self.count {
@@ -275,13 +291,13 @@ impl<T: Clone> Vec<T> {
 }
 
 // A vector with a clone of every element of `xs`: `vec.from([3, 1, 2])`.
-pub fn from<T: Clone>(xs: Slice<T>) -> Vec<T> {
+pub fn from<@linear T: Clone>(xs: Slice<T>) -> Vec<T> {
     var v = Vec<T>.with_capacity(xs.len())
     v.extend(xs)
     return v
 }
 
-impl<T: Eq> Eq for Vec<T> {
+impl<@linear T: Eq> Eq for Vec<T> {
     fn eq(self, other: Vec<T>) -> bool {
         if self.count != other.count {
             return false
@@ -295,13 +311,13 @@ impl<T: Eq> Eq for Vec<T> {
     }
 }
 
-impl<T: Clone> Clone for Vec<T> {
+impl<@linear T: Clone> Clone for Vec<T> {
     fn clone(self) -> Vec<T> {
         return from(self.as_slice())
     }
 }
 
-impl<T: core.Encode> core.Encode for Vec<T> {
+impl<@linear T: core.Encode> core.Encode for Vec<T> {
     fn encode(self, out: inout fn(sink core.Event)) {
         out(core.Event.List(self.count))
         for x in self {

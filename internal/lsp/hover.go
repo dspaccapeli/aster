@@ -189,6 +189,12 @@ func hoverStmt(res *driver.AnalysisResult, off int) *Hover {
 					return makeHover(res.FileSet, nameSp, fmt.Sprintf("%s %s: %s", kw, s.Name, t))
 				}
 			}
+		case ast.StmtUnpack:
+			for pi, part := range s.Unpack.Parts {
+				if nameSp := part.NameSpan(); semantic.Contains(nameSp, off) && pi < len(cf.UnpackTypes[sid]) {
+					return makeHover(res.FileSet, nameSp, fmt.Sprintf("let %s: %s", part.Name, cf.UnpackTypes[sid][pi]))
+				}
+			}
 		case ast.StmtFor:
 			if nameSp := semantic.IdentSpan(res.FileSet, s.Span, s.Name); semantic.Contains(nameSp, off) {
 				if t := semantic.StmtType(cf, sid); t != nil {

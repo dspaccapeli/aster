@@ -122,7 +122,7 @@ impl Ord for str {
 }
 
 // Swaps the values stored in two distinct mutable places of any type T, without cloning or dropping.
-pub fn swap<T>(inout a: T, inout b: T) {
+pub fn swap<@linear T>(inout a: T, inout b: T) {
     unsafe {
         let pa = ptr_mut(inout a)
         let pb = ptr_mut(inout b)
@@ -146,11 +146,12 @@ pub fn max<T: Ord>(sink a: T, sink b: T) -> T {
     return b
 }
 
-// Drops x now instead of at the end of its scope, as in `core.drop(sink tx)` to end a channel's stream.
+// Drops x now instead of at the end of its scope, as in `core.drop(sink tx)` to end a channel's stream. A value
+// of a @linear type has to be used up instead.
 pub fn drop<T>(sink x: T) {}
 
 // Backs built-in `Slice<T>.get(i)`: returns a copy of element i, or None if i is out of bounds.
-pub fn slice_get<T: Clone>(s: Slice<T>, i: usize) -> Option<T> {
+pub fn slice_get<@linear T: Clone>(s: Slice<T>, i: usize) -> Option<T> {
     if i >= s.len() {
         return Option.None
     }
@@ -165,7 +166,7 @@ pub fn slice_get<T: Clone>(s: Slice<T>, i: usize) -> Option<T> {
 //     })
 //
 // Panics if mid is past the end.
-pub fn split_at<T>(inout s: Slice<T>, mid: usize, f: inout fn(inout Slice<T>, inout Slice<T>)) {
+pub fn split_at<@linear T>(inout s: Slice<T>, mid: usize, f: inout fn(inout Slice<T>, inout Slice<T>)) {
     let n = s.len()
     if mid > n {
         panic("split_at: mid is past the end of the slice")

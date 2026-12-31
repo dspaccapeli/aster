@@ -129,6 +129,9 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 			checkUnused: true,
 		})
 
+	case ast.StmtUnpack:
+		c.checkUnpack(sid, s)
+
 	case ast.StmtConst:
 		var want *Type
 		if s.Type != ast.NoType {
@@ -287,9 +290,10 @@ func (c *Checker) checkStmt(sid ast.StmtID) {
 	}
 }
 
-// checkDiscarded reports a value of type t that nothing uses, if it may say that something failed.
+// checkDiscarded reports a value of type t that nothing uses, if it may say that something failed. One of a
+// linear type is reported anyway, by package borrow.
 func (c *Checker) checkDiscarded(eid ast.ExprID, t *Type) {
-	if t.IsResult || t.IsOption {
+	if (t.IsResult || t.IsOption) && !t.Linear {
 		c.diags.Add(c.file.Exprs[eid].Span, "this %s is not used, so a failure would go unnoticed: handle it, as with `?` or `match`, or write `_ = ...` to ignore it", t).WithCode(diag.UnusedResult)
 	}
 }

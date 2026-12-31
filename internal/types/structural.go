@@ -173,6 +173,7 @@ func (c *Checker) decide(d *decision, key structuralKey) {
 	eq, hash := c.builtinTraits["Eq"], c.builtinTraits["Hash"]
 	t, name := key.typ, ""
 	hasDrop, ownEq := false, false
+	linear := key.tm != nil && key.tm.Linear || t != nil && t.LinearDecl
 	if tm := key.tm; tm != nil {
 		if tm.home != nil {
 			// Its package decided. The interface says what it found.
@@ -194,6 +195,9 @@ func (c *Checker) decide(d *decision, key structuralKey) {
 	switch {
 	case hasDrop:
 		v.why = "it has a Drop of its own, so " + onlyExplicit
+		return
+	case linear:
+		v.why = "it is @linear, so " + onlyExplicit
 		return
 	case tr == hash && ownEq:
 		v.why = "it has an Eq of its own, which its Hash must agree with, so " + onlyExplicit
@@ -281,7 +285,7 @@ func (c *Checker) inferredImpl(tm *Template, tr *TraitInfo, bounds []*TraitInfo)
 	span := tm.src.Decls[tm.decl].Span
 	gi := &GenericImpl{Trait: tr, Span: span}
 	for i, tp := range tm.params {
-		gi.Params = append(gi.Params, &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds})
+		gi.Params = append(gi.Params, &Type{Kind: KindTypeParam, Name: tp.Name, TypeParamIndex: i, Bounds: bounds, Linear: tp.Linear})
 	}
 	if gi.Target = c.instantiate(tm, gi.Params, span); gi.Target == Invalid {
 		return nil
@@ -416,6 +420,9 @@ func (c *Checker) instanceHas(t *Type, tr *TraitInfo) (ok bool, why string) {
 // boundsHold reports whether the types bound to gi's type parameters have the traits it asks for, and if not, why.
 func (c *Checker) boundsHold(gi *GenericImpl, bindings []*Type) (ok bool, why string) {
 	for i, p := range gi.Params {
+		if bindings[i].Linear && !p.Linear {
+			return false, fmt.Sprintf("%s, and it may drop its %s", WhyLinear(bindings[i]), p.Name)
+		}
 		if p.Sendable {
 			if why := whyNotSendable(bindings[i]); why != "" {
 				return false, fmt.Sprintf("%s is not Sendable: %s", bindings[i], why)

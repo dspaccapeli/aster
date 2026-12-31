@@ -35,7 +35,7 @@ pub trait Display {
 }
 
 // The text of `v`.
-pub fn to_str<T: Display>(v: T) -> str {
+pub fn to_str<@linear T: Display>(v: T) -> str {
     var b = Builder.new()
     v.write(inout b)
     return b.into_str()
@@ -75,7 +75,7 @@ impl Builder {
     }
 
     // Appends the text of `v`.
-    pub fn push<T: Display>(inout self, v: T) {
+    pub fn push<@linear T: Display>(inout self, v: T) {
         v.write(inout self)
     }
 

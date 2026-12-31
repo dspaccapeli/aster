@@ -1,0 +1,86 @@
+================================================================================
+A let that takes a struct or an array apart
+================================================================================
+
+fn f(sink p: Point) {
+    let Point { x, y: _ } = sink p
+    let lib.Pair {
+        a: first,
+        b,
+    } = lib.make()
+    let [m, _] = pair
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (param_mode)
+        (identifier)
+        (named_type
+          (identifier))))
+    (block
+      (let_unpack_statement
+        (struct_pattern
+          (identifier)
+          (field_pattern
+            (identifier))
+          (field_pattern
+            (identifier)
+            (identifier)))
+        (identifier))
+      (let_unpack_statement
+        (struct_pattern
+          (identifier)
+          (identifier)
+          (field_pattern
+            (identifier)
+            (identifier))
+          (field_pattern
+            (identifier)))
+        (call_expression
+          (field_expression
+            (identifier)
+            (identifier))
+          (argument_list)))
+      (let_unpack_statement
+        (array_pattern
+          (identifier)
+          (identifier))
+        (identifier)))))
+
+================================================================================
+@linear on a type parameter and a callable type
+================================================================================
+
+fn run<@linear T: Sendable>(sink f: @sendable @linear sink fn() -> T) {}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (type_parameter_list
+      (type_parameter
+        (attribute
+          (identifier))
+        (identifier)
+        (trait_bounds
+          (named_type
+            (identifier)))))
+    (parameter_list
+      (parameter
+        (param_mode)
+        (identifier)
+        (function_type
+          (attribute
+            (identifier))
+          (attribute
+            (identifier))
+          (param_mode)
+          (named_type
+            (identifier)))))
+    (block)))

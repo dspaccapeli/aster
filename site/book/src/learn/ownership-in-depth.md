@@ -104,6 +104,38 @@ Guest { name: Ada, ticket: None }
 Guest { name: Grace, ticket: Some(Ticket { seat: 12 }) }
 ```
 
+If you need all the fields, take the whole struct apart. `let` makes a variable of each one, and `_` drops one that you don't need:
+
+```rust
+import "std/io"
+
+struct Ticket {
+    seat: i32,
+}
+
+struct Guest {
+    name: str,
+    ticket: Ticket,
+}
+
+fn main() {
+    let ada = Guest { name: "Ada", ticket: Ticket { seat: 12 } }
+    let Guest { name, ticket: given } = sink ada
+    io.println(name)
+    io.println(given)
+
+    let pair: [i32; 2] = [3, 4]
+    let [first, _] = pair
+    io.println(first)
+}
+```
+
+```text
+Ada
+Ticket { seat: 12 }
+3
+```
+
 ## Every way has to agree
 
 After an `if`, a variable is either still there or gone. It can't depend on which way the program went:
@@ -204,6 +236,54 @@ first
 ```
 
 Write a `drop` for what the fields don't show, such as a connection to say goodbye on. A text, a `Vec` or a `File` in a field takes care of itself.
+
+## Values that you may not forget
+
+Some values shouldn't just be dropped. A transaction that nobody commits or rolls back is a bug, and an early `return` makes it easy to write. Mark such a type `@linear`, and the compiler finds every place that forgets one:
+
+```rust,error
+import "std/io"
+
+@linear
+struct Transfer {
+    amount: i32,
+}
+
+impl Transfer {
+    fn commit(sink self) {
+        let Transfer { amount } = sink self
+        io.println(amount)
+    }
+
+    fn cancel(sink self) {
+        let Transfer { amount: _ } = sink self
+    }
+}
+
+fn pay(sink transfer: Transfer, balance: i32) {
+    if transfer.amount > balance {
+        return
+    }
+    transfer.commit()
+}
+
+fn main() {
+    pay(Transfer { amount: 30 }, 20)
+}
+```
+
+```text
+main.aster:21:9: error: "transfer" is not used up when this returns: Transfer is @linear; before that, call cancel() or commit(), or pass it on
+ 21 |         return
+    |         ^~~~~~
+main.aster:19:8: note: "transfer" is owned from here on
+ 19 | fn pay(sink transfer: Transfer, balance: i32) {
+    |        -----------------------
+```
+
+With `transfer.cancel()` before that `return`, the program compiles. A `@linear` value is used up when a function takes it with `sink`, when it is returned, or when its own package takes it apart, as `commit` does here. What holds one has to be used up too: an `Option<Transfer>`, or a `Vec<Transfer>`, which gives its elements away with `drain_with`.
+
+A type parameter that may stand for such a type says so: `fn keep<@linear T>(sink x: T) -> T`. Without the mark a function may drop its `T`, so the compiler doesn't let you pass a `Transfer`.
 
 ## Lending a part
 

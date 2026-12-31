@@ -12,6 +12,7 @@ import (
 type varState struct {
 	moved   bool
 	movedAt diag.Span
+	settled bool // it holds nothing linear anymore, though its type can: a `?` has seen which variant it is
 }
 
 type varSlot struct {
@@ -26,6 +27,14 @@ type varSlot struct {
 	letElse bool   // a payload bound by a let ... else, not by a match that is written as one
 	inSelf  bool   // a payload that is part of self, and is where self is rather than a copy
 	kept    bool   // what an fn or inout fn took, and keeps for its next call
+
+	// For messages about linear values (see linear.go).
+	span     diag.Span // where the value comes from
+	unnamed  bool      // a temporary, or what an arm matches without binding it
+	arm      bool      // the latter
+	param    bool
+	mutable  bool // declared with var
+	reported bool // not to be reported again
 }
 
 func (sl *varSlot) dropName() string {
@@ -53,15 +62,18 @@ type checker struct {
 
 // body is the state of the function or closure body being checked.
 type body struct {
-	loopScopes []int // len(scopes) when entering each active loop
-	// loopExits holds, for each active loop, the variable states where its condition is false and at every `break` and
-	// `continue` that targets it. They are compared with the state on loop entry once the body is checked.
-	loopExits [][]map[*varSlot]varState
+	loops []loopFlow
 	// fnBase is the index of the first scope of the function or closure body being checked. Returns
 	// and `?` drop only the variables at or above it, so a closure never drops what it captured.
 	fnBase   int
 	inView   bool // the body of a `borrow name(self)` accessor
 	fnWrites int  // index of the first write made by the body
+}
+
+type loopFlow struct {
+	minScope int                     // len(scopes) on entry
+	exits    []map[*varSlot]varState // condition false or break
+	back     []map[*varSlot]varState // continue or end of body
 }
 
 // Check runs ownership, exclusivity, and deterministic Drop analysis across all functions and methods.
@@ -100,14 +112,17 @@ func (c *checker) popScope() {
 	c.scopes = c.scopes[:len(c.scopes)-1]
 }
 
-func (c *checker) define(name string, typ *types.Type, owned bool, isInout bool) {
+func (c *checker) define(name string, typ *types.Type, owned bool, isInout bool, span diag.Span) *varSlot {
 	top := c.scopes[len(c.scopes)-1]
-	top.slots = append(top.slots, &varSlot{
+	sl := &varSlot{
 		name:    name,
 		typ:     typ,
 		owned:   owned,
 		isInout: isInout,
-	})
+		span:    span,
+	}
+	top.slots = append(top.slots, sl)
+	return sl
 }
 
 func (c *checker) lookup(name string) (*varSlot, int) {
@@ -138,7 +153,18 @@ func (c *checker) restore(snap map[*varSlot]varState) {
 	}
 }
 
+// merge goes on with the state of first after paths that agree on what is moved. A variable is settled if it is on all.
+func (c *checker) merge(first map[*varSlot]varState, others ...map[*varSlot]varState) {
+	c.restore(first)
+	for _, other := range others {
+		for sl, st := range other {
+			sl.settled = sl.settled && st.settled
+		}
+	}
+}
+
 type moveConflict struct {
+	slot           *varSlot
 	name           string
 	movedAt        diag.Span
 	initiallyMoved bool
@@ -162,7 +188,8 @@ func (c *checker) disagreeing(first map[*varSlot]varState, others ...map[*varSlo
 				if other.moved {
 					movedAt = other.movedAt
 				}
-				conflicts = append(conflicts, moveConflict{sl.name, movedAt, st.moved})
+				sl.reported = true // it is used up on one path at least, so this is what is wrong with it
+				conflicts = append(conflicts, moveConflict{sl, sl.name, movedAt, st.moved})
 				break
 			}
 		}
@@ -176,12 +203,15 @@ func ownsDrops(t *types.Type) bool {
 	return t.NeedsDrop() || t.Kind == types.KindSlice && t.Elem.NeedsDrop()
 }
 
-func (c *checker) collectDropsFrom(minScope int) []DropOp {
+// collectDropsFrom gives what is dropped where x leaves the scopes from minScope on, innermost first. It reports what must
+// be used up and is not.
+func (c *checker) collectDropsFrom(minScope int, x exit) []DropOp {
 	var ops []DropOp
 	for sIdx := len(c.scopes) - 1; sIdx >= minScope; sIdx-- {
 		sc := c.scopes[sIdx]
 		for i := len(sc.slots) - 1; i >= 0; i-- {
 			sl := sc.slots[i]
+			c.checkUsedUp(sl, x)
 			if sl.owned && !sl.moved && ownsDrops(sl.typ) {
 				ops = append(ops, DropOp{Name: sl.dropName(), Type: sl.typ})
 			}
@@ -204,7 +234,7 @@ func (c *checker) checkFn(did ast.DeclID, d ast.Decl) {
 	}
 	terminated := c.checkStmt(d.Body)
 	if !terminated {
-		c.plan.FnParamDrops[did] = c.collectDropsFrom(0)
+		c.plan.FnParamDrops[did] = c.collectDropsFrom(0, exit{})
 	}
 	c.popScope()
 }
@@ -227,16 +257,28 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 				return true
 			}
 		}
-		c.plan.BlockExits[sid] = c.collectDropsFrom(len(c.scopes) - 1)
+		c.plan.BlockExits[sid] = c.collectDropsFrom(len(c.scopes)-1, exit{})
 		return false
 
 	case ast.StmtLet, ast.StmtVar:
 		c.fullExpr(sid, func() { c.checkValueUse(s.Expr) })
-		if s.Name == "_" {
-			return false // dropped on the spot, see codegen
-		}
 		t := c.checked.StmtTypes[sid]
-		c.define(s.Name, t, true, false)
+		if s.Name == "_" { // dropped on the spot, see codegen
+			if mustUse(t) {
+				c.diags.Add(s.Span, "`_ =` would drop the %s: %s; %s", t, types.WhyLinear(t), types.HowToConsume(t, c.checked.PkgPath)).WithCode(diag.NotConsumed)
+			}
+			return false
+		}
+		c.define(s.Name, t, true, false, s.Span).mutable = s.Kind == ast.StmtVar
+		return false
+
+	case ast.StmtUnpack:
+		c.fullExpr(sid, func() { c.checkValueUse(s.Expr) })
+		for i, part := range s.Unpack.Parts {
+			if part.Name != "_" { // else dropped on the spot
+				c.define(part.Name, c.checked.UnpackTypes[sid][i], true, false, part.Span)
+			}
+		}
 		return false
 
 	case ast.StmtConst, ast.StmtDecl:
@@ -249,7 +291,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 	case ast.StmtReturn:
 		if s.Expr != ast.NoExpr {
 			c.fullExpr(ast.NoStmt, func() {
-				defer func() { c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase) }()
+				defer func() { c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase, exit{exitReturn, s.Span}) }()
 				if c.inView {
 					c.checkViewResult(s.Expr)
 					return
@@ -272,15 +314,21 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 				c.checkValueUse(s.Expr)
 			})
 		} else {
-			c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase)
+			c.plan.EarlyExits[sid] = c.collectDropsFrom(c.fnBase, exit{exitReturn, s.Span})
 		}
 		return true
 
 	case ast.StmtBreak, ast.StmtContinue:
-		if len(c.loopScopes) > 0 {
-			minScope := c.loopScopes[len(c.loopScopes)-1]
-			c.plan.EarlyExits[sid] = c.collectDropsFrom(minScope)
-			c.noteLoopExit()
+		if len(c.loops) > 0 {
+			loop := &c.loops[len(c.loops)-1]
+			kind := exitBreak
+			if s.Kind == ast.StmtContinue {
+				kind = exitContinue
+				loop.back = append(loop.back, c.snapshot())
+			} else {
+				loop.exits = append(loop.exits, c.snapshot())
+			}
+			c.plan.EarlyExits[sid] = c.collectDropsFrom(loop.minScope, exit{kind, s.Span})
 		}
 		return true
 
@@ -311,14 +359,18 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 				c.diags.Add(s.Span, "conditional move: variable %q is moved in only one branch of if/else", sl.name).WithCode(diag.ConditionalMove).
 					Label(sl.movedAt, "value moved here")
 			}
-			c.restore(thenSnap)
+			c.merge(thenSnap, elseSnap)
 			return false
 		}
 
 	case ast.StmtWhile:
 		before := c.enterLoop()
 		c.fullExpr(sid, func() { c.checkRead(s.Expr) })
-		c.noteLoopExit() // the condition is false: what it moved is gone, also if the body always returns
+		cond := c.file.Exprs[s.Expr]
+		if cond.Kind != ast.ExprBoolLit || !cond.BoolVal {
+			loop := &c.loops[len(c.loops)-1]
+			loop.exits = append(loop.exits, c.snapshot())
+		}
 		c.checkLoopBody(s, before)
 		return c.checked.Diverges(sid)
 
@@ -332,7 +384,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 			c.checkRead(rng.RHS)
 		})
 		c.pushScope()
-		c.define(s.Name, c.checked.StmtTypes[sid], true, false)
+		c.define(s.Name, c.checked.StmtTypes[sid], true, false, s.Span)
 		before := c.enterLoop()
 		c.checkLoopBody(s, before)
 		c.popScope()
@@ -367,10 +419,13 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 		} else {
 			c.plan.OwningMatch[sid] = true
 			c.plan.ArmDrops[sid] = make([][]DropOp, len(s.Arms))
+			c.checkTakenApart(s, scrutT, c.checked.ArmPatterns[sid])
 		}
 		patterns := c.checked.ArmPatterns[sid]
+		earlier := make(map[int]bool) // the variants of the arms so far
 		before := c.snapshot()
 		var firstLiveSnap map[*varSlot]varState
+		var liveSnaps []map[*varSlot]varState
 		allTerm := len(s.Arms) > 0
 
 		for i, arm := range s.Arms {
@@ -381,9 +436,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 			if binding != "" {
 				v := scrutT.Variants[patterns[i][0].Variant]
 				// The binding owns the payload in an owning match, and otherwise borrows it from the scrutinee.
-				c.define(binding, v.Payload, owning, false)
-				top := c.scopes[len(c.scopes)-1]
-				sl := top.slots[len(top.slots)-1]
+				sl := c.define(binding, v.Payload, owning, false, arm.Patterns[0].Span)
 				sl.payload = !owning
 				sl.letElse = s.LetElse
 				sl.inSelf = !owning && !v.Payload.IsCopy && c.checked.FrozenScrutinee[sid] && c.isInSelf(s.Expr)
@@ -396,20 +449,27 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 				}
 			}
 			if owning && binding == "" && !UnitArm(scrutT, patterns[i]) {
-				c.define(MatchValueName(sid), scrutT, true, false)
+				sl := c.define(MatchValueName(sid), scrutT, true, false, arm.Patterns[0].Span)
+				sl.unnamed, sl.arm = true, true
+				// Of a type that is linear itself, checkTakenApart has seen to it.
+				sl.settled = armSettled(scrutT, patterns[i], earlier)
+			}
+			for _, m := range patterns[i] {
+				earlier[m.Variant] = true
 			}
 			armTerm := c.checkStmt(arm.Body)
 			if s.LetElse && i == 1 {
 				armTerm = true // the type checker has made sure, also where the block ends in a panic or an endless loop
 			}
 			if owning && !armTerm {
-				c.plan.ArmDrops[sid][i] = c.collectDropsFrom(len(c.scopes) - 1)
+				c.plan.ArmDrops[sid][i] = c.collectDropsFrom(len(c.scopes)-1, exit{})
 			}
 			c.holds = c.holds[:holds]
 			c.popScope()
 			if !armTerm {
 				allTerm = false
 				cur := c.snapshot()
+				liveSnaps = append(liveSnaps, cur)
 				if firstLiveSnap == nil {
 					firstLiveSnap = cur
 				} else {
@@ -421,7 +481,7 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 			}
 		}
 		if firstLiveSnap != nil {
-			c.restore(firstLiveSnap)
+			c.merge(firstLiveSnap, liveSnaps...)
 		}
 		if !allTerm {
 			c.plan.TempDrops[sid] = c.takeTemps(0)
@@ -467,9 +527,15 @@ func (c *checker) checkAssign(sid ast.StmtID, s ast.Stmt) {
 	}
 	c.holds = stmtHolds
 	if !whole {
+		if t := c.checked.ExprTypes[s.Target]; s.Op == lexer.Assign && mustUse(t) {
+			c.checkReplaced(s.Target, t)
+		}
 		return
 	}
 	if sl, _ := c.lookup(tgt.Text); sl != nil {
+		if (sl.owned || sl.isInout) && !sl.moved && !sl.settled && mustUse(sl.typ) {
+			c.checkReplaced(s.Target, sl.typ)
+		}
 		if (sl.owned || sl.isInout) && !sl.moved && sl.typ.NeedsDrop() {
 			c.plan.AssignDrops[sid] = true
 		}
@@ -479,15 +545,13 @@ func (c *checker) checkAssign(sid ast.StmtID, s ast.Stmt) {
 
 // enterLoop starts tracking a loop and returns the variable states on entry.
 func (c *checker) enterLoop() map[*varSlot]varState {
-	c.loopScopes = append(c.loopScopes, len(c.scopes))
-	c.loopExits = append(c.loopExits, nil)
+	c.loops = append(c.loops, loopFlow{minScope: len(c.scopes)})
+	for _, sc := range c.scopes {
+		for _, sl := range sc.slots {
+			sl.settled = sl.settled && !sl.mutable // the next round can find something else in it
+		}
+	}
 	return c.snapshot()
-}
-
-// noteLoopExit records the variable states on a path that goes to the head or the end of the innermost loop.
-func (c *checker) noteLoopExit() {
-	top := len(c.loopExits) - 1
-	c.loopExits[top] = append(c.loopExits[top], c.snapshot())
 }
 
 // checkLoopBody checks a loop body and enforces the spec's merge rule (SPEC.md section 4.5) at the
@@ -501,10 +565,11 @@ func (c *checker) noteLoopExit() {
 // paths to agree rules that case out without runtime drop flags.
 func (c *checker) checkLoopBody(s ast.Stmt, before map[*varSlot]varState) {
 	terminated := c.checkStmt(s.Body)
-	paths := c.loopExits[len(c.loopExits)-1]
+	loop := c.loops[len(c.loops)-1]
 	if !terminated {
-		paths = append(paths, c.snapshot())
+		loop.back = append(loop.back, c.snapshot())
 	}
+	paths := append(loop.exits, loop.back...)
 	for _, sl := range c.disagreeing(before, paths...) {
 		if !sl.initiallyMoved {
 			c.diags.Add(sl.movedAt, "cannot move variable %q defined outside loop, unless this path returns: the loop, or the code after it, may still use it", sl.name).WithCode(diag.ConditionalMove)
@@ -514,8 +579,15 @@ func (c *checker) checkLoopBody(s ast.Stmt, before map[*varSlot]varState) {
 			Label(sl.movedAt, "value moved here")
 	}
 	c.restore(before)
-	c.loopExits = c.loopExits[:len(c.loopExits)-1]
-	c.loopScopes = c.loopScopes[:len(c.loopScopes)-1]
+	if s.Kind == ast.StmtWhile && len(loop.exits) > 0 {
+		// A path back to the condition must pass through it again before leaving.
+		for sl := range before {
+			sl.settled = !slices.ContainsFunc(loop.exits, func(state map[*varSlot]varState) bool {
+				return !state[sl].settled
+			})
+		}
+	}
+	c.loops = c.loops[:len(c.loops)-1]
 }
 
 // checkForEach checks `for x in v`. v is evaluated once, and a temporary lives until the loop is done. v cannot
@@ -530,9 +602,7 @@ func (c *checker) checkForEach(sid ast.StmtID, s ast.Stmt) bool {
 	}
 	before := c.enterLoop()
 	c.pushScope()
-	c.define(s.Name, c.checked.StmtTypes[sid], false, false)
-	top := c.scopes[len(c.scopes)-1]
-	top.slots[len(top.slots)-1].element = true
+	c.define(s.Name, c.checked.StmtTypes[sid], false, false, s.Span).element = true
 	c.checkLoopBody(s, before)
 	c.popScope()
 	c.holds = c.holds[:holds]
@@ -542,5 +612,5 @@ func (c *checker) checkForEach(sid ast.StmtID, s ast.Stmt) bool {
 
 func (c *checker) defineParam(p types.ParamInfo) {
 	// A slice is a view, which the caller owns the elements of even if the parameter is a sink one.
-	c.define(p.Name, p.Type, p.Mode == ast.ModeSink && p.Type.Kind != types.KindSlice, p.Mode == ast.ModeInout)
+	c.define(p.Name, p.Type, p.Mode == ast.ModeSink && p.Type.Kind != types.KindSlice, p.Mode == ast.ModeInout, p.Span).param = true
 }
