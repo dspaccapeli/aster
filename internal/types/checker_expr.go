@@ -352,7 +352,6 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 
 		recvT := c.checkExpr(e.LHS, nil)
 		if recvT == Invalid {
-			c.reportHiddenField(e.LHS)
 			t = Invalid
 			break
 		}

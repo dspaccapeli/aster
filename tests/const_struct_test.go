@@ -40,15 +40,16 @@ pub struct Tagged<T> {
 struct Hidden { n: i32, text: str = "a default that is longer than a short text" }
 struct Mark<T> { code: i32 }
 
-// Other packages can leave out hidden and mark, but do not know their types.
-pub struct Opaque {
-    pub hidden: Hidden = Hidden { n: 1 },
-    pub mark: Mark<Hidden> = Mark<Hidden> { code: 20 },
-    pub k: i32 = 300,
-}
+// Other packages can have a Secret, but do not know the types of its fields.
+pub struct Secret { hidden: Hidden = Hidden { n: 1 }, mark: Mark<Hidden> = Mark<Hidden> { code: 20 } }
+
+pub struct Opaque { pub secret: Secret = Secret {}, pub k: i32 = 300 }
 
 impl Opaque {
-    pub fn sum(self) -> i32 { return self.hidden.n + self.mark.code + self.k + self.hidden.text.len() as i32 * 1000 }
+    pub fn sum(self) -> i32 {
+        let hidden = self.secret.hidden.n + self.secret.hidden.text.len() as i32 * 1000
+        return hidden + self.secret.mark.code + self.k
+    }
 }
 
 pub const OPAQUE = Opaque {}
@@ -410,41 +411,10 @@ func TestConstStructErrors(t *testing.T) {
 			"private",
 		},
 		{
-			"pub const with a private type",
-			`struct Hidden { n: i32 }
-pub const VALUE = Hidden { n: 1 }`,
-			"pub constant \"VALUE\" uses a private type",
-		},
-		{
-			"assertion about a field of a private type",
+			"assertion about what is private to another package",
 			`import "lib"
-const assert(lib.OPAQUE.hidden.n == 99)`,
-			`the type of field "hidden" of struct lib.Opaque is private to its package`,
-		},
-		{
-			"comparison of fields of a private type",
-			`import "lib"
-const assert(lib.OPAQUE.hidden != lib.OPAQUE.hidden)`,
-			`the type of field "hidden" of struct lib.Opaque is private to its package`,
-		},
-		{
-			"default from a field of a private type",
-			`import "lib"
-struct D { a: i32 = lib.OPAQUE.hidden.n }`,
-			`the type of field "hidden" of struct lib.Opaque is private to its package`,
-		},
-		{
-			"value of a private type for a field of another",
-			`import "lib"
-struct D { a: i32 }
-const VALUE = D { a: lib.OPAQUE.hidden }`,
-			`the type of field "hidden" of struct lib.Opaque is private to its package`,
-		},
-		{
-			"field of a private type at run time",
-			`import "lib"
-fn f(o: lib.Opaque) -> i32 { return o.hidden.n }`,
-			`the type of field "hidden" of struct lib.Opaque is private to its package`,
+const assert(lib.OPAQUE.secret.hidden.n == 99)`,
+			`field "hidden" of struct lib.Secret is private`,
 		},
 		{
 			"private struct in the array length of a pub generic struct",

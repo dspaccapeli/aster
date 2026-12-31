@@ -276,8 +276,6 @@ let c = Conf { host: "example.com", port: 8080 }     // retries is 3
   package, also if that field has a default, so a type can still rely on its package having made every value of it.
 - The default of a `pub` field is part of the package's interface, by its value: changing the value rebuilds the packages that
   import it, as for a `pub const`. That of a private field is not.
-- The type of a `pub` field can be private to its package. Other packages can then leave the field out if it has a default, but
-  cannot read a field of its value, or use the value in a constant.
 
 #### Generic structs and enums
 
@@ -1067,6 +1065,9 @@ go on on another thread (§10.3).
 - Imports form a **strictly acyclic DAG** (`import "std/io"`). Cyclic imports are a compile error.
 - Every package depends on `std/core`, whose `Option` and `Result` it sees without importing it (§3.2).
 - Items are package-private by default; `pub` exports them.
+- What a package exports can use only its `pub` types: in the `pub` fields of a `pub` struct, the payloads of a `pub` enum, the
+  signatures of `pub` functions and methods and of a `pub` trait's methods, and the type of a `pub const`. To hide what a type is
+  made of, make the type `pub` and its fields private: other packages can then hold and pass its values, but not look inside.
 - Compiling a package produces three artifacts in the build cache:
   1. **`pkg.iface`** — binary/JSON summary of `pub` structs, enums, traits, and function signatures. A `pub` generic struct or
      enum is written as the source of its declaration and the signatures of its impl blocks, without method bodies. The impls

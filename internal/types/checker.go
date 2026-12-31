@@ -245,6 +245,7 @@ func CheckWithImports(pkgPath string, file *ast.File, imports map[string]*pkg.In
 	for _, name := range slices.Sorted(maps.Keys(c.templates)) {
 		c.checkExportable(c.templates[name])
 	}
+	c.checkExposedDecls()
 
 	// Length expressions can use struct constants before the impls are available.
 	for _, t := range cf.TypeOrder {

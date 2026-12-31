@@ -1,6 +1,7 @@
 package types
 
 import (
+	"fmt"
 	"math"
 	"math/big"
 	"strconv"
@@ -64,10 +65,7 @@ func (c *Checker) evalConst(d ast.Decl) *Constant {
 		}
 	}
 	k := c.evalConstExpr("a constant", d.Name, d.Value, want, d.Span)
-	if k != nil && d.Pub && anyType(k.Type, func(t *Type) bool {
-		return !t.Pub && (t.PkgPath != "" || t.OriginPkg != "")
-	}) {
-		c.diags.Add(d.Span, "pub constant %q uses a private type in %s", d.Name, k.Type).WithCode(diag.NotExported)
+	if k != nil && d.Pub && c.checkExposed(d.Span, fmt.Sprintf("pub constant %q", d.Name), k.Type) {
 		return nil
 	}
 	return k
@@ -302,10 +300,7 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 
 	before := c.diags.ErrorCount()
 	t := c.checkExpr(value, want)
-	if c.diags.ErrorCount() > before {
-		return nil
-	}
-	if c.file.AnyExpr(value, func(id ast.ExprID, _ ast.Expr) bool { return c.reportHiddenField(id) }) || t == Invalid {
+	if t == Invalid || c.diags.ErrorCount() > before {
 		return nil
 	}
 	if want != nil && t != want {
@@ -325,25 +320,6 @@ func (c *Checker) evalConstExpr(what, name string, value ast.ExprID, want *Type,
 		return nil
 	}
 	return &Constant{Type: t, Value: v}
-}
-
-// reportHiddenField reports eid, which has been checked, if it reads a pub field of another package's struct whose type is
-// private there. The interface does not have that type, so nothing can be checked about the value.
-func (c *Checker) reportHiddenField(eid ast.ExprID) bool {
-	e := c.file.Exprs[eid]
-	if e.Kind != ast.ExprField {
-		return false
-	}
-	st := c.checked.ExprTypes[e.LHS]
-	if st == nil || st.Kind != KindStruct || !st.Imported {
-		return false
-	}
-	f, _ := st.FieldByName(e.Text)
-	if f == nil || f.Type != Invalid {
-		return false
-	}
-	c.diags.Add(e.Span, "the type of field %q of struct %s.%s is private to its package, so its value cannot be used here", f.Name, c.declaringPkg(st), st.BaseName).WithCode(diag.NotExported)
-	return true
 }
 
 // eval computes a checked constant expression. It reports anything that would panic or lose information and
