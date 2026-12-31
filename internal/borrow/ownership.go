@@ -218,18 +218,17 @@ func (c *checker) checkStmt(sid ast.StmtID) bool {
 	switch s.Kind {
 	case ast.StmtBlock:
 		c.pushScope()
-		terminated := false
-		for _, child := range s.Stmts {
+		defer c.popScope()
+		for i, child := range s.Stmts {
 			if c.checkStmt(child) {
-				terminated = true
-				break
+				if i+1 < len(s.Stmts) {
+					c.plan.BlockLength[sid] = i + 1
+				}
+				return true
 			}
 		}
-		if !terminated {
-			c.plan.BlockExits[sid] = c.collectDropsFrom(len(c.scopes) - 1)
-		}
-		c.popScope()
-		return terminated
+		c.plan.BlockExits[sid] = c.collectDropsFrom(len(c.scopes) - 1)
+		return false
 
 	case ast.StmtLet, ast.StmtVar:
 		c.fullExpr(sid, func() { c.checkValueUse(s.Expr) })

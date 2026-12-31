@@ -11,9 +11,10 @@ type DropOp struct {
 	Type *types.Type
 }
 
-// DropPlan records every deterministic Drop call to emit during C11 codegen.
+// DropPlan records deterministic Drop calls and where to stop emitting a block.
 type DropPlan struct {
 	BlockExits   map[ast.StmtID][]DropOp   // normal exit of a StmtBlock (reverse declaration order)
+	BlockLength  map[ast.StmtID]int        // number of reachable statements in a block with an unreachable tail
 	EarlyExits   map[ast.StmtID][]DropOp   // before StmtReturn, StmtBreak, StmtContinue
 	TryDrops     map[ast.ExprID][]DropOp   // before early return inside `?` operator
 	AssignDrops  map[ast.StmtID]bool       // drop old value of LHS before whole-var reassignment
@@ -31,6 +32,7 @@ type DropPlan struct {
 func NewDropPlan() *DropPlan {
 	return &DropPlan{
 		BlockExits:   make(map[ast.StmtID][]DropOp),
+		BlockLength:  make(map[ast.StmtID]int),
 		EarlyExits:   make(map[ast.StmtID][]DropOp),
 		TryDrops:     make(map[ast.ExprID][]DropOp),
 		AssignDrops:  make(map[ast.StmtID]bool),

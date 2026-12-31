@@ -13,18 +13,25 @@ import (
 )
 
 func (e *Emitter) emitBlock(sid ast.StmtID) {
-	s := e.file.Stmts[sid]
 	e.sb.WriteString("{\n")
 	e.indent++
 	saved := maps.Clone(e.ptrParams) // a local declared in the block hides a parameter only until its end
-	for _, child := range s.Stmts {
-		e.emitStmt(child)
-	}
-	e.emitDropOps(e.drops.BlockExits[sid])
+	e.emitBlockContents(sid)
 	e.ptrParams = saved
 	e.indent--
 	e.writeIndent()
 	e.sb.WriteByte('}')
+}
+
+func (e *Emitter) emitBlockContents(sid ast.StmtID) {
+	stmts := e.file.Stmts[sid].Stmts
+	if n, ok := e.drops.BlockLength[sid]; ok {
+		stmts = stmts[:n]
+	}
+	for _, child := range stmts {
+		e.emitStmt(child)
+	}
+	e.emitDropOps(e.drops.BlockExits[sid])
 }
 
 // beforeShadow evaluates rhs into a temporary first when it mentions the variable that its let is about to declare: in C
@@ -93,7 +100,8 @@ func (e *Emitter) emitStmt(sid ast.StmtID) {
 			e.line("memcpy(%s, %s, %s->size);", mangleLocal(s.Name), rhs, e.typeInfoExpr(t))
 		} else {
 			rhs = e.beforeShadow(s.Name, e.cType(t, false), rhs)
-			e.line("%s %s = %s;", e.cType(t, false), mangleLocal(s.Name), rhs)
+			// A diverging block may omit the drop or the only use of this local.
+			e.line("%s %s ASTER_UNUSED = %s;", e.cType(t, false), mangleLocal(s.Name), rhs)
 		}
 		e.emitDropOps(e.drops.TempDrops[sid])
 
@@ -416,9 +424,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 			} else {
 				e.line("%s %s = %s%s%s;", e.cType(v.Payload, false), mangleLocal(binding), tmp, member, mangleField(v.Name))
 			}
-			if v.Payload.NeedsDrop() {
-				e.line("(void)%s;", mangleLocal(binding)) // unused in an arm that ends in a panic, which drops nothing
-			}
+			e.line("(void)%s;", mangleLocal(binding))
 			e.indent--
 			show = e.local(binding)
 			if member == "->" && !v.Payload.IsCopy {
@@ -438,7 +444,7 @@ func (e *Emitter) emitMatch(sid ast.StmtID, s ast.Stmt) {
 			} else {
 				e.line("%s %s = %s;", e.cType(scrutT, false), mangleLocal(borrow.MatchValueName(sid)), tmp)
 			}
-			e.line("(void)%s;", mangleLocal(borrow.MatchValueName(sid))) // as above
+			e.line("(void)%s;", mangleLocal(borrow.MatchValueName(sid)))
 		}
 		e.emitStmt(arm.Body)
 		if ad := e.drops.ArmDrops[sid]; i < len(ad) {
@@ -564,6 +570,7 @@ func (e *Emitter) emitForEach(sid ast.StmtID, s ast.Stmt, acc *types.FnSig) {
 		} else {
 			e.line("%s %s = %s.ptr[%s];", e.cType(elem, false), mangleLocal(s.Name), xs, i)
 		}
+		e.line("(void)%s;", mangleLocal(s.Name))
 		e.writeIndent()
 		e.emitBlock(s.Body)
 		e.sb.WriteByte('\n')
@@ -611,6 +618,7 @@ func (e *Emitter) emitForEachArray(sid ast.StmtID, s ast.Stmt, arrT *types.Type)
 		} else {
 			e.line("%s %s = %s.data[%s];", e.cType(elem, false), mangleLocal(s.Name), xs, i)
 		}
+		e.line("(void)%s;", mangleLocal(s.Name))
 		e.writeIndent()
 		e.emitBlock(s.Body)
 		e.sb.WriteByte('\n')
