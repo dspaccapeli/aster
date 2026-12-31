@@ -86,6 +86,9 @@ func declared(p *driver.WorkspacePackage) []*Symbol {
 		case ast.DeclImpl:
 			for _, mid := range d.Methods {
 				m := file.Decls[mid]
+				if m.Written {
+					continue
+				}
 				s := Symbol{base: m.Name, Kind: Method, Pub: m.Pub, Trait: d.TraitName, decl: mid, Signature: signature(res, mid)}
 				if d.TraitName != "" {
 					s.Pub = d.TraitName != "Drop" && visible(d.TraitName) // nobody can call drop

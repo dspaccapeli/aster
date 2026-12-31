@@ -402,7 +402,7 @@ func (c *Checker) checkExprWith(eid ast.ExprID, expected *Type, opts exprOpts) *
 						t = c.useConst(eid, k)
 						break
 					}
-					if sig, ok := ip.fns[e.Text]; ok && len(sig.TypeParams) == 0 {
+					if sig, ok := c.importedFn(ip, e.Text); ok && len(sig.TypeParams) == 0 {
 						t = c.namedFn(eid, e, sig, expected)
 						break
 					}

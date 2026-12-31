@@ -1,0 +1,177 @@
+// Reading JSON as a type of the program: any with core.Decode.
+
+import "std/core"
+import "std/map"
+import "std/text"
+import "std/vec"
+
+// `json.Decoder<Conf>.decode(text)?` makes a Conf of what json.encode writes for one. The fields of an object may be in any
+// order, and those that Conf does not have are skipped. If an object has two of one name, the last counts.
+pub struct Decoder<T> {}
+
+impl<T: core.Decode> Decoder<T> {
+    // Reads one value, with nothing but space around it. The error is where the text is not JSON or does not fit T.
+    pub fn decode(s: str) -> Result<T, Error> {
+        var r = Reader { p: Parser { text: s, at: 0, depth: 0 }, open: vec.Vec.new(), empty: false, value_next: true, start: 0, wrong: Option.None }
+        var value: Option<T> = Option.None
+        match core.read_into(inout value, [r] || r.next()) {
+            Result.Ok(_) => {
+                r.p.skip_space()
+                if r.p.at < s.len() {
+                    return Result.Err(r.p.error("expected the end of the text"))
+                }
+                return Result.Ok(value.unwrap())
+            }
+            Result.Err(e) => {
+                match r.wrong {
+                    Option.Some(at) => return Result.Err(Error { line: at.line, column: at.column, message: at.message })
+                    Option.None => {}
+                }
+                r.p.at = r.start
+                return Result.Err(r.p.error(e.message))
+            }
+        }
+    }
+}
+
+// Gives the events of a JSON text one by one, without keeping what was read.
+struct Reader {
+    p: Parser,
+    open: vec.Vec<bool>, // the arrays and objects around the next event, true for an object
+    empty: bool, // nothing of the innermost one has been read yet
+    value_next: bool, // a value has to follow: the whole text's, or a member's after its name
+    start: usize, // of the last event
+    wrong: Option<Error>, // why the text is not JSON
+}
+
+impl Reader {
+    fn next(inout self) -> Result<core.Event, core.DecodeError> {
+        match self.event() {
+            Result.Ok(e) => return Result.Ok(e)
+            Result.Err(e) => {
+                let message = e.message
+                self.wrong = Option.Some(e)
+                return Result.Err(core.DecodeError { message: message })
+            }
+        }
+    }
+
+    fn event(inout self) -> Result<core.Event, Error> {
+        self.p.skip_space()
+        self.start = self.p.at
+        if self.value_next {
+            self.value_next = false
+            return self.value()
+        }
+        if self.open.is_empty() { // only a Decode that takes more than its value gets here
+            return Result.Err(self.p.error("expected the end of the text"))
+        }
+        let object = self.open[self.open.len() - 1]
+        let first = self.empty
+        self.empty = false
+        if object {
+            if self.p.accept('}') {
+                return Result.Ok(self.close(core.Event.End))
+            }
+            if !first {
+                if !self.p.accept(',') {
+                    return Result.Err(self.p.error("expected , or }"))
+                }
+                self.p.skip_space()
+                self.start = self.p.at
+            }
+            let name = self.p.member()?
+            self.value_next = true
+            return Result.Ok(core.Event.Field(name))
+        }
+        if self.p.accept(']') {
+            return Result.Ok(self.close(core.Event.EndList))
+        }
+        if !first {
+            if !self.p.accept(',') {
+                return Result.Err(self.p.error("expected , or ]"))
+            }
+            self.p.skip_space()
+            self.start = self.p.at
+        }
+        return self.value()
+    }
+
+    fn close(inout self, sink end: core.Event) -> core.Event {
+        self.p.depth -= 1
+        _ = self.open.pop()
+        return end
+    }
+
+    fn value(inout self) -> Result<core.Event, Error> {
+        match self.p.peek() {
+            '{' => {
+                self.begin(true)?
+                return Result.Ok(core.Event.Begin(""))
+            }
+            '[' => {
+                self.begin(false)?
+                return Result.Ok(core.Event.List(0))
+            }
+            '"' => return Result.Ok(core.Event.Text(self.p.string()?))
+            't' => {
+                self.p.word("true")?
+                return Result.Ok(core.Event.Bool(true))
+            }
+            'f' => {
+                self.p.word("false")?
+                return Result.Ok(core.Event.Bool(false))
+            }
+            'n' => {
+                self.p.word("null")?
+                return Result.Ok(core.Event.None)
+            }
+            _ => return self.number()
+        }
+    }
+
+    fn begin(inout self, object: bool) -> Result<unit, Error> {
+        self.p.enter()?
+        self.open.push(object)
+        self.empty = true
+        return Result.Ok(unit)
+    }
+
+    // A number that fits an i64 is an Int, and a larger one that fits a u64 a Uint.
+    fn number(inout self) -> Result<core.Event, Error> {
+        let n = self.p.number()?
+        if n.whole {
+            match text.parse_i64(n.text) {
+                Option.Some(x) => return Result.Ok(core.Event.Int(x))
+                Option.None => {}
+            }
+            match text.parse_u64(n.text) {
+                Option.Some(x) => return Result.Ok(core.Event.Uint(x))
+                Option.None => {}
+            }
+        }
+        return Result.Ok(core.Event.Float(self.p.float(n.text)?))
+    }
+}
+
+// An Int that only a Uint holds becomes a Float, as in parse.
+impl core.Decode for Value {
+    fn decode(sink first: core.Event, next: inout fn() -> Result<core.Event, core.DecodeError>) -> Result<Value, core.DecodeError> {
+        match first {
+            Event.None => return Result.Ok(Value.Null)
+            Event.Bool(x) => return Result.Ok(Value.Bool(x))
+            Event.Int(n) => return Result.Ok(Value.Int(n))
+            Event.Uint(n) => {
+                if n <= core.I64_MAX as u64 {
+                    return Result.Ok(Value.Int(n as i64))
+                }
+                return Result.Ok(Value.Float(n as f64))
+            }
+            Event.Float(x) => return Result.Ok(Value.Float(x))
+            Event.Text(s) => return Result.Ok(Value.Str(s))
+            Event.List(_) => return Result.Ok(Value.Array(vec.Vec<Value>.decode(sink first, inout next)?))
+            Event.Begin(_) => return Result.Ok(Value.Object(map.Map<str, Value>.decode(sink first, inout next)?))
+            Event.Field(_) | Event.End | Event.EndList => return Result.Err(core.unexpected("a value", first))
+        }
+    }
+}

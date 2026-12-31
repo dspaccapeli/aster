@@ -14,6 +14,7 @@ go run ./bench/buildbench -chain                # each function called once, by 
 go run ./bench/buildbench -closures             # functions that take, make and call closures of every kind
 go run ./bench/buildbench -types 60             # 10 packages of 60 structs and enums that only hold data
 go run ./bench/buildbench -types 60 -encode     # the same, each with an `impl core.Encode` for the compiler to write
+go run ./bench/buildbench -types 60 -decode     # the same with `core.Decode`
 go run ./bench/buildbench -types 60 -traits     # the same, each compared, hashed, cloned and printed
 go run ./bench/buildbench -project examples/parallel_workers -entry app
 ```
@@ -265,6 +266,24 @@ A type that does not ask costs nothing. A `pub` type that does costs about 0.6 m
 
 The `json` kernel, which writes 808 bytes of JSON 1M times, took 1,254 ms with `json.encode` and 1,353 ms with Go's `encoding/json`. About a
 fifth of that is the walk over the value, 111 calls of a closure.
+
+### `core.Decode` (Linux x86-64 in a virtual machine, clang, 2026-12-31)
+
+The same with `core.Decode`: medians of 3 in dev, one run in release.
+
+| `buildbench -types 60` | Without | `-encode` | `-decode` |
+| :--- | ---: | ---: | ---: |
+| dev, std cached | 904 ms | 1,016 ms | 2,010 ms |
+| dev, edit in the bottom package | 246 ms | 307 ms | 532 ms |
+| release, std cached | 2,569 ms | 2,806 ms | 7,577 ms |
+| release, edit in the bottom package | 775 ms | 864 ms | 2,047 ms |
+
+A type that asks costs about 5 ms in dev and 21 ms in release, several times what `Encode` costs: a value that is read in part has to
+be kept, checked and dropped. The C compiler's time follows the size of the method, so what does not depend on the type is in
+`core.Fields`, and a struct's method has one exit for errors, not one per field. That took it from 37 ms to 21 ms in release.
+
+Reading an order of 803 bytes of JSON 200k times took 1,657 ms with `json.Decoder` and 951 ms with `json.parse`; Go's `encoding/json` took
+1,548 ms to read it into a struct.
 
 ### Fixed-size temporaries and `Map` lookups (Apple M1 Pro, Apple clang 21, 2026-12-25)
 

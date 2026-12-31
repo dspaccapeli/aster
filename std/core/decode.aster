@@ -1,0 +1,449 @@
+// Decode: a type makes a value of its own from what core.Encode tells of one, whatever format that was written in. For JSON
+// that is json.Decoder. A type asks for it, and the compiler writes the function:
+//
+//     struct Conf { host: str, port: u16 = 80 }
+//     impl core.Decode for Conf {}
+//
+// It takes the Events that Encode gives, so that the two agree also after a field is added or renamed.
+
+// Why a value could not be read. The format adds where.
+pub struct DecodeError {
+    pub message: str,
+}
+
+impl Display for DecodeError {
+    fn write(self, inout b: Builder) {
+        b.push(self.message)
+    }
+}
+
+// `first` is the first Event of the value, and each call of `next` gives one more. decode takes all that belong to its value,
+// and none after them. A format may differ from Encode in this: a name in Begin may be empty and a number in List may be 0,
+// since a text need not say them, and the fields may be in any order.
+//
+// One that is written by hand can use what is below, as the ones of the compiler do:
+//
+//     impl core.Decode for User {
+//         fn decode(sink first: core.Event, next: inout fn() -> Result<core.Event, core.DecodeError>) -> Result<User, core.DecodeError> {
+//             var fields = core.Fields.begin(sink first, "User")
+//             var name: Option<str> = Option.None
+//             while true {
+//                 let Option.Some(field) = fields.next(inout next) else { break }
+//                 match field {
+//                     "name" => fields.read(inout name, inout next)
+//                     _ => fields.skip(inout next)
+//                 }
+//             }
+//             fields.need(name.is_some(), "name")
+//             fields.end()?
+//             return Result.Ok(User { name: name.unwrap(), password: "" })
+//         }
+//     }
+pub trait Decode {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError>
+}
+
+// Reads the next value and puts it in `place`.
+pub fn read_into<T: Decode>(inout place: Option<T>, next: inout fn() -> Result<Event, DecodeError>) -> Result<unit, DecodeError> {
+    place = Option.Some(T.decode(next()?, inout next)?)
+    return Result.Ok(unit)
+}
+
+// The error for a value that starts with `found` where `want` should be.
+pub fn unexpected(want: str, found: Event) -> DecodeError {
+    var b = Builder.new()
+    b.push("expected ")
+    b.push(want)
+    b.push(", found ")
+    match found {
+        Event.Begin(_) => b.push("a value with fields")
+        Event.Field(name) => {
+            b.push("the field \"")
+            b.push(name)
+            b.push("\"")
+        }
+        Event.End | Event.EndList => b.push("the end of a value")
+        Event.List(_) => b.push("a list")
+        Event.None => b.push("no value")
+        Event.Bool(x) => b.push(x)
+        Event.Int(n) => b.push(n)
+        Event.Uint(n) => b.push(n)
+        Event.Float(x) => {
+            b.push("the float ")
+            b.push(x)
+        }
+        Event.Text(_) => b.push("text")
+    }
+    return DecodeError { message: b.into_str() }
+}
+
+// Reads the fields of one value. It keeps the first error, after which next has no more fields, and end gives it: so the
+// code for a type has one place that handles errors, whatever its number of fields.
+pub struct Fields {
+    of: str,
+    wrong: Option<DecodeError>,
+}
+
+impl Fields {
+    // Begins with the first Event of a value of the type called `of`.
+    pub fn begin(sink first: Event, of: str) -> Fields {
+        var fields = Fields { of: of, wrong: Option.None }
+        match first {
+            Event.Begin(_) => {}
+            _ => fields.wrong = Option.Some(unexpected(of, first))
+        }
+        return fields
+    }
+
+    // The name of the next field, for whose value read or skip is then called. None at the end of the value.
+    pub fn next(inout self, next: inout fn() -> Result<Event, DecodeError>) -> Option<str> {
+        if self.wrong.is_none() {
+            match field_name(inout next) {
+                Result.Ok(name) => return name
+                Result.Err(e) => self.wrong = Option.Some(e)
+            }
+        }
+        return Option.None
+    }
+
+    // Reads the value of a field and puts it in `place`.
+    pub fn read<T: Decode>(inout self, inout place: Option<T>, next: inout fn() -> Result<Event, DecodeError>) {
+        match read_into(inout place, inout next) {
+            Result.Ok(_) => {}
+            Result.Err(e) => self.wrong = Option.Some(e)
+        }
+    }
+
+    // Reads the value of a field and forgets it.
+    pub fn skip(inout self, next: inout fn() -> Result<Event, DecodeError>) {
+        match skip_value(inout next) {
+            Result.Ok(_) => {}
+            Result.Err(e) => self.wrong = Option.Some(e)
+        }
+    }
+
+    // Says, after the last field, whether one that cannot be left out was there.
+    pub fn need(inout self, found: bool, name: str) {
+        if !found && self.wrong.is_none() {
+            var b = Builder.new()
+            b.push(self.of)
+            b.push(" needs the field \"")
+            b.push(name)
+            b.push("\"")
+            self.wrong = Option.Some(DecodeError { message: b.into_str() })
+        }
+    }
+
+    pub fn end(sink self) -> Result<unit, DecodeError> {
+        let Fields { of: _, wrong } = sink self
+        match sink wrong {
+            Option.Some(e) => return Result.Err(e)
+            Option.None => return Result.Ok(unit)
+        }
+    }
+}
+
+fn field_name(next: inout fn() -> Result<Event, DecodeError>) -> Result<Option<str>, DecodeError> {
+    let e = next()?
+    match e {
+        Event.Field(name) => return Result.Ok(Option.Some(name))
+        Event.End => return Result.Ok(Option.None)
+        _ => return Result.Err(unexpected("a field", e))
+    }
+}
+
+// Reads the next value and forgets it.
+pub fn skip_value(next: inout fn() -> Result<Event, DecodeError>) -> Result<unit, DecodeError> {
+    var open: usize = 0 // values that have begun and not ended
+    while true {
+        let e = next()?
+        match e {
+            Event.Begin(_) | Event.List(_) => open += 1
+            Event.End | Event.EndList => {
+                if open == 0 {
+                    return Result.Err(unexpected("a value", e))
+                }
+                open -= 1
+            }
+            Event.Field(_) => continue
+            _ => {}
+        }
+        if open == 0 {
+            break
+        }
+    }
+    return Result.Ok(unit)
+}
+
+// The variant that a value of an enum is.
+pub struct Variant {
+    pub name: str,
+    pub has_payload: bool, // read_payload reads it
+}
+
+// Reads which variant a value of the enum called `name` is.
+pub fn read_variant(sink first: Event, name: str, next: inout fn() -> Result<Event, DecodeError>) -> Result<Variant, DecodeError> {
+    match first {
+        Event.Text(variant) => return Result.Ok(Variant { name: variant, has_payload: false })
+        Event.Begin(_) => {}
+        _ => return Result.Err(unexpected(name, first))
+    }
+    match field_name(inout next)? {
+        Option.Some(variant) => return Result.Ok(Variant { name: variant, has_payload: true })
+        Option.None => return Result.Err(DecodeError { message: "expected the name of a variant, found a value without fields" })
+    }
+}
+
+// Reads the payload of a variant, and the end of the value, and puts the payload in `place`.
+pub fn read_payload<T: Decode>(inout place: Option<T>, next: inout fn() -> Result<Event, DecodeError>) -> Result<unit, DecodeError> {
+    read_into(inout place, inout next)?
+    let e = next()?
+    match e {
+        Event.End => return Result.Ok(unit)
+        _ => return Result.Err(unexpected("the end of a value", e))
+    }
+}
+
+// The error for a variant that the enum called `of` does not have.
+pub fn unknown_variant(v: Variant, of: str) -> DecodeError {
+    var b = Builder.new()
+    b.push(of)
+    b.push(" has no variant \"")
+    b.push(v.name)
+    if v.has_payload {
+        b.push("\" with a value")
+    } else {
+        b.push("\" without a value")
+    }
+    return DecodeError { message: b.into_str() }
+}
+
+// Integers have to fit, and a number with a fraction is none: 1.0 is a Float.
+
+fn wrong_int(min: i64, max: u64, found: Event) -> DecodeError {
+    var b = Builder.new()
+    b.push("an integer from ")
+    b.push(min)
+    b.push(" to ")
+    b.push(max)
+    return unexpected(b.into_str(), found)
+}
+
+fn read_int(first: Event, min: i64, max: i64) -> Result<i64, DecodeError> {
+    match first {
+        Event.Int(n) => {
+            if n >= min && n <= max {
+                return Result.Ok(n)
+            }
+        }
+        Event.Uint(n) => {
+            if n <= max as u64 {
+                return Result.Ok(n as i64)
+            }
+        }
+        _ => {}
+    }
+    return Result.Err(wrong_int(min, max as u64, first))
+}
+
+fn read_uint(first: Event, max: u64) -> Result<u64, DecodeError> {
+    match first {
+        Event.Int(n) => {
+            if n >= 0 && n as u64 <= max {
+                return Result.Ok(n as u64)
+            }
+        }
+        Event.Uint(n) => {
+            if n <= max {
+                return Result.Ok(n)
+            }
+        }
+        _ => {}
+    }
+    return Result.Err(wrong_int(0, max, first))
+}
+
+impl Decode for i8 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_int(first, I8_MIN as i64, I8_MAX as i64)? as i8)
+    }
+}
+
+impl Decode for i16 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_int(first, I16_MIN as i64, I16_MAX as i64)? as i16)
+    }
+}
+
+impl Decode for i32 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_int(first, I32_MIN as i64, I32_MAX as i64)? as i32)
+    }
+}
+
+impl Decode for i64 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_int(first, I64_MIN as i64, I64_MAX as i64)? as i64)
+    }
+}
+
+impl Decode for isize {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_int(first, ISIZE_MIN as i64, ISIZE_MAX as i64)? as isize)
+    }
+}
+
+impl Decode for u8 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_uint(first, U8_MAX as u64)? as u8)
+    }
+}
+
+impl Decode for u16 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_uint(first, U16_MAX as u64)? as u16)
+    }
+}
+
+impl Decode for u32 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_uint(first, U32_MAX as u64)? as u32)
+    }
+}
+
+impl Decode for u64 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_uint(first, U64_MAX as u64)? as u64)
+    }
+}
+
+impl Decode for usize {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return Result.Ok(read_uint(first, USIZE_MAX as u64)? as usize)
+    }
+}
+
+// An f64 or f32 also takes an integer, rounded if it has to be.
+fn read_float(first: Event) -> Result<f64, DecodeError> {
+    match first {
+        Event.Float(x) => return Result.Ok(x)
+        Event.Int(n) => return Result.Ok(n as f64)
+        Event.Uint(n) => return Result.Ok(n as f64)
+        _ => return Result.Err(unexpected("a number", first))
+    }
+}
+
+impl Decode for f32 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        let wide = read_float(first)?
+        let x = wide as f32
+        if x - x != 0.0 && wide - wide == 0.0 { // it became infinite
+            return Result.Err(unexpected("a number that fits an f32", first))
+        }
+        return Result.Ok(x)
+    }
+}
+
+impl Decode for f64 {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        return read_float(first)
+    }
+}
+
+impl Decode for bool {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        match first {
+            Event.Bool(x) => return Result.Ok(x)
+            _ => return Result.Err(unexpected("true or false", first))
+        }
+    }
+}
+
+impl Decode for str {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        match first {
+            Event.Text(s) => return Result.Ok(s)
+            _ => return Result.Err(unexpected("text", first))
+        }
+    }
+}
+
+// Option.None for Event.None, and otherwise the value itself.
+impl<T: Decode> Decode for Option<T> {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        match first {
+            Event.None => return Result.Ok(Option.None)
+            _ => {}
+        }
+        return Result.Ok(Option.Some(T.decode(sink first, inout next)?))
+    }
+}
+
+// What the compiler writes for an enum, by hand: it does so only outside this package.
+impl<T: Decode, E: Decode> Decode for Result<T, E> {
+    fn decode(sink first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<Self, DecodeError> {
+        let v = read_variant(sink first, "Result", inout next)?
+        if v.has_payload {
+            match v.name {
+                "Ok" => {
+                    var x: Option<T> = Option.None
+                    read_payload(inout x, inout next)?
+                    return Result.Ok(Result.Ok(x.unwrap()))
+                }
+                "Err" => {
+                    var x: Option<E> = Option.None
+                    read_payload(inout x, inout next)?
+                    return Result.Ok(Result.Err(x.unwrap()))
+                }
+                _ => {}
+            }
+        }
+        return Result.Err(unknown_variant(v, "Result"))
+    }
+}
+
+// What the compiler calls for an array: moves `count` values to `out`, or none if there is an error.
+pub unsafe fn read_array<T: Decode>(out: Ptr<T>, count: usize, first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<unit, DecodeError> {
+    var done: usize = 0
+    match fill_array(out, count, inout done, first, inout next) {
+        Result.Ok(_) => return Result.Ok(unit)
+        Result.Err(e) => {
+            for i in 0..done {
+                out.add(i).drop_in_place()
+            }
+            return Result.Err(e)
+        }
+    }
+}
+
+unsafe fn fill_array<T: Decode>(out: Ptr<T>, count: usize, inout done: usize, first: Event, next: inout fn() -> Result<Event, DecodeError>) -> Result<unit, DecodeError> {
+    match first {
+        Event.List(_) => {}
+        _ => return Result.Err(unexpected("a list", first))
+    }
+    while true {
+        let e = next()?
+        match e {
+            Event.EndList => break
+            _ => {}
+        }
+        if done == count {
+            return Result.Err(wrong_length(count, "more"))
+        }
+        out.add(done).write(T.decode(sink e, inout next)?)
+        done += 1
+    }
+    if done < count {
+        return Result.Err(wrong_length(count, "fewer"))
+    }
+    return Result.Ok(unit)
+}
+
+fn wrong_length(count: usize, found: str) -> DecodeError {
+    var b = Builder.new()
+    b.push("expected a list of ")
+    b.push(count)
+    b.push(" values, found ")
+    b.push(found)
+    return DecodeError { message: b.into_str() }
+}

@@ -87,23 +87,10 @@ struct Player {
 }
 
 impl core.Encode for Player {}
+impl core.Decode for Player {}
 
 fn read_players(saved: str) -> Result<vec.Vec<Player>, json.Error> {
-    let doc = json.parse(saved)?
-    var players = vec.Vec<Player>.new()
-    match doc {
-        json.Value.Array(items) => {
-            for item in items {
-                players.push(Player {
-                    name: item["name"].as_str().unwrap_or("nobody"),
-                    points: item["points"].as_i64().unwrap_or(0),
-                    team: item["team"].as_str(),
-                })
-            }
-        }
-        _ => {}
-    }
-    return Result.Ok(players)
+    return json.Decoder<vec.Vec<Player>>.decode(saved)
 }
 
 fn main() {
@@ -118,7 +105,7 @@ fn main() {
         Result.Ok(again) => io.println(again[1]),
         Result.Err(error) => io.println(error),
     }
-    match read_players("[{\"name\": }]") {
+    match read_players("[{\"name\": \"Alan\", \"points\": \"many\"}]") {
         Result.Ok(again) => io.println(again.len()),
         Result.Err(error) => io.println(error),
     }
@@ -128,12 +115,12 @@ fn main() {
 ```text
 [{"name":"Ada","points":42,"team":"Analysts"},{"name":"Grace","points":17,"team":null}]
 Player { name: Grace, points: 17, team: None }
-line 1, column 11: expected a value
+line 1, column 29: expected an integer from -9223372036854775808 to 9223372036854775807, found text
 ```
 
-- **Writing** needs `impl core.Encode for Player {}`. It has no methods, because the compiler writes them. You have to ask for it, since it shows all the fields, private ones too.
-- **Reading** gives a `json.Value`, an enum with a variant for each kind of JSON. `as_str()` and `as_i64()` return an `Option`, which is `None` if the value is of another kind.
-- `item["name"]` panics if there is no such member. When it may be missing, use `item.get("name")`, which returns an `Option`.
+- **Writing** needs `impl core.Encode for Player {}`, and **reading** needs `impl core.Decode for Player {}`. They have no methods, because the compiler writes them. You have to ask for them, since they show and fill all the fields, private ones too.
+- When you read, the members may be in any order, and those that `Player` doesn't have are skipped. A field that is missing gets its default value, or `None` if it is an `Option`. Without either, it is an error.
+- **JSON of any shape** can be read with `json.parse(text)`, which gives a `json.Value`: an enum with a variant for each kind of JSON. `doc["user"]["name"].as_str()` returns an `Option`, which is `None` if the value isn't text. `doc["user"]` panics if there is no such member, and `doc.get("user")` returns an `Option` instead.
 
 ## Running another program
 

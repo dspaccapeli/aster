@@ -91,7 +91,7 @@ func (c *Checker) checkFieldCall(eid ast.ExprID, e, callee ast.Expr, expected *T
 	if recvIdent := c.file.Exprs[callee.LHS]; recvIdent.Kind == ast.ExprIdent {
 		if _, _, isLocal := c.resolveLocal(recvIdent.Text); !isLocal {
 			if ip, isPkg := c.lookupImport(recvIdent.Text); isPkg {
-				sig, ok := ip.fns[callee.Text]
+				sig, ok := c.importedFn(ip, callee.Text)
 				if !ok {
 					c.diags.Add(callee.Span, "function %q is not exported by package %q", callee.Text, recvIdent.Text).WithCode(diag.NotExported)
 					return Invalid
@@ -151,7 +151,7 @@ func (c *Checker) checkStaticCall(eid ast.ExprID, e, callee ast.Expr, t *Type) *
 	// Concrete static trait method call (e.g. Point.default(), i32.default()).
 	var unseen, impl *TraitImpl
 	for _, other := range c.checked.implsOf[t] {
-		if other.Methods[callee.Text] == nil {
+		if c.checked.Methods(other)[callee.Text] == nil {
 			continue
 		}
 		if !c.implInSight(other) {
@@ -165,7 +165,7 @@ func (c *Checker) checkStaticCall(eid ast.ExprID, e, callee ast.Expr, t *Type) *
 		impl = other
 	}
 	if impl != nil {
-		mSig := impl.Methods[callee.Text]
+		mSig := c.checked.Methods(impl)[callee.Text]
 		if mSig.HasSelf() {
 			c.diags.Add(callee.Span, "method %q takes self; call it on a value, as in value.%s(...)", callee.Text, callee.Text)
 			return Invalid
@@ -320,7 +320,7 @@ func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, rec
 	if recvT.Kind == KindSlice && callee.Text == "get" {
 		var sig *FnSig
 		if c.prelude != nil {
-			sig = c.prelude.fns["slice_get"]
+			sig, _ = c.importedFn(c.prelude, "slice_get")
 		} else {
 			sig = c.checked.Fns["slice_get"]
 		}
@@ -448,7 +448,7 @@ func (c *Checker) checkReceiverMethodCall(eid ast.ExprID, e, callee ast.Expr, re
 		}
 		var impl *TraitImpl
 		for _, other := range c.checked.implsOf[recvT] {
-			if other.Methods[callee.Text] == nil {
+			if c.checked.Methods(other)[callee.Text] == nil {
 				continue
 			}
 			if !c.implInSight(other) {
@@ -462,7 +462,7 @@ func (c *Checker) checkReceiverMethodCall(eid ast.ExprID, e, callee ast.Expr, re
 			impl = other
 		}
 		if impl != nil {
-			mSig := impl.Methods[callee.Text]
+			mSig := c.checked.Methods(impl)[callee.Text]
 			if !mSig.HasSelf() {
 				c.diags.Add(callee.Span, "method %q does not take self; call it on the type, as in %s.%s(...)", callee.Text, recvT, callee.Text)
 				return Invalid
@@ -864,7 +864,7 @@ func (c *Checker) lookupNamedFnExpr(eid ast.ExprID) *FnSig {
 		if lhs.Kind == ast.ExprIdent {
 			if _, _, ok := c.resolveLocal(lhs.Text); !ok {
 				if ip, ok := c.lookupImport(lhs.Text); ok && ip.consts[e.Text] == nil {
-					if sig, ok := ip.fns[e.Text]; ok && len(sig.TypeParams) == 0 {
+					if sig, ok := c.importedFn(ip, e.Text); ok && len(sig.TypeParams) == 0 {
 						return sig
 					}
 				}

@@ -74,13 +74,25 @@ func (c *Checker) preludeTrait(name string) *TraitInfo {
 	return c.prelude.traits[name]
 }
 
+// preludeFn is the function that std/core declares as name.
+func (c *Checker) preludeFn(name string) *FnSig {
+	if c.pkgPath == pkg.Prelude {
+		return c.checked.Fns[name]
+	}
+	sig, _ := c.importedFn(c.prelude, name)
+	return sig
+}
+
 // registerSynthesizedImpl adds the impl of tr for target whose methods code generation writes.
 func (c *Checker) registerSynthesizedImpl(tr *TraitInfo, target *Type, span diag.Span) *TraitImpl {
-	methods := make(map[string]*FnSig)
-	for _, tm := range tr.Methods {
-		methods[tm.Name] = c.synthesizedSig(tr, tm, target, span)
+	fill := func() map[string]*FnSig {
+		methods := make(map[string]*FnSig)
+		for _, tm := range tr.Methods {
+			methods[tm.Name] = c.synthesizedSig(tr, tm, target, span)
+		}
+		return methods
 	}
-	impl := &TraitImpl{PkgPath: c.pkgPath, Trait: tr, Target: target, Methods: methods, Synthesized: true, Span: span}
+	impl := &TraitImpl{PkgPath: c.pkgPath, Trait: tr, Target: target, fill: fill, Synthesized: true, Span: span}
 	c.checked.addImpl(implKey(tr, target), impl)
 	return impl
 }
@@ -352,9 +364,10 @@ func (c *Checker) has(t *Type, tr *TraitInfo) (ok bool, why string) {
 	case t.Kind == KindTypeParam:
 		return t.HasBound(tr), ""
 	case c.checked.LookupTraitImpl(tr.Key(), t) != nil:
+		c.checked.Methods(c.checked.LookupTraitImpl(tr.Key(), t)) // so that code generation knows the types they mention
 		return true, ""
 	case t.Kind == KindArray:
-		if slices.Contains(c.structural, tr) || tr == c.preludeTrait("Encode") {
+		if slices.Contains(c.structural, tr) || tr == c.preludeTrait("Encode") || tr == c.preludeTrait("Decode") {
 			ok, why := c.has(t.Elem, tr)
 			if ok {
 				c.ensureArrayImpl(t, tr)
@@ -375,8 +388,16 @@ func (c *Checker) has(t *Type, tr *TraitInfo) (ok bool, why string) {
 }
 
 func (c *Checker) ensureArrayImpl(t *Type, tr *TraitInfo) {
+	if tr == c.preludeTrait("Decode") {
+		c.checked.ReadArray = c.preludeFn("read_array")
+	}
+	if c.checked.LookupTraitImpl(tr.Key(), t) != nil {
+		return // the signatures of its element's methods mention it, and asked for it
+	}
 	if !ContainsTypeParam(t) {
-		c.registerSynthesizedImpl(tr, t, diag.Span{}).IsBuiltin = true
+		impl := c.registerSynthesizedImpl(tr, t, diag.Span{})
+		impl.IsBuiltin = true
+		c.checked.Methods(impl)
 		return
 	}
 
@@ -384,17 +405,26 @@ func (c *Checker) ensureArrayImpl(t *Type, tr *TraitInfo) {
 	// and trait witness just like the inferred methods of a generic struct.
 	for _, gi := range c.checked.ArrayImpls {
 		if gi.Trait == tr && gi.Target.ArrayLen == t.ArrayLen {
-			c.addInstanceImpl(gi, t, []*Type{t.Elem})
+			c.addArrayImpl(gi, t)
 			return
 		}
 	}
 	elem := &Type{Kind: KindTypeParam, Name: "T", Bounds: []*TraitInfo{tr}}
 	target := c.checked.InternArray(elem, t.ArrayLen)
+	gi := &GenericImpl{Trait: tr, Target: target, Params: []*Type{elem}}
+	c.checked.ArrayImpls = append(c.checked.ArrayImpls, gi) // first, since the signature may mention types that ask for it
 	g := c.synthesizedSig(tr, tr.Methods[0], target, diag.Span{})
-	g.PkgPath, g.TypeParams = c.pkgPath, []*Type{elem}
-	gi := &GenericImpl{Trait: tr, Target: target, Params: g.TypeParams, Methods: []*FnSig{g}}
-	c.checked.ArrayImpls = append(c.checked.ArrayImpls, gi)
+	g.PkgPath, g.TypeParams = c.pkgPath, gi.Params
+	gi.Methods = []*FnSig{g}
+	c.addArrayImpl(gi, t)
+}
+
+// addArrayImpl adds gi, which all arrays of one length share, for t.
+func (c *Checker) addArrayImpl(gi *GenericImpl, t *Type) {
 	c.addInstanceImpl(gi, t, []*Type{t.Elem})
+	if len(gi.Methods) > 0 { // otherwise the call that makes gi goes on, and only the types that it mentions ask
+		c.checked.Methods(c.checked.LookupTraitImpl(gi.Trait.Key(), t))
+	}
 }
 
 func (c *Checker) instanceHas(t *Type, tr *TraitInfo) (ok bool, why string) {
@@ -491,6 +521,10 @@ func (c *Checker) askForImpl(span diag.Span, tr *TraitInfo, target *Type, gi *Ge
 // checkAsked reports what keeps the compiler from writing the impls that were asked for.
 func (c *Checker) checkAsked() {
 	for _, a := range c.asked {
+		if a.trait == c.preludeTrait("Decode") && a.target.Linear {
+			c.diags.Add(a.span, "cannot write %s for %s: %s, and an error would drop what was read of it", a.trait.Name, a.target, WhyLinear(a.target)).WithCode(diag.NotImplemented)
+			continue
+		}
 		part := func(what, name string, t *Type) {
 			if t == nil {
 				return

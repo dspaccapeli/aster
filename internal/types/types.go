@@ -299,11 +299,23 @@ type TraitImpl struct {
 	PkgPath     string
 	Trait       *TraitInfo
 	Target      *Type
-	Methods     map[string]*FnSig
-	Synthesized bool // the compiler writes its methods: it was inferred, or is a primitive type's
-	IsBuiltin   bool // a primitive type's Eq, Hash or Clone
-	Imported    bool // true when loaded from an imported package's .iface
+	methods     map[string]*FnSig
+	fill        func() map[string]*FnSig // gives methods on first use, or nil if they are there from the start
+	Synthesized bool                     // the compiler writes its methods: it was inferred, or is a primitive type's
+	IsBuiltin   bool                     // a primitive type's Eq, Hash or Clone
+	Imported    bool                     // true when loaded from an imported package's .iface
 	Span        diag.Span
+}
+
+// Methods are the impl's methods by name. For an instance of a generic type they are made on first use, since their
+// signatures may mention larger instances, which have methods in turn: Option<T>.decode returns a Result<Option<T>, E>,
+// whose ok returns an Option<Option<T>>, and so on.
+func (cf *CheckedFile) Methods(impl *TraitImpl) map[string]*FnSig {
+	if impl.methods == nil && impl.fill != nil {
+		impl.methods = impl.fill()
+		cf.undo = append(cf.undo, func() { impl.methods = nil })
+	}
+	return impl.methods
 }
 
 type TraitMethodRef struct {
@@ -400,6 +412,8 @@ type CheckedFile struct {
 	TraitImpls       map[TraitImplKey]*TraitImpl
 	TraitImplOrder   []*TraitImpl
 	implsOf          map[*Type][]*TraitImpl         // TraitImplOrder by target
+	ReadArray        *FnSig                         // core.read_array, if the Decode of an array calls it
+	undo             []func()                       // forget the signatures made on first use, for Try
 	ExprTypes        []*Type                        // indexed by ast.ExprID
 	StmtTypes        []*Type                        // indexed by ast.StmtID (Let/Var/For)
 	Consts           map[string]*Constant           // constants declared here

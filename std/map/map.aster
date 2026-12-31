@@ -344,3 +344,17 @@ impl<@linear V: core.Encode> core.Encode for Map<str, V> {
         out(core.Event.End)
     }
 }
+
+// If two fields have one name, the last counts.
+impl<V: core.Decode> core.Decode for Map<str, V> {
+    fn decode(sink first: core.Event, next: inout fn() -> Result<core.Event, core.DecodeError>) -> Result<Map<str, V>, core.DecodeError> {
+        var fields = core.Fields.begin(sink first, "a map")
+        var m = Map<str, V>.new()
+        while true {
+            let Option.Some(name) = fields.next(inout next) else { break }
+            m.insert(name, V.decode(next()?, inout next)?)
+        }
+        fields.end()?
+        return Result.Ok(m)
+    }
+}

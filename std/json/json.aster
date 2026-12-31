@@ -9,7 +9,9 @@
 //
 //     struct Point { x: i32, y: i32 }
 //     impl core.Encode for Point {}
+//     impl core.Decode for Point {}
 //     io.println(json.encode(Point { x: 1, y: 2 })) // {"x":1,"y":2}
+//     let p = json.Decoder<Point>.decode("{\"x\":1,\"y\":2}")?
 //
 // The text for programs to read is what a Value prints as, so `core.to_str(v)` gives it. `pretty(v)` is for people.
 
@@ -359,6 +361,11 @@ pub fn parse(s: str) -> Result<Value, Error> {
     return Result.Ok(v)
 }
 
+struct Number {
+    text: str,
+    whole: bool, // without a fraction or an exponent, and not -0
+}
+
 struct Parser {
     text: str,
     at: usize,
@@ -411,20 +418,38 @@ impl Parser {
             '{' => return self.object()
             '[' => return self.array()
             '"' => return Result.Ok(Value.Str(self.string()?))
-            't' => return self.word("true", Value.Bool(true))
-            'f' => return self.word("false", Value.Bool(false))
-            'n' => return self.word("null", Value.Null)
-            _ => return self.number()
+            't' => {
+                self.word("true")?
+                return Result.Ok(Value.Bool(true))
+            }
+            'f' => {
+                self.word("false")?
+                return Result.Ok(Value.Bool(false))
+            }
+            'n' => {
+                self.word("null")?
+                return Result.Ok(Value.Null)
+            }
+            _ => {
+                let n = self.number()?
+                if n.whole {
+                    match text.parse_i64(n.text) {
+                        Option.Some(x) => return Result.Ok(Value.Int(x))
+                        Option.None => {}
+                    }
+                }
+                return Result.Ok(Value.Float(self.float(n.text)?))
+            }
         }
     }
 
-    fn word(inout self, word: str, sink v: Value) -> Result<Value, Error> {
+    fn word(inout self, word: str) -> Result<unit, Error> {
         for i in 0..word.len() {
             if !self.accept(word[i]) {
                 return Result.Err(self.error("expected a value"))
             }
         }
-        return Result.Ok(v)
+        return Result.Ok(unit)
     }
 
     fn enter(inout self) -> Result<unit, Error> {
@@ -461,19 +486,25 @@ impl Parser {
                 }
                 self.skip_space()
             }
-            if self.peek() != '"' {
-                return Result.Err(self.error("expected a member's name in double quotes"))
-            }
-            let name = self.string()?
-            self.skip_space()
-            if !self.accept(':') {
-                return Result.Err(self.error("expected :"))
-            }
+            let name = self.member()?
             members.insert(name, self.value()?)
             self.skip_space()
         }
         self.depth -= 1
         return Result.Ok(Value.Object(members))
+    }
+
+    // The name of a member, and steps over the colon after it.
+    fn member(inout self) -> Result<str, Error> {
+        if self.peek() != '"' {
+            return Result.Err(self.error("expected a member's name in double quotes"))
+        }
+        let name = self.string()?
+        self.skip_space()
+        if !self.accept(':') {
+            return Result.Err(self.error("expected :"))
+        }
+        return Result.Ok(name)
     }
 
     // Steps over digits, of which there has to be one.
@@ -488,7 +519,7 @@ impl Parser {
         return Result.Ok(unit)
     }
 
-    fn number(inout self) -> Result<Value, Error> {
+    fn number(inout self) -> Result<Number, Error> {
         let start = self.at
         let c = self.peek()
         if c != '-' && (c < '0' || c > '9') {
@@ -509,14 +540,13 @@ impl Parser {
             self.digits()?
         }
         let written = self.text[start..self.at]
-        if whole && written != "-0" {
-            match text.parse_i64(written) {
-                Option.Some(n) => return Result.Ok(Value.Int(n))
-                Option.None => {}
-            }
-        }
+        return Result.Ok(Number { text: written, whole: whole && written != "-0" })
+    }
+
+    // The value of a number that was just read.
+    fn float(self, written: str) -> Result<f64, Error> {
         match text.parse_f64(written) {
-            Option.Some(x) => return Result.Ok(Value.Float(x))
+            Option.Some(x) => return Result.Ok(x)
             Option.None => return Result.Err(self.error("this number is too large"))
         }
     }

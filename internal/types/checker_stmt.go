@@ -448,7 +448,7 @@ func (c *Checker) checkMatch(sid ast.StmtID, s ast.Stmt) {
 			c.diags.Add(c.file.Exprs[s.Expr].Span, "match on %s requires Eq: type does not implement Eq%s", scrutT, because(why)).WithCode(diag.NotImplemented)
 			return
 		}
-		c.checked.MatchEq[sid] = impl.Methods["eq"]
+		c.checked.MatchEq[sid] = c.checked.Methods(impl)["eq"]
 	} else if scrutT.Kind != KindEnum && scrutT != Unit && scrutT != Bool && scrutT != Str && !scrutT.IsInt() {
 		c.diags.Add(c.file.Exprs[s.Expr].Span, "match works on enums, structs with Eq, integers, bool, str and unit, not %s; use if and ==", scrutT)
 		return

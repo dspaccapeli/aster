@@ -67,7 +67,7 @@ func FormatFn(sig *types.FnSig) string {
 		if p.IsSelf {
 			sb.WriteString("self")
 		} else {
-			sb.WriteString(p.Name)
+			sb.WriteString(strings.TrimPrefix(p.Name, types.WrittenName))
 			sb.WriteString(": ")
 			sb.WriteString(p.Type.String())
 		}

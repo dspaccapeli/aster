@@ -244,7 +244,7 @@ func (c *Checker) checkComparison(eid ast.ExprID, e ast.Expr, t *Type, tr *Trait
 		c.has(t, tr)
 	}
 	if impl := c.checked.LookupTraitImpl(tr.Key(), t); impl != nil {
-		c.checked.MethodCalls[eid] = impl.Methods[tr.Methods[0].Name]
+		c.checked.MethodCalls[eid] = c.checked.Methods(impl)[tr.Methods[0].Name]
 		return Bool
 	}
 	if t.Kind != KindStruct && t.Kind != KindEnum && t.Kind != KindArray {

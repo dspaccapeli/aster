@@ -654,3 +654,9 @@ func (p *Parser) parseParamsAndReturn() ([]ast.Param, ast.TypeID, diag.Span, boo
 	}
 	return params, retType, endSpan, true
 }
+
+// ParseMethod parses the tokens of one method, which the compiler wrote and not the source, into file.
+func ParseMethod(file *ast.File, toks []lexer.Token, diags *diag.Bag) ast.DeclID {
+	p := &Parser{file: file, toks: toks, diags: diags, allowStructLit: true}
+	return p.parseFnDecl(false, nil)
+}

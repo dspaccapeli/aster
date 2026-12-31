@@ -17,11 +17,30 @@ type importedPkg struct {
 	path   string
 	types  map[string]*Type
 	traits map[string]*TraitInfo
-	fns    map[string]*FnSig
+	fns    map[string]*importedFn
 	consts map[string]*Constant
 
 	templates map[string]*Template
 	imports   map[string]*importedPkg // what it imports, by alias
+}
+
+// importedFn is a function of another package. Its signature is made on first use, so that a program has none of the types
+// that only functions which it does not call mention.
+type importedFn struct {
+	sig  *FnSig
+	make func() *FnSig
+}
+
+func (c *Checker) importedFn(ip *importedPkg, name string) (*FnSig, bool) {
+	f, ok := ip.fns[name]
+	if !ok {
+		return nil, false
+	}
+	if f.sig == nil {
+		f.sig = f.make()
+		c.checked.undo = append(c.checked.undo, func() { f.sig = nil })
+	}
+	return f.sig, true
 }
 
 func newImportedPkg(path string) *importedPkg {
@@ -29,7 +48,7 @@ func newImportedPkg(path string) *importedPkg {
 		path:      path,
 		types:     make(map[string]*Type),
 		traits:    make(map[string]*TraitInfo),
-		fns:       make(map[string]*FnSig),
+		fns:       make(map[string]*importedFn),
 		consts:    make(map[string]*Constant),
 		templates: make(map[string]*Template),
 		imports:   make(map[string]*importedPkg),
@@ -379,7 +398,7 @@ func (l *ifaceLoader) resolvePackage(iface *pkg.Interface) {
 		}
 	}
 	for _, f := range iface.Fns {
-		ip.fns[f.Name] = l.decodeFn(iface, ip, f, nil, nil)
+		ip.fns[f.Name] = &importedFn{make: func() *FnSig { return l.decodeFn(iface, ip, f, nil, nil) }}
 	}
 	for _, k := range iface.Consts {
 		if t, v := l.resolveType(ip, k.Type, nil), k.Decode(); t != nil && t != Invalid && v != nil {
@@ -392,15 +411,19 @@ func (l *ifaceLoader) resolvePackage(iface *pkg.Interface) {
 		if tr == nil || tgt == Invalid {
 			continue
 		}
-		methods := make(map[string]*FnSig)
-		for _, m := range imp.Methods {
-			methods[m.Name] = l.decodeFn(iface, ip, m, tgt, tr)
-		}
-		if imp.Synthesized {
-			for _, m := range tr.Methods {
-				methods[m.Name] = l.c.synthesizedSig(tr, m, tgt, diag.Span{})
-				methods[m.Name].PkgPath = iface.PkgPath
+		// Its signatures wait, so that a program has none of the types that only methods which it does not call mention.
+		fill := func() map[string]*FnSig {
+			methods := make(map[string]*FnSig)
+			for _, m := range imp.Methods {
+				methods[m.Name] = l.decodeFn(iface, ip, m, tgt, tr)
 			}
+			if imp.Synthesized {
+				for _, m := range tr.Methods {
+					methods[m.Name] = l.c.synthesizedSig(tr, m, tgt, diag.Span{})
+					methods[m.Name].PkgPath = iface.PkgPath
+				}
+			}
+			return methods
 		}
 		key := TraitImplKey{Trait: tr.Key(), Target: tgt.String()}
 		if _, exists := l.c.checked.TraitImpls[key]; !exists {
@@ -408,7 +431,7 @@ func (l *ifaceLoader) resolvePackage(iface *pkg.Interface) {
 				PkgPath:     iface.PkgPath,
 				Trait:       tr,
 				Target:      tgt,
-				Methods:     methods,
+				fill:        fill,
 				Synthesized: imp.Synthesized,
 				Imported:    true,
 			})
@@ -481,6 +504,9 @@ func (cf *CheckedFile) signatureExcerpt(fs *diag.FileSet, id ast.DeclID) diag.Ex
 	}
 	for _, mid := range d.Methods {
 		m := file.Decls[mid]
+		if m.Written {
+			continue // it is not in the source
+		}
 		for _, p := range m.Params {
 			cutLens(p.Type)
 		}
@@ -780,7 +806,7 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 			Synthesized: imp.Synthesized,
 		}
 		for _, tm := range imp.Trait.Methods {
-			if m := imp.Methods[tm.Name]; m != nil && !imp.Synthesized {
+			if m := cf.Methods(imp)[tm.Name]; m != nil && !imp.Synthesized {
 				ii.Methods = append(ii.Methods, encodeFn(m))
 			}
 		}
@@ -788,95 +814,4 @@ func BuildInterface(pkgPath string, cf *CheckedFile, fs *diag.FileSet) *pkg.Inte
 	}
 
 	return iface
-}
-
-// cutMode takes a leading `inout ` or `sink ` off a type's name: the mode of a parameter, or how a callable is called.
-func cutMode(s string) (ast.ParamMode, string) {
-	for _, m := range []ast.ParamMode{ast.ModeInout, ast.ModeSink} {
-		if rest, ok := strings.CutPrefix(s, m.String()+" "); ok {
-			return m, rest
-		}
-	}
-	return ast.ModeLet, s
-}
-
-// splitTypeArgs splits "A, Result<B, C>" at the top-level commas.
-func splitTypeArgs(s string) []string {
-	var out []string
-	depth, start := 0, 0
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '<', '(', '[':
-			depth++
-		case '>', ')', ']':
-			if s[i] == '>' && i > 0 && s[i-1] == '-' {
-				continue // the arrow of a fn type
-			}
-			depth--
-		case ',':
-			if depth == 0 {
-				out = append(out, strings.TrimSpace(s[start:i]))
-				start = i + 1
-			}
-		}
-	}
-	return append(out, strings.TrimSpace(s[start:]))
-}
-
-// splitFnName splits the canonical name "fn(params) -> ret" at the parenthesis that closes the
-// parameter list; either side may itself contain fn types.
-func splitFnName(name string) (params, ret string, ok bool) {
-	if !strings.HasPrefix(name, "fn(") {
-		return "", "", false
-	}
-	depth := 0
-	for i := 2; i < len(name); i++ {
-		switch name[i] {
-		case '(':
-			depth++
-		case ')':
-			depth--
-			if depth == 0 {
-				ret, ok = strings.CutPrefix(name[i+1:], " -> ")
-				return name[3:i], ret, ok
-			}
-		}
-	}
-	return "", "", false
-}
-
-// lastTopLevelSemi returns the byte offset of the last ';' in s at bracket/paren/angle depth 0, or -1.
-func lastTopLevelSemi(s string) int {
-	depth, pos := 0, -1
-	for i := 0; i < len(s); i++ {
-		switch s[i] {
-		case '<', '(', '[':
-			depth++
-		case '>', ')', ']':
-			if s[i] == '>' && i > 0 && s[i-1] == '-' {
-				continue
-			}
-			depth--
-		case ';':
-			if depth == 0 {
-				pos = i
-			}
-		}
-	}
-	return pos
-}
-
-// name. Type arguments may contain further qualified names, so only the part before them counts.
-func splitQualified(name string) (path, base string) {
-	if strings.HasPrefix(name, "[") {
-		return "", name
-	}
-	head := name
-	if lt := strings.IndexByte(name, '<'); lt >= 0 {
-		head = name[:lt]
-	}
-	if dot := strings.LastIndexByte(head, '.'); dot >= 0 {
-		return name[:dot], name[dot+1:]
-	}
-	return "", name
 }
