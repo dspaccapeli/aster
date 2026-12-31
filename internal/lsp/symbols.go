@@ -3,11 +3,13 @@ package lsp
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 	"aster-lang/internal/lexer"
+	"aster-lang/internal/semantic"
 )
 
 // computeDocumentSymbols returns the hierarchical outline of declarations in targetPath.
@@ -35,7 +37,7 @@ func computeDocumentSymbols(res *driver.AnalysisResult, targetPath string) []Doc
 
 func declToDocumentSymbol(res *driver.AnalysisResult, d ast.Decl, rng Range) DocumentSymbol {
 	fs := res.FileSet
-	selSpan := findIdentSpanIn(fs, d.Span, d.Name)
+	selSpan := semantic.IdentSpan(fs, d.Span, d.Name)
 	_, selRng := spanToLocation(fs, selSpan)
 
 	switch d.Kind {
@@ -57,7 +59,7 @@ func declToDocumentSymbol(res *driver.AnalysisResult, d ast.Decl, rng Range) Doc
 		var children []DocumentSymbol
 		for _, f := range d.Fields {
 			_, fr := spanToLocation(fs, f.Span)
-			_, fsel := spanToLocation(fs, findIdentSpanIn(fs, f.Span, f.Name))
+			_, fsel := spanToLocation(fs, semantic.IdentSpan(fs, f.Span, f.Name))
 			children = append(children, DocumentSymbol{
 				Name:           f.Name,
 				Kind:           SymbolKindField,
@@ -76,7 +78,7 @@ func declToDocumentSymbol(res *driver.AnalysisResult, d ast.Decl, rng Range) Doc
 		var children []DocumentSymbol
 		for _, v := range d.Variants {
 			_, vr := spanToLocation(fs, v.Span)
-			_, vsel := spanToLocation(fs, findIdentSpanIn(fs, v.Span, v.Name))
+			_, vsel := spanToLocation(fs, semantic.IdentSpan(fs, v.Span, v.Name))
 			children = append(children, DocumentSymbol{
 				Name:           v.Name,
 				Kind:           SymbolKindEnumMember,
@@ -96,7 +98,7 @@ func declToDocumentSymbol(res *driver.AnalysisResult, d ast.Decl, rng Range) Doc
 		for _, mid := range d.Methods {
 			m := res.AST.Decls[mid]
 			_, mr := spanToLocation(fs, m.Span)
-			_, msel := spanToLocation(fs, findIdentSpanIn(fs, m.Span, m.Name))
+			_, msel := spanToLocation(fs, semantic.IdentSpan(fs, m.Span, m.Name))
 			children = append(children, DocumentSymbol{
 				Name:           m.Name,
 				Kind:           SymbolKindMethod,
@@ -120,7 +122,7 @@ func declToDocumentSymbol(res *driver.AnalysisResult, d ast.Decl, rng Range) Doc
 		for _, mid := range d.Methods {
 			m := res.AST.Decls[mid]
 			_, mr := spanToLocation(fs, m.Span)
-			_, msel := spanToLocation(fs, findIdentSpanIn(fs, m.Span, m.Name))
+			_, msel := spanToLocation(fs, semantic.IdentSpan(fs, m.Span, m.Name))
 			children = append(children, DocumentSymbol{
 				Name:           m.Name,
 				Kind:           SymbolKindMethod,
@@ -139,84 +141,40 @@ func declToDocumentSymbol(res *driver.AnalysisResult, d ast.Decl, rng Range) Doc
 	return DocumentSymbol{}
 }
 
-// identAtOffset returns the identifier token covering off in fileID.
-func identAtOffset(fs *diag.FileSet, fileID, off int) (string, diag.Span, bool) {
-	f := fs.File(fileID)
-	if f == nil {
-		return "", diag.Span{}, false
-	}
-	toks := lexer.Scan(f, &diag.Bag{})
-	for _, tok := range toks {
-		if tok.Kind == lexer.Ident && tok.Span.Start <= off && off <= tok.Span.End {
-			return tok.Text, tok.Span, true
-		}
-	}
-	return "", diag.Span{}, false
-}
-
 // computeReferences reports the package references and whether the declaration is in the package.
-func computeReferences(res *driver.AnalysisResult, targetPath string, pos Position, includeDecl bool, overlays map[string][]byte, cache depASTCache) ([]Location, bool) {
-	if res == nil || res.Checked == nil || res.Checked.File == nil || res.FileSet == nil {
+func computeReferences(res *driver.AnalysisResult, targetPath string, pos Position, includeDecl bool, overlays map[string][]byte, cache semantic.ASTCache) ([]Location, bool) {
+	r := newResolver(res, overlays, cache)
+	if r == nil {
 		return nil, false
 	}
-	file := res.Checked.File
-	off, ok := positionToOffset(res.FileSet, file.FileID, targetPath, pos)
+	off, ok := positionToOffset(res.FileSet, res.Checked.File.FileID, targetPath, pos)
 	if !ok {
 		return nil, false
 	}
-	symName, symSpan, ok := identAtOffset(res.FileSet, file.FileID, off)
+	name, at, ok := r.IdentAt(off)
 	if !ok {
 		return nil, false
 	}
-
-	// Determine the canonical definition location of the symbol under cursor.
-	defLoc := computeDefinition(res, targetPath, pos, overlays, cache)
-	if defLoc == nil {
-		// Cursor may already be on the symbol's declaration site.
-		fpath, rng := spanToLocation(res.FileSet, symSpan)
-		defLoc = &Location{URI: pathToURI(fpath), Range: rng}
+	def, ok := r.Definition(off)
+	if !ok {
+		def = semantic.Location{Files: res.FileSet, Span: at} // the cursor may be on the declaration
 	}
-
-	f := res.FileSet.File(file.FileID)
-	if f == nil {
-		return nil, false
+	spans, decl := r.References(def, name)
+	if includeDecl && decl != nil {
+		spans = append(spans, *decl)
+		slices.SortFunc(spans, func(a, b diag.Span) int { return a.Start - b.Start })
 	}
-	toks := lexer.Scan(f, &diag.Bag{})
 	var locs []Location
-	hasDeclaration := false
-	seen := make(map[Location]bool)
-
-	for _, tok := range toks {
-		if tok.Kind != lexer.Ident || tok.Text != symName {
-			continue
-		}
-		fpath, rng := spanToLocation(res.FileSet, tok.Span)
-		cand := Location{URI: pathToURI(fpath), Range: rng}
-		if sameLocation(cand, *defLoc) {
-			hasDeclaration = true
-			if includeDecl && !seen[cand] {
-				seen[cand] = true
-				locs = append(locs, cand)
-			}
-			continue
-		}
-		resolved := computeDefinition(res, fpath, rng.Start, overlays, cache)
-		if resolved != nil && sameLocation(*resolved, *defLoc) {
-			if !seen[cand] {
-				seen[cand] = true
-				locs = append(locs, cand)
-			}
+	for _, sp := range spans {
+		if loc := spanToLSPLocation(res.FileSet, sp); loc != nil {
+			locs = append(locs, *loc)
 		}
 	}
-	return locs, hasDeclaration
-}
-
-func sameLocation(a, b Location) bool {
-	return a.URI == b.URI && a.Range.Start == b.Range.Start
+	return locs, decl != nil
 }
 
 // computeRename renames the symbol at pos across all references in the current package.
-func computeRename(res *driver.AnalysisResult, targetPath string, pos Position, newName string, overlays map[string][]byte, cache depASTCache) (*WorkspaceEdit, error) {
+func computeRename(res *driver.AnalysisResult, targetPath string, pos Position, newName string, overlays map[string][]byte, cache semantic.ASTCache) (*WorkspaceEdit, error) {
 	if !isValidIdent(newName) {
 		return nil, fmt.Errorf("invalid identifier %q", newName)
 	}

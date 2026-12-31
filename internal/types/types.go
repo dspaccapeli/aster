@@ -150,26 +150,6 @@ func (t *Type) partsNeedDrop() bool {
 	return found
 }
 
-// forEachMember calls fn for every struct field and every non-nil enum variant payload of t,
-// stopping early if fn returns false.
-func (t *Type) forEachMember(fn func(what, name string, span diag.Span, typ **Type) bool) {
-	for i := range t.Fields {
-		f := &t.Fields[i]
-		if !fn("field", f.Name, f.Span, &f.Type) {
-			return
-		}
-	}
-	for i := range t.Variants {
-		v := &t.Variants[i]
-		if v.Payload == nil {
-			continue
-		}
-		if !fn("variant", v.Name, v.Span, &v.Payload) {
-			return
-		}
-	}
-}
-
 // String is the type's name as seen from the package being checked. Imported types are qualified by
 // their package path, so two types have the same String only if they are the same type (apart from
 // type parameters, see typeParamKey). Interning, trait impl lookup and .iface files rely on that.
@@ -537,55 +517,6 @@ func (cf *CheckedFile) InternPtr(elem *Type) *Type {
 	t := &Type{Kind: KindPtr, Name: name, BaseName: "Ptr", Elem: elem, IsCopy: true}
 	cf.NamedTypes[key] = t
 	return t
-}
-
-// walkType calls visit on t and every type nested inside it.
-func walkType(t *Type, visit func(*Type)) {
-	if t == nil {
-		return
-	}
-	visit(t)
-	switch t.Kind {
-	case KindSlice, KindPtr, KindArray:
-		walkType(t.Elem, visit)
-	case KindEnum, KindStruct:
-		for _, a := range t.InstArgs {
-			walkType(a, visit)
-		}
-	case KindFnLent, KindFnOwned, KindCFn:
-		for _, p := range t.FnParams {
-			walkType(p.Type, visit)
-		}
-		walkType(t.FnReturn, visit)
-	}
-}
-
-// anyType reports whether pred holds for t or any type nested inside it.
-func anyType(t *Type, pred func(*Type) bool) bool {
-	if t == nil {
-		return false
-	}
-	if pred(t) {
-		return true
-	}
-	switch t.Kind {
-	case KindSlice, KindPtr, KindArray:
-		return anyType(t.Elem, pred)
-	case KindEnum, KindStruct:
-		for _, a := range t.InstArgs {
-			if anyType(a, pred) {
-				return true
-			}
-		}
-	case KindFnLent, KindFnOwned, KindCFn:
-		for _, p := range t.FnParams {
-			if anyType(p.Type, pred) {
-				return true
-			}
-		}
-		return anyType(t.FnReturn, pred)
-	}
-	return false
 }
 
 // ContainsTypeParam reports whether t mentions a type parameter anywhere (T, Slice<T>, fn(T) -> R).

@@ -47,6 +47,8 @@ type Package struct {
 	// Restricted has the imports of an external package that need the project's approval, each with the entry of `restricted`
 	// it falls under. That entry is in the aster.pkg of std or of the dependency that the import leads to.
 	Restricted map[string]string
+	// RestrictedBy is the entry of `restricted` that the package itself falls under, or "".
+	RestrictedBy string
 }
 
 // SourceName is what a panic calls one of the package's files. It does not depend on where the project, the dependency or
@@ -459,6 +461,7 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			SourceBase:      base,
 			Link:            manifest.Link,
 			ManifestDir:     manifest.Dir,
+			RestrictedBy:    restrictedBy[impPath],
 		}
 		pkgs[impPath] = p
 		state[impPath] = 1

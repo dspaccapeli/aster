@@ -15,6 +15,7 @@ const (
 	NotExported   Code = "not-exported"
 	NoSuchMember  Code = "no-such-member"
 	DuplicateName Code = "duplicate-name"
+	AmbiguousName Code = "ambiguous-name" // only of `aster query`, which takes names that are not complete
 
 	// Types.
 	TypeMismatch       Code = "type-mismatch"

@@ -6,6 +6,7 @@ import (
 	"aster-lang/internal/ast"
 	"aster-lang/internal/driver"
 	"aster-lang/internal/pkg"
+	"aster-lang/internal/semantic"
 	"aster-lang/internal/types"
 )
 
@@ -212,7 +213,7 @@ func buildSignatureHelpFromSig(sig *types.FnSig, activeParam int) *SignatureHelp
 	return &SignatureHelp{
 		Signatures: []SignatureInformation{
 			{
-				Label:      formatFnSig(sig),
+				Label:      semantic.FormatFn(sig),
 				Parameters: params,
 			},
 		},

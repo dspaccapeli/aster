@@ -9,6 +9,7 @@ import (
 	"aster-lang/internal/diag"
 	"aster-lang/internal/driver"
 	"aster-lang/internal/pkg"
+	"aster-lang/internal/semantic"
 	"aster-lang/internal/types"
 )
 
@@ -207,7 +208,7 @@ func completeTypeStatic(cf *types.CheckedFile, t *types.Type) []CompletionItem {
 	for _, m := range t.Methods {
 		if !m.HasSelf() {
 			seen[m.Name] = true
-			items = append(items, CompletionItem{Label: m.Name, Kind: CompletionKindMethod, Detail: formatFnSig(m)})
+			items = append(items, CompletionItem{Label: m.Name, Kind: CompletionKindMethod, Detail: semantic.FormatFn(m)})
 		}
 	}
 	for _, impl := range cf.TraitImpls {
@@ -217,7 +218,7 @@ func completeTypeStatic(cf *types.CheckedFile, t *types.Type) []CompletionItem {
 		for _, m := range impl.Methods {
 			if !m.HasSelf() && !seen[m.Name] {
 				seen[m.Name] = true
-				items = append(items, CompletionItem{Label: m.Name, Kind: CompletionKindMethod, Detail: formatFnSig(m)})
+				items = append(items, CompletionItem{Label: m.Name, Kind: CompletionKindMethod, Detail: semantic.FormatFn(m)})
 			}
 		}
 	}
@@ -252,7 +253,7 @@ func completeTypeMembers(cf *types.CheckedFile, t *types.Type) []CompletionItem 
 			items = append(items, CompletionItem{
 				Label:  m.Name,
 				Kind:   CompletionKindMethod,
-				Detail: formatFnSig(m),
+				Detail: semantic.FormatFn(m),
 			})
 		}
 	}
@@ -267,7 +268,7 @@ func completeTypeMembers(cf *types.CheckedFile, t *types.Type) []CompletionItem 
 				items = append(items, CompletionItem{
 					Label:  m.Name,
 					Kind:   CompletionKindMethod,
-					Detail: formatFnSig(m),
+					Detail: semantic.FormatFn(m),
 				})
 			}
 		}
@@ -478,14 +479,14 @@ func completeScope(res *driver.AnalysisResult, targetPath string, pos Position) 
 
 		// Top-level functions, structs, enums, traits, consts.
 		for name, sig := range cf.Fns {
-			items = append(items, CompletionItem{Label: name, Kind: CompletionKindFunction, Detail: formatFnSig(sig)})
+			items = append(items, CompletionItem{Label: name, Kind: CompletionKindFunction, Detail: semantic.FormatFn(sig)})
 		}
 		for name, t := range cf.NamedTypes {
 			kind := CompletionKindStruct
 			if t.Kind == types.KindEnum {
 				kind = CompletionKindEnum
 			}
-			items = append(items, CompletionItem{Label: name, Kind: kind, Detail: formatTypeDecl(t)})
+			items = append(items, CompletionItem{Label: name, Kind: kind, Detail: semantic.FormatType(t)})
 		}
 		for name := range cf.Traits {
 			items = append(items, CompletionItem{Label: name, Kind: CompletionKindInterface, Detail: "trait " + name})
