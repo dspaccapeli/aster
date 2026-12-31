@@ -21,7 +21,7 @@ fn main() -> i32 {
     let tx = real_rx.sender()
     let t = thread.spawn([sink tx] || {
         time.sleep(time.Duration.from_millis(10))
-        tx.send(77)
+        _ = tx.send(77)
         return 0
     })
 

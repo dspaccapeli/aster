@@ -76,7 +76,7 @@ fn main() {
     for line in ["the cat and the dog", "and the bird"] {
         let sender = results.sender()
         thread.spawn([sink line, sink sender] || {
-            sender.send(count_words(line))
+            _ = sender.send(count_words(line))
         })
     }
 
@@ -90,7 +90,7 @@ fn main() {
 8
 ```
 
-Each thread owns one line and one sender. `each` runs its closure for every number that arrives, and it ends when all senders are gone. You don't close the channel: a sender is dropped when its thread ends, by the ownership rules you already know.
+Each thread owns one line and one sender. `each` runs its closure for every number that arrives, and it ends when all senders are gone. `send` gives the value back if nobody is left to receive it, and `_ =` says that this doesn't matter here. You don't close the channel: a sender is dropped when its thread ends, by the ownership rules you already know.
 
 For a value that several threads change, there is `sync.Mutex`. You reach the value only inside a closure that you pass to `lock`, so nobody can forget to lock or unlock it.
 

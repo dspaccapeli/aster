@@ -138,8 +138,8 @@ fn join2(a: str, b: str) -> str {
 fn run_fs(root: str) -> Result<i32, fs.Error> {
     // 1. mkdir_all (nested + idempotent)
     let sub = join2(join2(root, "a"), "b")
-    let _ = fs.mkdir_all(sub)?
-    let _ = fs.mkdir_all(sub)?
+    _ = fs.mkdir_all(sub)?
+    _ = fs.mkdir_all(sub)?
     let dm = fs.metadata(sub)?
     if !dm.is_dir() || dm.is_file() { return Result.Ok(10) }
 
@@ -167,8 +167,8 @@ fn run_fs(root: str) -> Result<i32, fs.Error> {
     let p2 = join2(sub, "bin.dat")
     {
         var f = fs.open_rw(p2)?
-        let _ = f.write(bin_data.to_str())?
-        let _ = f.sync()?
+        _ = f.write(bin_data.to_str())?
+        _ = f.sync()?
         let pos0 = f.seek(0, fs.SEEK_START)?
         if pos0 != 0 { return Result.Ok(16) }
         let part1 = f.read(2)?
@@ -185,7 +185,7 @@ fn run_fs(root: str) -> Result<i32, fs.Error> {
 
     // 4. rename + read_dir
     let p3 = join2(sub, "moved.txt")
-    let _ = fs.rename(p1, p3)?
+    _ = fs.rename(p1, p3)?
     if fs.exists(p1) || !fs.exists(p3) { return Result.Ok(21) }
 
     let entries = fs.read_dir(sub)?
@@ -195,9 +195,9 @@ fn run_fs(root: str) -> Result<i32, fs.Error> {
     }
 
     // 5. remove + remove_dir + error handling (missing file, embedded NUL path)
-    let _ = fs.remove(p2)?
-    let _ = fs.remove(p3)?
-    let _ = fs.remove_dir(sub)?
+    _ = fs.remove(p2)?
+    _ = fs.remove(p3)?
+    _ = fs.remove_dir(sub)?
     if fs.exists(sub) { return Result.Ok(24) }
 
     match fs.open(p1) {

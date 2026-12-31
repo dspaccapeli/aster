@@ -33,7 +33,7 @@ pub fn clean(path: str) -> str {
             "" | "." => {}
             ".." => {
                 if !parts.is_empty() && parts[parts.len() - 1] != ".." {
-                    let _ = parts.pop()
+                    _ = parts.pop()
                 } else if !rooted {
                     parts.push(part)
                 }

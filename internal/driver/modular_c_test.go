@@ -79,7 +79,7 @@ fn main() -> i32 {
         m2.lock(|v| { v += 32 })
         return 0
     })
-    let _ = h.join()
+    _ = h.join()
     let ans = m.lock(|v| v)
     io.println(ans)
     return 0

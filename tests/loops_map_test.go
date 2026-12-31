@@ -156,8 +156,8 @@ var loopPrograms = []struct{ name, want, src string }{
   } else { ok = ok && m.remove(k) == (at < keys.len())
    if at < keys.len() { keys.swap(at, keys.len() - 1)
     vals.swap(at, vals.len() - 1)
-    keys.pop()
-    vals.pop() } }
+    _ = keys.pop()
+    _ = vals.pop() } }
   ok = ok && m.len() == keys.len() }
  for i in 0..keys.len() { ok = ok && m[keys[i]] == vals[i] }
  io.print(ok)`},

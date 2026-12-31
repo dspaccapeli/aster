@@ -129,7 +129,7 @@ fn text_as_it_is_written() {
 fn a_panic() {
     test.check(1000, |g| {
         let xs = list(inout g)
-        if xs.len() >= 3 { let _ = xs[g.index(xs.len()) + 1] }
+        if xs.len() >= 3 { _ = xs[g.index(xs.len()) + 1] }
         return true
     })
 }
@@ -305,7 +305,7 @@ import "std/test"
 fn fails_once() {
     test.check(100, |g| {
         if g.between(0, 9) != 7 || fs.exists("MARK") { return true }
-        let _ = fs.write_file("MARK", "")
+        _ = fs.write_file("MARK", "")
         panic("only once")
     })
 }

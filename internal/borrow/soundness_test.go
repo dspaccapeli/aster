@@ -55,7 +55,7 @@ use_two(r, take_r(r))`,
 		{
 			"move in arg while receiver borrows",
 			`let r = R { id: 1 }
-let _ = r.method(take_r(r))`,
+_ = r.method(take_r(r))`,
 			"already in use in the same call",
 		},
 		{
@@ -81,13 +81,13 @@ use_two(xs[0], take_s(inout xs))`,
 		{
 			"callee moved in its own argument",
 			`let g: fn(i32) -> i32 = |x| x
-let _ = g(drop_g(g))`,
+_ = g(drop_g(g))`,
 			"already in use in the same call",
 		},
 		{
 			"callable field with inout parent arg",
 			`var h = Holder { f: |x| 1 }
-let _ = h.f(inout h)`,
+_ = h.f(inout h)`,
 			"aliasing violation",
 		},
 	}
@@ -153,7 +153,7 @@ fn main() -> i32 {
 		src := prelude + `
 fn main() -> i32 {
     var bag = Bag { items: Ptr<Pair>.null(), other: 0 }
-    run(inout bag.items, [bag] || { let _ = bag[0].a.n })
+    run(inout bag.items, [bag] || { _ = bag[0].a.n })
     return 0
 }`
 		_, errMsg := checkBorrow(t, src)
@@ -188,7 +188,7 @@ fn peek(e: DropEnum) {}
 
 fn main() -> i32 {
     let r = R { id: 7 }
-    let _ = inspect([sink r] || r.id)
+    _ = inspect([sink r] || r.id)
     peek(DropEnum.Empty)
     return 0
 }

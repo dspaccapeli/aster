@@ -465,7 +465,7 @@ func TestDefinitionLocalAndCrossPackage(t *testing.T) {
 		"    let v = geometry.Vec2 { x: b, y: c }",
 		"    let d = geometry.dot(v, v)",
 		"    let f: fn() -> i32 = [sink d] || d",
-		"    let _ = f()",
+		"    _ = f()",
 		"}",
 	}, "\n") + "\n"
 	if err := os.WriteFile(appPath, []byte(appSrc), 0o644); err != nil {

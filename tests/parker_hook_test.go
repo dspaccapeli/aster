@@ -152,11 +152,11 @@ fn main() -> i32 {
     let tx = rx.sender()
     let t = thread.spawn([sink tx] || {
         mockparker.wait_for_park()
-        let _ = tx.send(42)
+        _ = tx.send(42)
         return 0
     })
     let v = rx.recv().unwrap()
-    let _ = t.join()
+    _ = t.join()
     mockparker.set_task(false)
     if v != 42 || mockparker.parks() < 1 || mockparker.unparks() < 1 {
         io.println("FAIL: hook")

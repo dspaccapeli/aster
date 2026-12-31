@@ -217,7 +217,7 @@ func (a MatchArm) Binding() string {
 type Stmt struct {
 	Kind     StmtKind
 	Span     diag.Span
-	Name     string     // Let, Var, Const, For loop variable
+	Name     string     // Let, Var, Const, For loop variable; "_" for a Let written `_ = x`, which declares nothing
 	Type     TypeID     // optional annotation on Let/Var/Const
 	Target   ExprID     // Assign LHS place (Ident, Field, Index)
 	Op       lexer.Kind // Assign op (=, +=, <<=, ...)

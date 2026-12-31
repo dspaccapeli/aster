@@ -24,7 +24,7 @@ Packages, quick builds, a single binary and channels will feel familiar. What is
 
 **There are no pointers in everyday code.** Where Go passes `&player` so that a function can change it, Aster passes `inout player`. A function can't keep what it was lent.
 
-**A missing case is an error.** `match` has to cover every variant, and you can't use the value in a `Result` without saying what happens to the error.
+**A missing case is an error.** `match` has to cover every variant, and you can't use the value in a `Result` without saying what happens to the error. A call whose `Result` or `Option` nobody looks at is an error too, and `_ = f()` ignores it, as in Go.
 
 **A closure lists what it uses.** Go closures share the variables around them. In Aster, `[total] |n| { total += n }` borrows `total` for one call, and a closure that is kept owns copies or values given to it with `[sink x]`.
 
@@ -49,11 +49,11 @@ fn main() {
     let sender = jobs.sender()
     let done = results.sender()
     let worker = thread.spawn([sink jobs, sink done] || {
-        jobs.each([done] |n| { done.send(n * n) })
+        jobs.each([done] |n| { _ = done.send(n * n) })
     })
 
     for n in 1..4 {
-        sender.send(n)
+        _ = sender.send(n)
     }
     core.drop(sink sender)
     results.each(|n| io.println(n))

@@ -47,9 +47,9 @@ impl Drop for DropTag {
     }
 }
 
-// 1. let _ = <opaque> must drop generic T values.
+// 1. _ = <opaque> must drop generic T values.
 fn discard<T>(sink x: T) {
-    let _ = x
+    _ = x
 }
 
 // 2. Owned closure temporary passed to let param must be dropped.
@@ -130,18 +130,18 @@ struct GenInner<T> { v: T }
 fn main() -> i32 {
     let drops = sync.Atomic.new(0)
 
-    // Test 1: let _ = <opaque>
+    // Test 1: _ = <opaque>
     discard(Tracked { drops: drops.clone() })
     if drops.load() != 1 { return 10 }
 
     // Test 2: owned closure temp passed to let param
     let t2 = Tracked { drops: drops.clone() }
-    let _ = call_owned([sink t2] || 1)
+    _ = call_owned([sink t2] || 1)
     if drops.load() != 2 { return 11 }
 
     // Test 3: an owned closure lent without a name is evaluated once and dropped
     let made = sync.Atomic.new(0)
-    let _ = call_lent(make_owned(Tracked { drops: drops.clone() }, made.clone()))
+    _ = call_lent(make_owned(Tracked { drops: drops.clone() }, made.clone()))
     if made.load() != 1 || drops.load() != 3 { return 12 }
 
     // Test 4: sink fn dropped when later arg triggers ?

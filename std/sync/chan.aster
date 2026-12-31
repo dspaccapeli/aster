@@ -6,7 +6,7 @@
 //         rx.each(|job| run(job))                  // until every sender is gone
 //         return 0
 //     })
-//     tx.send(sink job)
+//     _ = tx.send(sink job)
 
 extern "C" fn aster_chan_new(cap: usize) -> Ptr<unit>
 extern "C" fn aster_chan_add(raw: Ptr<unit>, sender: bool)

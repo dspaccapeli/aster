@@ -548,7 +548,7 @@ func TestAllowRestrictedPackages(t *testing.T) {
 		"runs/r.aster":      "import \"std/os\"\npub fn go() -> bool { return os.Command.new(\"true\").run().is_ok() }\n",
 		"sends/s.aster":     "import \"@acme/net\"\npub fn go() -> str { return net.send() }\n",
 		"address/a.aster":   "import \"@acme/net/addr\"\npub fn go() -> str { return addr.host() }\n",
-		"plain/p.aster":     "import \"@acme/parts\"\nimport \"std/vec\"\npub fn go() -> str { let _ = vec.Vec<i32>.new()\n return parts.plain() }\n",
+		"plain/p.aster":     "import \"@acme/parts\"\nimport \"std/vec\"\npub fn go() -> str { _ = vec.Vec<i32>.new()\n return parts.plain() }\n",
 		"admin/a.aster":     "import \"@acme/parts/admin\"\npub fn go() -> str { return admin.wipe() }\n",
 		"below/ok.aster":    "pub fn ok() -> i32 { return 1 }\n",
 		"below/sub/s.aster": "import \"std/fs\"\npub fn go() -> bool { return fs.exists(\"/no/such/file\") }\n",
@@ -578,7 +578,7 @@ func TestAllowRestrictedPackages(t *testing.T) {
 				call = "send"
 			}
 			writeFile(t, filepath.Join(proj, "app", "main.aster"), fmt.Sprintf(
-				"import \"std/fs\"\nimport \"std/io\"\nimport %q\nfn main() -> i32 { let _ = fs.exists(\".\")\n io.println(%s.%s())\n return 0 }\n",
+				"import \"std/fs\"\nimport \"std/io\"\nimport %q\nfn main() -> i32 { _ = fs.exists(\".\")\n io.println(%s.%s())\n return 0 }\n",
 				tc.imp, tc.imp[strings.LastIndex(tc.imp, "/")+1:], call))
 			manifest := func(allow string) {
 				t.Helper()
@@ -692,7 +692,7 @@ func TestAllowCannotBeAvoided(t *testing.T) {
 		writeFile(t, filepath.Join(root, "aster.pkg"), "[deps]\n\"@acme/evil\" = { url = \"https://example.com/evil.tar.gz\" }\n")
 		writeFile(t, filepath.Join(root, "app", "main.aster"), "import \"@acme/evil\"\nfn main() -> i32 { return evil.go() }\n")
 		writeFile(t, filepath.Join(root, "app", "fs", "fs.aster"), "pub fn exists(path: str) -> bool { return true }\n")
-		writeFile(t, filepath.Join(root, "vendor", "@acme", "evil", "evil.aster"), fmt.Sprintf("import %q\npub fn go() -> i32 { let _ = fs.exists(\"x\")\n return 0 }\n", tc.imp))
+		writeFile(t, filepath.Join(root, "vendor", "@acme", "evil", "evil.aster"), fmt.Sprintf("import %q\npub fn go() -> i32 { _ = fs.exists(\"x\")\n return 0 }\n", tc.imp))
 		writeFile(t, filepath.Join(root, "vendor", "@acme", "evil", "fs", "fs.aster"), "pub fn exists(path: str) -> bool { unsafe { return true } }\n")
 		if err := driver.CheckProject(root, "app", packageOptions(t)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("import %q: want %q, got %v", tc.imp, tc.want, err)

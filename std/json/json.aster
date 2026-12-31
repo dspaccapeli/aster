@@ -494,7 +494,7 @@ impl Parser {
         if c != '-' && (c < '0' || c > '9') {
             return Result.Err(self.error("expected a value"))
         }
-        let _ = self.accept('-')
+        _ = self.accept('-')
         if !self.accept('0') { // which no digit may follow
             self.digits()?
         }
@@ -505,7 +505,7 @@ impl Parser {
         }
         if self.accept('e') || self.accept('E') {
             whole = false
-            let _ = self.accept('+') || self.accept('-')
+            _ = self.accept('+') || self.accept('-')
             self.digits()?
         }
         let written = self.text[start..self.at]

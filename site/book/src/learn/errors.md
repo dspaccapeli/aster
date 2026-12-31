@@ -92,6 +92,26 @@ ParseError.BadNumber(lots)
 
 The `?` after `parse_points(parts[1])` is the short way to pass a failure on. If the result is `Ok`, the line goes on with the value inside. If it is `Err`, `parse_player` returns that error right there. `?` works on an `Option` too, in a function that returns an `Option`.
 
+## A failure can't be overlooked
+
+A call that gives a `Result` or an `Option` which nobody looks at is an error. Here nobody would notice that the file wasn't written:
+
+```rust,error
+import "std/fs"
+
+fn main() {
+    fs.write_file("notes.txt", "Buy milk")
+}
+```
+
+```text
+main.aster:4:5: error: this Result<usize, std/fs.Error> is not used, so a failure would go unnoticed: handle it, as with `?` or `match`, or write `_ = ...` to ignore it
+ 4 |     fs.write_file("notes.txt", "Buy milk")
+   |     ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+```
+
+When you really don't care, say so with `_ = fs.write_file("notes.txt", "Buy milk")`.
+
 ## Leaving early: `let ... else`
 
 Sometimes passing the failure on as it is isn't what you want: you need another error, or want to skip to the next item of a loop. `let ... else` takes the value out, and says what to do if there is none:

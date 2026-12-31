@@ -74,6 +74,7 @@ Every result has `ok` and `diagnostics`. Diagnostics are sorted by file, line, c
 | `missing-field` | A struct literal does not give every field |
 | `missing-return` | A function can end without returning its value, or the `else` block of a `let` can reach its end |
 | `missing-capture` | A closure uses a variable that it does not list |
+| `unused-result` | A `Result` or an `Option` is neither used nor ignored with `_ = ...` |
 | `non-exhaustive-match` | A `match` does not have an arm for every value |
 | `out-of-range` | A number does not fit in its type |
 | `immutable` | Something is changed that cannot change, such as a `let` |

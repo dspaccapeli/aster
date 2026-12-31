@@ -88,12 +88,12 @@ fn run() -> Result<bool, fs.Error> {
     let d = fs.make_temp_dir(fs.temp_dir(), "aster-test-")?
     let other = fs.make_temp_dir(fs.temp_dir(), "aster-test-")?
     io.println(d != other && text.starts_with(fs.base(d), "aster-test-") && fs.metadata(d)?.mode() == 0o700)
-    let _ = fs.mkdir_all(fs.join([d, "b/deep/er"]))?
-    let _ = fs.write_file(fs.join([d, "b", "z.txt"]), "z")?
-    let _ = fs.write_file(fs.join([d, "a.txt"]), "a")?
-    let _ = fs.write_file(fs.join([other, "kept"]), "kept")?
-    let _ = fs.symlink(other, fs.join([d, "c"]))?
-    let _ = fs.symlink("nowhere", fs.join([d, "dead"]))?
+    _ = fs.mkdir_all(fs.join([d, "b/deep/er"]))?
+    _ = fs.write_file(fs.join([d, "b", "z.txt"]), "z")?
+    _ = fs.write_file(fs.join([d, "a.txt"]), "a")?
+    _ = fs.write_file(fs.join([other, "kept"]), "kept")?
+    _ = fs.symlink(other, fs.join([d, "c"]))?
+    _ = fs.symlink("nowhere", fs.join([d, "dead"]))?
     list(d, "")?
     io.println("-- without deep")
     list(d, "deep")?
@@ -116,20 +116,20 @@ fn run() -> Result<bool, fs.Error> {
     }
 
     let f = fs.make_temp_file(d, "new-")?
-    let _ = fs.write_file(f, "replaced")?
-    let _ = fs.rename(f, fs.join([d, "a.txt"]))?
+    _ = fs.write_file(f, "replaced")?
+    _ = fs.rename(f, fs.join([d, "a.txt"]))?
     io.println(fs.read_file(fs.join([d, "a.txt"]))?)
 
     // Many files, so that the directory is read in several parts while it is being emptied.
     for i in 0..500 {
-        let _ = fs.write_file(fs.join([d, "b", text.format("file-with-a-long-name-{}", [core.to_str(i)])]), "")?
+        _ = fs.write_file(fs.join([d, "b", text.format("file-with-a-long-name-{}", [core.to_str(i)])]), "")?
     }
-    let _ = fs.remove_all(d)?
+    _ = fs.remove_all(d)?
     io.println(fs.exists(d))
     io.println(fs.read_file(fs.join([other, "kept"]))?) // the link to it was removed, not what it leads to
-    let _ = fs.remove_all(fs.join([other, "kept"]))? // a file
-    let _ = fs.remove_dir(other)?
-    let _ = fs.remove_all(other)? // nothing there
+    _ = fs.remove_all(fs.join([other, "kept"]))? // a file
+    _ = fs.remove_dir(other)?
+    _ = fs.remove_all(other)? // nothing there
     io.println(fs.abs("/a/../b")?)
     io.println(fs.is_abs(fs.abs("x")?))
     return Result.Ok(true)
