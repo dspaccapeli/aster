@@ -247,6 +247,10 @@ func (e *Emitter) emitExportedTIs() {
 // package is exported; that of an imported type is declared by its package's header.
 func (e *Emitter) needTI(t *types.Type) string {
 	switch t.Kind {
+	case types.KindStr, types.KindBool,
+		types.KindI8, types.KindI16, types.KindI32, types.KindI64, types.KindIsize,
+		types.KindU8, types.KindU16, types.KindU32, types.KindU64, types.KindUsize:
+		return "(&aster_ti_" + t.Name + ")"
 	case types.KindPtr, types.KindCFn:
 		return "(&aster_ti_ptr)"
 	case types.KindSlice:
