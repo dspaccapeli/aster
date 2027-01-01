@@ -4,7 +4,7 @@ import "std/core"
 import "std/io"
 
 // Tells `aster test --json` about a failure, besides what is printed for people: got and want of "eq" or "ne", or a "value"
-// that a property was given and how it was made.
+// that a property was given and how it was made. A "diff" is an "eq" with more in b: see report_differences.
 extern "C" fn aster_test_report(kind: str, a: str, b: str)
 
 pub fn fail(msg: str) {
@@ -19,7 +19,7 @@ pub fn assert(cond: bool, msg: str) {
 
 pub fn eq<@linear T: Eq + core.Display>(got: T, want: T) {
     if !got.eq(want) {
-        show("eq", got, ", want ", want)
+        show_differences(core.to_marked(got), core.to_marked(want))
         panic("test.eq failed")
     }
 }
@@ -29,6 +29,74 @@ pub fn ne<@linear T: Eq + core.Display>(got: T, not_want: T) {
         show("ne", got, ", expected != ", not_want)
         panic("test.ne failed")
     }
+}
+
+fn show_differences(got: core.Marked, want: core.Marked) {
+    io.print("assertion failed: got ")
+    io.print(got.text)
+    io.print(", want ")
+    io.println(want.text)
+    let d = differences(got, want)
+    for x in d.found {
+        if x.path == "" { continue } // the values as a whole, which are there already
+        io.print("  ")
+        io.print(x.path)
+        match x.got {
+            Option.Some(a) => {
+                io.print(": got ")
+                io.print(a)
+                match x.want {
+                    Option.Some(b) => {
+                        io.print(", want ")
+                        io.println(b)
+                    }
+                    Option.None => io.println(", which should not be there")
+                }
+            }
+            Option.None => {
+                io.print(": missing, want ")
+                io.println(x.want.clone().unwrap_or(""))
+            }
+        }
+    }
+    if d.more > 0 {
+        io.print("  and ")
+        io.print(d.more)
+        io.println(" more")
+    }
+    if d.found.is_empty() {
+        io.println("  not equal, but every part prints the same")
+    }
+    io.flush()
+    report_differences(got.text, want.text, d)
+}
+
+// One report with everything, since another thread may fail at the same time: b has want, how many differences are left out,
+// and the path, got and want of each of the others. Each is its length, a colon and the text, or `-` for None.
+fn report_differences(got: str, want: str, d: Differences) {
+    var b = core.Builder.new()
+    push_sized(inout b, want)
+    push_sized(inout b, core.to_str(d.more))
+    for x in d.found {
+        if x.path == "" { continue }
+        push_sized(inout b, x.path)
+        push_side(inout b, x.got)
+        push_side(inout b, x.want)
+    }
+    unsafe { aster_test_report("diff", got, b.into_str()) }
+}
+
+fn push_side(inout b: core.Builder, side: Option<str>) {
+    match side {
+        Option.Some(s) => push_sized(inout b, s)
+        Option.None => b.push("-")
+    }
+}
+
+fn push_sized(inout b: core.Builder, s: str) {
+    b.push(s.len())
+    b.push(":")
+    b.push(s)
 }
 
 fn show<@linear T: core.Display>(kind: str, got: T, relation: str, other: T) {

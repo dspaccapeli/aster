@@ -13,6 +13,16 @@ type Assertion struct {
 	Op   string // "eq" or "ne"
 	Got  string
 	Want string // for "ne", what got should not have been
+
+	Differences     []Difference // of an "eq": where in the values they are, unless they differ as a whole
+	MoreDifferences int          // how many are left out
+}
+
+// Difference is a place where the two values of a test.eq differ.
+type Difference struct {
+	Path string  // from the whole value, such as .items[3].name
+	Got  *string // or nil if got has no such element or key
+	Want *string // or nil if want has none
 }
 
 // Counterexample has the values for which a property is false.
@@ -114,8 +124,44 @@ func (r testRun) assertion() *Assertion {
 		if p.kind == "eq" || p.kind == "ne" { // the first one ends the test
 			return &Assertion{Op: p.kind, Got: p.a, Want: p.b}
 		}
+		if p.kind == "diff" {
+			return parseDifferences(p)
+		}
 	}
 	return nil
+}
+
+// parseDifferences reads what report_differences in std/test/test.aster writes.
+func parseDifferences(p reportPart) *Assertion {
+	rest := p.b
+	next := func() *string {
+		if after, none := strings.CutPrefix(rest, "-"); none {
+			rest = after
+			return nil
+		}
+		size, after, _ := strings.Cut(rest, ":")
+		n, err := strconv.Atoi(size)
+		if err != nil || n < 0 || n > len(after) {
+			rest = ""
+			return nil
+		}
+		s := after[:n]
+		rest = after[n:]
+		return &s
+	}
+	a := &Assertion{Op: "eq", Got: p.a}
+	if want := next(); want != nil {
+		a.Want = *want
+	}
+	if more := next(); more != nil {
+		a.MoreDifferences, _ = strconv.Atoi(*more)
+	}
+	for rest != "" {
+		if path := next(); path != nil {
+			a.Differences = append(a.Differences, Difference{Path: *path, Got: next(), Want: next()})
+		}
+	}
+	return a
 }
 
 func (r testRun) values() (vals []GeneratedValue, truncated bool) {

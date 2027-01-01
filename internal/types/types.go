@@ -413,6 +413,7 @@ type CheckedFile struct {
 	TraitImplOrder   []*TraitImpl
 	implsOf          map[*Type][]*TraitImpl         // TraitImplOrder by target
 	ReadArray        *FnSig                         // core.read_array, if the Decode of an array calls it
+	PushSyntax       *FnSig                         // core.push_syntax, which the Display that the compiler writes calls
 	undo             []func()                       // forget the signatures made on first use, for Try
 	ExprTypes        []*Type                        // indexed by ast.ExprID
 	StmtTypes        []*Type                        // indexed by ast.StmtID (Let/Var/For)

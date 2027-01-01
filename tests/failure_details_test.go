@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -111,7 +112,7 @@ fn no_values() { test.check(1, |g| false) }
 			"generated":             nil,
 		} {
 			r, ok := got[name]
-			if a := r.Assertion; !ok || (a == nil) != (want == nil) || a != nil && *a != *want {
+			if a := r.Assertion; !ok || (a == nil) != (want == nil) || a != nil && (a.Op != want.Op || a.Got != want.Got || a.Want != want.Want) {
 				t.Errorf("sanitizer %q: %s: got %+v, want %+v", san, name, a, want)
 			}
 		}
@@ -200,7 +201,7 @@ fn fails_once() {
 		t.Errorf("counterexample: %+v", c)
 	}
 	// What the run said that did fail is not lost.
-	if a := r.Assertion; a == nil || *a != (driver.Assertion{Op: "eq", Got: "7", Want: "8"}) || r.Panic == nil || r.Panic.Message != "test.eq failed" {
+	if a := r.Assertion; a == nil || !reflect.DeepEqual(*a, driver.Assertion{Op: "eq", Got: "7", Want: "8"}) || r.Panic == nil || r.Panic.Message != "test.eq failed" {
 		t.Errorf("assertion %+v, panic %+v", a, r.Panic)
 	}
 }
@@ -242,7 +243,7 @@ fn runs_it_for_a_property() {
 	got, file := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Shrink: 2 * time.Minute}) // as above
 	line := strings.Count(src[:strings.Index(src, "fn runs_it()")], "\n") + 1
 	r := got["runs_it"]
-	if r.Assertion == nil || *r.Assertion != (driver.Assertion{Op: "eq", Got: "false", Want: "true"}) || r.Panic == nil || r.Panic.At != (driver.Place{File: file, Line: line}) {
+	if r.Assertion == nil || !reflect.DeepEqual(*r.Assertion, driver.Assertion{Op: "eq", Got: "false", Want: "true"}) || r.Panic == nil || r.Panic.At != (driver.Place{File: file, Line: line}) {
 		t.Errorf("runs_it: assertion %+v, panic %+v", r.Assertion, r.Panic)
 	}
 	if r := got["runs_it_and_ends"]; r.Passed || r.Assertion != nil || r.Panic != nil {

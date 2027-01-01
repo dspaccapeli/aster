@@ -41,9 +41,38 @@ pub fn to_str<@linear T: Display>(v: T) -> str {
     return b.into_str()
 }
 
+// Appends text that is not part of a value but shows how it is put together: `[`, `]`, `{`, `}`, `(` and `)` around the parts,
+// `, ` between them, `: ` after the name or key of one, and the name of a type or variant. A type that holds others writes
+// these with it, one piece at a time, so that to_marked can tell them from the same characters in a str. An empty list or
+// map is one piece, `[]` or `{}`. The compiler does so in the Display that it writes.
+pub fn push_syntax(inout b: Builder, s: str) {
+    b.push_str(s)
+    if b.marking { b.mark(b.text.len() - s.len()) }
+}
+
+// The text of a value, and what each byte of it is.
+pub struct Marked {
+    pub text: str,
+    pub marks: str, // as long as text: 0 for a byte of a part, 1 for the first byte of a push_syntax, and 2 for the others
+}
+
+// The text of `v`, as to_str gives it, with its parts told apart. It is for showing where two values differ.
+pub fn to_marked<@linear T: Display>(v: T) -> Marked {
+    var b = Builder.new()
+    b.marking = true
+    v.write(inout b)
+    unsafe {
+        while b.marks.len() < b.text.len() { aster_builder_push_byte(inout b.marks, inout b.marks_cap, 0) }
+        return Marked { text: aster_builder_into_str(inout b.text), marks: aster_builder_into_str(inout b.marks) }
+    }
+}
+
 pub struct Builder {
     text: str, // no other str shares it, so that the C functions above can change it where it is
     cap: usize, // bytes that its block has room for, once it is too long for the str itself
+    marking: bool, // for to_marked: whether marks is kept
+    marks: str,
+    marks_cap: usize,
 }
 
 // The text drops itself. This says that a Builder is more than its fields, so that it has no Clone that would copy them:
@@ -55,7 +84,7 @@ impl Drop for Builder {
 impl Builder {
     // An empty builder. Short text needs no allocation, nor does the str made of it.
     pub fn new() -> Builder {
-        return Builder { text: "", cap: 0 }
+        return Builder { text: "", cap: 0, marking: false, marks: "", marks_cap: 0 }
     }
 
     // An empty builder with room for `n` bytes.
@@ -86,7 +115,10 @@ impl Builder {
 
     // Removes the text, and keeps the memory for what comes next.
     pub fn clear(inout self) {
-        unsafe { aster_builder_clear(inout self.text) }
+        unsafe {
+            aster_builder_clear(inout self.text)
+            aster_builder_clear(inout self.marks)
+        }
     }
 
     // The text so far, as a str of its own. The builder can go on.
@@ -98,6 +130,18 @@ impl Builder {
     pub fn into_str(sink self) -> str {
         var b = self
         unsafe { return aster_builder_into_str(inout b.text) }
+    }
+
+    // Marks the bytes from `from` on as one piece of syntax.
+    fn mark(inout self, from: usize) {
+        unsafe {
+            while self.marks.len() < from { aster_builder_push_byte(inout self.marks, inout self.marks_cap, 0) }
+            while self.marks.len() < self.text.len() {
+                var m: u8 = 2
+                if self.marks.len() == from { m = 1 }
+                aster_builder_push_byte(inout self.marks, inout self.marks_cap, m)
+            }
+        }
     }
 
     fn push_str(inout self, s: str) {
@@ -217,11 +261,11 @@ impl<T: Display> Display for Option<T> {
     fn write(self, inout b: Builder) {
         match self {
             Option.Some(v) => {
-                b.push_str("Some(")
+                push_syntax(inout b, "Some(")
                 b.push(v)
-                b.push_str(")")
+                push_syntax(inout b, ")")
             }
-            Option.None => b.push_str("None")
+            Option.None => push_syntax(inout b, "None")
         }
     }
 }
@@ -231,14 +275,14 @@ impl<T: Display, E: Display> Display for Result<T, E> {
     fn write(self, inout b: Builder) {
         match self {
             Result.Ok(v) => {
-                b.push_str("Ok(")
+                push_syntax(inout b, "Ok(")
                 b.push(v)
-                b.push_str(")")
+                push_syntax(inout b, ")")
             }
             Result.Err(e) => {
-                b.push_str("Err(")
+                push_syntax(inout b, "Err(")
                 b.push(e)
-                b.push_str(")")
+                push_syntax(inout b, ")")
             }
         }
     }

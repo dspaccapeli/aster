@@ -1032,8 +1032,9 @@ io.println(Shape.Circle(3))     // Shape.Circle(3), and Shape.Dot
 
 **`Display`** (`fn write(self, inout b: Builder)`, in `std/core`) is how a value writes itself as text for people to read.
 `std/core` implements it, in Aster, for the number types, `bool`, `str`, `Option` (`Some(3)`, `None`) and `Result` (`Ok(3)`,
-`Err(e)`). `Builder.push` and `io.print`/`println` take any `T: Display`, so `io.println(p)` prints a `Point`. The
-form that comes by itself looks like the literal that makes the value, except that text is not quoted.
+`Err(e)`), and `std/vec` and `std/map` for `Vec` (`[1, 2]`) and `Map` (`{a: 1}`). `Builder.push` and `io.print`/`println` take any `T: Display`, so `io.println(p)` prints a `Point`. The
+form that comes by itself looks like the literal that makes the value, except that text is not quoted. `core.push_syntax` adds the
+text around and between parts, such as `[` and `, `, and `test.eq` uses it to find the parts that differ.
 
 **`Encode`** (`fn encode(self, out: inout fn(sink Event))`, in `std/core`) is how a value says what it is made of, so that a
 library can write it in a format of its own, as `json.encode(v)` does. A type asks for it with an impl that has no methods, and the
@@ -1575,7 +1576,7 @@ does not special-case `std/*` import paths. See [std/README.md](std/README.md) f
 
 | Package | Contents |
 | :--- | :--- |
-| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `to_str`, `Encode`, `Decode`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
+| `std/core` | `Option`, `Result` (its prelude), `Ord`, `min`, `max`, `swap`, `drop`, `split_at`, `Display`, `to_str`, `push_syntax`, `Encode`, `Decode`, `Builder`, `Own<T>` (§3.6). `Drop`, `Sendable`, `Eq`, `Clone` and `Hash` are compiler built-ins (§6.1). |
 | `std/text` | Searching, trimming, splitting, joining, replacing and `format` over `str`; number parsing |
 | `std/io` | `print`, `println`, `eprint`, `eprintln` for any `T: core.Display`, `flush`, `read_line`; the `Reader` and `Writer` traits |
 | `std/mem` | `unsafe fn` allocation wrappers over `Ptr<unit>` and `Buffer`, an owned, bounds-checked byte buffer |
