@@ -132,6 +132,33 @@ func TestIntegerLiterals(t *testing.T) {
 	}
 }
 
+func TestIntegerLiteralLimits(t *testing.T) {
+	const most = "18446744073709551615"
+	for _, src := range []string{most, "18_446_744_073_709_551_615", "0xffff_FFFF_ffff_FFFF", "0x000ffffffffffffffff",
+		"0o1777777777777777777777", "0b" + strings.Repeat("1", 64)} {
+		toks, diags := scan(src)
+		if diags.HasErrors() || toks[0].Kind != lexer.IntLit || toks[0].Text != most {
+			t.Errorf("%s: got %v %q, %+v", src, toks[0].Kind, toks[0].Text, diags.Diags)
+		}
+	}
+	for src, want := range map[string]string{
+		"18446744073709551616":     "does not fit in 64 bits",
+		"0x1_0000_0000_0000_0000":  "does not fit in 64 bits",
+		"0o2000000000000000000000": "does not fit in 64 bits",
+		// A wrong digit counts more than the size, also if it comes after the number got too large.
+		"0xfffffffffffffffffz":      "invalid number",
+		"0o77777777777777777777778": "invalid number",
+		"99999999999999999999999a":  "invalid number",
+		"0x":                        "invalid number",
+		"0b2":                       "invalid number",
+	} {
+		_, diags := scan(src)
+		if len(diags.Diags) != 1 || !strings.Contains(diags.Diags[0].Msg, want) {
+			t.Errorf("%s: want one error containing %q, got %+v", src, want, diags.Diags)
+		}
+	}
+}
+
 // A character literal is a number, so the parser and checker need not know about it.
 func TestCharacterLiterals(t *testing.T) {
 	toks, diags := scan(`'a' '+' ' ' '"' '\'' '\\' '\n' '\r' '\t' '\0' '/'`)

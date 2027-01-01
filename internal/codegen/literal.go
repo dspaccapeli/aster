@@ -2,7 +2,6 @@ package codegen
 
 import (
 	"fmt"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -77,10 +76,11 @@ func (e *Emitter) renderConstPart(t *types.Type, v *pkg.ConstValue) string {
 	return e.renderConst(t, v)
 }
 
-func (e *Emitter) renderInt(t *types.Type, v *big.Int) string {
+func (e *Emitter) renderInt(t *types.Type, v pkg.ConstInt) string {
 	if v.Sign() < 0 && (t.Kind == types.KindI32 || t.Kind == types.KindI64 || t.Kind == types.KindIsize) {
 		// C has no negative literals: -2147483648 negates a long. Write it as -2147483647 - 1.
-		return fmt.Sprintf("(-%s - 1)", e.renderInt(t, new(big.Int).Not(v)))
+		not, _ := v.Not()
+		return fmt.Sprintf("(-%s - 1)", e.renderInt(t, not))
 	}
 	switch t.Kind {
 	case types.KindU32:
@@ -112,7 +112,7 @@ func (e *Emitter) renderNumber(eid ast.ExprID, neg bool) string {
 		f, _ := strconv.ParseFloat(text, bits)
 		return e.renderConst(t, &pkg.ConstValue{Float: f})
 	}
-	v, _ := new(big.Int).SetString(text, 10)
+	v, _ := pkg.ParseConstInt(text)
 	return e.renderInt(t, v)
 }
 
