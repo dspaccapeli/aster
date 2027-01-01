@@ -14,6 +14,7 @@ Packages, quick builds, a single binary and channels will feel familiar. What is
 | `[]T` that you pass to a function | `Slice<T>` |
 | `map[K]V`, in random order | `map.Map<K, V>`, in the order you added the keys |
 | `defer f.Close()` | nothing: a file closes when its owner is done |
+| a struct of options, to say what each is for | `f(path, retries: 3)`: a call can name its arguments |
 | `go f()` | `thread.spawn(\|\| f())` |
 | `close(ch)` | nothing: a channel ends when its senders are gone |
 | `go test`, `go vet` | `aster test`, `aster check` |

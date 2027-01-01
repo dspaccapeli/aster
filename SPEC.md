@@ -1013,6 +1013,8 @@ trait Drop {
   `Trait` (Rust's rule). A built-in type such as `i64` or `str` belongs to no package, so only the trait's package can
   implement a trait for it. Imports have no cycles, so two packages can never both implement one trait for one type.
 - A trait of another package is named with its package: `impl core.Display for Point`, `fn f<T: core.Ord>`.
+- The parameters of a method in an impl have the types, modes and names that the trait gives them. An impl may write `_` for
+  one that it ignores (§4.3, Argument names).
 - A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl. On a
   generic type they come after the type's, and their names must differ from its: `impl<T> Mutex<T> { fn lock<R>(...) }`.
 - Calling a trait's method on a value (`p.show()`) or a static trait method on a type (`Point.default()`) needs its impl in sight: in the package of the call, the package of the
