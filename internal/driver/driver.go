@@ -47,7 +47,8 @@ type Options struct {
 	// Warn is called with each of the compiler's warnings about the project's own packages, unless it is nil.
 	Warn func(diag.Message)
 
-	scanned map[string][]pkg.ImportRef // see pkg.DiscoverOptions
+	scanned         map[string][]pkg.ImportRef // see pkg.DiscoverOptions
+	listImportError func(error)                // set only for discovery that can return a partial listing
 }
 
 // BuildReport says what a build did and where its time went.

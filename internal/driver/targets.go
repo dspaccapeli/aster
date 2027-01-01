@@ -42,7 +42,7 @@ func packageDirs(base string, has func(dir string) bool) ([]string, error) {
 			return nil
 		}
 		name := d.Name()
-		if path != base && (strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "target") {
+		if path != base && skipPackageDir(name) {
 			return filepath.SkipDir
 		}
 		if has(path) {
@@ -52,6 +52,10 @@ func packageDirs(base string, has func(dir string) bool) ([]string, error) {
 	})
 	slices.Sort(dirs)
 	return dirs, err
+}
+
+func skipPackageDir(name string) bool {
+	return strings.HasPrefix(name, ".") || name == "vendor" || name == "node_modules" || name == "target"
 }
 
 // packageLabel is what the output calls the package in dir, which is base or below it.

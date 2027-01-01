@@ -85,19 +85,20 @@ func findUnsafe(astFile *ast.File) (what string, at diag.Span) {
 	return "", diag.Span{}
 }
 
-// capabilityUse is the first place where a dependency uses something that [allow] does not list for it.
+// capabilityUse is a place where a dependency uses something that [allow] is about.
 type capabilityUse struct {
 	name string // as [allow] would call it: pkg.Unsafe, or the entry of `restricted`
+	path string // what [allow] has to cover: pkg.Unsafe, or the import, which can be below that entry
 	what string // what needs pkg.Unsafe
 	at   diag.Span
 }
 
-// findNotAllowed finds the uses in an external package that [allow] does not cover, and adds the files that it reads to fs. In a
-// file with syntax errors it may miss some. Those errors come up once what it did find is allowed.
-func findNotAllowed(p *pkg.Package, manifest *pkg.Manifest, fs *diag.FileSet) ([]capabilityUse, error) {
+// findUses finds what an external package uses that [allow] is about, whether or not it is allowed: the first use of
+// pkg.Unsafe in each file, and each restricted import. It adds the files that it reads to fs, and their syntax errors to diags.
+// In a file with such errors it may miss some.
+func findUses(p *pkg.Package, fs *diag.FileSet, diags *diag.Bag) ([]capabilityUse, error) {
 	var uses []capabilityUse
-	checkUnsafe := !manifest.Allows(p.DepName, pkg.Unsafe)
-	if what, file := findNative(p); what != "" && checkUnsafe {
+	if what, file := findNative(p); what != "" {
 		src, err := os.ReadFile(file)
 		if err != nil {
 			return nil, err
@@ -106,25 +107,31 @@ func findNotAllowed(p *pkg.Package, manifest *pkg.Manifest, fs *diag.FileSet) ([
 		if link := linkLine.FindSubmatchIndex(src); link != nil && filepath.Base(file) == pkg.ManifestFile {
 			at.Start, at.End = link[2], link[3]
 		}
-		uses = append(uses, capabilityUse{pkg.Unsafe, what, at})
+		uses = append(uses, capabilityUse{pkg.Unsafe, pkg.Unsafe, what, at})
 	}
 	for _, path := range p.Files {
 		src, err := os.ReadFile(path)
 		if err != nil {
 			return nil, err
 		}
-		file, ignored := fs.AddFile(path, src), &diag.Bag{}
-		astFile := parser.Parse(file.ID, lexer.Scan(file, ignored), ignored)
+		file := fs.AddFile(path, src)
+		astFile := parser.Parse(file.ID, lexer.Scan(file, diags), diags)
 		for _, imp := range astFile.Imports {
-			if entry := p.Restricted[imp.Path]; entry != "" && !manifest.Allows(p.DepName, imp.Path) {
-				uses = append(uses, capabilityUse{entry, "", imp.Span})
+			if entry := p.Restricted[imp.Path]; entry != "" {
+				uses = append(uses, capabilityUse{entry, imp.Path, "", imp.Span})
 			}
 		}
-		if what, at := findUnsafe(astFile); what != "" && checkUnsafe {
-			uses = append(uses, capabilityUse{pkg.Unsafe, what, at})
+		if what, at := findUnsafe(astFile); what != "" {
+			uses = append(uses, capabilityUse{pkg.Unsafe, pkg.Unsafe, what, at})
 		}
 	}
 	return uses, nil
+}
+
+// findNotAllowed is findUses for those that [allow] does not cover. Syntax errors come up once what it did find is allowed.
+func findNotAllowed(p *pkg.Package, manifest *pkg.Manifest, fs *diag.FileSet) ([]capabilityUse, error) {
+	uses, err := findUses(p, fs, &diag.Bag{})
+	return slices.DeleteFunc(uses, func(u capabilityUse) bool { return manifest.Allows(p.DepName, u.path) }), err
 }
 
 // linkLine finds where an aster.pkg names C libraries.

@@ -179,6 +179,7 @@ func discover(entryDir string, opts Options, dopts pkg.DiscoverOptions) ([]*pkg.
 	dopts.GlobalCacheDir = resolveGlobalCacheDir(opts)
 	dopts.IncludeTests = opts.TestMode
 	dopts.Scanned = opts.scanned
+	dopts.OnError = opts.listImportError
 	pkgs, err := pkg.DiscoverWithOptions(dopts)
 	return pkgs, manifest, dopts.EntryPkg, diag.WithCode(diag.Import, err)
 }
