@@ -333,7 +333,6 @@ impl<K: Clone, @linear V: Clone> Clone for Map<K, V> {
     }
 }
 
-// A map from text has a part for each entry. Other maps have no Encode, since the parts of a value are named by text.
 // {Ada: 36, Grace: 85}, in the order of the entries
 impl<K: core.Display, @linear V: core.Display> core.Display for Map<K, V> {
     fn write(self, inout b: core.Builder) {
@@ -341,7 +340,7 @@ impl<K: core.Display, @linear V: core.Display> core.Display for Map<K, V> {
             core.push_syntax(inout b, "{}")
             return
         }
-        core.push_syntax(inout b, "{")
+        core.push_map_start(inout b, Ptr<K>.null())
         for i in 0..self.len() {
             if i > 0 { core.push_syntax(inout b, ", ") }
             b.push(self.entries[i].key)
@@ -352,6 +351,7 @@ impl<K: core.Display, @linear V: core.Display> core.Display for Map<K, V> {
     }
 }
 
+// A map from text has a part for each entry. Other maps have no Encode, since the parts of a value are named by text.
 impl<@linear V: core.Encode> core.Encode for Map<str, V> {
     fn encode(self, out: inout fn(sink core.Event)) {
         out(core.Event.Begin("Map"))
