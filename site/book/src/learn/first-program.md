@@ -41,3 +41,47 @@ Hello from Aster!
 For the rest of this tutorial, replace what is in `main.aster` with each new program and run it again.
 
 **Try it:** change `add(2, 3)` to `add(2, "3")` and read what the compiler says.
+
+## Saying what an argument is for
+
+`add(2, 3)` gives the same result whichever number comes first. Often the order matters, and then a call can write the name of a parameter before its argument:
+
+```rust
+import "std/io"
+
+fn price(tickets: i32, each: i32, discount: i32) -> i32 {
+    return tickets * each - discount
+}
+
+fn main() {
+    io.println(price(tickets: 2, each: 30, discount: 5))
+    io.println(price(2, 30, discount: 5))
+}
+```
+
+```text
+55
+55
+```
+
+You choose which arguments get a name. The compiler checks each one, so it finds two that are swapped:
+
+```rust,error
+import "std/io"
+
+fn price(tickets: i32, each: i32, discount: i32) -> i32 {
+    return tickets * each - discount
+}
+
+fn main() {
+    io.println(price(2, discount: 5, each: 30))
+}
+```
+
+```text
+main.aster:8:25: error: argument 2 to "price" is for "each", not "discount": arguments are in the order of the parameters, also with names
+ 8 |     io.println(price(2, discount: 5, each: 30))
+   |                         ^~~~~~~~
+```
+
+Without the names, this program would compile and print the wrong price. Arguments always stay in the order of the parameters, also when they have names.

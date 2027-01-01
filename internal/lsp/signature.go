@@ -156,20 +156,7 @@ func findCallSigAtOffset(cf *types.CheckedFile, off int) *types.FnSig {
 	if best == ast.NoExpr {
 		return nil
 	}
-	if sig := cf.MethodCalls[best]; sig != nil {
-		return sig
-	}
-	if sig := cf.PkgFnCalls[best]; sig != nil {
-		return sig
-	}
-	if tm, ok := cf.TraitMethodCalls[best]; ok && tm.Method != nil {
-		return tm.Method
-	}
-	callee := file.Exprs[file.Exprs[best].LHS]
-	if callee.Kind == ast.ExprIdent {
-		return cf.Fns[callee.Text]
-	}
-	return nil
+	return semantic.CallSig(cf, best)
 }
 
 func findMethodOnType(cf *types.CheckedFile, t *types.Type, name string) *types.FnSig {

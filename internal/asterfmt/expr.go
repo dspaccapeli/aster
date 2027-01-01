@@ -407,7 +407,7 @@ func (p *printer) formatExpr(eid ast.ExprID, parentPrec int) {
 		p.formatExpr(e.LHS, 10)
 		p.writeByte('(')
 		p.inHeader = false
-		p.formatArgs(e.Args, e.ArgModes, e.Span.End, p.hasCommentBetween(p.file.Exprs[e.LHS].Span.End, e.Span.End))
+		p.formatArgs(e, e.Span.End, p.hasCommentBetween(p.file.Exprs[e.LHS].Span.End, e.Span.End))
 		p.writeByte(')')
 	case ast.ExprSliceLit:
 		p.formatSliceLit(e)
@@ -435,25 +435,37 @@ func (p *printer) formatSliceLit(e ast.Expr) {
 		multiLine = multiLine || hasNewline(p.src, p.file.Exprs[first].Span.Start, p.file.Exprs[last].Span.Start)
 	}
 	p.writeByte('[')
-	p.formatArgs(e.Args, e.ArgModes, e.Span.End, multiLine)
+	p.formatArgs(e, e.Span.End, multiLine)
 	p.writeByte(']')
 }
 
-func (p *printer) formatArgs(args []ast.ExprID, modes []ast.ParamMode, end int, multiLine bool) {
+// formatArgs writes the arguments of a call, or the elements of a slice literal, which ends at end.
+func (p *printer) formatArgs(e ast.Expr, end int, multiLine bool) {
+	starts := make([]int, len(e.Args))
+	for i, a := range e.Args {
+		starts[i] = p.file.Exprs[a].Span.Start
+		if name := e.ArgName(i); name.Name != "" {
+			starts[i] = name.Span.Start
+		}
+	}
 	if multiLine {
 		p.newline()
 		p.indent++
 	}
-	for i, a := range args {
+	for i, a := range e.Args {
 		ae := p.file.Exprs[a]
 		if multiLine {
-			p.emitCommentsBefore(ae.Span.Start, i > 0)
+			p.emitCommentsBefore(starts[i], i > 0)
 			p.writeLineStart()
 		} else if i > 0 {
 			p.writeString(", ")
 		}
-		if i < len(modes) && modes[i] != ast.ModeLet {
-			p.writeString(modes[i].String())
+		if name := e.ArgName(i); name.Name != "" {
+			p.writeString(name.Name)
+			p.writeString(": ")
+		}
+		if i < len(e.ArgModes) && e.ArgModes[i] != ast.ModeLet {
+			p.writeString(e.ArgModes[i].String())
 			p.writeByte(' ')
 		}
 		p.formatExpr(a, 0)
@@ -461,14 +473,14 @@ func (p *printer) formatArgs(args []ast.ExprID, modes []ast.ParamMode, end int, 
 			continue
 		}
 		p.writeByte(',')
-		p.emitTrailingComment(ae.Span.End, nextStart(args, i, end, func(id ast.ExprID) int { return p.file.Exprs[id].Span.Start }))
+		p.emitTrailingComment(ae.Span.End, nextStart(starts, i, end, func(start int) int { return start }))
 		p.newline()
 		if ae.Span.End > p.lastEnd {
 			p.lastEnd = ae.Span.End
 		}
 	}
 	if multiLine {
-		p.emitCommentsBefore(end, len(args) > 0)
+		p.emitCommentsBefore(end, len(e.Args) > 0)
 		p.indent--
 		p.writeLineStart()
 	}

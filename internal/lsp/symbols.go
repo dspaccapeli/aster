@@ -192,6 +192,11 @@ func computeRename(res *driver.AnalysisResult, targetPath string, pos Position, 
 	if decl == nil {
 		return nil, nil
 	}
+	name, _, _ := r.IdentAt(decl.Start)
+	related, err := r.RelatedTraitParams(*decl, name)
+	if err != nil {
+		return nil, err
+	}
 	changes := make(map[string][]TextEdit)
 	edit := func(sp diag.Span, format string) {
 		loc := spanToLSPLocation(res.FileSet, sp)
@@ -208,6 +213,13 @@ func computeRename(res *driver.AnalysisResult, targetPath string, pos Position, 
 	edit(*decl, "OLD: NEW")
 	for _, sp := range spans {
 		edit(sp, "NEW: OLD")
+	}
+	for _, sp := range related {
+		edit(sp, "OLD: NEW")
+		uses, _ := r.References(semantic.Location{Files: res.FileSet, Span: sp}, name)
+		for _, use := range uses {
+			edit(use, "NEW: OLD")
+		}
 	}
 	return &WorkspaceEdit{Changes: changes}, nil
 }

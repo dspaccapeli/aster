@@ -565,6 +565,9 @@ func (c *Checker) addMethods(d ast.Decl, target *Type, gi *GenericImpl) {
 						}
 					} else if params[i].Mode != ep.Mode || params[i].Type != wantT {
 						c.diags.Add(params[i].Span, "parameter %d of %q has (%s), trait %s expects (%s)", i+1, md.Name, modedType(params[i].Mode, params[i].Type), traitInfo.Name, modedType(ep.Mode, wantT)).WithCode(diag.ImplMismatch)
+					} else if got, want := params[i].SourceName(), ep.SourceName(); got != want && got != "_" {
+						// A call through a bound names the trait's parameters, so the same name must not mean another one here.
+						c.diags.Add(params[i].Span, "parameter %d of %q is called %q, but %q in trait %s: use the same name, or `_` to ignore it", i+1, md.Name, got, want, traitInfo.Name).WithCode(diag.ImplMismatch)
 					}
 				}
 			}

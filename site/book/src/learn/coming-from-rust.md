@@ -34,6 +34,8 @@ You already know ownership, `Drop`, `match`, `Option`, `Result` and `?`. The mai
 
 **Generic code is compiled once.** A dev build passes a table of the trait's methods, much like `dyn Trait`, and makes no copy for each type. A release build adds a version for each type. There are no associated types, default methods, blanket impls or `dyn`.
 
+**A call can name its arguments.** `copy(from: a, to: b)` is checked against the names of the parameters, and the order stays theirs. So an `impl` has to use the parameter names of its trait, or `_` for one that it ignores.
+
 **There are no macros.** `println` is a function that takes one value, and `text.format` fills in a template.
 
 **A panic aborts.** There is no unwinding, and overflow panics in release builds too.

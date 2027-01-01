@@ -44,6 +44,8 @@ Player { name: Ada, points: 42 }
 
 `pick_higher` works for any type `T` that is `Scoreable`. That condition is called a *bound*. The function returns one of the two values, so it has to own both of them, and that is why its parameters say `sink`. The one it doesn't return is dropped.
 
+The parameters of a method have the same names in an `impl` as in the trait, so a call that [names its arguments](first-program.md#saying-what-an-argument-is-for) means the same for every type.
+
 The compiler checks the bound where you call the function. `pick_higher(1, 2)` gives this error:
 
 ```rust,error

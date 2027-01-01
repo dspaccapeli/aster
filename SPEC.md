@@ -121,6 +121,9 @@ Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
             | "extern" StringLit "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]   (* a C function pointer, §7.2 *)
             | "(" Type ")" ;
 
+CallArgs    = "(" [ Arg { "," Arg } [ "," ] ] ")" ;
+Arg         = [ Ident ":" ] [ ParamMode ] Expr ;   (* an optional name, §4.3 *)
+
 ClosureExpr = [ "[" [ Capture { "," Capture } ] "]" ]
               ( "|" [ ClosureParam { "," ClosureParam } ] "|" | "||" ) ( Expr | Block ) ;
 Capture     = [ "sink" ] ( Ident | "self" ) ;
@@ -437,6 +440,30 @@ that borrows:
 
 A `@copy` value and a `str` are not an exception: a plain parameter of such a type can be stored or returned because that
 makes a copy.
+
+#### Argument names
+
+A call can write the name of a parameter before its argument. That is for arguments that the types do not tell apart:
+
+```sway
+fn copy_file(from: str, to: str, overwrite: bool) -> bool { ... }
+
+copy_file(from: a, to: b, overwrite: true)
+copy_file(a, b, overwrite: true)      // any of them can have a name
+copy_file(to: b, from: a, true)       // error: argument 1 to "copy_file" is for "from", not "to"
+```
+
+- A name says what an argument is for, and the compiler checks it. It changes nothing else: arguments stay in the order of
+  the parameters, and every parameter still needs one.
+- A mode goes after the name: `advance(buf: inout b, by: 4)`.
+- An impl gives the parameters of a method the names that its trait does, so a name means the same in a call through a
+  trait bound as in one on a value of a known type. It may write `_` for a parameter that it ignores, which then has no name
+  in calls on that type.
+- Only declared functions and methods have names to write. A callable or a C function pointer (§3.5, §7.2) has none, because
+  its type does not mention any, and neither do an enum's payload and what is built in, such as `panic`, `wrapping_add` and
+  the methods of `Ptr<T>`.
+- The names of the parameters of a `pub` function are part of its package's interface: changing one makes the calls that
+  write it an error.
 
 ### 3.5 Callables and Closures
 
@@ -986,6 +1013,8 @@ trait Drop {
   `Trait` (Rust's rule). A built-in type such as `i64` or `str` belongs to no package, so only the trait's package can
   implement a trait for it. Imports have no cycles, so two packages can never both implement one trait for one type.
 - A trait of another package is named with its package: `impl core.Display for Point`, `fn f<T: core.Ord>`.
+- The parameters of a method in an impl have the types, modes and names that the trait gives them. An impl may write `_` for
+  one that it ignores (§4.3, Argument names).
 - A method may have type parameters of its own (`fn push<T: Display>(inout self, v: T)`), except in a trait impl. On a
   generic type they come after the type's, and their names must differ from its: `impl<T> Mutex<T> { fn lock<R>(...) }`.
 - Calling a trait's method on a value (`p.show()`) or a static trait method on a type (`Point.default()`) needs its impl in sight: in the package of the call, the package of the

@@ -14,6 +14,7 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 
 	// Built-in `panic(msg: str) -> unit`.
 	if callee.Kind == ast.ExprIdent && callee.Text == "panic" {
+		c.rejectArgNames(e, "panic")
 		if len(e.Args) != 1 {
 			c.diags.Add(e.Span, "panic expects 1 argument (str), got %d", len(e.Args)).WithCode(diag.ArgumentCount)
 			return Unit
@@ -27,12 +28,14 @@ func (c *Checker) checkCall(eid ast.ExprID, e ast.Expr, expected *Type) *Type {
 	}
 
 	if c.isTodoCall(eid) {
+		c.rejectArgNames(e, "todo")
 		return c.checkTodo(eid, e, expected)
 	}
 
 	// Built-in `ptr_mut(inout x)`: the pointer to a place.
 	if callee.Kind == ast.ExprIdent && callee.Text == "ptr_mut" {
 		if _, user := c.lookupFn(callee.Text); !user {
+			c.rejectArgNames(e, "ptr_mut")
 			return c.checkPtrMut(eid, e, callee)
 		}
 	}
@@ -250,6 +253,7 @@ func (c *Checker) checkEnumPayloadCall(eid ast.ExprID, e, callee ast.Expr, enumT
 		c.diags.Add(e.Span, "variant %s.%s expects 1 payload argument, got %d", enumT, v.Name, len(e.Args)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
+	c.rejectArgNames(e, enumT.String()+"."+v.Name)
 	if mode := argMode(e, 0); mode != ast.ModeLet {
 		c.diags.Add(c.file.Exprs[e.Args[0]].Span, "%s.%s takes its payload as a struct literal takes a field: write it without '%s'", enumT, v.Name, mode).WithCode(diag.ArgumentMode)
 	}
@@ -289,6 +293,7 @@ func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, rec
 				c.diags.Add(e.Span, "%s() expects 1 argument, got %d", callee.Text, len(e.Args)).WithCode(diag.ArgumentCount)
 				return Invalid, true
 			}
+			c.rejectArgNames(e, callee.Text)
 			c.checkArgMode(e.Args[0], 0, argMode(e, 0), ast.ModeLet, callee.Text)
 			if at := c.checkExpr(e.Args[0], recvT); at != Invalid && at != recvT {
 				c.diags.Add(c.file.Exprs[e.Args[0]].Span, "argument 1 to %q has type %s, expected %s", callee.Text, at, recvT).WithCode(diag.TypeMismatch)
@@ -335,6 +340,7 @@ func (c *Checker) checkBuiltinMethodCall(eid ast.ExprID, e, callee ast.Expr, rec
 			}
 			return Invalid, true
 		}
+		c.rejectArgNames(e, "get")
 		arg := e.Args[0]
 		argSpan := c.file.Exprs[arg].Span
 		if len(e.ArgModes) > 0 && e.ArgModes[0] != ast.ModeLet {
@@ -646,6 +652,7 @@ func (c *Checker) checkGenericCall(eid ast.ExprID, e ast.Expr, sig *FnSig, param
 		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, len(sig.Params)-paramOffset, len(e.Args)).WithCode(diag.ArgumentCount)
 		return Invalid
 	}
+	c.checkArgNames(e, sig, paramOffset)
 	// A method of a generic type's instance has the type's arguments already; its own parameters follow them.
 	bindings := make([]*Type, len(sig.TypeArgs)+len(sig.TypeParams))
 	copy(bindings, sig.TypeArgs)
@@ -779,6 +786,7 @@ func (c *Checker) checkCallArgs(e ast.Expr, sig *FnSig, paramOffset int) {
 	if len(e.Args) != expectedCount {
 		c.diags.Add(e.Span, "function %q expects %d argument(s), got %d", sig.Name, expectedCount, len(e.Args)).WithCode(diag.ArgumentCount)
 	}
+	c.checkArgNames(e, sig, paramOffset)
 	for i, a := range e.Args {
 		if i+paramOffset >= len(sig.Params) {
 			c.checkExpr(a, nil)

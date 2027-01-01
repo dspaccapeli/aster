@@ -53,13 +53,15 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 	}
 
 	for {
-		// Postfix call: expr([inout|sink] arg1, ...)
+		// Postfix call: expr([name:] [inout|sink] arg1, ...)
 		if p.accept(lexer.LParen) {
 			prev := p.allowStructLit
 			p.allowStructLit = true
 			var args []ast.ExprID
 			var argModes []ast.ParamMode
+			var argNames []ast.ArgName
 			for p.cur().Kind != lexer.RParen && p.cur().Kind != lexer.EOF {
+				name := p.acceptArgName()
 				mode := ast.ModeLet
 				switch p.cur().Kind {
 				case lexer.KwInout:
@@ -75,9 +77,20 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 				case lexer.Amp:
 					mode = p.refArg()
 				}
+				if name.Name == "" && mode != ast.ModeLet {
+					if name = p.acceptArgName(); name.Name != "" {
+						p.diags.Add(name.Span, "the name of an argument goes before its mode: write `%s: %s ...`", name.Name, mode)
+					}
+				}
 				arg := p.parseExpr(0)
 				if arg == ast.NoExpr {
 					break
+				}
+				if name.Name != "" && argNames == nil {
+					argNames = make([]ast.ArgName, len(args))
+				}
+				if argNames != nil {
+					argNames = append(argNames, name)
 				}
 				args = append(args, arg)
 				argModes = append(argModes, mode)
@@ -96,6 +109,7 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 				LHS:      lhs,
 				Args:     args,
 				ArgModes: argModes,
+				ArgNames: argNames,
 			})
 			continue
 		}
@@ -209,6 +223,16 @@ func (p *Parser) parseExpr(minPrec int) ast.ExprID {
 		}
 	}
 	return lhs
+}
+
+// acceptArgName reads the `name:` before an argument, if there is one.
+func (p *Parser) acceptArgName() ast.ArgName {
+	if p.cur().Kind != lexer.Ident || p.peek(1).Kind != lexer.Colon {
+		return ast.ArgName{}
+	}
+	tok := p.advance()
+	p.advance()
+	return ast.ArgName{Name: tok.Text, Span: tok.Span}
 }
 
 func (p *Parser) parsePrefix() ast.ExprID {

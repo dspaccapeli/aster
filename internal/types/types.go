@@ -264,6 +264,9 @@ type ParamInfo struct {
 	ByRef bool
 }
 
+// SourceName is the name of the parameter for a call and a reader, also in a method that the compiler wrote.
+func (p ParamInfo) SourceName() string { return strings.TrimPrefix(p.Name, WrittenName) }
+
 type TraitInfo struct {
 	PkgPath string
 	Pub     bool
