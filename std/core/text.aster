@@ -20,6 +20,7 @@
 //         }
 //     }
 
+extern "C" fn aster_display_text_is_key(t: Ptr<unit>) -> bool
 extern "C" fn aster_builder_reserve(inout text: str, inout cap: usize, extra: usize)
 extern "C" fn aster_builder_push(inout text: str, inout cap: usize, s: str)
 extern "C" fn aster_builder_push_byte(inout text: str, inout cap: usize, b: u8)
@@ -47,13 +48,26 @@ pub fn to_str<@linear T: Display>(v: T) -> str {
 // map is one piece, `[]` or `{}`. The compiler does so in the Display that it writes.
 pub fn push_syntax(inout b: Builder, s: str) {
     b.push_str(s)
-    if b.marking { b.mark(b.text.len() - s.len()) }
+    if b.marking { b.mark(b.text.len() - s.len(), 1) }
+}
+
+// Opens a map in Display. Only built-in keys with canonical text are safe to match by their spelling.
+pub fn push_map_start<K>(inout b: Builder, key: Ptr<K>) {
+    let from = b.text.len()
+    b.push_str("{")
+    if b.marking {
+        var mark: u8 = 1
+        unsafe {
+            if aster_display_text_is_key(key.type_info()) { mark = 3 }
+        }
+        b.mark(from, mark)
+    }
 }
 
 // The text of a value, and what each byte of it is.
 pub struct Marked {
     pub text: str,
-    pub marks: str, // as long as text: 0 for a byte of a part, 1 for the first byte of a push_syntax, and 2 for the others
+    pub marks: str, // 0 for a part, 1 at the start of syntax, 2 inside syntax, 3 at a map with canonical keys
 }
 
 // The text of `v`, as to_str gives it, with its parts told apart. It is for showing where two values differ.
@@ -133,12 +147,12 @@ impl Builder {
     }
 
     // Marks the bytes from `from` on as one piece of syntax.
-    fn mark(inout self, from: usize) {
+    fn mark(inout self, from: usize, first: u8) {
         unsafe {
             while self.marks.len() < from { aster_builder_push_byte(inout self.marks, inout self.marks_cap, 0) }
             while self.marks.len() < self.text.len() {
                 var m: u8 = 2
-                if self.marks.len() == from { m = 1 }
+                if self.marks.len() == from { m = first }
                 aster_builder_push_byte(inout self.marks, inout self.marks_cap, m)
             }
         }
