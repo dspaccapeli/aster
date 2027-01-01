@@ -61,6 +61,18 @@ fn keys(a: i32, b: i32) -> map.Map<Key, i32> {
     return m
 }
 
+fn one_key(hidden: i32, value: i32) -> map.Map<Key, i32> {
+    var m = map.Map<Key, i32>.new()
+    m.insert(Key { shown: 1, hidden: hidden }, value)
+    return m
+}
+
+fn int_key(value: i32) -> map.Map<i32, i32> {
+    var m = map.Map<i32, i32>.new()
+    m.insert(42, value)
+    return m
+}
+
 fn count(from: i32, to: i32) -> vec.Vec<i32> {
     var v = vec.Vec<i32>.new()
     for i in from..to { v.push(i) }
@@ -83,6 +95,15 @@ fn count(from: i32, to: i32) -> vec.Vec<i32> {
 		{"a_map", `ages(["x: 1", "only", "same"], [1, 2, 3])`, `ages(["same", "gone", "x: 1"], [3, 4, 5])`,
 			"[x: 1]: got 1, want 5\n[only]: got 2, which should not be there\n[gone]: missing, want 4"},
 		{"an_empty_map", `ages([], [])`, `ages(["a"], [1])`, "[a]: missing, want 1"},
+		{"same_rendered_list", `vec.from(["a, b", "c"])`, `vec.from(["a", "b, c"])`,
+			"[0]: got a, b, want a\n[1]: got c, want b, c"},
+		{"nested_empty_text", `Option.Some(vec.from([""]))`, `Option.Some(vec.Vec<str>.new())`,
+			".Some[0]: got , which should not be there"},
+		{"separate_keys_that_print_alike", `Option.Some(one_key(1, 10))`, `Option.Some(one_key(2, 20))`,
+			".Some: got {1: 10}, want {1: 20}"},
+		{"integer_key", `int_key(1)`, `int_key(2)`, "[42]: got 1, want 2"},
+		{"reordered_map_suffix", `vec.from([ages(["new"], [3]), ages(["a", "b"], [1, 2])])`,
+			`vec.from([ages(["b", "a"], [2, 1])])`, "[0]: got {new: 3}, which should not be there"},
 		{"keys_that_print_alike", `keys(1, 2)`, `keys(1, 3)`, ""},
 		{"a_payload", `Shape.Of(item("a"))`, `Shape.Of(item("b"))`, ".Of.name: got a, want b"},
 		{"variants", `Shape.Dot`, `Shape.Circle(3)`, ""},
