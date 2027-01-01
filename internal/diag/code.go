@@ -21,6 +21,7 @@ const (
 	TypeMismatch       Code = "type-mismatch"
 	ArgumentCount      Code = "argument-count"
 	ArgumentMode       Code = "argument-mode"
+	ArgumentName       Code = "argument-name"
 	CannotInfer        Code = "cannot-infer"
 	NotImplemented     Code = "not-implemented"
 	ImplMismatch       Code = "impl-mismatch"

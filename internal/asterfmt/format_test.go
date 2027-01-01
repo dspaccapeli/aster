@@ -399,6 +399,29 @@ fn g() {
 `,
 		},
 		{
+			name: "names of arguments",
+			in: `fn main() {
+    f(a:1,b :  inout x)
+    f(
+        // first
+        a: 1, // one
+        /* second */
+        b: sink y /* two */, 3)
+}
+`,
+			want: `fn main() {
+    f(a: 1, b: inout x)
+    f(
+        // first
+        a: 1, // one
+        /* second */
+        b: sink y, /* two */
+        3,
+    )
+}
+`,
+		},
+		{
 			name: "each argument on one line keeps its own comment",
 			in: `fn main() {
     f(1 /* one */, 2 /* two */) // t

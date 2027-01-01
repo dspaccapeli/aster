@@ -121,6 +121,9 @@ Type        = [ Ident "." ] Ident [ "<" Type { "," Type } ">" ]
             | "extern" StringLit "fn" "(" [ Type { "," Type } ] ")" [ "->" Type ]   (* a C function pointer, §7.2 *)
             | "(" Type ")" ;
 
+CallArgs    = "(" [ Arg { "," Arg } [ "," ] ] ")" ;
+Arg         = [ Ident ":" ] [ ParamMode ] Expr ;   (* an optional name, §4.3 *)
+
 ClosureExpr = [ "[" [ Capture { "," Capture } ] "]" ]
               ( "|" [ ClosureParam { "," ClosureParam } ] "|" | "||" ) ( Expr | Block ) ;
 Capture     = [ "sink" ] ( Ident | "self" ) ;
@@ -437,6 +440,29 @@ that borrows:
 
 A `@copy` value and a `str` are not an exception: a plain parameter of such a type can be stored or returned because that
 makes a copy.
+
+#### Argument names
+
+A call can write the name of a parameter before its argument. That is for arguments that the types do not tell apart:
+
+```sway
+fn copy_file(from: str, to: str, overwrite: bool) -> bool { ... }
+
+copy_file(from: a, to: b, overwrite: true)
+copy_file(a, b, overwrite: true)      // any of them can have a name
+copy_file(to: b, from: a, true)       // error: argument 1 to "copy_file" is for "from", not "to"
+```
+
+- A name says what an argument is for, and the compiler checks it. It changes nothing else: arguments stay in the order of
+  the parameters, and every parameter still needs one.
+- A mode goes after the name: `advance(buf: inout b, by: 4)`.
+- The names are those in the signature that the call uses. A call through a trait bound uses the trait's, and a call on a
+  value of a known type those of the impl.
+- Only declared functions and methods have names to write. A callable or a C function pointer (§3.5, §7.2) has none, because
+  its type does not mention any, and neither do an enum's payload and what is built in, such as `panic`, `wrapping_add` and
+  the methods of `Ptr<T>`.
+- The names of the parameters of a `pub` function are part of its package's interface: changing one makes the calls that
+  write it an error.
 
 ### 3.5 Callables and Closures
 

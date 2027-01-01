@@ -106,6 +106,11 @@ func hoverExpr(res *driver.AnalysisResult, eid ast.ExprID, off int) *Hover {
 			return makeHover(res.FileSet, e.Span, fmt.Sprintf("(field) %s: %s", e.Text, t))
 		}
 
+	case ast.ExprCall:
+		if p, sp := semantic.NamedParam(cf, eid, off); p != nil {
+			return makeHover(res.FileSet, sp, semantic.FormatParam(*p))
+		}
+
 	case ast.ExprStructLit:
 		// If hovering a field initializer name inside a struct literal, show the field's type.
 		st := semantic.ExprType(cf, eid)

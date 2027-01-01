@@ -647,3 +647,78 @@ func TestUnpackNavigation(t *testing.T) {
 		}
 	}
 }
+
+// A name before an argument is a use of the parameter.
+func TestArgumentNameNavigation(t *testing.T) {
+	c := startTestServer(t)
+	defer c.shutdownAndExit()
+	c.initialize()
+
+	uri := pathToURI(filepath.Join(t.TempDir(), "main.aster"))
+	src := strings.Join([]string{
+		`import "std/json"`,
+		"trait Put { fn put(self, item: i32) }",
+		"fn size(w: i32, h: i32) -> i32 { return w * h }",
+		"fn f<T: Put>(t: T, w: i32) -> i32 {",
+		"    t.put(item: 1)",
+		"    let s = json.encode(v: 1)",
+		"    return size(w: w, h: s.len() as i32)",
+		"}",
+	}, "\n") + "\n"
+	c.sendNotification("textDocument/didOpen", DidOpenTextDocumentParams{
+		TextDocument: TextDocumentItem{URI: uri, LanguageID: "aster", Version: 1, Text: src},
+	})
+	if d := c.readDiagnostics(); len(d.Diagnostics) != 0 {
+		t.Fatalf("unexpected diagnostics: %+v", d.Diagnostics)
+	}
+	request := func(method string, params, result any) {
+		t.Helper()
+		c.sendRequest(method, params)
+		_, _, raw, rpcErr := c.readResponse()
+		if rpcErr != nil {
+			t.Fatalf("%s: %+v", method, rpcErr)
+		}
+		if err := json.Unmarshal(raw, result); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	doc := TextDocumentIdentifier{URI: uri}
+	at := func(line, char int) TextDocumentPositionParams {
+		return TextDocumentPositionParams{TextDocument: doc, Position: Position{Line: line, Character: char}}
+	}
+
+	var hover Hover
+	request("textDocument/hover", at(6, 16), &hover)
+	if !strings.Contains(hover.Contents.Value, "w: i32") || hover.Range == nil || hover.Range.Start.Character != 16 || hover.Range.End.Character != 17 {
+		t.Errorf("hover over a name: %+v", hover)
+	}
+	for _, tc := range []struct {
+		name string
+		at   TextDocumentPositionParams
+		want Position
+	}{
+		{"a name", at(6, 16), Position{Line: 2, Character: 8}},
+		{"the argument after it", at(6, 19), Position{Line: 3, Character: 19}},
+		{"a name from a trait", at(4, 10), Position{Line: 1, Character: 25}},
+	} {
+		var loc Location
+		request("textDocument/definition", tc.at, &loc)
+		if loc.URI != uri || loc.Range.Start != tc.want {
+			t.Errorf("definition of %s at %+v, want %+v", tc.name, loc, tc.want)
+		}
+	}
+	var loc Location
+	request("textDocument/definition", at(5, 24), &loc)
+	if !strings.HasSuffix(loc.URI, "json.aster") || loc.Range.End.Character != loc.Range.Start.Character+1 {
+		t.Errorf("definition of a name from another package: %+v", loc)
+	}
+	var edit WorkspaceEdit
+	request("textDocument/rename", RenameParams{TextDocument: doc, Position: Position{Line: 2, Character: 8}, NewName: "z"}, &edit)
+	var got []string
+	for _, e := range edit.Changes[uri] {
+		got = append(got, fmt.Sprintf("%d:%d", e.Range.Start.Line, e.Range.Start.Character))
+	}
+	if want := []string{"2:8", "2:40", "6:16"}; !slices.Equal(got, want) {
+		t.Errorf("renaming a parameter: %v, want %v", got, want)
+	}
+}

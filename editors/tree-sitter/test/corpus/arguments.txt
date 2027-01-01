@@ -1,0 +1,28 @@
+================================================================================
+Arguments with names
+================================================================================
+
+fn f() {
+    copy(to: inout b, from: a, 1)
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (function_declaration
+    (identifier)
+    (parameter_list)
+    (block
+      (expression_statement
+        (call_expression
+          (identifier)
+          (argument_list
+            (argument
+              (identifier)
+              (param_mode)
+              (identifier))
+            (argument
+              (identifier)
+              (identifier))
+            (argument
+              (integer_literal))))))))

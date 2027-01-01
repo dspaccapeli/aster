@@ -69,6 +69,7 @@ Every result has `ok` and `diagnostics`. Diagnostics are sorted by file, line, c
 | `const-assertion-failed` | A compile-time assertion evaluated to false |
 | `argument-count` | Too many or too few arguments, or type arguments |
 | `argument-mode` | An argument needs `inout` or `sink`, or has one that it must not have |
+| `argument-name` | An argument is written with a name that is not its parameter's |
 | `cannot-infer` | A type has to be written, since nothing says what it is |
 | `not-implemented` | A type does not implement a trait that is needed there |
 | `impl-mismatch` | An `impl` lacks a method of its trait, or has one that is not as the trait says |

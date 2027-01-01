@@ -319,7 +319,7 @@ func (p *printer) formatDeclInline(d ast.Decl) {
 		}
 		last := p.file.Exprs[args[len(args)-1]]
 		multiLine := hasNewline(p.src, d.Span.Start, last.Span.Start) || p.hasCommentBetween(d.Span.Start, d.Span.End)
-		p.formatArgs(args, nil, d.Span.End, multiLine)
+		p.formatArgs(ast.Expr{Args: args}, d.Span.End, multiLine)
 		p.writeByte(')')
 
 	case ast.DeclStruct:

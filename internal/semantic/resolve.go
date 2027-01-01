@@ -314,6 +314,9 @@ func (r *Resolver) expr(eid ast.ExprID, off int) (Location, bool) {
 			}
 		}
 
+	case ast.ExprCall:
+		return r.param(eid, off)
+
 	case ast.ExprStructLit:
 		for _, fi := range e.Fields {
 			if Contains(IdentSpan(r.res.FileSet, fi.Span, fi.Name), off) {

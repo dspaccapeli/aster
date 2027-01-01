@@ -325,6 +325,12 @@ type FieldInit struct {
 	Span diag.Span
 }
 
+// ArgName is the name that a call writes before an argument, as in `copy(from: a)`, or Name "" if it writes none.
+type ArgName struct {
+	Name string
+	Span diag.Span
+}
+
 // LambdaCapture is one entry of a closure's capture list: `v` borrows v for the enclosing call, and `sink v` gives the
 // closure a v of its own, as a sink parameter would take it.
 type LambdaCapture struct {
@@ -352,6 +358,7 @@ type Expr struct {
 	RHS      ExprID          // Binary rhs, Index expr, Range end
 	Args     []ExprID        // Call arguments, SliceLit elements
 	ArgModes []ParamMode     // Call argument modes as written: ModeInout, ModeSink, or ModeLet for none
+	ArgNames []ArgName       // Call argument names, one for each of Args; nil if the call writes none
 	TypeArgs []TypeID        // optional explicit generic args e.g. Option<i32>.Some(1)
 	CastType TypeID          // ExprCast target type
 	Fields   []FieldInit     // ExprStructLit field initializers
@@ -359,6 +366,14 @@ type Expr struct {
 	Body     StmtID          // ExprLambda block body; valid only when IsBlock
 	IsBlock  bool            // ExprLambda: body is a block (Body) rather than an expression (RHS)
 	Captures []LambdaCapture // ExprLambda: its capture list, `[a, sink b] |x| ...`; empty if it captures nothing
+}
+
+// ArgName returns the name that call e writes before argument i, or one that is "".
+func (e Expr) ArgName(i int) ArgName {
+	if i < len(e.ArgNames) {
+		return e.ArgNames[i]
+	}
+	return ArgName{}
 }
 
 // --- Type Expressions ---

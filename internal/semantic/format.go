@@ -60,17 +60,7 @@ func FormatFn(sig *types.FnSig) string {
 		if i > 0 {
 			sb.WriteString(", ")
 		}
-		if p.Mode != ast.ModeLet {
-			sb.WriteString(p.Mode.String())
-			sb.WriteByte(' ')
-		}
-		if p.IsSelf {
-			sb.WriteString("self")
-		} else {
-			sb.WriteString(strings.TrimPrefix(p.Name, types.WrittenName))
-			sb.WriteString(": ")
-			sb.WriteString(p.Type.String())
-		}
+		sb.WriteString(FormatParam(p))
 	}
 	sb.WriteByte(')')
 	if ret != nil && ret.Kind != types.KindUnit {
@@ -78,6 +68,18 @@ func FormatFn(sig *types.FnSig) string {
 		sb.WriteString(ret.String())
 	}
 	return sb.String()
+}
+
+// FormatParam shows a parameter as its declaration does.
+func FormatParam(p types.ParamInfo) string {
+	s := "self"
+	if !p.IsSelf {
+		s = p.SourceName() + ": " + p.Type.String()
+	}
+	if p.Mode != ast.ModeLet {
+		s = p.Mode.String() + " " + s
+	}
+	return s
 }
 
 func FormatType(t *types.Type) string {

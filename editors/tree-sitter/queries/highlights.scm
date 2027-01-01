@@ -117,6 +117,8 @@
 ; Parameters & Fields
 (parameter
   name: (identifier) @variable.parameter)
+(argument
+  name: (identifier) @variable.parameter)
 (closure_parameter
   name: (identifier) @variable.parameter)
 (field_declaration
