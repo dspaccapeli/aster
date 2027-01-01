@@ -14,8 +14,8 @@ import (
 	"aster-lang/internal/driver"
 )
 
-// beAster makes this test binary run as the aster command, so the tests below can copy one binary that has std/ and
-// runtime/ embedded, just as aster does, without building aster.
+// beAster makes this test binary run as the aster command, so the tests below can install it without building
+// aster.
 const beAster = "ASTER_TEST_BE_ASTER"
 
 func TestMain(m *testing.M) {
@@ -25,8 +25,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// standaloneAster copies this binary, alone, into an empty folder and returns its path.
-func standaloneAster(t *testing.T) string {
+// copyBinary copies this binary to path.
+func copyBinary(t *testing.T, path string) {
 	t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -37,12 +37,10 @@ func standaloneAster(t *testing.T) string {
 		t.Fatal(err)
 	}
 	defer in.Close()
-	name := "aster"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), name)
-	out, err := os.OpenFile(bin, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
+	out, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0755)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +50,38 @@ func standaloneAster(t *testing.T) string {
 	if err := out.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return bin
+}
+
+// installedAster lays this binary out like an installed compiler, with a link to it in another folder, and returns the
+// link's path.
+func installedAster(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	version := filepath.Join(home, "versions", "v1")
+	copyBinary(t, filepath.Join(version, "bin", "aster"))
+	for _, dir := range []string{"std", "runtime", "templates"} {
+		if err := os.CopyFS(filepath.Join(version, dir), os.DirFS(filepath.Join("..", "..", dir))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(home, "bin", "aster")
+	if err := os.Mkdir(filepath.Dir(link), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../versions/v1/bin/aster", link); err != nil {
+		t.Fatal(err)
+	}
+	return link
+}
+
+// useRepositoryStd lets a test that runs aster's code itself, and not as another program, leave the repository.
+func useRepositoryStd(t *testing.T) {
+	t.Helper()
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ASTER_HOME", root)
 }
 
 // asterCmd runs bin in dir with ASTER_HOME unset and cache as the cache.
@@ -100,11 +129,10 @@ func writeFile(t *testing.T, path, text string) {
 	}
 }
 
-// The binary alone, in an empty folder, with ASTER_HOME unset and an empty cache, builds and runs a program that
-// imports std.
-func TestStandaloneBinaryRunsStdProgram(t *testing.T) {
+// An installed compiler, with ASTER_HOME unset and an empty cache, builds and runs a program that imports std.
+func TestInstalledCompilerRunsStdProgram(t *testing.T) {
 	needCC(t)
-	bin := standaloneAster(t)
+	bin := installedAster(t)
 	// Brackets in the cache path are literal. std/time needs symbols from runtime/core.c.
 	cache := filepath.Join(t.TempDir(), "cache[1]")
 	work := t.TempDir()
@@ -133,21 +161,37 @@ func TestStandaloneBinaryRunsStdProgram(t *testing.T) {
 	if env["ASTER_CACHE_DIR"] != cache {
 		t.Errorf("ASTER_CACHE_DIR=%s, want %s", env["ASTER_CACHE_DIR"], cache)
 	}
-	toolchain := filepath.Join(cache, "toolchain") + string(filepath.Separator)
-	for _, name := range []string{"ASTER_STD", "ASTER_RUNTIME"} {
-		if !strings.HasPrefix(env[name], toolchain) {
-			t.Errorf("%s=%s, want it in %s", name, env[name], toolchain)
+	version, err := filepath.EvalSymlinks(filepath.Join(filepath.Dir(bin), "..", "versions", "v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, dir := range map[string]string{"ASTER_STD": "std", "ASTER_RUNTIME": "runtime"} {
+		if want := filepath.Join(version, dir); env[name] != want {
+			t.Errorf("%s=%s, want %s", name, env[name], want)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(env["ASTER_STD"], "vec", "vec.aster")); err != nil {
-		t.Errorf("std was not unpacked: %v", err)
+}
+
+// The binary without the files beside it says what is missing and what to do.
+func TestBinaryWithoutItsFiles(t *testing.T) {
+	bin, work := filepath.Join(t.TempDir(), "aster"), t.TempDir()
+	copyBinary(t, bin)
+	writeFile(t, filepath.Join(work, "main.aster"), vecProgram)
+	for args, dir := range map[string]string{"check main.aster": "std", "run main.aster": "std", "init hello": "templates"} {
+		out, err := asterCmd(bin, work, t.TempDir(), strings.Fields(args)...).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "cannot find "+dir) || !strings.Contains(string(out), "ASTER_HOME") {
+			t.Errorf("aster %s: %v\n%s", args, err, out)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(work, "hello")); err == nil {
+		t.Error("aster init made a folder though it has no templates")
 	}
 }
 
 // A program that panics starts the compiler that built it, to print a stack trace.
 func TestStackTraceFromCommandLine(t *testing.T) {
 	needCC(t)
-	aster, dir, cache := standaloneAster(t), filepath.Join(t.TempDir(), "a directory"), t.TempDir()
+	aster, dir, cache := installedAster(t), filepath.Join(t.TempDir(), "a directory"), t.TempDir()
 	const src = `fn half(n: i32) -> i32 {
     if n % 2 != 0 { panic("odd") }
     return n / 2
@@ -186,7 +230,7 @@ called from:
 // Several first runs at once, on one empty cache, all succeed.
 func TestConcurrentFirstRuns(t *testing.T) {
 	needCC(t)
-	bin := standaloneAster(t)
+	bin := installedAster(t)
 	cache := t.TempDir()
 	const n = 6
 	outs := make([]string, n)
@@ -218,7 +262,7 @@ func TestConcurrentFirstRuns(t *testing.T) {
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}
-		t.Errorf("want one unpacked toolchain and nothing else, found %v", names)
+		t.Errorf("want one copy of std and nothing else, found %v", names)
 	}
 }
 
@@ -245,11 +289,11 @@ func copyDir(t *testing.T, src, dst string) {
 	}
 }
 
-// Inside a checkout, its std/ is used, not the embedded copy, so an edit to it takes effect without rebuilding the
+// Inside a checkout, its std/ is used, not the installed one, so an edit to it takes effect without rebuilding the
 // compiler.
 func TestCheckoutStdEditTakesEffect(t *testing.T) {
 	needCC(t)
-	bin := standaloneAster(t)
+	bin := installedAster(t)
 	cache := t.TempDir()
 	checkout := t.TempDir()
 	for _, dir := range []string{"std", "runtime"} {
@@ -271,14 +315,14 @@ func TestCheckoutStdEditTakesEffect(t *testing.T) {
 	}
 	for _, dir := range copies {
 		if _, err := os.Stat(filepath.Join(dir, "std", "io", "probe.aster")); err != nil {
-			t.Errorf("the embedded std was unpacked, though the checkout has one: %v", err)
+			t.Errorf("the installed std was copied, though the checkout has one: %v", err)
 		}
 	}
 }
 
 // An unwritable cache and a missing C compiler each say what is wrong and what to do.
-func TestStandaloneBinaryErrors(t *testing.T) {
-	bin := standaloneAster(t)
+func TestInstalledCompilerErrors(t *testing.T) {
+	bin := installedAster(t)
 	work := t.TempDir()
 	writeFile(t, filepath.Join(work, "main.aster"), vecProgram)
 
@@ -292,9 +336,9 @@ func TestStandaloneBinaryErrors(t *testing.T) {
 	}
 	unwritable := func(t *testing.T, cache string) {
 		t.Helper()
-		for _, cmd := range []string{"run", "check"} {
+		for _, cmd := range []string{"run", "build"} {
 			out := run(t, cache, cmd, "main.aster")
-			if !strings.Contains(out, filepath.Join(cache, "toolchain")) || !strings.Contains(out, "ASTER_CACHE_DIR") {
+			if !strings.Contains(out, "the cache in "+cache) || !strings.Contains(out, "ASTER_CACHE_DIR") {
 				t.Errorf("aster %s does not name the cache and ASTER_CACHE_DIR:\n%s", cmd, out)
 			}
 			if strings.Contains(out, "not found") {

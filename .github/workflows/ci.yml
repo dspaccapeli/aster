@@ -90,13 +90,13 @@ jobs:
         run: editors/tree-sitter/check.sh
 
   shellcheck:
-    name: Install script (POSIX sh)
+    name: Shell scripts (POSIX sh)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Shellcheck (POSIX sh)
-        run: shellcheck --shell=sh install.sh
+        run: shellcheck --shell=sh install.sh scripts/archive.sh
 
   lint:
     name: Go lint & repo checks (govet, ineffassign, staticcheck, unparam, unused)

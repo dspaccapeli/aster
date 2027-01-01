@@ -13,28 +13,23 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 
-	aster "aster-lang"
 	"aster-lang/internal/pkg"
 )
 
-// The aster binary carries std/ and runtime/ (see aster.Toolchain). When the lookup in findToolchainSubdir finds no copy
-// on disk, they are unpacked into <cache>/toolchain/<hash>/, where the C compiler can read them, and so can people.
-// <hash> changes with their contents, so a compiler with a different std never uses another one's copy. A std/ and
-// runtime/ found on disk are copied there too before anything is compiled with them (see toolchainSources).
-
-// Only the embedded copy is immutable. The cache can be cleared or damaged while the language server runs.
-var toolchainHash = sync.OnceValues(func() (string, error) {
-	return embeddedHash(aster.Toolchain)
-})
+// A std/ and a runtime/ are copied into <cache>/toolchain/<hash>/ before anything is compiled with them (see
+// toolchainSources), where the C compiler can read them, and so can people. <hash> changes with their contents, so a
+// compiler with a different std never uses another one's copy. The cache can be cleared or damaged at any time, also while
+// the language server runs, so a copy is checked before it is used.
+//
+// selfhost/tree does the same in Aster, and has to leave out the same files and get the same hash.
 
 // sourceTree holds the files of a std/ and a runtime/ by path, as std/vec/vec.aster.
 type sourceTree map[string][]byte
 
-// readSourceTree reads std/ and runtime/ in fsys, without the files that go:embed leaves out: those whose names start
-// with "." or "_". So a checkout and the copy embedded in a compiler built from it are the same tree.
+// readSourceTree reads std/ and runtime/ in fsys, without the files whose names start with "." or "_". Editors and file
+// managers leave those behind, and they are not part of a package.
 func readSourceTree(fsys fs.FS) (sourceTree, error) {
 	tree := make(sourceTree)
 	var walk func(dir string) error
@@ -102,8 +97,8 @@ func (t sourceTree) write(dir string) error {
 	return nil
 }
 
-// embeddedHash is the hash of the tree in fsys, embedded or unpacked.
-func embeddedHash(fsys fs.FS) (string, error) {
+// hashSourceTree is the hash of the tree in fsys.
+func hashSourceTree(fsys fs.FS) (string, error) {
 	tree, err := readSourceTree(fsys)
 	if err != nil {
 		return "", err
@@ -127,27 +122,6 @@ func sharedCacheDir(opts Options) (string, error) {
 	return dir, nil
 }
 
-// embeddedToolchainDir reuses the cached std/ and runtime/ while they match the binary.
-func embeddedToolchainDir(opts Options) (string, error) {
-	base, err := sharedCacheDir(opts)
-	if err != nil {
-		return "", err
-	}
-	if abs, err := filepath.Abs(base); err == nil {
-		base = abs
-	}
-	return unpackToolchain(filepath.Join(base, "toolchain"))
-}
-
-// unpackToolchain writes the embedded files to parent/<hash> unless they are there already, and returns that folder.
-func unpackToolchain(parent string) (string, error) {
-	hash, err := toolchainHash()
-	if err != nil {
-		return "", fmt.Errorf("read the embedded standard library: %w", err)
-	}
-	return storeSourceTree(parent, hash, func() (sourceTree, error) { return readSourceTree(aster.Toolchain) })
-}
-
 // storeSourceTree writes the tree with the given hash to parent/<hash> unless it is there already, and returns that
 // folder. read is called only when there is something to write. Other processes may write the same tree at the same time:
 // each writes a temporary folder beside the target and renames it into place, and one that finds the target already
@@ -155,7 +129,7 @@ func unpackToolchain(parent string) (string, error) {
 func storeSourceTree(parent, hash string, read func() (sourceTree, error)) (string, error) {
 	target := filepath.Join(parent, hash)
 	complete := func() bool {
-		got, err := embeddedHash(os.DirFS(target))
+		got, err := hashSourceTree(os.DirFS(target))
 		return err == nil && got == hash
 	}
 	if complete() {

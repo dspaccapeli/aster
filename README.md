@@ -69,7 +69,7 @@ Generics compile once per package in dev builds (and specialize per type in `--r
 - **Uncolored, race-free concurrency:** no `async`/`await` — inferred `Sendable`, channels, `Mutex`, `select`, OS threads (`std/thread`), and opt-in Go-style tasks (`@aster/task`).
 - **Auditable packages (`[allow]`):** declarative `aster.pkg` + SHA-256 `aster.lock` with zero build scripts; what a dependency uses of `unsafe`, C, files (`std/fs`) and other programs (`std/os`) must be approved in your root `aster.pkg`: `"@dave/runner" = ["std/fs", "std/os"]`.
 - **Header-checked C / Rust / Zig interop:** companion `.c`/`.h` files, system libraries (`link = ["sqlite3"]`), or bundled static libraries — `extern "C"` signatures are checked against the C headers at build time.
-- **Built-in property testing & LSP:** process-isolated `@test` runs with shrinking `test.check` in `std/test`, plus `aster lsp` and the full `std/` + runtime embedded in a single binary.
+- **Built-in property testing & LSP:** process-isolated `@test` runs with shrinking `test.check` in `std/test`, plus `aster lsp` and the full `std/` and runtime installed with the compiler.
 
 ---
 

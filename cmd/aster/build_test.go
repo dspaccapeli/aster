@@ -12,7 +12,7 @@ import (
 // up its name would be taken by the directory itself.
 func TestBuildDirectoryDefaultOutput(t *testing.T) {
 	needCC(t)
-	bin, cache := standaloneAster(t), t.TempDir()
+	bin, cache := installedAster(t), t.TempDir()
 	for _, tc := range []struct {
 		name, manifest string
 		dir, target    string // where aster runs, and what it builds, both under the project
@@ -54,7 +54,7 @@ fn main() { io.println(greet.greeting()) }
 // A program cannot replace a directory, whether -o or a file's name asks for it. The error says so, not the linker.
 func TestBuildOutputIsDirectory(t *testing.T) {
 	needCC(t)
-	bin, cache, work := standaloneAster(t), t.TempDir(), t.TempDir()
+	bin, cache, work := installedAster(t), t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(work, "app.aster"), "fn main() {}\n")
 	writeFile(t, filepath.Join(work, "app", "keep.txt"), "kept")
 	for _, args := range [][]string{{"build", "app.aster"}, {"build", "app.aster", "-o", "app"}} {

@@ -34,13 +34,13 @@ Diagnostics from every front-end stage accumulate in `internal/diag.Bag` with by
 
 | Package | Responsibility |
 | :--- | :--- |
-| `cmd/aster` | CLI entry point (`init`, `build`, `run`, `check`, `test`, `fmt`, `clean`, `fetch`, `vendor`, `list`, `query`, `doc`, `lsp`, `env`) and embedded project templates. |
+| `cmd/aster` | CLI entry point (`init`, `build`, `run`, `check`, `test`, `fmt`, `clean`, `fetch`, `vendor`, `list`, `query`, `doc`, `lsp`, `env`). `aster init` copies the files in `templates/`. |
 | `internal/version` | Single source of truth for the toolchain semantic version (`version.Number`). |
 | `internal/lexer`, `internal/ast`, `internal/parser`, `internal/diag` | Front-end syntax representation, lexing, parsing, and structured diagnostics. |
 | `internal/types` | Type system, type checker, trait/generic instantiation, structural/Sendable analysis, `@linear` types and `let` unpacking (`linear.go`), the `core.Decode` methods that it writes as Aster code (`decode.go`), and cross-package interface bridging (`iface_bridge.go`). |
 | `internal/borrow` | Move semantics, call-site exclusivity (`exclusivity.go`), active borrow/view holds (`holds.go`), temporary lifetimes (`temps.go`), values that must be used up (`linear.go`), and deterministic `DropPlan` generation (`drop.go`, `ownership.go`, `ownership_expr.go`). |
 | `internal/codegen` | C11 code emission (`emitter.go`, `expr.go`, `stmt.go`, `types.go`, `closure.go`, `generic_ops.go`, `synth.go`, `witness.go`, `descriptor.go`, `pertype.go`, `package.go`, `ccall.go`, `mangle.go`). Consumes `types.CheckedFile` and `borrow.DropPlan` without mutating type-checker state. |
-| `internal/driver` | End-to-end build orchestration, incremental caching, C compiler/linker invocation (`cc.go`, `link.go`), C header/library integration (`cheader.go`, `clib.go`, `pcfile.go`), embedded `std/`/`runtime/` extraction (`embedded.go`), `aster check ./...` (`check_all.go`), the packages of a directory with their syntax trees and checker results for `aster query` (`workspace.go`), the packages and dependencies of a project for `aster list`, from imports and syntax alone (`list.go`), what `[allow]` restricts (`capability_audit.go`), the interface of one package for `aster doc` (`interface.go`), and `aster test` runner (`test.go`, `property.go`, `testreport.go`). |
+| `internal/driver` | End-to-end build orchestration, incremental caching, C compiler/linker invocation (`cc.go`, `link.go`), C header/library integration (`cheader.go`, `clib.go`, `pcfile.go`), the copies of `std/` and `runtime/` in the cache (`source_tree.go`), `aster check ./...` (`check_all.go`), the packages of a directory with their syntax trees and checker results for `aster query` (`workspace.go`), the packages and dependencies of a project for `aster list`, from imports and syntax alone (`list.go`), what `[allow]` restricts (`capability_audit.go`), the interface of one package for `aster doc` (`interface.go`), and `aster test` runner (`test.go`, `property.go`, `testreport.go`). |
 | `internal/pkg` | Project manifest (`aster.pkg`), lockfile (`aster.lock`), dependency graph resolution (`graph.go`), package fetching/vendoring (`fetch.go`), and package interface serialization (`iface.go`). |
 | `internal/asterfmt` | Canonical, comment-preserving source formatter (`aster fmt` and LSP `textDocument/formatting`). |
 | `internal/semantic` | What a name in the source refers to and where a declaration is used (`resolve.go`, `scope.go`), and how declarations read (`format.go`). Shared by `internal/lsp` and `internal/query`, and knows neither's output. |
@@ -57,6 +57,13 @@ The language server and `aster query` ask the same thing of the same code, `sema
 - **Cost**: only `aster query` loads a workspace, each time from the source and without an index on disk, which takes about 0.1 s for all of `std/`. Builds and `aster check` do nothing for it.
 
 `aster doc` asks less, so it needs no workspace: only the `.iface` of one package. Those of `std/` and locked dependencies are kept in `iface/` in the machine-wide cache, under a key of their sources, their imports and the size and time of the compiler's file. The build cache has them too, but only for packages that were built, and finding one there takes the hash of the compiler. The project's own packages are checked each time.
+
+## Installed Files
+
+The compiler needs `std/`, `runtime/` and `templates/` on disk, and finds them beside its own binary or one folder up (`findToolchainSubdir` in `internal/driver/driver.go`). Nothing is embedded in the binary. A release archive, a folder in `~/.aster/versions/` and a checkout all have these three folders at the top.
+
+- `scripts/archive.sh` makes the archive of a release, and `install.sh` installs it. `cmd/aster/install_test.go` runs both.
+- `selfhost/` is an Aster project for the parts of a compiler written in Aster. Its package `tree` reads, hashes and stores `std/` and `runtime/` like `internal/driver/source_tree.go`. Both have to leave out the same files and get the same hash, so a change to one needs the same change in the other.
 
 ## Key Invariants
 

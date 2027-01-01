@@ -189,7 +189,7 @@ func stdDirFor(opts Options, from string) (string, error) {
 	if opts.StdDir != "" {
 		return opts.StdDir, nil
 	}
-	return findStdDir(from, opts)
+	return findStdDir(from)
 }
 
 // packageSource is the text of a package's files.
