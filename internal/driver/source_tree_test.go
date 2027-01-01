@@ -11,55 +11,31 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
-
-	aster "aster-lang"
 )
 
-// The binary carries every file of std/ and runtime/, as they are in the repository.
-func TestEmbeddedToolchainMatchesRepository(t *testing.T) {
-	embedded, err := readSourceTree(aster.Toolchain)
+// repositoryTree reads the std/ and runtime/ of this repository.
+func repositoryTree(t *testing.T) sourceTree {
+	t.Helper()
+	tree, err := readSourceTree(os.DirFS("../.."))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"std/core/core.aster", "std/io/io.aster", "std/vec/vec.aster", "runtime/runtime.h", "runtime/core.c"} {
-		if embedded[want] == nil {
-			t.Errorf("%s is not embedded", want)
+	for _, want := range []string{"std/core/core.aster", "std/io/io.aster", "runtime/runtime.h", "runtime/core.c"} {
+		if tree[want] == nil {
+			t.Fatalf("%s is missing", want)
 		}
 	}
-	for _, dir := range []string{"std", "runtime"} {
-		err := filepath.WalkDir(filepath.Join("..", "..", dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
-			rel, err := filepath.Rel(filepath.Join("..", ".."), path)
-			if err != nil {
-				return err
-			}
-			name := filepath.ToSlash(rel)
-			onDisk, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			inBinary, err := fs.ReadFile(aster.Toolchain, name)
-			if err != nil {
-				t.Errorf("%s is not embedded", name)
-				return nil
-			}
-			if !bytes.Equal(onDisk, inBinary) {
-				t.Errorf("the embedded %s differs from the file", name)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
+	return tree
 }
 
-func TestEmbeddedHashFollowsContents(t *testing.T) {
+func storeTree(parent string, tree sourceTree) (string, error) {
+	return storeSourceTree(parent, tree.hash(), func() (sourceTree, error) { return tree, nil })
+}
+
+func TestSourceTreeHashFollowsContents(t *testing.T) {
 	hash := func(fsys fs.FS) string {
 		t.Helper()
-		h, err := embeddedHash(fsys)
+		h, err := hashSourceTree(fsys)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -83,13 +59,10 @@ func TestEmbeddedHashFollowsContents(t *testing.T) {
 	}
 }
 
-// A checkout is the same tree as the copy embedded in a compiler built from it, whatever editors and file managers leave
-// in it, and whether its files are symbolic links or not.
-func TestCheckoutIsEmbeddedTree(t *testing.T) {
-	want, err := toolchainHash()
-	if err != nil {
-		t.Fatal(err)
-	}
+// A std/ and runtime/ are the same tree whatever editors and file managers leave in them, and whether their files are
+// symbolic links or not.
+func TestSourceTreeLeavesOutHiddenFiles(t *testing.T) {
+	want := repositoryTree(t).hash()
 	stdDir, err := filepath.Abs("../../std")
 	if err != nil {
 		t.Fatal(err)
@@ -120,32 +93,26 @@ func TestCheckoutIsEmbeddedTree(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := tree.hash(); got != want {
-			t.Errorf("%s has hash %s, the embedded tree %s", std, got, want)
+			t.Errorf("%s has hash %s, want %s", std, got, want)
 		}
 	}
 }
 
-// Processes that unpack at the same time all get a complete copy, and leave nothing else behind. Goroutines stand in
-// for processes. Both the initial unpack and concurrent repair must be safe.
-func TestUnpackToolchainConcurrently(t *testing.T) {
+// Processes that store the same tree at the same time all get a complete copy, and leave nothing else behind. Goroutines stand in
+// for processes. Both the first copy and concurrent repair must be safe.
+func TestStoreSourceTreeConcurrently(t *testing.T) {
 	parent := filepath.Join(t.TempDir(), "cache", "toolchain")
-	testConcurrentUnpack(t, parent)
-	hash, err := toolchainHash()
-	if err != nil {
+	tree := repositoryTree(t)
+	testConcurrentStore(t, parent, tree)
+	if err := os.Truncate(filepath.Join(parent, tree.hash(), "std", "io", "io.aster"), 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(filepath.Join(parent, hash, "std", "io", "io.aster"), 0); err != nil {
-		t.Fatal(err)
-	}
-	testConcurrentUnpack(t, parent)
+	testConcurrentStore(t, parent, tree)
 }
 
-func testConcurrentUnpack(t *testing.T, parent string) {
+func testConcurrentStore(t *testing.T, parent string, tree sourceTree) {
 	t.Helper()
-	want, err := toolchainHash()
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := tree.hash()
 	const n = 16
 	dirs := make([]string, n)
 	errs := make([]error, n)
@@ -154,11 +121,11 @@ func testConcurrentUnpack(t *testing.T, parent string) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			dirs[i], errs[i] = unpackToolchain(parent)
+			dirs[i], errs[i] = storeTree(parent, tree)
 			if errs[i] == nil {
-				got, err := embeddedHash(os.DirFS(dirs[i]))
+				got, err := hashSourceTree(os.DirFS(dirs[i]))
 				if got != want || err != nil {
-					errs[i] = fmt.Errorf("unpacked toolchain hash %q, want %q (%v)", got, want, err)
+					errs[i] = fmt.Errorf("stored tree has hash %q, want %q (%v)", got, want, err)
 				}
 			}
 		}()
@@ -166,10 +133,10 @@ func testConcurrentUnpack(t *testing.T, parent string) {
 	wg.Wait()
 	for i := range n {
 		if errs[i] != nil {
-			t.Fatalf("unpack %d: %v", i, errs[i])
+			t.Fatalf("store %d: %v", i, errs[i])
 		}
 		if dirs[i] != dirs[0] {
-			t.Fatalf("unpack %d gave %s, unpack 0 gave %s", i, dirs[i], dirs[0])
+			t.Fatalf("store %d gave %s, store 0 gave %s", i, dirs[i], dirs[0])
 		}
 	}
 	entries, err := os.ReadDir(parent)
@@ -181,65 +148,46 @@ func testConcurrentUnpack(t *testing.T, parent string) {
 		for _, e := range entries {
 			names = append(names, e.Name())
 		}
-		t.Fatalf("want only the unpacked toolchain in %s, found %v", parent, names)
+		t.Fatalf("want only the stored tree in %s, found %v", parent, names)
 	}
-	checkUnpacked(t, dirs[0])
+	checkStored(t, dirs[0], tree)
 }
 
-// checkUnpacked checks that dir holds every embedded file, unchanged.
-func checkUnpacked(t *testing.T, dir string) {
+// checkStored checks that dir holds every file of the tree, unchanged.
+func checkStored(t *testing.T, dir string, tree sourceTree) {
 	t.Helper()
-	files, err := readSourceTree(aster.Toolchain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for f, want := range files {
+	for f, want := range tree {
 		got, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(f)))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(got, want) {
-			t.Fatalf("unpacked %s differs from the embedded one", f)
+			t.Fatalf("the stored %s differs", f)
 		}
 	}
 }
 
-// A long-running language server must recover when the cache is damaged or cleared between lookups.
-func TestFindToolchainSubdirFallsBackToEmbedded(t *testing.T) {
-	t.Setenv("ASTER_HOME", "")
-	work := t.TempDir()
-	t.Chdir(work) // outside the repository, whose std the lookup would find first
-	src := filepath.Join(work, "main.aster")
-	cache := t.TempDir()
-	opts := Options{GlobalCacheDir: cache}
-
-	hash, err := embeddedHash(aster.Toolchain)
+// A long-running language server must recover when the cache is damaged or cleared between builds.
+func TestStoreSourceTreeRepairs(t *testing.T) {
+	cache, tree := t.TempDir(), repositoryTree(t)
+	parent := filepath.Join(cache, "toolchain")
+	dir, err := storeTree(parent, tree)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(cache, "toolchain", hash)
-	stdDir, err := findStdDir(src, opts)
+	checkStored(t, dir, tree)
+	before, err := os.Stat(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.Stat(want)
-	if err != nil {
+	if _, err := storeTree(parent, tree); err != nil {
 		t.Fatal(err)
 	}
-	runtimeDir, err := findRuntimeDir(src, opts)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if stdDir != filepath.Join(want, "std") || runtimeDir != filepath.Join(want, "runtime") {
-		t.Fatalf("got std %s and runtime %s, want them in %s", stdDir, runtimeDir, want)
-	}
-	checkUnpacked(t, want)
-
-	if after, err := os.Stat(want); err != nil || !os.SameFile(before, after) {
-		t.Fatal("a healthy toolchain was replaced")
+	if after, err := os.Stat(dir); err != nil || !os.SameFile(before, after) {
+		t.Fatal("a healthy copy was replaced")
 	}
 
-	ioFile := filepath.Join(stdDir, "io", "io.aster")
+	ioFile := filepath.Join(dir, "std", "io", "io.aster")
 	for _, tc := range []struct {
 		name   string
 		damage func() error
@@ -252,12 +200,12 @@ func TestFindToolchainSubdirFallsBackToEmbedded(t *testing.T) {
 			if err := tc.damage(); err != nil {
 				t.Fatal(err)
 			}
-			if again, err := findStdDir(src, opts); err != nil || again != stdDir {
-				t.Fatalf("lookup after %s: %s, %v", tc.name, again, err)
+			if again, err := storeTree(parent, tree); err != nil || again != dir {
+				t.Fatalf("after %s: %s, %v", tc.name, again, err)
 			}
-			checkUnpacked(t, want)
-			if entries, err := os.ReadDir(filepath.Dir(want)); err != nil || len(entries) != 1 {
-				t.Fatalf("want only the repaired toolchain, got %v, %v", entries, err)
+			checkStored(t, dir, tree)
+			if entries, err := os.ReadDir(parent); err != nil || len(entries) != 1 {
+				t.Fatalf("want only the repaired copy, got %v, %v", entries, err)
 			}
 		})
 	}
@@ -265,7 +213,11 @@ func TestFindToolchainSubdirFallsBackToEmbedded(t *testing.T) {
 
 // When the cache cannot be written, the error names the folder and ASTER_CACHE_DIR, and is not "package not found".
 func TestUnwritableCache(t *testing.T) {
-	t.Setenv("ASTER_HOME", "")
+	checkout, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ASTER_HOME", checkout)
 	work := t.TempDir()
 	t.Chdir(work)
 	src := filepath.Join(work, "main.aster")
@@ -280,7 +232,7 @@ func TestUnwritableCache(t *testing.T) {
 			t.Fatal("the build succeeded")
 		}
 		msg := err.Error()
-		if !strings.Contains(msg, filepath.Join(cache, "toolchain")) || !strings.Contains(msg, "ASTER_CACHE_DIR") {
+		if !strings.Contains(msg, "the cache in "+cache) || !strings.Contains(msg, "ASTER_CACHE_DIR") {
 			t.Fatalf("the error does not name the cache and ASTER_CACHE_DIR:\n%s", msg)
 		}
 		if strings.Contains(msg, "not found") {

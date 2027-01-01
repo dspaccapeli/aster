@@ -1,0 +1,73 @@
+import "std/core"
+import "std/fs"
+import "std/test"
+import "std/vec"
+
+fn sample(data: str) -> Tree {
+    var files = vec.Vec<File>.new()
+    files.push(File { path: "std/b/b.aster", data: data })
+    files.push(File { path: "std/b.aster", data: "" })
+    files.push(File { path: "runtime/r.h", data: "a\0b\n" })
+    return from_files(sink files)
+}
+
+// What `r` holds. The test fails if that is an error.
+fn ok<T>(sink r: Result<T, fs.Error>) -> T {
+    match sink r {
+        Result.Ok(v) => return v
+        Result.Err(e) => panic(core.to_str(e))
+    }
+}
+
+fn write(root: str, path: str, data: str) {
+    let file = fs.join([root, path])
+    ok(fs.mkdir_all(fs.dir(file)))
+    _ = ok(fs.write_file(file, data))
+}
+
+fn temp() -> str {
+    return ok(fs.make_temp_dir(fs.temp_dir(), "tree-"))
+}
+
+fn hash_at(root: str) -> str {
+    return ok(read(root, ["std", "runtime"])).hash()
+}
+
+@test
+fn hash_follows_contents() {
+    test.eq(sample("x").hash(), sample("x").hash())
+    test.ne(sample("x").hash(), sample("y").hash())
+}
+
+@test
+fn stored_files_are_the_same_tree() {
+    let root = temp()
+    let want = sample("x")
+    let dir = ok(want.store(fs.join([root, "cache/toolchain"])))
+    test.eq(fs.base(dir), want.hash())
+    test.eq(hash_at(dir), want.hash())
+
+    // Neither hidden files nor symlinks change the hash.
+    write(dir, "std/.DS_Store", "x")
+    write(dir, "std/_old/b.aster", "x")
+    ok(fs.symlink("nowhere", fs.join([dir, "std/gone"])))
+    ok(fs.rename(fs.join([dir, "std/b"]), fs.join([root, "b"])))
+    ok(fs.symlink(fs.join([root, "b"]), fs.join([dir, "std/b"])))
+    test.eq(hash_at(dir), want.hash())
+    ok(fs.remove_all(root))
+}
+
+@test
+fn damaged_copy_is_replaced() {
+    let root = temp()
+    let want = sample("x")
+    let dir = ok(want.store(root))
+    write(dir, "std/b.aster", "damaged")
+    test.eq(ok(want.store(root)), dir)
+    test.eq(hash_at(dir), want.hash())
+    ok(fs.remove_all(fs.join([dir, "runtime"])))
+    test.eq(ok(want.store(root)), dir)
+    test.eq(hash_at(dir), want.hash())
+    test.eq(ok(fs.read_dir(root)).len(), 1)
+    ok(fs.remove_all(root))
+}

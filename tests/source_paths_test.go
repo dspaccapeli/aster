@@ -49,7 +49,7 @@ func readFile(t *testing.T, path string) string {
 	return string(data)
 }
 
-// fromCheckout builds app of project with the std and runtime of a checkout, or with those in the compiler if it is "".
+// fromCheckout builds app of project with the std and runtime of a checkout, or with those of this repository if it is "".
 func fromCheckout(t *testing.T, project, checkout string, opts driver.Options) *driver.BuildReport {
 	t.Helper()
 	if checkout != "" {
@@ -137,8 +137,8 @@ func panicProject(t *testing.T, cache string) string {
 	return project
 }
 
-// Every checkout of the same std and runtime, and the copy in the compiler, give the same objects, in which shared code
-// says where it is in the same words. They still do when the checkout that was compiled is gone.
+// Every checkout of the same std and runtime gives the same objects, in which shared code says where it is in the same
+// words. They still do when the checkout that was compiled is gone.
 func TestSharedCodeAcrossCheckouts(t *testing.T) {
 	for _, release := range []bool{false, true} {
 		t.Run(map[bool]string{false: "dev", true: "release"}[release], func(t *testing.T) {
@@ -183,12 +183,6 @@ func TestSharedCodeAcrossCheckouts(t *testing.T) {
 			}
 			wantUpToDate(t, "another checkout", fromCheckout(t, project, second, opts))
 
-			// Without a checkout around it, the compiler unpacks its own copy.
-			t.Run("standalone", func(t *testing.T) {
-				t.Setenv("ASTER_HOME", "")
-				t.Chdir(t.TempDir())
-				wantUpToDate(t, "the compiler's own std", fromCheckout(t, project, "", opts))
-			})
 			if copies, _ := filepath.Glob(filepath.Join(cache, "toolchain", "*")); len(copies) != 1 {
 				t.Errorf("want one copy of the one std and runtime, got %v", copies)
 			}

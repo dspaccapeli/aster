@@ -20,12 +20,12 @@ import (
 // The next build may find the same std elsewhere, and the first directory may be gone or changed. So these packages are
 // compiled from copies in the cache, in directories that are named after their contents:
 //
-//	<cache>/toolchain/<hash>/std, .../runtime   where the embedded toolchain is unpacked, too
+//	<cache>/toolchain/<hash>/std, .../runtime   std and the runtime
 //	<cache>/src/<sha256>                        a locked dependency, as `aster fetch` put it there
 //
 // With Options.DebugStd nothing is shared, and std and the runtime are compiled where they are.
 
-// toolchainDirs is a std/ and a runtime/ as one tree like aster.Toolchain, by the directory that each is in.
+// toolchainDirs is a std/ and a runtime/ as one tree, by the directory that each is in.
 type toolchainDirs map[string]string
 
 func (t toolchainDirs) Open(name string) (fs.File, error) {
@@ -89,10 +89,6 @@ func newToolchainSources(pkgs []*pkg.Package, runtimeDir, cacheDir string, inPla
 		parent, err := filepath.Abs(filepath.Join(cacheDir, "toolchain"))
 		if err != nil {
 			return nil, err
-		}
-		// The embedded toolchain has just been unpacked, and checked, there.
-		if home := filepath.Dir(found["runtime"]); filepath.Dir(home) == parent && found["std"] == filepath.Join(home, "std") {
-			return found, nil
 		}
 		tree, err := readSourceTree(found)
 		if err != nil {

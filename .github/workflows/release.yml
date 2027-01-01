@@ -50,8 +50,7 @@ jobs:
               name="aster-$os-$arch"
               mkdir -p "stage/$name"
               CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags="-s -w" -o "stage/$name/aster" ./cmd/aster
-              cp LICENSE-APACHE LICENSE-MIT "stage/$name/"
-              tar -czf "dist/$name.tar.gz" -C "stage/$name" aster LICENSE-APACHE LICENSE-MIT
+              scripts/archive.sh "stage/$name/aster" "dist/$name.tar.gz"
             done
           done
           (cd dist && sha256sum aster-*.tar.gz > SHA256SUMS)
@@ -61,7 +60,7 @@ jobs:
       - name: Smoke test the linux-amd64 binary
         run: |
           mkdir smoke && tar -xzf dist/aster-linux-amd64.tar.gz -C smoke
-          smoke/aster --version
+          smoke/bin/aster --version
 
       # A signed statement that each file was built from this commit by this workflow. SHA256SUMS sits beside the
       # archives, so it only catches corruption; `gh attestation verify <file> --repo <owner/repo>` also catches a

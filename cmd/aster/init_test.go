@@ -10,10 +10,10 @@ import (
 	"aster-lang/internal/pkg"
 )
 
-// Exercise the first five minutes outside the checkout, using only the standalone binary.
+// Exercise the first five minutes outside the checkout, using only an installed compiler.
 func TestInitProjectWorkflow(t *testing.T) {
 	needCC(t)
-	bin, work, cache := standaloneAster(t), t.TempDir(), t.TempDir()
+	bin, work, cache := installedAster(t), t.TempDir(), t.TempDir()
 	project := filepath.Join(work, "hello")
 	out, err := asterCmd(bin, work, cache, "init", "hello").CombinedOutput()
 	if err != nil {
@@ -73,7 +73,7 @@ fn main() {
 }
 
 func TestInitCurrentDirectory(t *testing.T) {
-	bin, cache := standaloneAster(t), t.TempDir()
+	bin, cache := installedAster(t), t.TempDir()
 	work := filepath.Join(t.TempDir(), "my-app")
 	writeFile(t, filepath.Join(work, "README.md"), "existing file")
 	out, err := asterCmd(bin, work, cache, "init").CombinedOutput()
@@ -93,7 +93,7 @@ func TestInitCurrentDirectory(t *testing.T) {
 }
 
 func TestInitRefusesExistingFiles(t *testing.T) {
-	bin, cache := standaloneAster(t), t.TempDir()
+	bin, cache := installedAster(t), t.TempDir()
 	for _, file := range []string{"aster.pkg", "main.aster", "main_test.aster", ".gitignore"} {
 		t.Run(file, func(t *testing.T) {
 			work := t.TempDir()
@@ -117,7 +117,7 @@ func TestInitRefusesExistingFiles(t *testing.T) {
 }
 
 func TestInitRejectsInvalidArgs(t *testing.T) {
-	bin, work, cache := standaloneAster(t), t.TempDir(), t.TempDir()
+	bin, work, cache := installedAster(t), t.TempDir(), t.TempDir()
 	for _, args := range [][]string{{"init", "--bogus"}, {"init", "hello", "world"}} {
 		out, err := asterCmd(bin, work, cache, args...).CombinedOutput()
 		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 2 {

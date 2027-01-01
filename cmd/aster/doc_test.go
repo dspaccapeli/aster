@@ -97,6 +97,7 @@ func TestDoc(t *testing.T) {
 		"app/main.aster":              "import \"libs/shapes\"\nfn main() { _ = shapes.NAME }\n",
 		"bad/bad.aster":               "fn wrong() -> i32 { return \"\" }\n",
 	})
+	useRepositoryStd(t)
 	t.Chdir(root)
 
 	for _, c := range []struct{ name, want string }{
@@ -158,6 +159,7 @@ func TestDocPackagePaths(t *testing.T) {
 		"v1.2/a.aster":      "pub fn f() -> i32 { return 2 }\n",
 		"v1.broken/a.aster": "import \"does_not_exist\"\n",
 	})
+	useRepositoryStd(t)
 	t.Chdir(root)
 
 	for _, tc := range []struct{ name, want string }{
@@ -188,6 +190,7 @@ impl<T> Box<T> {
 }
 `,
 	})
+	useRepositoryStd(t)
 	t.Chdir(root)
 	for _, tc := range []struct{ name, want string }{
 		{"geometry.Box.Size.size", "impl<T> Size for Box<T> {\n    fn size(self) -> i32\n}\n"},

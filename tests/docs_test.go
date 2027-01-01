@@ -196,7 +196,7 @@ func compareDoc(t *testing.T, what, got, want string) {
 // The first program of the tutorial is the one that aster init writes.
 func TestTutorialStartsWithInit(t *testing.T) {
 	t.Parallel()
-	template, err := os.ReadFile("../cmd/aster/templates/main.aster.tmpl")
+	template, err := os.ReadFile("../templates/main.aster.tmpl")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -120,7 +120,7 @@ func CheckSource(filename string, src []byte) (string, string, error) {
 		return "", diags.FormatErrors(fs), errors.New("syntax error")
 	}
 
-	stdDir, err := findStdDir(filename, Options{})
+	stdDir, err := findStdDir(filename)
 	if err != nil {
 		return "", err.Error(), err
 	}
@@ -202,12 +202,17 @@ func RunFile(srcPath string, opts Options) (int, error) {
 	return 0, nil
 }
 
-func findRuntimeDir(srcPath string, opts Options) (string, error) {
-	return findToolchainSubdir(srcPath, "runtime", filepath.Join("runtime", "runtime.h"), opts)
+func findRuntimeDir(srcPath string) (string, error) {
+	return findToolchainSubdir(srcPath, "runtime", filepath.Join("runtime", "runtime.h"))
 }
 
-func findStdDir(srcPath string, opts Options) (string, error) {
-	return findToolchainSubdir(srcPath, "std", filepath.Join("std", "core", "core.aster"), opts)
+func findStdDir(srcPath string) (string, error) {
+	return findToolchainSubdir(srcPath, "std", filepath.Join("std", "core", "core.aster"))
+}
+
+// TemplatesDir returns where the files are that aster init copies.
+func TemplatesDir() (string, error) {
+	return findToolchainSubdir("", "templates", filepath.Join("templates", "aster.pkg.tmpl"))
 }
 
 // runtimeDirFor is the runtime a build uses: the one opts name, or else the one findRuntimeDir finds.
@@ -215,19 +220,18 @@ func runtimeDirFor(opts Options, from string) (string, error) {
 	if opts.RuntimeDir != "" {
 		return opts.RuntimeDir, nil
 	}
-	return findRuntimeDir(from, opts)
+	return findRuntimeDir(from)
 }
 
-// findToolchainSubdir locates a compiler-shipped directory ("runtime" or "std"), the first that holds sentinel of:
+// findToolchainSubdir locates a compiler-shipped directory ("runtime", "std" or "templates"), the first that holds sentinel of:
 //  1. $ASTER_HOME
 //  2. the working directory and its parents
 //  3. srcPath and its parents
 //  4. the aster binary's own directory (resolving symlinks) and its parent
-//  5. the copy embedded in the binary, unpacked into the cache of opts (see embeddedToolchainDir)
 //
-// A checkout of the compiler's repository is found before the embedded copy, so edits to its std/ and runtime/ take
-// effect without rebuilding the compiler. The error says why the embedded copy could not be unpacked.
-func findToolchainSubdir(srcPath, sub, sentinel string, opts Options) (string, error) {
+// So an installed compiler uses the files that were installed with it. In a checkout of the compiler's repository, edits
+// to its std/ and runtime/ take effect without rebuilding the compiler.
+func findToolchainSubdir(srcPath, sub, sentinel string) (string, error) {
 	has := func(base string) (string, bool) {
 		if base == "" {
 			return "", false
@@ -285,11 +289,8 @@ func findToolchainSubdir(srcPath, sub, sentinel string, opts Options) (string, e
 			return d, nil
 		}
 	}
-	dir, err := embeddedToolchainDir(opts)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, sub), nil
+	return "", fmt.Errorf("cannot find %s, which is installed with aster\n"+
+		"Install Aster again, or set ASTER_HOME to a folder that has std, runtime and templates", sub)
 }
 
 // BuildProject compiles a multi-package project in topological order using `.iface` + `.h` + `.o` caching. Unless opts
@@ -366,7 +367,8 @@ func buildPackages(pkgs []*pkg.Package, manifest *pkg.Manifest, dir, entryPkg, s
 		globDir = filepath.Join(gBase, "build", toolchain[:16])
 		globIncDir = filepath.Join(globDir, "include")
 		if err := os.MkdirAll(globIncDir, 0755); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("cannot write to the cache in %s: %w\n"+
+				"Set ASTER_CACHE_DIR to a directory you can write to", gBase, err)
 		}
 	}
 

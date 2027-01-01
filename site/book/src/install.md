@@ -13,7 +13,7 @@ On macOS, `xcode-select --install` installs clang. On Linux, use your package ma
 curl -fsSL https://dspaccapeli.github.io/aster/install.sh | sh
 ```
 
-The script downloads the latest release for your machine, checks it against the release's SHA-256 sums, and puts `aster` in `~/.aster/bin`. If that folder is not on your `PATH` yet, the script prints the line to add to your shell profile.
+The script downloads the latest release for your machine, checks it against the release's SHA-256 sums, and installs it in `~/.aster`, with the command `aster` in `~/.aster/bin`. If that folder is not on your `PATH` yet, the script prints the line to add to your shell profile.
 
 Aster uses `clang` unless you say otherwise. If you only have gcc, add this to your shell profile too:
 
@@ -48,10 +48,11 @@ Download the archive and the list of sums, compare the two, and unpack. For Linu
 curl -fsSLO https://github.com/dspaccapeli/aster/releases/latest/download/aster-linux-amd64.tar.gz
 curl -fsSLO https://github.com/dspaccapeli/aster/releases/latest/download/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
-tar -xzf aster-linux-amd64.tar.gz aster
+mkdir -p ~/aster
+tar -xzf aster-linux-amd64.tar.gz -C ~/aster
 ```
 
-On a Mac, `shasum -a 256 --check --ignore-missing SHA256SUMS` does the check. Then move `aster` to a folder on your `PATH`. It is one file that carries the standard library inside.
+On a Mac, `shasum -a 256 --check --ignore-missing SHA256SUMS` does the check. The folder can have any name and place. Add its `bin` folder to your `PATH`, or make a symbolic link to `bin/aster` in a folder that is on it. Do not move `aster` out of there, since it looks for the standard library beside its `bin` folder.
 
 Releases are also signed. With the [GitHub CLI](https://cli.github.com) you can check that a file was built from Aster's repository:
 
@@ -72,7 +73,7 @@ go build -o aster ./cmd/aster
 
 ## Upgrade
 
-Run the install script again. It replaces the old version with the latest release.
+Run the install script again. It installs the latest release beside the version you have and switches to it. The version that you used before stays in `~/.aster/versions` until the next upgrade, for editors that still run it.
 
 ## Uninstall
 
@@ -85,7 +86,7 @@ Aster keeps everything in two folders. One has the program, and the other is a c
 
 Delete both, and remove the lines that you added to your shell profile.
 
-If you set `ASTER_HOME` or `ASTER_CACHE_DIR`, the files are in that folder instead. Other programs may use it too, so delete only what is Aster's: `bin/aster`, `LICENSE-APACHE` and `LICENSE-MIT` in `ASTER_HOME`, and the folders `build`, `src` and `toolchain` in `ASTER_CACHE_DIR`.
+If you set `ASTER_HOME` or `ASTER_CACHE_DIR`, the files are in that folder instead. Other programs may use it too, so delete only what is Aster's: `bin/aster` and `versions` in `ASTER_HOME`, and the folders `build`, `iface`, `src` and `toolchain` in `ASTER_CACHE_DIR`.
 
 A project you built also has an `.aster-cache` folder of its own, which you can delete at any time.
 
