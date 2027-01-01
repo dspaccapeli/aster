@@ -230,6 +230,7 @@ func TestTestJSON(t *testing.T) {
 	root := jsonProject(t, map[string]string{
 		"app/main_test.aster": `import "std/io"
 import "std/test"
+import "std/vec"
 
 @test
 fn passes() { io.println("hello") }
@@ -237,6 +238,13 @@ fn passes() { io.println("hello") }
 @test
 fn differs() {
     test.eq("a, want b", "c")
+}
+
+struct Pair { a: i32, b: vec.Vec<i32> }
+
+@test
+fn differs_in_parts() {
+    test.eq(Pair { a: 1, b: vec.from([1, 2]) }, Pair { a: 2, b: vec.from([1]) })
 }
 
 @test
@@ -248,25 +256,29 @@ fn has_a_limit() { test.check(1000, |g| g.any_i64() < 1000) }
 		"bad/bad_test.aster": "@test\nfn t() { nope() }\n",
 	})
 	var got testsJSON
-	if code := runJSON(t, &got, "test", filepath.Join(root, "app")); code != 1 || got.OK || got.Passed != 1 || got.Failed != 3 || len(got.Tests) != 4 {
+	if code := runJSON(t, &got, "test", filepath.Join(root, "app")); code != 1 || got.OK || got.Passed != 1 || got.Failed != 4 || len(got.Tests) != 5 {
 		t.Fatalf("exit %d with %+v", code, got)
 	}
-	differs, limit, same, passes := got.Tests[0], got.Tests[1], got.Tests[2], got.Tests[3]
-	if differs.Name != "differs" || limit.Name != "has_a_limit" || same.Name != "is_the_same" {
+	differs, parts, limit, same, passes := got.Tests[0], got.Tests[1], got.Tests[2], got.Tests[3], got.Tests[4]
+	if differs.Name != "differs" || parts.Name != "differs_in_parts" || limit.Name != "has_a_limit" || same.Name != "is_the_same" {
 		t.Fatalf("tests are out of name order: %+v", got.Tests)
 	}
 	if passes.Name != "passes" || passes.Package != "app" || passes.Status != "passed" || passes.DurationMS <= 0 || passes.Output != "" || passes.Panic != nil {
 		t.Errorf("a test that passes: %+v", passes)
 	}
 	file := filepath.Join(root, "app", "main_test.aster")
-	if a := differs.Assertion; differs.Status != "failed" || a == nil || a.Op != "eq" || a.Actual != "a, want b" || a.Expected == nil || *a.Expected != "c" || a.NotExpected != nil {
+	if a := differs.Assertion; differs.Status != "failed" || a == nil || a.Op != "eq" || a.Actual != "a, want b" || a.Expected == nil || *a.Expected != "c" || a.NotExpected != nil || a.Differences != nil {
 		t.Errorf("test.eq: %+v, %+v", differs, a)
 	}
-	if p := differs.Panic; p == nil || p.Message != "test.eq failed" || p.File != file || p.Line != 9 || p.In == nil || filepath.Base(p.In.File) != "test.aster" || p.In.Line == 0 {
+	if p := differs.Panic; p == nil || p.Message != "test.eq failed" || p.File != file || p.Line != 10 || p.In == nil || filepath.Base(p.In.File) != "test.aster" || p.In.Line == 0 {
 		t.Errorf("test.eq: panic %+v", p)
 	}
 	if !strings.Contains(differs.Output, "assertion failed: got a, want b, want c\n") {
 		t.Errorf("test.eq: output %q", differs.Output)
+	}
+	if text, err := json.Marshal(parts.Assertion); err != nil || string(text) != `{"op":"eq","actual":"Pair { a: 1, b: [1, 2] }","expected":"Pair { a: 2, b: [1] }",`+
+		`"differences":[{"path":".a","actual":"1","expected":"2"},{"path":".b[1]","actual":"2"}]}` {
+		t.Errorf("differences: %s, %v", text, err)
 	}
 	if a := same.Assertion; a == nil || a.Op != "ne" || a.Actual != "1" || a.Expected != nil || a.NotExpected == nil || *a.NotExpected != "1" {
 		t.Errorf("test.ne: %+v", a)
@@ -282,7 +294,7 @@ fn has_a_limit() { test.check(1000, |g| g.any_i64() < 1000) }
 
 	// The tests that ran before a package that does not compile are still there.
 	got = testsJSON{}
-	if code := runJSON(t, &got, "test", root+"/..."); code != 1 || got.OK || len(got.Tests) != 4 || len(got.Diagnostics) != 1 || got.Diagnostics[0].Code != diag.UndefinedName {
+	if code := runJSON(t, &got, "test", root+"/..."); code != 1 || got.OK || len(got.Tests) != 5 || len(got.Diagnostics) != 1 || got.Diagnostics[0].Code != diag.UndefinedName {
 		t.Errorf("with a package that does not compile: exit %d with %+v", code, got)
 	}
 }

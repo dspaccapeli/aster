@@ -372,16 +372,15 @@ func (e *Emitter) emitSynthHash(t *types.Type) {
 // core.Builder that its method takes.
 type displayWriter struct {
 	e       *Emitter
-	pushStr string // the C function that writes a str
+	push    string // the C function that writes what is not a part: core.push_syntax
 	builder string
 	text    string // not written yet: what is next to each other is written at once
 }
 
-func (e *Emitter) newDisplayWriter(tr *types.TraitInfo, sig *types.FnSig) *displayWriter {
-	name := tr.Methods[0].Name
+func (e *Emitter) newDisplayWriter(sig *types.FnSig) *displayWriter {
 	return &displayWriter{
 		e:       e,
-		pushStr: e.fnCSymbol(e.implMethod(tr.Key(), types.Str, name)),
+		push:    e.fnCSymbol(e.checked.PushSyntax),
 		builder: mangleLocal(sig.Params[1].Name),
 	}
 }
@@ -394,7 +393,7 @@ func (w *displayWriter) part(call string) {
 
 func (w *displayWriter) flush() {
 	if w.text != "" {
-		w.e.line("%s(aster_str_lit(%s, %d), %s);", w.pushStr, quoteCString(w.text), len(w.text), w.builder)
+		w.e.line("%s(%s, aster_str_lit(%s, %d));", w.push, w.builder, quoteCString(w.text), len(w.text))
 		w.text = ""
 	}
 }
@@ -440,16 +439,16 @@ func (w *displayWriter) value(t *types.Type, name, tag string, part func(i int) 
 
 func (e *Emitter) emitArrayDisplay(t *types.Type, w *displayWriter, writeElem func() string) {
 	w.text = "["
-	w.flush()
 	if t.ArrayLen > 0 {
+		w.flush()
 		e.line("for (size_t _i = 0; _i < %d; _i++) {", t.ArrayLen)
 		e.indent++
-		e.line("if (_i > 0) { %s(aster_str_lit(\", \", 2), %s); }", w.pushStr, w.builder)
+		e.line("if (_i > 0) { %s(%s, aster_str_lit(\", \", 2)); }", w.push, w.builder)
 		e.line("%s;", writeElem())
 		e.indent--
 		e.line("}")
 	}
-	w.text = "]"
+	w.text += "]"
 	w.flush()
 }
 
@@ -504,7 +503,7 @@ func (e *Emitter) emitArrayDecode(t *types.Type, sig *types.FnSig, generic bool)
 func (e *Emitter) emitSynthDisplay(impl *types.TraitImpl, sig *types.FnSig) {
 	t := impl.Target
 	a := e.synthValAccess("self", t)
-	w := e.newDisplayWriter(impl.Trait, sig)
+	w := e.newDisplayWriter(sig)
 	if t.Kind == types.KindArray {
 		e.emitArrayDisplay(t, w, func() string {
 			write := e.implMethod(impl.Trait.Key(), t.Elem, sig.Name)
@@ -678,7 +677,7 @@ func (e *Emitter) inferredBody(gi *types.GenericImpl, g *types.FnSig) {
 		case "Decode":
 			e.emitArrayDecode(t, g, true)
 		case "Display":
-			w := e.newDisplayWriter(tr, g)
+			w := e.newDisplayWriter(g)
 			e.emitArrayDisplay(t, w, func() string {
 				return call(t.Elem, "(const uint8_t*)"+self+offset, w.builder)
 			})
@@ -708,7 +707,7 @@ func (e *Emitter) inferredBody(gi *types.GenericImpl, g *types.FnSig) {
 			return call(pt, partAddr(self, i), out)
 		})
 	case "Display":
-		w := e.newDisplayWriter(tr, g)
+		w := e.newDisplayWriter(g)
 		w.value(t, t.BaseName, tag(self), func(i int) string {
 			pt, _ := partOf(t, i)
 			return call(pt, partAddr(self, i), w.builder)

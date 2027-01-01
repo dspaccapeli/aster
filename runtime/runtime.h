@@ -579,6 +579,20 @@ typedef struct {
     size_t ctx_at, size; /* where they start, and the size of it all */
 } AsterWitnessCtx;
 
+/* These primitives have canonical Display text. Their descriptors have one address across packages. */
+extern const AsterTypeInfo aster_ti_str;
+extern const AsterTypeInfo aster_ti_bool;
+extern const AsterTypeInfo aster_ti_i8;
+extern const AsterTypeInfo aster_ti_i16;
+extern const AsterTypeInfo aster_ti_i32;
+extern const AsterTypeInfo aster_ti_i64;
+extern const AsterTypeInfo aster_ti_u8;
+extern const AsterTypeInfo aster_ti_u16;
+extern const AsterTypeInfo aster_ti_u32;
+extern const AsterTypeInfo aster_ti_u64;
+extern const AsterTypeInfo aster_ti_isize;
+extern const AsterTypeInfo aster_ti_usize;
+
 /* Descriptors of the types whose layout is the same whatever they point at or hold: pointers (and fn values), slices
    and closures. Generic code uses them to lay out a struct with such a field. */
 static const AsterTypeInfo aster_ti_ptr = { sizeof(void*), _Alignof(void*), NULL, NULL };

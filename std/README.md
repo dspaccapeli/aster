@@ -66,6 +66,7 @@ impl core.Display for Point {
 | `len`, `is_empty` | The length is in bytes, as for `str` |
 | `to_str()` | A copy of the text so far, as a `str`. The builder can go on |
 | `into_str(sink self)` | The text as a `str`, which takes over the builder's buffer: no copy or second allocation |
+| `core.push_syntax(inout b, s)` | For the `Display` of a type that holds others: adds `[`, `, `, `: `, `}` and the like, so that `test.eq` can tell them from the text of a part |
 | `push_byte(b)` | `unsafe`: the caller keeps the text valid UTF-8 |
 
 ### `Own<T>`
@@ -136,6 +137,7 @@ Streaming traits & helpers (zero-copy `Slice<u8>` buffers):
 | `sort()` | If `T` has `Ord`: the least first |
 | `sort_by(cmp: inout fn(T, T) -> i32)` | In the order that `cmp` gives, which works like `Ord.cmp`: `people.sort_by(\|a, b\| a.age.cmp(b.age))` |
 | `contains(x)`, `index_of(x) -> Option<usize>`, `eq` | If `T` has `Eq` |
+| `io.println(v)` | If `T` has `core.Display`: `[3, 1, 2]` |
 | `extend(xs: Slice<T>)`, `clone`, `get(i) -> Option<T>` | If `T` has `Clone`. `get` gives a copy, or `None` out of bounds |
 | `as_ptr`, `set_len` | `unsafe`, for code that fills the memory itself |
 
@@ -161,6 +163,7 @@ them in that order on every run.
 | `get(k) -> Option<V>` | A copy of the value, or `None`. Needs `V: Clone` |
 | `for e in m` | `e.key` and `e.value`, read-only (`as_slice()` returns a read-only `Slice<Entry<K, V>>`) |
 | `eq`, `clone` | The same keys with equal values, in any order; a copy |
+| `io.println(m)` | If `K` and `V` have `core.Display`: `{Ada: 36, Grace: 85}`, in the order of the entries |
 
 The values may be of a `@linear` type (SPEC §4.8), the keys not. Such a map has no `insert`, `remove` and `clear`, which can drop a value.
 
@@ -376,10 +379,23 @@ Assertion helpers for `aster test` (`@test` functions inside `*_test.aster` file
 | Item | Description |
 | :--- | :--- |
 | `assert(cond: bool, msg: str)` | Panics with `msg` if `cond` is `false` |
-| `eq<T: Eq + core.Display>(got: T, want: T)` | Prints `got` and `want` and panics if `!got.eq(want)` |
+| `eq<T: Eq + core.Display>(got: T, want: T)` | Prints `got` and `want`, and where in them the differences are, and panics if `!got.eq(want)` |
 | `ne<T: Eq + core.Display>(got: T, not_want: T)` | Prints `got` and `not_want` and panics if `got.eq(not_want)` |
 | `fail(msg: str)` | Unconditionally fails the test with `msg` |
 | `check(runs: usize, prop: fn(inout Gen) -> bool)` | Fails if `prop` returns `false` or panics for some of the values it makes (below) |
+
+For a struct, an enum, a `Vec`, a `Map` or an array, `eq` lists the fields, elements and keys that differ:
+
+```
+assertion failed: got Cart { items: [Item { name: tea, n: 2 }], notes: {} }, want Cart { items: [Item { name: tea, n: 3 }], notes: {gift: yes} }
+  .items[0].n: got 2, want 3
+  .notes[gift]: missing, want yes
+```
+
+It lists ten at most, and says how many more there are. If one list is longer, the elements that are the same at both ends are left out first, so
+one that was added or lost does not make all after it differ. Maps with string, integer or boolean keys are compared by
+entry. Maps with other key types are shown as a whole because different keys can have the same display text. A type
+that writes its own `core.Display` is compared as a whole.
 
 ### Property tests
 

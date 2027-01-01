@@ -61,6 +61,15 @@ type assertionJSON struct {
 	Actual      string  `json:"actual"`
 	Expected    *string `json:"expected,omitempty"`     // of test.eq
 	NotExpected *string `json:"not_expected,omitempty"` // of test.ne
+
+	Differences     []differenceJSON `json:"differences,omitempty"`
+	MoreDifferences int              `json:"more_differences,omitempty"`
+}
+
+type differenceJSON struct {
+	Path     string  `json:"path"`
+	Actual   *string `json:"actual,omitempty"`
+	Expected *string `json:"expected,omitempty"`
 }
 
 type counterexampleJSON struct {
@@ -158,6 +167,10 @@ func testsResult(sum *driver.TestSummary, err error, msgs []diag.Message, verbos
 			} else {
 				t.Assertion.Expected = &a.Want
 			}
+			for _, d := range a.Differences {
+				t.Assertion.Differences = append(t.Assertion.Differences, differenceJSON{Path: d.Path, Actual: d.Got, Expected: d.Want})
+			}
+			t.Assertion.MoreDifferences = a.MoreDifferences
 		}
 		if c := r.Counterexample; c != nil {
 			t.Counterexample = &counterexampleJSON{Run: c.Run, Shrunk: c.Shrunk, Flaky: c.Flaky, Values: []valueJSON{}, Truncated: c.Truncated}

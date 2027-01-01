@@ -8,6 +8,44 @@
 #include <fcntl.h>
 #include <sys/uio.h>
 
+/* Descriptors used to recognize keys whose Display text preserves equality. */
+#define ASTER_TEXT_KEY_TYPE(name, ctype, drop) \
+    const AsterTypeInfo aster_ti_##name = { sizeof(ctype), _Alignof(ctype), drop, NULL }
+
+static void drop_str_key(const AsterTypeInfo* ti, void* value) {
+    (void)ti;
+    aster_str_drop(value);
+}
+
+ASTER_TEXT_KEY_TYPE(str, AsterStr, drop_str_key);
+ASTER_TEXT_KEY_TYPE(bool, bool, NULL);
+ASTER_TEXT_KEY_TYPE(i8, int8_t, NULL);
+ASTER_TEXT_KEY_TYPE(i16, int16_t, NULL);
+ASTER_TEXT_KEY_TYPE(i32, int32_t, NULL);
+ASTER_TEXT_KEY_TYPE(i64, int64_t, NULL);
+ASTER_TEXT_KEY_TYPE(u8, uint8_t, NULL);
+ASTER_TEXT_KEY_TYPE(u16, uint16_t, NULL);
+ASTER_TEXT_KEY_TYPE(u32, uint32_t, NULL);
+ASTER_TEXT_KEY_TYPE(u64, uint64_t, NULL);
+ASTER_TEXT_KEY_TYPE(isize, ptrdiff_t, NULL);
+ASTER_TEXT_KEY_TYPE(usize, size_t, NULL);
+#undef ASTER_TEXT_KEY_TYPE
+
+bool aster_display_text_is_key(void* type) {
+    return type == &aster_ti_str
+        || type == &aster_ti_bool
+        || type == &aster_ti_i8
+        || type == &aster_ti_i16
+        || type == &aster_ti_i32
+        || type == &aster_ti_i64
+        || type == &aster_ti_u8
+        || type == &aster_ti_u16
+        || type == &aster_ti_u32
+        || type == &aster_ti_u64
+        || type == &aster_ti_isize
+        || type == &aster_ti_usize;
+}
+
 /* --- Test reports ---
    The main function of a test program asks for them. Other programs write none.
    Each record has a kind and two lengths on a line, then two length-prefixed fields.
