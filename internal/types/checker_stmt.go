@@ -1,7 +1,6 @@
 package types
 
 import (
-	"math/big"
 	"slices"
 	"strconv"
 	"strings"
@@ -591,7 +590,7 @@ func (c *Checker) checkPattern(pat ast.Pattern, t *Type) (m MatchedPattern, ok b
 		if !t.IsInt() {
 			return fail("integer pattern cannot match type %s", t)
 		}
-		v, ok := new(big.Int).SetString(pat.Name, 10)
+		v, ok := pkg.ParseConstInt(pat.Name)
 		if !ok || !t.FitsInt(v) {
 			return fail("%s does not fit in %s", pat.Name, t)
 		}
@@ -627,7 +626,8 @@ func (c *Checker) checkPattern(pat ast.Pattern, t *Type) (m MatchedPattern, ok b
 				if k.Value.Payload != nil {
 					return fail("constant %s is %s, and a pattern cannot compare a payload; use if and ==", pat.Name, FormatConst(t, k.Value))
 				}
-				m.Variant = int(k.Value.Int.Int64())
+				place, _ := k.Value.Int.Int64()
+				m.Variant = int(place)
 				break
 			}
 		}

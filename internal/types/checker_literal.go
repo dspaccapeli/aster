@@ -1,12 +1,12 @@
 package types
 
 import (
-	"math/big"
 	"strconv"
 
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/lexer"
+	"aster-lang/internal/pkg"
 )
 
 // intBits returns the width of an integer type and whether it is signed. isize and usize are 64 bits wide on
@@ -42,15 +42,8 @@ func (t *Type) IsSigned() bool {
 }
 
 // FitsInt reports whether integer type t can hold v.
-func (t *Type) FitsInt(v *big.Int) bool {
-	bits, signed := t.intBits()
-	if !signed {
-		return v.Sign() >= 0 && v.BitLen() <= int(bits)
-	}
-	if v.Sign() < 0 { // -2^(n-1) fits: compare -(v+1), which needs n-1 bits
-		v = new(big.Int).Not(v)
-	}
-	return v.BitLen() <= int(bits)-1
+func (t *Type) FitsInt(v pkg.ConstInt) bool {
+	return v.Fits(t.intBits())
 }
 
 // isLiteral reports whether an expression is made of number literals only. It has no type of its own: it takes
@@ -97,13 +90,10 @@ func (c *Checker) checkIntLit(eid ast.ExprID, expected *Type, neg bool) *Type {
 	return t
 }
 
-func (c *Checker) literalInt(e ast.Expr, neg bool) *big.Int {
-	v, ok := new(big.Int).SetString(e.Text, 10)
-	if !ok {
-		return new(big.Int)
-	}
+func (c *Checker) literalInt(e ast.Expr, neg bool) pkg.ConstInt {
+	v, _ := pkg.ParseConstInt(e.Text) // the lexer has checked that it fits in 64 bits
 	if neg {
-		v.Neg(v)
+		v = v.Neg()
 	}
 	return v
 }

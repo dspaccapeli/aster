@@ -1,9 +1,9 @@
 package types
 
 import (
+	"cmp"
 	"fmt"
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -20,7 +20,7 @@ type Constant struct {
 }
 
 // unitConst is what the name `unit` stands for where nothing else has that name: the only value of the type.
-var unitConst = &Constant{Type: Unit, Value: &pkg.ConstValue{Type: "unit", Int: new(big.Int)}}
+var unitConst = &Constant{Type: Unit, Value: &pkg.ConstValue{Type: "unit"}}
 
 // constKinds says which types a constant can have.
 const constKinds = "a number, bool, str, unit, or a struct or enum of constants"
@@ -269,14 +269,15 @@ func (c *Checker) evalArrayLen(expr ast.ExprID, span diag.Span) (int64, bool) {
 		}()
 	}
 	k := c.evalConstExpr("an array length", "", expr, Usize, span)
-	if k == nil || k.Value == nil || k.Value.Int == nil {
+	if k == nil || k.Value == nil {
 		return 0, false
 	}
-	if !k.Value.Int.IsInt64() || k.Value.Int.Sign() < 0 {
+	n, ok := k.Value.Int.Int64()
+	if !ok || n < 0 {
 		c.diags.Add(span, "array length %s is out of range", k.Value.Int).WithCode(diag.OutOfRange)
 		return 0, false
 	}
-	return k.Value.Int.Int64(), true
+	return n, true
 }
 
 // evalConstExpr evaluates the value of name, which what describes, as the constant that it has to be. want is the type
@@ -353,12 +354,13 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 	fail := func(format string, args ...any) {
 		c.diags.Add(e.Span, format, args...)
 	}
-	integer := func(v *big.Int) *pkg.ConstValue {
+	// ok is false if v would take more than 64 bits, which leaves no value to name in the error.
+	integer := func(v pkg.ConstInt, ok bool) *pkg.ConstValue {
+		if !ok {
+			fail("constant does not fit in %s", t)
+			return nil
+		}
 		if !t.FitsInt(v) {
-			if v.BitLen() > 64 {
-				fail("constant does not fit in %s", t)
-				return nil
-			}
 			fail("constant %s does not fit in %s", v, t)
 			return nil
 		}
@@ -379,8 +381,7 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 	case ast.ExprIntLit:
 		v := c.literalInt(e, false)
 		if t.IsFloat() {
-			f, _ := new(big.Float).SetInt(v).Float64()
-			return float(f)
+			return float(v.Float64())
 		}
 		return &pkg.ConstValue{Int: v} // checked as a literal; a negated one may be one too large on its own
 	case ast.ExprFloatLit:
@@ -453,13 +454,12 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 		case t.IsFloat():
 			return float(-x.Float)
 		case e.Op == lexer.Caret && !t.IsSigned():
-			bits, _ := t.intBits()
-			all := new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), bits), big.NewInt(1))
-			return integer(all.Xor(all, x.Int))
+			width, _ := t.intBits()
+			return integer(x.Int.NotUnsigned(width), true)
 		case e.Op == lexer.Caret:
-			return integer(new(big.Int).Not(x.Int))
+			return integer(x.Int.Not())
 		}
-		return integer(new(big.Int).Neg(x.Int))
+		return integer(x.Int.Neg(), true)
 
 	case ast.ExprCast:
 		x, from := c.eval(e.LHS), c.checked.ExprTypes[e.LHS]
@@ -467,24 +467,22 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 		case x == nil:
 			return nil
 		case from == Bool:
-			n := big.NewInt(0)
+			n := pkg.NewConstInt(0)
 			if x.Bool {
-				n.SetInt64(1)
+				n = pkg.NewConstInt(1)
 			}
 			if t.IsFloat() {
-				return float(float64(n.Int64()))
+				return float(n.Float64())
 			}
-			return integer(n)
+			return integer(n, true)
 		case from.IsFloat() && t.IsFloat():
 			return float(x.Float)
 		case from.IsFloat():
-			n, _ := new(big.Float).SetFloat64(x.Float).Int(nil)
-			return integer(n)
+			return integer(pkg.ConstIntFromFloat(x.Float))
 		case t.IsFloat():
-			f, _ := new(big.Float).SetInt(x.Int).Float64()
-			return float(f)
+			return float(x.Int.Float64())
 		}
-		return integer(x.Int)
+		return integer(x.Int, true)
 
 	case ast.ExprBinary:
 		a := c.eval(e.LHS)
@@ -501,7 +499,7 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 			return nil
 		}
 		opT := c.checked.ExprTypes[e.LHS]
-		cmp := func(n int) *pkg.ConstValue {
+		compared := func(n int) *pkg.ConstValue {
 			ok := false
 			switch e.Op {
 			case lexer.Eq:
@@ -529,9 +527,9 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 		case e.Op == lexer.AndAnd || e.Op == lexer.OrOr:
 			return b
 		case opT == Bool:
-			return cmp(number(a.Bool) - number(b.Bool))
+			return compared(number(a.Bool) - number(b.Bool))
 		case opT == Str:
-			return cmp(strings.Compare(a.Str, b.Str)) // by bytes, as std/core's Ord for str does
+			return compared(strings.Compare(a.Str, b.Str)) // by bytes, as std/core's Ord for str does
 		case opT.Kind == KindStruct || opT.Kind == KindEnum:
 			if e.Op != lexer.Eq && e.Op != lexer.NotEq {
 				fail("cannot evaluate %s on %s in a constant", e.Op, opT)
@@ -563,53 +561,52 @@ func (c *Checker) eval(eid ast.ExprID) *pkg.ConstValue {
 				}
 				return float(a.Float / b.Float)
 			}
-			return cmp(big.NewFloat(a.Float).Cmp(big.NewFloat(b.Float)))
+			return compared(cmp.Compare(a.Float, b.Float))
 		}
-		r := new(big.Int)
 		switch e.Op {
 		case lexer.Plus:
-			return integer(r.Add(a.Int, b.Int))
+			return integer(a.Int.Add(b.Int))
 		case lexer.Minus:
-			return integer(r.Sub(a.Int, b.Int))
+			return integer(a.Int.Sub(b.Int))
 		case lexer.Star:
-			return integer(r.Mul(a.Int, b.Int))
+			return integer(a.Int.Mul(b.Int))
 		case lexer.Slash, lexer.Percent:
 			if b.Int.Sign() == 0 {
 				fail("division by zero")
 				return nil
 			}
 			if e.Op == lexer.Slash {
-				return integer(r.Quo(a.Int, b.Int))
+				return integer(a.Int.Quo(b.Int), true)
 			}
-			return integer(r.Rem(a.Int, b.Int))
+			return integer(a.Int.Rem(b.Int), true)
 		case lexer.Amp:
-			return integer(r.And(a.Int, b.Int))
+			return integer(a.Int.And(b.Int))
 		case lexer.Pipe:
-			return integer(r.Or(a.Int, b.Int))
+			return integer(a.Int.Or(b.Int))
 		case lexer.Caret:
-			return integer(r.Xor(a.Int, b.Int))
+			return integer(a.Int.Xor(b.Int))
 		case lexer.Shl, lexer.Shr:
 			if b.Int.Sign() < 0 {
 				fail("shift by a negative number")
 				return nil
 			}
 			n := uint(64) // enough to shift everything out
-			if b.Int.IsInt64() && b.Int.Int64() < 64 {
-				n = uint(b.Int.Int64())
+			if count, ok := b.Int.Int64(); ok && count < 64 {
+				n = uint(count)
 			}
 			if e.Op == lexer.Shr {
-				return integer(r.Rsh(a.Int, n))
+				return integer(a.Int.Shr(n), true)
 			}
-			return integer(r.Lsh(a.Int, n))
+			return integer(a.Int.Shl(n))
 		}
-		return cmp(a.Int.Cmp(b.Int))
+		return compared(a.Int.Cmp(b.Int))
 	}
 	return nil
 }
 
 // value is the constant that is this variant, with a payload if it has one.
 func (r VariantRef) value(payload *pkg.ConstValue) *pkg.ConstValue {
-	return &pkg.ConstValue{Int: big.NewInt(int64(r.VariantIdx)), Variant: r.Enum.Variants[r.VariantIdx].Name, Payload: payload}
+	return &pkg.ConstValue{Int: pkg.NewConstInt(int64(r.VariantIdx)), Variant: r.Enum.Variants[r.VariantIdx].Name, Payload: payload}
 }
 
 // hasConstEq reports whether structural constant equality agrees with runtime Eq at every level.
@@ -714,7 +711,7 @@ func constEqual(t *Type, a, b *pkg.ConstValue) bool {
 	case t.IsFloat():
 		return a.Float == b.Float
 	default:
-		return a.Int != nil && b.Int != nil && a.Int.Cmp(b.Int) == 0
+		return a.Int == b.Int
 	}
 }
 
@@ -765,9 +762,6 @@ func formatConst(t *Type, v *pkg.ConstValue, normalizeZero bool) string {
 		}
 		return strconv.FormatFloat(v.Float, 'g', -1, 64)
 	default:
-		if v.Int == nil {
-			return ""
-		}
 		return v.Int.String()
 	}
 }

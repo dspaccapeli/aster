@@ -1,7 +1,8 @@
 package lexer
 
 import (
-	"math/big"
+	"errors"
+	"strconv"
 	"strings"
 
 	"aster-lang/internal/diag"
@@ -26,14 +27,16 @@ func (l *Lexer) scanNumber() (Kind, string) {
 		return strings.ReplaceAll(string(l.src[from:l.pos]), "_", "")
 	}
 	integer := func(text string, base int) (Kind, string) {
-		v, ok := new(big.Int).SetString(text, base)
-		if !ok || l.pos < len(l.src) && isIdentCont(l.src[l.pos]) {
+		v, err := strconv.ParseUint(text, base, 64)
+		tooLarge := errors.Is(err, strconv.ErrRange)
+		valid := err == nil || tooLarge && validDigits(text, base) // ParseUint stops where the number gets too large
+		if !valid || l.pos < len(l.src) && isIdentCont(l.src[l.pos]) {
 			return fail("invalid number")
 		}
-		if v.BitLen() > 64 {
+		if tooLarge {
 			return fail("integer literal does not fit in 64 bits")
 		}
-		return IntLit, v.String()
+		return IntLit, strconv.FormatUint(v, 10)
 	}
 
 	if l.src[l.pos] == '0' {
@@ -82,4 +85,14 @@ func (l *Lexer) scanNumber() (Kind, string) {
 		return fail("invalid number")
 	}
 	return FloatLit, text
+}
+
+// validDigits reports whether text has only digits of that base.
+func validDigits(text string, base int) bool {
+	for _, ch := range text {
+		if _, err := strconv.ParseUint(string(ch), base, 64); err != nil {
+			return false
+		}
+	}
+	return true
 }
