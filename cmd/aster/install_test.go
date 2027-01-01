@@ -46,16 +46,35 @@ func fakeRelease(t *testing.T, dir, version string) {
 
 func installRelease(t *testing.T, dir, home string) (string, error) {
 	t.Helper()
+	return installReleaseWithTools(t, dir, home, nil)
+}
+
+func installReleaseWithTools(t *testing.T, dir, home string, extra map[string]string) (string, error) {
+	t.Helper()
 	tools := t.TempDir()
 	// The script calls curl ... <url> -o <file>.
 	curl := "#!/bin/sh\nfor arg; do\n\tcase \"$arg\" in https://*) url=$arg ;; esac\n\tout=$arg\ndone\ncp \"$RELEASE/${url##*/}\" \"$out\"\n"
 	if err := os.WriteFile(filepath.Join(tools, "curl"), []byte(curl), 0755); err != nil {
 		t.Fatal(err)
 	}
+	for name, script := range extra {
+		if err := os.WriteFile(filepath.Join(tools, name), []byte(script), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cmd := exec.Command("/bin/sh", "../../install.sh")
 	cmd.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"), "RELEASE="+dir, "ASTER_HOME="+home, beAster+"=1")
 	out, err := cmd.CombinedOutput()
 	return string(out), err
+}
+
+func installedName(t *testing.T, home string) string {
+	t.Helper()
+	link, err := os.Readlink(filepath.Join(home, "bin", "aster"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Base(filepath.Dir(filepath.Dir(link)))
 }
 
 func mustInstall(t *testing.T, dir, home string) {
@@ -104,7 +123,11 @@ func TestInstallScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	mustInstall(t, dir, home)
-	installed(t, home, current, current)
+	repaired := installedName(t, home)
+	if !strings.HasPrefix(repaired, current+"+") {
+		t.Fatalf("reinstall should use a new directory, got %q", repaired)
+	}
+	installed(t, home, repaired, current, repaired)
 
 	bin, work, cache := filepath.Join(home, "bin", "aster"), t.TempDir(), t.TempDir()
 	for _, args := range []string{"init", "run", "test"} {
@@ -118,7 +141,7 @@ func TestInstallScript(t *testing.T) {
 func TestInstallScriptUpgrades(t *testing.T) {
 	dir, home := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(home, "versions", "vendor", "notes.txt"), "not Aster's")
-	for _, v := range []string{"v0.1.0", "v0.2.0", "v0.3.0", "v0.3.0"} {
+	for _, v := range []string{"v0.1.0", "v0.2.0", "v0.3.0"} {
 		fakeRelease(t, dir, v)
 		mustInstall(t, dir, home)
 	}
@@ -135,7 +158,75 @@ func TestInstallScriptUpgrades(t *testing.T) {
 	// Going back installs an older version like any other.
 	fakeRelease(t, dir, "v0.2.0")
 	mustInstall(t, dir, home)
-	installed(t, home, "v0.2.0", "v0.2.0", "v0.3.0", "vendor")
+	downgraded := installedName(t, home)
+	if !strings.HasPrefix(downgraded, "v0.2.0+") {
+		t.Fatalf("downgrade should use a new directory, got %q", downgraded)
+	}
+	installed(t, home, downgraded, downgraded, "v0.3.0", "vendor")
+}
+
+func TestInstallScriptRejectsIncompleteArchive(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	fakeRelease(t, dir, "v0.1.0")
+	mustInstall(t, dir, home)
+	release(t, dir, func(archive string) *exec.Cmd {
+		stage := t.TempDir()
+		if err := os.Mkdir(filepath.Join(stage, "bin"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stage, "bin", "aster"), []byte("#!/bin/sh\necho aster v0.2.0\n"), 0755); err != nil {
+			t.Fatal(err)
+		}
+		return exec.Command("tar", "-czf", archive, "-C", stage, "bin")
+	})
+	if out, err := installRelease(t, dir, home); err == nil || !strings.Contains(out, "is missing std/core/core.aster") {
+		t.Fatalf("incomplete archive: %v\n%s", err, out)
+	}
+	installed(t, home, "v0.1.0", "v0.1.0")
+}
+
+func TestInstallScriptRespectsInstallLock(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	fakeRelease(t, dir, "v0.1.0")
+	mustInstall(t, dir, home)
+	lock := filepath.Join(home, "versions", ".install-lock")
+	const owner = ".new.other/owner"
+	if err := os.Symlink(owner, lock); err != nil {
+		t.Fatal(err)
+	}
+	fakeRelease(t, dir, "v0.2.0")
+	if out, err := installRelease(t, dir, home); err == nil || !strings.Contains(out, "cannot acquire") {
+		t.Fatalf("competing install: %v\n%s", err, out)
+	}
+	if got, err := os.Readlink(lock); err != nil || got != owner {
+		t.Fatalf("competing install lock: %q, %v", got, err)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	installed(t, home, "v0.1.0", "v0.1.0")
+	mustInstall(t, dir, home)
+	installed(t, home, "v0.2.0", "v0.1.0", "v0.2.0")
+}
+
+func TestInstallScriptInterruptedReinstall(t *testing.T) {
+	dir, home := t.TempDir(), t.TempDir()
+	const version = "v0.1.0"
+	fakeRelease(t, dir, version)
+	mustInstall(t, dir, home)
+	// Interrupt immediately after the first move during publication.
+	const move = "#!/bin/sh\n/bin/mv \"$@\" || exit\nkill -TERM \"$PPID\"\n"
+	if out, err := installReleaseWithTools(t, dir, home, map[string]string{"mv": move}); err == nil {
+		t.Fatalf("interrupted reinstall reported success:\n%s", out)
+	}
+	bin := filepath.Join(home, "bin", "aster")
+	if got, err := exec.Command(bin, "--version").CombinedOutput(); err != nil || string(got) != "aster "+version+"\n" {
+		t.Fatalf("active compiler after interrupted reinstall: %v\n%s", err, got)
+	}
+	if got := installedName(t, home); got != version {
+		t.Fatalf("active installation changed to %q", got)
+	}
+	mustInstall(t, dir, home)
 }
 
 // A release up to v0.0.11 is one binary without files beside it.

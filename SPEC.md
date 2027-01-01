@@ -1299,9 +1299,9 @@ name = "myapp"
     a library has no version limits and no `headers`: its header goes beside the `.aster` files.
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/` on Linux and
   `~/Library/Caches/aster/` on macOS (`$ASTER_CACHE_DIR` overrides it).
-- `$ASTER_HOME` is the toolchain's home (default `~/.aster`). `install.sh` puts each version in `$ASTER_HOME/versions/<version>/`,
-  which holds `bin/aster`, `std/`, `runtime/` and the `templates/` of `aster init`. `$ASTER_HOME/bin/aster` is a symbolic link
-  to the version in use.
+- `$ASTER_HOME` is the toolchain's home (default `~/.aster`). `install.sh` puts each installation under `$ASTER_HOME/versions/`.
+  The directory is named for the version, with a suffix if that version's directory already exists. It holds `bin/aster`,
+  `std/`, `runtime/` and the `templates/` of `aster init`. `$ASTER_HOME/bin/aster` is a symbolic link to the installation in use.
 - The compiler looks for `std/`, the runtime and the templates in `$ASTER_HOME`, the working directory and its parents, the
   source file's directory and its parents, and beside its own binary or in the folder above it, once links are followed. So an
   installed compiler finds those of its own version. They are copied to `<cache>/toolchain/<hash>/` when something is compiled
