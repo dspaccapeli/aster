@@ -1,13 +1,9 @@
 package pkg
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -265,82 +261,6 @@ func fetchGit(spec DepSpec, destDir string) (string, error) {
 		return "", fmt.Errorf("git rev-parse HEAD: %w", err)
 	}
 	return strings.TrimSpace(string(revOut)), nil
-}
-
-func fetchTarball(urlStr, destDir string) error {
-	resp, err := http.Get(urlStr)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GET %s: HTTP %d", urlStr, resp.StatusCode)
-	}
-	gz, err := gzip.NewReader(resp.Body)
-	if err != nil {
-		return fmt.Errorf("gzip decode %s: %w", urlStr, err)
-	}
-	defer gz.Close()
-
-	tr := tar.NewReader(gz)
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return fmt.Errorf("tar decode %s: %w", urlStr, err)
-		}
-		clean := filepath.Clean(hdr.Name)
-		if clean == "." || strings.HasPrefix(clean, "..") || filepath.IsAbs(clean) {
-			continue
-		}
-		target := filepath.Join(destDir, clean)
-		if !strings.HasPrefix(target, filepath.Clean(destDir)+string(os.PathSeparator)) {
-			return fmt.Errorf("tar entry %q escapes destination", hdr.Name)
-		}
-		switch hdr.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0755); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
-				return err
-			}
-			f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
-			if err != nil {
-				return err
-			}
-			if _, err := io.Copy(f, tr); err != nil {
-				f.Close()
-				return err
-			}
-			if err := f.Close(); err != nil {
-				return err
-			}
-		}
-	}
-
-	// Unwrap single top-level directory (standard GitHub/release archive layout).
-	entries, err := os.ReadDir(destDir)
-	if err != nil {
-		return err
-	}
-	if len(entries) == 1 && entries[0].IsDir() {
-		sub := filepath.Join(destDir, entries[0].Name())
-		subEntries, err := os.ReadDir(sub)
-		if err != nil {
-			return err
-		}
-		for _, se := range subEntries {
-			if err := os.Rename(filepath.Join(sub, se.Name()), filepath.Join(destDir, se.Name())); err != nil {
-				return err
-			}
-		}
-		_ = os.Remove(sub)
-	}
-	return nil
 }
 
 // removeUnpinned removes from dir what HashDir would leave out.
