@@ -35,6 +35,7 @@ struct Node {
     kind: u8,  // the bracket that its parts are in, or 0 if it has none to look at
     name: str, // of the struct or the variant; "" for a list or map
     parts: vec.Vec<Part>,
+    canonical_keys: bool,
 }
 
 struct Part {
@@ -50,7 +51,7 @@ struct Reader {
 }
 
 fn leaf(from: usize, to: usize) -> Node {
-    return Node { from: from, to: to, kind: 0, name: "", parts: vec.Vec.new() }
+    return Node { from: from, to: to, kind: 0, name: "", parts: vec.Vec.new(), canonical_keys: false }
 }
 
 fn read(m: core.Marked) -> Node {
@@ -102,7 +103,10 @@ impl Reader {
     // Reads a value with parts, from its bracket on. Its name, if it has one, starts at `from`.
     fn brackets(inout self, from: usize) -> Node {
         let kind = self.text[self.at]
-        var node = Node { from: from, to: self.at, kind: kind, name: self.text[from..self.at], parts: vec.Vec.new() }
+        var node = Node {
+            from: from, to: self.at, kind: kind, name: self.text[from..self.at],
+            parts: vec.Vec.new(), canonical_keys: self.marks[self.at] == 3,
+        }
         self.at += 1
         // `[` and `]` in two pieces have an element between them whose text is empty.
         if self.at_end_of_parts() && self.marks[self.at] == 2 {
@@ -166,13 +170,18 @@ impl Differences {
     fn compare(inout self, path: str, a: Node, b: Node, got: str, want: str) {
         let x = got[a.from..a.to]
         let y = want[b.from..b.to]
-        if x == y && a.parts.len() == b.parts.len() { return } // [] is also the text of a list with one empty text
-        if a.kind != b.kind || a.kind == 0 || a.name != b.name {
+        if a.kind != b.kind || a.name != b.name {
             self.add(path, Option.Some(x), Option.Some(y))
+        } else if a.kind == 0 {
+            if x != y { self.add(path, Option.Some(x), Option.Some(y)) }
         } else if a.kind == '[' {
             self.compare_lists(path, a, b, got, want)
         } else if a.kind == '{' && a.name == "" {
-            self.compare_maps(path, a, b, got, want)
+            if a.has_canonical_keys() && b.has_canonical_keys() {
+                self.compare_maps(path, a, b, got, want)
+            } else if x != y {
+                self.add(path, Option.Some(x), Option.Some(y))
+            }
         } else if a.parts.len() != b.parts.len() {
             self.add(path, Option.Some(x), Option.Some(y))
         } else {
@@ -193,8 +202,10 @@ impl Differences {
         var end: usize = 0 // how many elements at the end to leave out
         if n != m {
             var start: usize = 0
-            while start < short && same(a, start, b, start, got, want) { start += 1 }
-            while end < short - start && same(a, n - 1 - end, b, m - 1 - end, got, want) { end += 1 }
+            while start < short && same(a.parts[start].value, b.parts[start].value, got, want) { start += 1 }
+            while end < short - start && same(a.parts[n - 1 - end].value, b.parts[m - 1 - end].value, got, want) {
+                end += 1
+            }
         }
         for i in 0..core.max(n, m) - end {
             let at = join(path, "[", core.to_str(i), "]")
@@ -214,11 +225,6 @@ impl Differences {
     fn compare_maps(inout self, path: str, a: Node, b: Node, got: str, want: str) {
         let in_got = by_label(a)
         let in_want = by_label(b)
-        if in_got.len() < a.parts.len() || in_want.len() < b.parts.len() {
-            // Different keys with the same text, so there is no telling which is which.
-            self.add(path, Option.Some(got[a.from..a.to]), Option.Some(want[b.from..b.to]))
-            return
-        }
         for i in 0..a.parts.len() {
             let label = a.parts[i].label
             let at = join(path, "[", label, "]")
@@ -246,6 +252,32 @@ fn part_text(node: Node, i: usize, text: str) -> str {
     return text[node.parts[i].value.from..node.parts[i].value.to]
 }
 
-fn same(a: Node, i: usize, b: Node, j: usize, got: str, want: str) -> bool {
-    return part_text(a, i, got) == part_text(b, j, want)
+impl Node {
+    fn has_canonical_keys(self) -> bool {
+        return self.canonical_keys || self.parts.is_empty()
+    }
+}
+
+// Compares parsed parts when aligning list ends. The same text can contain
+// different parts, and equal maps can print their entries in different orders.
+fn same(a: Node, b: Node, got: str, want: str) -> bool {
+    if a.kind != b.kind || a.name != b.name || a.parts.len() != b.parts.len() { return false }
+    if a.kind == 0 { return got[a.from..a.to] == want[b.from..b.to] }
+    if a.kind == '{' && a.name == "" {
+        if !a.has_canonical_keys() || !b.has_canonical_keys() { return false }
+        let in_want = by_label(b)
+        for part in a.parts {
+            match in_want.get(part.label) {
+                Option.Some(j) => { if !same(part.value, b.parts[j].value, got, want) { return false } }
+                Option.None => { return false }
+            }
+        }
+        return true
+    }
+    for i in 0..a.parts.len() {
+        if a.parts[i].label != b.parts[i].label || !same(a.parts[i].value, b.parts[i].value, got, want) {
+            return false
+        }
+    }
+    return true
 }
