@@ -393,7 +393,9 @@ assertion failed: got Cart { items: [Item { name: tea, n: 2 }], notes: {} }, wan
 ```
 
 It lists ten at most, and says how many more there are. If one list is longer, the elements that are the same at both ends are left out first, so
-one that was added or lost does not make all after it differ. A type that writes its own `core.Display` is compared as a whole.
+one that was added or lost does not make all after it differ. Maps with string, integer or boolean keys are compared by
+entry. Maps with other key types are shown as a whole because different keys can have the same display text. A type
+that writes its own `core.Display` is compared as a whole.
 
 ### Property tests
 
