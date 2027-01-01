@@ -1,0 +1,138 @@
+// The files of some directories, held in memory: read from disk or from the program itself, named by a hash of their contents,
+// and stored under that name.
+//
+//     let t = tree.read(checkout, ["std", "runtime"])?
+//     let dir = t.store(fs.join([cache, "toolchain"]))?
+//
+// The Go compiler does the same in internal/driver/embedded.go. Both have to leave out the same files and get the same hash, so
+// that they share the copies in the cache.
+
+import "std/core"
+import "std/fs"
+import "std/sha256"
+import "std/text"
+import "std/vec"
+
+pub struct File {
+    pub path: str, // from the root of the tree on, such as std/vec/vec.aster
+    pub data: str,
+}
+
+pub struct Tree {
+    files: vec.Vec<File>, // in the order of their paths, byte by byte
+}
+
+// The files in the directories `dirs` of `root`, without those whose names start with "." or "_", and what is in such
+// directories. Editors and file managers leave those behind. Symlinks are followed, and left out if they lead nowhere.
+pub fn read(root: str, dirs: Slice<str>) -> Result<Tree, fs.Error> {
+    var files = vec.Vec<File>.new()
+    for dir in dirs {
+        read_dir(root, dir, inout files)?
+    }
+    return Result.Ok(from_files(sink files))
+}
+
+fn read_dir(root: str, dir: str, inout files: vec.Vec<File>) -> Result<unit, fs.Error> {
+    for name in fs.read_dir(fs.join([root, dir]))? {
+        if text.starts_with(name, ".") || text.starts_with(name, "_") {
+            continue
+        }
+        let path = fs.join([dir, name])
+        let on_disk = fs.join([root, path])
+        match fs.metadata(on_disk) {
+            Result.Ok(m) => {
+                if m.is_dir() {
+                    read_dir(root, path, inout files)?
+                } else if m.is_file() {
+                    files.push(File { path: path, data: fs.read_file(on_disk)? })
+                }
+            }
+            Result.Err(e) => {
+                if !e.is_not_found() {
+                    return Result.Err(e)
+                }
+            }
+        }
+    }
+    return Result.Ok(unit)
+}
+
+pub fn from_files(sink files: vec.Vec<File>) -> Tree {
+    var sorted = files
+    sorted.sort_by(|a, b| a.path.cmp(b.path))
+    return Tree { files: sorted }
+}
+
+impl Tree {
+    pub borrow files(self) -> vec.Vec<File> {
+        return self.files
+    }
+
+    // The SHA-256 of every path and its contents, shortened to 16 characters.
+    pub fn hash(self) -> str {
+        var h = sha256.Hasher.new()
+        for f in self.files {
+            h.update(text.format("{}\0{}\0", [f.path, core.to_str(f.data.len())]))
+            h.update(f.data)
+        }
+        return h.hex()[0..16]
+    }
+
+    // Writes the files to `parent`/<hash>, unless they are there already, and returns that directory. A copy that was damaged is
+    // replaced. Programs may do this at the same time: nobody sees half a copy under that name.
+    pub fn store(self, parent: str) -> Result<str, fs.Error> {
+        let hash = self.hash()
+        let target = fs.join([parent, hash])
+        if self.is_at(target, hash) {
+            return Result.Ok(target)
+        }
+        fs.mkdir_all(parent)?
+        // Without the lock, a second program could move away the copy that a first one has just repaired.
+        var lock = fs.open(parent)?
+        lock.lock()?
+        if self.is_at(target, hash) {
+            return Result.Ok(target)
+        }
+        let tmp = fs.make_temp_dir(parent, text.format(".tmp-{}-", [hash]))?
+        let result = self.replace(target, tmp)
+        let removed = fs.remove_all(tmp)
+        result?
+        removed?
+        return Result.Ok(target)
+    }
+
+    // Whether `dir` holds these files and no others. Any error means that it has to be written again.
+    fn is_at(self, dir: str, hash: str) -> bool {
+        var tops = vec.Vec<str>.new()
+        for f in self.files {
+            let top = text.split(f.path, "/")[0]
+            if !tops.contains(top) {
+                tops.push(top)
+            }
+        }
+        match read(dir, tops.as_slice()) {
+            Result.Ok(t) => return t.hash() == hash
+            Result.Err(_) => return false
+        }
+    }
+
+    // Writes the files in `tmp`, and moves them to `target` once they are all there. What was at `target` goes to `tmp`.
+    fn replace(self, target: str, tmp: str) -> Result<unit, fs.Error> {
+        // Not `tmp` itself, which only this user can enter.
+        let new = fs.join([tmp, "new"])
+        for f in self.files {
+            let path = fs.join([new, f.path])
+            fs.mkdir_all(fs.dir(path))?
+            _ = fs.write_file(path, f.data)?
+        }
+        match fs.rename(target, fs.join([tmp, "old"])) {
+            Result.Ok(_) => {}
+            Result.Err(e) => {
+                if !e.is_not_found() {
+                    return Result.Err(e)
+                }
+            }
+        }
+        return fs.rename(new, target)
+    }
+}

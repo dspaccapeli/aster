@@ -1,0 +1,27 @@
+// Unpacks the std/ and runtime/ that it carries, as the compiler will, and prints where they are.
+//
+//     unpack <dir>
+
+import "embedded"
+import "std/core"
+import "std/io"
+import "std/os"
+import "std/text"
+
+fn main() -> i32 {
+    let args = os.args()
+    if args.len() != 2 {
+        io.eprintln("Usage: unpack <dir>")
+        return 2
+    }
+    match embedded.unpack_toolchain(args[1]) {
+        Result.Ok(dir) => {
+            io.println(dir)
+            return 0
+        }
+        Result.Err(e) => {
+            io.eprintln(text.format("error: cannot write the standard library and runtime to {}: {}", [args[1], core.to_str(e)]))
+            return 1
+        }
+    }
+}

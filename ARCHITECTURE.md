@@ -58,13 +58,23 @@ The language server and `aster query` ask the same thing of the same code, `sema
 
 `aster doc` asks less, so it needs no workspace: only the `.iface` of one package. Those of `std/` and locked dependencies are kept in `iface/` in the machine-wide cache, under a key of their sources, their imports and the size and time of the compiler's file. The build cache has them too, but only for packages that were built, and finding one there takes the hash of the compiler. The project's own packages are checked each time.
 
+## Self-hosting
+
+`selfhost/` is an Aster project for the parts of a compiler written in Aster. It is not part of the `aster` binary yet.
+
+- `embedded` holds the files that a program carries, where the Go compiler uses `go:embed` (`embed.go`). They are C arrays in `embedded/files.c`, which is not in git: `gen_embedded` writes it from `std/`, `runtime/` and `cmd/aster/templates/`.
+- `tree` reads such files, hashes them and stores them in the cache. `internal/driver/embedded.go` does the same, and both have to leave out the same files and get the same hash, so a change to one needs the same change in the other.
+- `unpack` is a small program that carries `std/` and `runtime/` and unpacks them, until there is a compiler to do it.
+
+`selfhost/build.sh <package> <output>` builds one of its programs with the compiler in `$ASTER` (default: `aster`). It writes `files.c` anew each time, and builds with the `std/` and `runtime/` of the checkout, which are also those that the program carries. `cmd/aster/selfhost_test.go` checks this.
+
 ## Key Invariants
 
 - **Single version source**: `internal/version/version.go` (`version.Number`) is the only place the toolchain version is defined. CLI output, cache keys, and release metadata derive from it.
 - **Centralized type traversal**: Recursive operations over `*types.Type` must go through the shared walkers in `internal/types/walk.go` (`walkType`, `anyType`, `forEachMember`, and the exported `EachPart` and `Reaches`) and `mapType` in `types.go` rather than ad-hoc `switch t.Kind` loops, so new `TypeKind` variants are handled uniformly.
 - **Semantic predicates on `types.Type`**: Use `t.CopyOnUse()` (whether reading a value leaves the source place intact, i.e., `@copy` types and shared `str`) and `t.NonEscaping()` (types that are stack-bound views such as `Slice<T>` and lent callables) instead of duplicating kind checks across `types`, `borrow`, and `codegen`.
 - **No mutable side-channel maps or `KindInvalid` sentinels**: Pass analysis results explicitly through `types.CheckedFile` and `borrow.DropPlan`. Do not stash ad-hoc mutable state in global maps, and use the canonical `types.Invalid` singleton rather than inventing synthetic invalid-kind sentinels.
-- **Strict C11 runtime and stdlib**: `runtime/core.c` and all `std/*/*.c` files must compile cleanly under `-std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime` with both `clang` and `gcc`.
+- **Strict C11 runtime and stdlib**: `runtime/core.c`, all `std/*/*.c` files and `selfhost/embedded/embedded.c` must compile cleanly under `-std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime` with both `clang` and `gcc`.
 - **File size discipline**: Every non-test `.go` file under `cmd/` and `internal/` must stay under 900 lines. Split large files along cohesive boundaries (e.g., `ownership.go` / `ownership_expr.go`).
 - **Feature-named tests**: Tests in `tests/` and package directories must be named after the feature or invariant they verify. Phase-named test files (`slice[0-9]_test.go`, `hardening_*_test.go`) are prohibited.
 - **No committed build caches**: `.aster-cache/` directories must never be tracked in git.
@@ -77,7 +87,7 @@ Run the parity check script before pushing:
 ./scripts/check.sh
 ```
 
-`scripts/check.sh` runs `gofmt`, `go vet`, `golangci-lint` (when installed on `PATH`), strict C11 syntax checks on `runtime/core.c` and `std/*/*.c`, the 900-line non-test Go file cap, and repo hygiene checks (no tracked `.aster-cache/` paths and no phase-named test files). CI runs the same script in the `lint` job alongside `golangci-lint`.
+`scripts/check.sh` runs `gofmt`, `go vet`, `golangci-lint` (when installed on `PATH`), strict C11 syntax checks on `runtime/core.c`, `std/*/*.c` and `selfhost/embedded/embedded.c`, the 900-line non-test Go file cap, and repo hygiene checks (no tracked `.aster-cache/` paths and no phase-named test files). CI runs the same script in the `lint` job alongside `golangci-lint`.
 
 ### Opt-in Pre-commit Hook
 

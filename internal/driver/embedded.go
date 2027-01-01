@@ -24,6 +24,8 @@ import (
 // on disk, they are unpacked into <cache>/toolchain/<hash>/, where the C compiler can read them, and so can people.
 // <hash> changes with their contents, so a compiler with a different std never uses another one's copy. A std/ and
 // runtime/ found on disk are copied there too before anything is compiled with them (see toolchainSources).
+//
+// selfhost/tree does the same in Aster, and has to leave out the same files and get the same hash.
 
 // Only the embedded copy is immutable. The cache can be cleared or damaged while the language server runs.
 var toolchainHash = sync.OnceValues(func() (string, error) {
