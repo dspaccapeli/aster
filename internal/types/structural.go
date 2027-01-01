@@ -312,6 +312,9 @@ func (c *Checker) inferredImpl(tm *Template, tr *TraitInfo, bounds []*TraitInfo)
 
 // inferImpls decides every structural trait of the types declared here and adds the impls they get.
 func (c *Checker) inferImpls() {
+	if c.preludeTrait("Display") != nil {
+		c.checked.PushSyntax = c.preludeFn("push_syntax")
+	}
 	for _, did := range c.file.Top {
 		d := c.file.Decls[did]
 		if d.Kind != ast.DeclStruct && d.Kind != ast.DeclEnum {

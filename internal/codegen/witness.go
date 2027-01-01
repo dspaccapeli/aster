@@ -176,6 +176,9 @@ func (e *Emitter) concreteWitness(impl *types.TraitImpl) string {
 	name := e.witnessInst(impl)
 	if !e.tiDone[name] {
 		e.tiDone[name] = true
+		if e.inlineStd {
+			e.privateSyms = append(e.privateSyms, name)
+		}
 		e.witDefs.WriteString(e.aside(func() { e.emitWitnessTable(impl) }))
 	}
 	return "(&" + name + ")"
@@ -302,6 +305,9 @@ func (e *Emitter) adapter(tr *types.TraitInfo, decl, g *types.FnSig) string {
 		return name
 	}
 	e.wrappers[name] = true
+	if e.inlineStd {
+		e.privateSyms = append(e.privateSyms, name)
+	}
 	proto := "static " + e.witnessFnProto(decl, name)
 	fmt.Fprintf(&e.wrapProtos, "%s;\n", proto)
 	e.wrapDefs.WriteString(e.aside(func() {

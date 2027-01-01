@@ -317,6 +317,22 @@ impl<@linear T: Clone> Clone for Vec<T> {
     }
 }
 
+// [3, 1, 2]
+impl<@linear T: core.Display> core.Display for Vec<T> {
+    fn write(self, inout b: core.Builder) {
+        if self.count == 0 {
+            core.push_syntax(inout b, "[]")
+            return
+        }
+        core.push_syntax(inout b, "[")
+        for i in 0..self.count {
+            if i > 0 { core.push_syntax(inout b, ", ") }
+            b.push(self[i])
+        }
+        core.push_syntax(inout b, "]")
+    }
+}
+
 impl<@linear T: core.Encode> core.Encode for Vec<T> {
     fn encode(self, out: inout fn(sink core.Event)) {
         out(core.Event.List(self.count))

@@ -121,6 +121,8 @@ PASS  hello :: ignores_extra_spaces
 ok    2 passed
 ```
 
+When two structs, lists or maps are not equal, `test.eq` also says where: `.items[3].name: got tea, want coffee`.
+
 ## Where to go next
 
 That was the Primer. You can now read most Aster code and write small programs. From here:

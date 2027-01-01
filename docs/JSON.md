@@ -148,12 +148,20 @@ their `*_test.aster` files. A package with errors does not keep the others from 
 | `package`, `name` | Which test it is |
 | `status` | `"passed"`, `"failed"`, or `"timeout"` if it took longer than `--timeout` |
 | `duration_ms` | How long it took, with the search for smaller values |
-| `assertion` | The `test.eq` or `test.ne` that failed: `op` is `"eq"` or `"ne"`, and `actual` the first argument. The second is `expected` for `eq` and `not_expected` for `ne` |
+| `assertion` | The `test.eq` or `test.ne` that failed: `op` is `"eq"` or `"ne"`, and `actual` the first argument. The second is `expected` for `eq` and `not_expected` for `ne`. `differences` says where the values of an `eq` differ (below) |
 | `counterexample` | The values for which a `test.check` failed (below) |
 | `panic` | What ended the test: the `message`, and the `file` and `line` in the program. If that line called a function that panicked for it, `in` says where in there |
 | `output` | What the test printed, with the panic and its stack trace. For a test that passed, only with `-v` |
 
 A field that does not apply is left out. The values in `assertion` are texts, as `io.println` prints them.
+
+`differences` is left out if the values differ as a whole, as two numbers do. `more_differences` is how many there are after the first
+ten, and is left out if there are none.
+
+| Field of a difference | Meaning |
+| :--- | :--- |
+| `path` | Where it is in both values: `.items[3].name` is a field of an element, `[Ada]` the value of a key of a `Map`, and `.Some` what a variant holds |
+| `actual`, `expected` | The text of that part. `actual` is left out if only the expected value has such an element or key, and `expected` if only the actual one has |
 
 | Field of `counterexample` | Meaning |
 | :--- | :--- |

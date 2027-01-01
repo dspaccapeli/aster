@@ -1,0 +1,283 @@
+// Where two values differ, for test.eq. A value is known here only by its core.Display, but core.to_marked says which bytes of
+// the text are syntax, so a comma in a str is not taken for the end of an element. A type that writes its own Display is
+// compared as a whole, unless that only shows a struct, list or map.
+
+import "std/core"
+import "std/map"
+import "std/vec"
+
+const MAX_DIFFERENCES: usize = 10
+
+// One place where the values differ. None means that the element or key is not there.
+struct Difference {
+    path: str, // from the whole value, such as `.items[3].name`
+    got: Option<str>,
+    want: Option<str>,
+}
+
+struct Differences {
+    found: vec.Vec<Difference>, // the first ones
+    more: usize,                // how many others there are
+}
+
+fn differences(got: core.Marked, want: core.Marked) -> Differences {
+    var d = Differences { found: vec.Vec.new(), more: 0 }
+    d.compare("", read(got), read(want), got.text, want.text)
+    return d
+}
+
+// --- Reading ---
+
+// A value, which is text[from..to].
+struct Node {
+    from: usize,
+    to: usize,
+    kind: u8,  // the bracket that its parts are in, or 0 if it has none to look at
+    name: str, // of the struct or the variant; "" for a list or map
+    parts: vec.Vec<Part>,
+    canonical_keys: bool,
+}
+
+struct Part {
+    label: str, // the name of a field or the text of a key
+    value: Node,
+}
+
+struct Reader {
+    text: str,
+    marks: str,
+    at: usize,
+    broken: bool, // the syntax is not as core.push_syntax says
+}
+
+fn leaf(from: usize, to: usize) -> Node {
+    return Node { from: from, to: to, kind: 0, name: "", parts: vec.Vec.new(), canonical_keys: false }
+}
+
+fn read(m: core.Marked) -> Node {
+    var r = Reader { text: m.text, marks: m.marks, at: 0, broken: false }
+    let node = r.value()
+    if r.broken || r.at < r.text.len() {
+        return leaf(0, r.text.len())
+    }
+    return node
+}
+
+impl Reader {
+    fn is_syntax(self, c: u8) -> bool {
+        return self.at < self.text.len() && self.marks[self.at] != 0 && self.text[self.at] == c
+    }
+
+    fn at_end_of_parts(self) -> bool {
+        return self.is_syntax('}') || self.is_syntax(']') || self.is_syntax(')')
+    }
+
+    // Reads up to the syntax that ends a part, or the end of the text.
+    fn value(inout self) -> Node {
+        let from = self.at
+        var name_from = from // where the syntax right before this began
+        var whole: Option<Node> = Option.None
+        var mixed = false // whether there is anything besides one value with brackets
+        while self.at < self.text.len() && !self.broken {
+            if self.marks[self.at] == 0 {
+                mixed = true
+                self.at += 1
+                name_from = self.at
+            } else if self.is_syntax('{') || self.is_syntax('[') || self.is_syntax('(') {
+                if whole.is_some() { mixed = true }
+                whole = Option.Some(self.brackets(name_from))
+                name_from = self.at
+            } else if self.is_syntax(',') || self.is_syntax(':') || self.at_end_of_parts() {
+                break
+            } else if self.is_syntax(' ') && !(self.at + 1 < self.text.len() && self.text[self.at + 1] == '{') {
+                break // ` }` after the last field
+            } else {
+                if whole.is_some() { mixed = true }
+                self.at += 1
+            }
+        }
+        if mixed { return leaf(from, self.at) }
+        return whole.unwrap_or(leaf(from, self.at))
+    }
+
+    // Reads a value with parts, from its bracket on. Its name, if it has one, starts at `from`.
+    fn brackets(inout self, from: usize) -> Node {
+        let kind = self.text[self.at]
+        var node = Node {
+            from: from, to: self.at, kind: kind, name: self.text[from..self.at],
+            parts: vec.Vec.new(), canonical_keys: self.marks[self.at] == 3,
+        }
+        self.at += 1
+        // `[` and `]` in two pieces have an element between them whose text is empty.
+        if self.at_end_of_parts() && self.marks[self.at] == 2 {
+            self.at += 1
+            node.to = self.at
+            return node
+        }
+        if self.is_syntax(' ') { self.at += 1 }
+        while !self.broken {
+            var label = ""
+            if kind == '{' {
+                let key = self.value()
+                label = self.text[key.from..key.to]
+                if !self.is_syntax(':') { break }
+                self.at += 2
+            }
+            if self.at > self.text.len() { break }
+            node.parts.push(Part { label: label, value: self.value() })
+            if self.is_syntax(',') {
+                self.at += 2
+                continue
+            }
+            if self.is_syntax(' ') { self.at += 1 }
+            if !self.at_end_of_parts() { break }
+            self.at += 1
+            node.to = self.at
+            return node
+        }
+        self.broken = true
+        return node
+    }
+}
+
+// --- Comparing ---
+
+fn join(path: str, before: str, name: str, after: str) -> str {
+    var b = core.Builder.new()
+    b.push(path)
+    b.push(before)
+    b.push(name)
+    b.push(after)
+    return b.into_str()
+}
+
+// Circle for Shape.Circle.
+fn variant(name: str) -> str {
+    var from = name.len()
+    while from > 0 && name[from - 1] != '.' { from -= 1 }
+    return name[from..name.len()]
+}
+
+impl Differences {
+    fn add(inout self, sink path: str, sink got: Option<str>, sink want: Option<str>) {
+        if self.found.len() == MAX_DIFFERENCES {
+            self.more += 1
+            return
+        }
+        self.found.push(Difference { path: path, got: got, want: want })
+    }
+
+    fn compare(inout self, path: str, a: Node, b: Node, got: str, want: str) {
+        let x = got[a.from..a.to]
+        let y = want[b.from..b.to]
+        if a.kind != b.kind || a.name != b.name {
+            self.add(path, Option.Some(x), Option.Some(y))
+        } else if a.kind == 0 {
+            if x != y { self.add(path, Option.Some(x), Option.Some(y)) }
+        } else if a.kind == '[' {
+            self.compare_lists(path, a, b, got, want)
+        } else if a.kind == '{' && a.name == "" {
+            if a.has_canonical_keys() && b.has_canonical_keys() {
+                self.compare_maps(path, a, b, got, want)
+            } else if x != y {
+                self.add(path, Option.Some(x), Option.Some(y))
+            }
+        } else if a.parts.len() != b.parts.len() {
+            self.add(path, Option.Some(x), Option.Some(y))
+        } else {
+            for i in 0..a.parts.len() {
+                var name = a.parts[i].label
+                if a.kind == '(' { name = variant(a.name) }
+                self.compare(join(path, ".", name, ""), a.parts[i].value, b.parts[i].value, got, want)
+            }
+        }
+    }
+
+    // Compares elements with the same index. If one list is longer, the elements that it has more are where the lists begin
+    // to differ, as after an insert, or as close to there as the equal ends of both allow.
+    fn compare_lists(inout self, path: str, a: Node, b: Node, got: str, want: str) {
+        let n = a.parts.len()
+        let m = b.parts.len()
+        let short = core.min(n, m)
+        var end: usize = 0 // how many elements at the end to leave out
+        if n != m {
+            var start: usize = 0
+            while start < short && same(a.parts[start].value, b.parts[start].value, got, want) { start += 1 }
+            while end < short - start && same(a.parts[n - 1 - end].value, b.parts[m - 1 - end].value, got, want) {
+                end += 1
+            }
+        }
+        for i in 0..core.max(n, m) - end {
+            let at = join(path, "[", core.to_str(i), "]")
+            if i >= short - end {
+                if n > m {
+                    self.add(at, Option.Some(part_text(a, i, got)), Option.None)
+                } else {
+                    self.add(at, Option.None, Option.Some(part_text(b, i, want)))
+                }
+            } else {
+                self.compare(at, a.parts[i].value, b.parts[i].value, got, want)
+            }
+        }
+    }
+
+    // Compares the values of equal keys, in the order of got, and then lists the keys that only want has.
+    fn compare_maps(inout self, path: str, a: Node, b: Node, got: str, want: str) {
+        let in_got = by_label(a)
+        let in_want = by_label(b)
+        for i in 0..a.parts.len() {
+            let label = a.parts[i].label
+            let at = join(path, "[", label, "]")
+            match in_want.get(label) {
+                Option.Some(j) => self.compare(at, a.parts[i].value, b.parts[j].value, got, want)
+                Option.None => self.add(at, Option.Some(part_text(a, i, got)), Option.None)
+            }
+        }
+        for j in 0..b.parts.len() {
+            let label = b.parts[j].label
+            if !in_got.contains(label) {
+                self.add(join(path, "[", label, "]"), Option.None, Option.Some(part_text(b, j, want)))
+            }
+        }
+    }
+}
+
+fn by_label(node: Node) -> map.Map<str, usize> {
+    var m = map.Map<str, usize>.new()
+    for i in 0..node.parts.len() { m.insert(node.parts[i].label, i) }
+    return m
+}
+
+fn part_text(node: Node, i: usize, text: str) -> str {
+    return text[node.parts[i].value.from..node.parts[i].value.to]
+}
+
+impl Node {
+    fn has_canonical_keys(self) -> bool {
+        return self.canonical_keys || self.parts.is_empty()
+    }
+}
+
+// Compares parsed parts when aligning list ends. The same text can contain
+// different parts, and equal maps can print their entries in different orders.
+fn same(a: Node, b: Node, got: str, want: str) -> bool {
+    if a.kind != b.kind || a.name != b.name || a.parts.len() != b.parts.len() { return false }
+    if a.kind == 0 { return got[a.from..a.to] == want[b.from..b.to] }
+    if a.kind == '{' && a.name == "" {
+        if !a.has_canonical_keys() || !b.has_canonical_keys() { return false }
+        let in_want = by_label(b)
+        for part in a.parts {
+            match in_want.get(part.label) {
+                Option.Some(j) => { if !same(part.value, b.parts[j].value, got, want) { return false } }
+                Option.None => { return false }
+            }
+        }
+        return true
+    }
+    for i in 0..a.parts.len() {
+        if a.parts[i].label != b.parts[i].label || !same(a.parts[i].value, b.parts[i].value, got, want) {
+            return false
+        }
+    }
+    return true
+}
