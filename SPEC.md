@@ -456,8 +456,9 @@ copy_file(to: b, from: a, true)       // error: argument 1 to "copy_file" is for
 - A name says what an argument is for, and the compiler checks it. It changes nothing else: arguments stay in the order of
   the parameters, and every parameter still needs one.
 - A mode goes after the name: `advance(buf: inout b, by: 4)`.
-- The names are those in the signature that the call uses. A call through a trait bound uses the trait's, and a call on a
-  value of a known type those of the impl.
+- An impl gives the parameters of a method the names that its trait does, so a name means the same in a call through a
+  trait bound as in one on a value of a known type. It may write `_` for a parameter that it ignores, which then has no name
+  in calls on that type.
 - Only declared functions and methods have names to write. A callable or a C function pointer (§3.5, §7.2) has none, because
   its type does not mention any, and neither do an enum's payload and what is built in, such as `panic`, `wrapping_add` and
   the methods of `Ptr<T>`.

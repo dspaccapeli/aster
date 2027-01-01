@@ -93,7 +93,7 @@ func TestArgumentNameErrors(t *testing.T) {
 enum E { A(i32) }
 trait Put { fn put(self, item: i32) }
 struct Q { n: i32 }
-impl Put for Q { fn put(self, thing: i32) {} }
+impl Put for Q { fn put(self, _: i32) {} }
 fn copy(to: i32, from: i32) {}
 fn same<T>(x: T, y: T) {}
 fn skip(_: i32) {}
@@ -106,8 +106,11 @@ fn change(inout n: i32) {}
 		{"swapped in a generic call", "fn f() { same(y: 1, x: 2) }", `argument 1 to "same" is for "x", not "y"`},
 		{"unknown", "fn f() { copy(1, src: 2) }", `"copy" has no parameter "src": argument 2 is for "from"`},
 		{"one too many", "fn f() { copy(to: 1, from: 2, more: 3) }", `expects 2 argument(s), got 3`},
-		{"self", "fn f(q: Q) { q.put(item: 1) }", `"put" has no parameter "item": argument 1 is for "thing"`},
-		{"the impl's, for a bound", "fn f<T: Put>(q: T) { q.put(thing: 1) }", `"put" has no parameter "thing": argument 1 is for "item"`},
+		{"a parameter that an impl ignores", "fn f(q: Q) { q.put(item: 1) }", noName + " `item:`"},
+		{"unknown for a bound", "fn f<T: Put>(q: T) { q.put(thing: 1) }", `"put" has no parameter "thing": argument 1 is for "item"`},
+		{"an impl with another name", "impl Put for E { fn put(self, thing: i32) {} }", "parameter 2 of \"put\" is called \"thing\", but \"item\" in trait Put: use the same name, or `_` to ignore it"},
+		{"an impl that swaps names", "trait Cp { fn cp(self, to: i32, from: i32) }\nimpl Cp for Q { fn cp(self, from: i32, to: i32) {} }", "parameter 2 of \"cp\" is called \"from\", but \"to\" in trait Cp"},
+		{"an impl of a built-in trait", "impl Eq for Q { fn eq(self, o: Q) -> bool { return true } }", "parameter 2 of \"eq\" is called \"o\", but \"other\" in trait Eq"},
 		{"mode first", "fn f() { var a = 1\n change(inout n: a) }", "the name of an argument goes before its mode: write `n: inout ...`"},
 		{"a mode is still needed", "fn f() { var a = 1\n change(n: a) }", `requires 'inout' at call site`},
 		{"a parameter that is ignored", "fn f() { skip(_: 1) }", noName + " `_:`"},
@@ -127,8 +130,12 @@ fn change(inout n: i32) {}
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error containing %q, got: %v", tc.want, err)
 			}
-			if n := strings.Count(err.Error(), "error:"); n != 1 {
-				t.Errorf("want one error, got:\n%v", err)
+			errors := 1
+			if tc.name == "an impl that swaps names" {
+				errors = 2
+			}
+			if n := strings.Count(err.Error(), "error:"); n != errors {
+				t.Errorf("want %d error(s), got:\n%v", errors, err)
 			}
 		})
 	}
