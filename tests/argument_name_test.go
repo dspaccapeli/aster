@@ -110,6 +110,7 @@ fn change(inout n: i32) {}
 		{"unknown for a bound", "fn f<T: Put>(q: T) { q.put(thing: 1) }", `"put" has no parameter "thing": argument 1 is for "item"`},
 		{"an impl with another name", "impl Put for E { fn put(self, thing: i32) {} }", "parameter 2 of \"put\" is called \"thing\", but \"item\" in trait Put: use the same name, or `_` to ignore it"},
 		{"an impl that swaps names", "trait Cp { fn cp(self, to: i32, from: i32) }\nimpl Cp for Q { fn cp(self, from: i32, to: i32) {} }", "parameter 2 of \"cp\" is called \"from\", but \"to\" in trait Cp"},
+		{"an impl that moves a name to an unnamed slot", "trait Cp { fn cp(self, to: i32, _: i32) }\nimpl Cp for Q { fn cp(self, _: i32, to: i32) {} }", "parameter 3 of \"cp\" is called \"to\", but \"_\" in trait Cp"},
 		{"an impl of a built-in trait", "impl Eq for Q { fn eq(self, o: Q) -> bool { return true } }", "parameter 2 of \"eq\" is called \"o\", but \"other\" in trait Eq"},
 		{"mode first", "fn f() { var a = 1\n change(inout n: a) }", "the name of an argument goes before its mode: write `n: inout ...`"},
 		{"a mode is still needed", "fn f() { var a = 1\n change(n: a) }", `requires 'inout' at call site`},

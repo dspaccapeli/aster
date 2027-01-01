@@ -1,6 +1,8 @@
 package semantic
 
 import (
+	"fmt"
+
 	"aster-lang/internal/ast"
 	"aster-lang/internal/diag"
 	"aster-lang/internal/types"
@@ -67,7 +69,7 @@ func (r *Resolver) param(eid ast.ExprID, off int) (Location, bool) {
 	var decl *ast.Decl
 	for i := range file.Decls {
 		d := &file.Decls[i]
-		if d.Kind == ast.DeclFn && Contains(d.Span, fn.Span.Start) && (decl == nil || d.Span.Start >= decl.Span.Start) {
+		if (d.Kind == ast.DeclFn || d.Kind == ast.DeclExternFn) && Contains(d.Span, fn.Span.Start) && (decl == nil || d.Span.Start >= decl.Span.Start) {
 			decl = d
 		}
 	}
@@ -79,4 +81,75 @@ func (r *Resolver) param(eid ast.ExprID, off int) (Location, bool) {
 		}
 	}
 	return Location{}, false
+}
+
+// RelatedTraitParams returns the other declarations that must be renamed along with a trait parameter.
+// Renames are package-scoped, so a parameter tied to a trait from outside the package cannot be renamed here.
+func (r *Resolver) RelatedTraitParams(decl diag.Span, name string) ([]diag.Span, error) {
+	if name == "_" {
+		return nil, nil
+	}
+	cf, fs := r.res.Checked, r.res.FileSet
+	index := func(sig *types.FnSig) int {
+		for i, p := range sig.Params {
+			if p.Name == name && Contains(p.Span, decl.Start) && IdentSpan(fs, p.Span, name) == decl {
+				return i
+			}
+		}
+		return -1
+	}
+	var method *types.FnSig
+	var trait *types.TraitInfo
+	var slot int
+	for id, sig := range cf.DeclSigs {
+		if sig.TraitName == "" || cf.File.Decls[id].Written {
+			continue
+		}
+		i := index(sig)
+		if i < 0 {
+			continue
+		}
+		trait = cf.Traits[sig.TraitName]
+		if trait == nil || sig.TraitPkg != cf.PkgPath || trait.PkgPath != cf.PkgPath {
+			return nil, fmt.Errorf("cannot rename a parameter required by trait %s from this package", sig.TraitName)
+		}
+		method, slot = trait.MethodByName(sig.Name), i
+		break
+	}
+	if method == nil {
+		for _, tr := range cf.TraitOrder {
+			if tr.PkgPath != cf.PkgPath {
+				continue
+			}
+			for _, m := range tr.Methods {
+				if i := index(m); i >= 0 {
+					trait, method, slot = tr, m, i
+					break
+				}
+			}
+			if method != nil {
+				break
+			}
+		}
+	}
+	if method == nil {
+		return nil, nil
+	}
+
+	var related []diag.Span
+	add := func(sig *types.FnSig) {
+		if slot < len(sig.Params) && sig.Params[slot].Name == name {
+			if sp := IdentSpan(fs, sig.Params[slot].Span, name); sp != decl {
+				related = append(related, sp)
+			}
+		}
+	}
+	add(method)
+	for id := range cf.File.Decls {
+		sig := cf.DeclSigs[ast.DeclID(id)]
+		if sig != nil && !cf.File.Decls[id].Written && sig.TraitName == trait.Name && sig.TraitPkg == trait.PkgPath && sig.Name == method.Name {
+			add(sig)
+		}
+	}
+	return related, nil
 }

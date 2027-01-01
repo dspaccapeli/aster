@@ -664,6 +664,13 @@ func TestArgumentNameNavigation(t *testing.T) {
 		"    let s = json.encode(v: 1)",
 		"    return size(w: w, h: s.len() as i32)",
 		"}",
+		`extern "C" fn abs(n: i32) -> i32`,
+		"unsafe fn absolute() -> i32 { return abs(n: 1) }",
+		"struct Box<T> { value: T }",
+		"impl<T> Put for Box<T> { fn put(self, item: i32) { if item == 0 { return } } }",
+		"struct Ignore { value: i32 }",
+		"impl Put for Ignore { fn put(self, _: i32) {} }",
+		"fn calls(b: Box<i32>) { b.put(item: 2) }",
 	}, "\n") + "\n"
 	c.sendNotification("textDocument/didOpen", DidOpenTextDocumentParams{
 		TextDocument: TextDocumentItem{URI: uri, LanguageID: "aster", Version: 1, Text: src},
@@ -700,6 +707,7 @@ func TestArgumentNameNavigation(t *testing.T) {
 		{"a name", at(6, 16), Position{Line: 2, Character: 8}},
 		{"the argument after it", at(6, 19), Position{Line: 3, Character: 19}},
 		{"a name from a trait", at(4, 10), Position{Line: 1, Character: 25}},
+		{"a name from an extern declaration", at(9, 41), Position{Line: 8, Character: 18}},
 	} {
 		var loc Location
 		request("textDocument/definition", tc.at, &loc)
@@ -720,5 +728,21 @@ func TestArgumentNameNavigation(t *testing.T) {
 	}
 	if want := []string{"2:8", "2:40", "6:16"}; !slices.Equal(got, want) {
 		t.Errorf("renaming a parameter: %v, want %v", got, want)
+	}
+	for _, line := range []int{1, 4, 11, 14} {
+		lines := strings.Split(src, "\n")
+		char := strings.Index(lines[line], "item")
+		var edit WorkspaceEdit
+		request("textDocument/rename", RenameParams{TextDocument: doc, Position: Position{Line: line, Character: char}, NewName: "element"}, &edit)
+		var got []string
+		for _, e := range edit.Changes[uri] {
+			got = append(got, fmt.Sprintf("%d:%d %s", e.Range.Start.Line, e.Range.Start.Character, e.NewText))
+		}
+		slices.Sort(got)
+		want := []string{"1:25 element", "11:38 element", "11:54 element", "14:30 element", "4:10 element"}
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("renaming a trait parameter from line %d: %v, want %v", line, got, want)
+		}
 	}
 }
