@@ -567,8 +567,7 @@ func runLSPCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return srv.ExitCode()
 }
 
-// runEnvCmd prints the version and the toolchain's paths, one NAME=value per line. Finding std may unpack the copy
-// embedded in the binary.
+// runEnvCmd prints the version and the toolchain's paths, one NAME=value per line.
 func runEnvCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 {
 		if args[0] == "-h" || args[0] == "--help" {

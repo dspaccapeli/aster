@@ -1,10 +1,9 @@
-// The files of some directories, held in memory: read from disk or from the program itself, named by a hash of their contents,
-// and stored under that name.
+// The files of some directories, held in memory: read from disk, named by a hash of their contents, and stored under that name.
 //
 //     let t = tree.read(checkout, ["std", "runtime"])?
 //     let dir = t.store(fs.join([cache, "toolchain"]))?
 //
-// The Go compiler does the same in internal/driver/embedded.go. Both have to leave out the same files and get the same hash, so
+// The Go compiler does the same in internal/driver/source_tree.go. Both have to leave out the same files and get the same hash, so
 // that they share the copies in the cache.
 
 import "std/core"

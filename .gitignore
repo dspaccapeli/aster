@@ -15,4 +15,3 @@ docs/slices/
 /examples/parallel_workers/app/app
 editors/tree-sitter/src/*
 !editors/tree-sitter/src/scanner.c
-/selfhost/embedded/files.c

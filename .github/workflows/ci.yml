@@ -30,7 +30,7 @@ jobs:
           fi
 
       - name: C runtime and std strict warnings (clang)
-        run: clang -std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime runtime/core.c std/*/*.c selfhost/embedded/embedded.c
+        run: clang -std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime runtime/core.c std/*/*.c
 
       - name: Tests and sanitizers (clang ASan/LSan, TSan, UBSan)
         env:
@@ -56,7 +56,7 @@ jobs:
           fi
 
       - name: C runtime and std strict warnings (gcc)
-        run: gcc -std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime runtime/core.c std/*/*.c selfhost/embedded/embedded.c
+        run: gcc -std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime runtime/core.c std/*/*.c
 
       - name: Sanitizers (gcc ASan/LSan, TSan, UBSan)
         env:
@@ -90,13 +90,13 @@ jobs:
         run: editors/tree-sitter/check.sh
 
   shellcheck:
-    name: Install script (POSIX sh)
+    name: Shell scripts (POSIX sh)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Shellcheck (POSIX sh)
-        run: shellcheck --shell=sh install.sh selfhost/build.sh
+        run: shellcheck --shell=sh install.sh scripts/archive.sh
 
   lint:
     name: Go lint & repo checks (govet, ineffassign, staticcheck, unparam, unused)

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -10,10 +9,8 @@ import (
 	"strings"
 
 	"aster-lang/internal/codegen"
+	"aster-lang/internal/driver"
 )
-
-//go:embed templates/*
-var initTemplates embed.FS
 
 func runInitCmd(args []string, stdout, stderr io.Writer) int {
 	dir := "."
@@ -56,6 +53,10 @@ func initProject(dir string) (err error) {
 			return err
 		}
 	}
+	templates, err := driver.TemplatesDir()
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(abs, 0755); err != nil {
 		return err
 	}
@@ -69,7 +70,7 @@ func initProject(dir string) (err error) {
 	}()
 	for _, file := range files {
 		template := strings.TrimPrefix(file, ".") + ".tmpl"
-		data, err := initTemplates.ReadFile("templates/" + template)
+		data, err := os.ReadFile(filepath.Join(templates, template))
 		if err != nil {
 			return err
 		}

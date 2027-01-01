@@ -43,7 +43,7 @@ if [ -n "${DEVELOPER_DIR:-}" ] && [ -d "$DEVELOPER_DIR/SDKs/MacOSX.sdk" ]; then
     cc_flags=(-isysroot "$DEVELOPER_DIR/SDKs/MacOSX.sdk" "${cc_flags[@]}")
 fi
 
-"$cc_bin" "${cc_flags[@]}" runtime/core.c std/*/*.c selfhost/embedded/embedded.c
+"$cc_bin" "${cc_flags[@]}" runtime/core.c std/*/*.c
 
 echo "==> Go file size cap (<900 LOC for non-test files under cmd/ and internal/)"
 max_lines=900

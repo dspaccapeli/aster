@@ -1299,12 +1299,13 @@ name = "myapp"
     a library has no version limits and no `headers`: its header goes beside the `.aster` files.
 - `std/*`, the runtime and locked dependencies are cached for the whole machine in `~/.cache/aster/` on Linux and
   `~/Library/Caches/aster/` on macOS (`$ASTER_CACHE_DIR` overrides it).
-- `$ASTER_HOME` is the toolchain's home. `install.sh` puts the binary in `$ASTER_HOME/bin` (default `~/.aster/bin`).
-- The compiler looks for `std/` and the runtime in `$ASTER_HOME`, the working directory and its parents, the source
-  file's directory and its parents, and beside its own binary or in the folder above it. Failing those, it uses the
-  copy embedded in its binary, unpacked into `<cache>/toolchain/<hash>/` on first use.
-  Aster restores this copy if it is missing or its contents have changed. A `std/` and runtime found on disk are copied
-  there too when something is compiled with them (§8.5).
+- `$ASTER_HOME` is the toolchain's home (default `~/.aster`). `install.sh` puts each version in `$ASTER_HOME/versions/<version>/`,
+  which holds `bin/aster`, `std/`, `runtime/` and the `templates/` of `aster init`. `$ASTER_HOME/bin/aster` is a symbolic link
+  to the version in use.
+- The compiler looks for `std/`, the runtime and the templates in `$ASTER_HOME`, the working directory and its parents, the
+  source file's directory and its parents, and beside its own binary or in the folder above it, once links are followed. So an
+  installed compiler finds those of its own version. They are copied to `<cache>/toolchain/<hash>/` when something is compiled
+  with them (§8.5), and copied again if that copy is missing or its contents have changed.
 
 ### 7.2 Calling C
 
@@ -1555,14 +1556,14 @@ contents. So gdb and lldb show the sources that were compiled, whatever has happ
 
 | Sources | Directory |
 | :--- | :--- |
-| `std/`, `runtime/` | `<cache>/toolchain/<hash>/`, for a checkout as for the copy embedded in the compiler |
+| `std/`, `runtime/` | `<cache>/toolchain/<hash>/` |
 | A locked dependency | `<cache>/src/<sha256>/`, with the SHA-256 in `aster.lock` |
 
 - **To work on `std/`** or to step through it, build with `--debug-std`. It compiles `std/`, dependencies and the runtime like
   the project's own packages: with `-O0 -g`, from where the files are, and into the project's own `.aster-cache`. Breakpoints
   in the checkout's files then work, and variables can be seen. Nothing is shared with other builds.
-- **On another machine**, or once the cache is cleared, say where the sources are now. A standalone compiler of the same
-  version unpacks the same `<hash>`, and `aster env` prints where. A checkout of that version will do as well:
+- **On another machine**, or once the cache is cleared, say where the sources are now: in an installed compiler of
+  the same version, where `aster env` prints them, or in a checkout of that version:
   ```sh
   (gdb)  set substitute-path <cache>/toolchain/<hash> /path/to/aster
   (lldb) settings set target.source-map <cache>/toolchain/<hash> /path/to/aster
