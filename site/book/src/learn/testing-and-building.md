@@ -96,7 +96,8 @@ Aster turns your program into C and has `clang` or `gcc` compile that, so one of
 | `aster build --timings` | shows where the time of a build goes |
 | `aster run --sanitizer=address` | finds mistakes with memory in `unsafe` code and in C |
 | `aster run --sanitizer=thread` | the same for threads |
-| `aster check --json` | prints [JSON](../reference/json.md) for editors and other programs. `build`, `test` and `query` can do that too |
+| `aster check --json` | prints [JSON](../reference/json.md) for editors and other programs. `build`, `test`, `list` and `query` can do that too |
+| `aster list` | shows the packages of a project, what they import, and what its [dependencies](dependencies.md#what-a-dependency-may-use) use |
 | `aster doc std/vec` | shows what a package offers. `aster doc std/vec.Vec.push` shows one function. It works for your packages and dependencies too |
 | `aster query references Vec.push` | shows where something is used. [More questions](../reference/json.md#aster-query): `symbol`, `exports` and `capabilities` |
 

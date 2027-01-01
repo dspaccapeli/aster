@@ -104,7 +104,7 @@ func Fetch(projectDir, globalCacheDir string) (*Lockfile, error) {
 			continue
 		}
 
-		srcStr := depSourceString(item.spec)
+		srcStr := item.spec.Source()
 		var locked LockedDep
 		var pkgDir string
 
@@ -219,7 +219,11 @@ func Vendor(projectDir, globalCacheDir string) (int, error) {
 	return len(names), nil
 }
 
-func depSourceString(spec DepSpec) string {
+// Source is where the dependency comes from, as aster.lock writes it. A directory, which that never has, is "path+<dir>".
+func (spec DepSpec) Source() string {
+	if spec.Path != "" {
+		return "path+" + spec.Path
+	}
 	if spec.Git != "" {
 		ref := spec.Tag
 		if ref == "" {

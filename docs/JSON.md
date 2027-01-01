@@ -1,12 +1,13 @@
 # JSON output
 
-`aster check`, `aster build`, `aster test` and `aster query` print their result for programs, such as editors, scripts and coding agents, when
-they get `--json`:
+`aster check`, `aster build`, `aster test`, `aster list` and `aster query` print their result for programs, such as editors, scripts
+and coding agents, when they get `--json`:
 
 ```sh
 aster check ./... --tests --json
 aster build app --json
 aster test ./... --json
+aster list --json
 aster query references std/vec.Vec.push --json
 ```
 
@@ -170,6 +171,88 @@ ten, and is left out if there are none.
 | `shrunk` | Whether these are the smallest values found. A test that does not end is not shrunk |
 | `flaky` | `true` if the test did not fail again with the same values, so there are none here. Left out otherwise |
 | `truncated` | `true` if there are more values than are listed. Left out otherwise |
+
+## `aster list`
+
+`aster list` shows what a project is made of: its packages, which of them are programs or have tests, what each imports, and what
+every dependency uses of what [`[allow]`](../SPEC.md) restricts. It needs no network and no build. Without a directory, a directory
+with `/...` or a file after it, it is about `./...`. A recursive listing includes nested manifests, even without source
+files, and follows directory symlinks. Symlink cycles are reported as errors.
+
+Only the syntax and the imports matter to it, so type errors do not. If an import cannot be found or a file has syntax errors, `ok`
+is `false` and `diagnostics` says why, but the rest is still listed. A dependency that uses more than `[allow]` lists is no error
+here, only in `aster check` and the other commands.
+
+| Field | Meaning |
+| :--- | :--- |
+| `version` | `1`. It goes up when a field changes its meaning or goes away, but not when one is added |
+| `projects` | Each `aster.pkg` that the packages belong to, sorted by directory. Packages without one are a project too |
+
+```json
+{
+  "name": "shop",
+  "dir": "/home/me/shop",
+  "complete": true,
+  "packages": [
+    {
+      "name": "app",
+      "dir": "/home/me/shop/app",
+      "program": true,
+      "tests": true,
+      "imports": ["@bob/csv", "std/io"],
+      "test_imports": ["std/test"]
+    }
+  ],
+  "dependencies": [
+    {
+      "name": "@bob/csv",
+      "source": "git+https://example.com/csv.git#v1.0.0",
+      "vendored": false,
+      "dir": "/home/me/.cache/aster/src/0f3a...",
+      "packages": [{ "name": "@bob/csv", "dir": "/home/me/.cache/aster/src/0f3a...", "imports": ["std/fs"] }],
+      "uses": [
+        {
+          "name": "std/fs",
+          "file": "/home/me/.cache/aster/src/0f3a.../csv.aster",
+          "start": { "line": 1, "column": 1 },
+          "end": { "line": 1, "column": 16 }
+        }
+      ],
+      "allowed": ["unsafe", "std/fs"],
+      "not_allowed": [],
+      "unused": ["unsafe"]
+    }
+  ]
+}
+```
+
+| Field of a project | Meaning |
+| :--- | :--- |
+| `name` | From its `aster.pkg`. Left out if that has none |
+| `dir` | Where its `aster.pkg` is. The names of its packages are paths from there |
+| `complete` | Whether all its packages were looked at, without errors. It is `false` if the command was only about some of them |
+| `packages` | Its packages that were asked about, and those that they import, sorted by name |
+| `dependencies` | The external packages that those import, directly or not, and those that `[deps]` or `[allow]` names, sorted by name |
+
+| Field of a package | Meaning |
+| :--- | :--- |
+| `name`, `dir` | Its path from the project's root, and its directory |
+| `file` | The file, if it is a program of its own beside others in the directory. Left out otherwise |
+| `program` | Whether it has a `main` |
+| `tests` | Whether it has `*_test.aster` files |
+| `imports` | The names of the packages that it imports itself, sorted. `std/core` is there only if the source imports it |
+| `test_imports` | What only its `*_test.aster` files import |
+
+| Field of a dependency | Meaning |
+| :--- | :--- |
+| `source` | `git+<url>#<tag>` or `url+<url>` as in `aster.lock`, or `path+<dir>`, where a relative directory starts at `dir` of the project. Left out if nothing says where it comes from |
+| `vendored` | Whether it is taken from `vendor/` |
+| `dir` | Where it is. Left out if nothing imports it |
+| `packages` | Those of its packages that the project imports, directly or not. Empty if nothing imports it |
+| `uses` | What these packages use of what `[allow]` restricts, each with the place of its first use. For `unsafe`, `reason` says what needs it |
+| `allowed` | What `[allow]` lists for it |
+| `not_allowed` | The names in `uses` that `[allow]` does not cover |
+| `unused` | What `[allow]` lists although the dependency does not use it, so the entry can go. Left out if `complete` is `false`, since a package that was not looked at may need it |
 
 ## `aster query`
 

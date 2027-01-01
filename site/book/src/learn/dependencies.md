@@ -51,6 +51,8 @@ Most packages only compute something. Those that do more need your permission, o
 
 You don't have to know this beforehand. If something is missing, the build stops, shows where the package uses it, and gives you the line to add. That goes for the packages that your dependencies use as well. If a package that formats dates suddenly needs a line, ask why.
 
+`aster list` shows what each dependency uses and where, and which entries under `[allow]` are not needed any more. Remove those, or a later version could use them without asking you.
+
 `[allow]` is about what a package does itself. One that may work with files can do so for another that may not, and one with `"unsafe"` or `"std/os"` can do anything that your program can. So give those to packages that you trust.
 
 ## Where to find packages

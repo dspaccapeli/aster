@@ -88,6 +88,9 @@ type DiscoverOptions struct {
 	Lockfile       *Lockfile
 	GlobalCacheDir string
 	IncludeTests   bool // include *_test.aster files in the entry package
+	// OnError reports a discovery error and lets discovery continue along other edges. A graph produced with errors
+	// is for inspection only. With a nil callback, discovery stops at the first error.
+	OnError func(error)
 	// Scanned keeps the imports of the files that were read, for the next call with the same map. It may be nil.
 	Scanned map[string][]ImportRef
 }
@@ -146,6 +149,13 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 	state := make(map[string]int) // 0=unvisited, 1=visiting, 2=visited
 	var stack []string
 	var order []*Package
+	report := func(err error) bool {
+		if opts.OnError == nil {
+			return false
+		}
+		opts.OnError(err)
+		return true
+	}
 
 	type resolved struct {
 		dir       string
@@ -422,11 +432,31 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 		restrictedBy[impPath] = coveredBy(manifest.Restricted, impPath)
 		impSet := make(map[string]bool)
 		var imports []string
+		var unresolved []string
+		checkImport := func(ref ImportRef) error {
+			imp := ref.Path
+			// One package has one path, or it would be compiled twice and [allow] would know only one of them.
+			if !fs.ValidPath(imp) {
+				return ref.errorf("invalid import path %q: it has an empty, \".\" or \"..\" part", imp)
+			}
+			target, err := resolveDir(imp)
+			if err != nil && state[imp] == 0 && imp != opts.EntryPkg {
+				return ref.errorf("%v", err)
+			}
+			// A path into the project can lead back to the dependency's own files, as part of the project then.
+			if res.depName != "" && target.depRoot == "" {
+				return ref.errorf("dependency %q cannot import %q from the project, only packages of std and \"@org/pkg\" ones", res.depName, imp)
+			}
+			return nil
+		}
 		for _, fpath := range files {
 			refs, scanned := opts.Scanned[fpath]
 			if !scanned {
 				src, err := os.ReadFile(fpath)
 				if err != nil {
+					if report(err) {
+						continue
+					}
 					return err
 				}
 				refs = ScanImports(fpath, src)
@@ -436,22 +466,18 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 			for _, ref := range refs {
 				imp := ref.Path
-				if !impSet[imp] {
-					// One package has one path, or it would be compiled twice, and [allow] would know it by one of them only.
-					if !fs.ValidPath(imp) {
-						return ref.errorf("invalid import path %q: it has an empty, \".\" or \"..\" part", imp)
-					}
-					target, err := resolveDir(imp)
-					if err != nil && state[imp] == 0 && imp != opts.EntryPkg {
-						return ref.errorf("%v", err)
-					}
-					// A path into the project can lead back to the dependency's own files, as part of the project then.
-					if res.depName != "" && target.depRoot == "" {
-						return ref.errorf("dependency %q cannot import %q from the project, only packages of std and \"@org/pkg\" ones", res.depName, imp)
-					}
-					impSet[imp] = true
-					imports = append(imports, imp)
+				if impSet[imp] {
+					continue
 				}
+				impSet[imp] = true
+				if err := checkImport(ref); err != nil {
+					if !report(err) {
+						return err
+					}
+					unresolved = append(unresolved, imp)
+					continue
+				}
+				imports = append(imports, imp)
 			}
 		}
 		implicit := false
@@ -485,6 +511,9 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 
 		for _, dep := range imports {
 			if err := visit(dep); err != nil {
+				if report(err) {
+					continue
+				}
 				return err
 			}
 			if !pkgs[dep].Immutable {
@@ -498,6 +527,10 @@ func DiscoverWithOptions(opts DiscoverOptions) ([]*Package, error) {
 			}
 		}
 
+		if len(unresolved) > 0 {
+			p.Imports = append(p.Imports, unresolved...)
+			sort.Strings(p.Imports)
+		}
 		stack = stack[:len(stack)-1]
 		state[impPath] = 2
 		order = append(order, p)

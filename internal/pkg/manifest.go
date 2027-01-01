@@ -93,6 +93,17 @@ func (m *Manifest) Allows(depName, use string) bool {
 	return m != nil && coveredBy(m.Allow[depName], use) != ""
 }
 
+// UnusedAllows returns the entries of [allow] for a dependency that cover nothing of what it uses: Unsafe and restricted imports.
+func (m *Manifest) UnusedAllows(depName string, uses []string) []string {
+	var unused []string
+	for _, entry := range m.Allow[depName] {
+		if !slices.ContainsFunc(uses, func(use string) bool { return coveredBy([]string{entry}, use) != "" }) {
+			unused = append(unused, entry)
+		}
+	}
+	return unused
+}
+
 // coveredBy returns the entry that is the package itself or one above it, or "" if there is none.
 func coveredBy(entries []string, impPath string) string {
 	for _, e := range entries {
