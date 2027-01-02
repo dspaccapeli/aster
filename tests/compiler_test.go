@@ -128,6 +128,8 @@ func (o options) command(t testing.TB, args ...string) *exec.Cmd {
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = o.Dir
+	// Go's test cache tracks explicit environment reads, including when CGO is disabled.
+	_ = os.Getenv("CC")
 	cmd.Env = append(os.Environ(), "ASTER_HOME="+home)
 	if o.CacheDir != "" {
 		cmd.Env = append(cmd.Env, "ASTER_CACHE_DIR="+o.CacheDir)
@@ -303,7 +305,21 @@ type message struct {
 // asterJSON runs the compiler with --json and reads its result into res.
 func asterJSON(t testing.TB, opts options, res any, args ...string) {
 	t.Helper()
-	out, _, _ := aster(t, opts, append(args, "--json")...)
+	out, stderr, runErr := aster(t, opts, append(args, "--json")...)
+	var status struct{ OK *bool }
+	if err := json.Unmarshal([]byte(out), &status); err != nil {
+		t.Fatalf("aster %s --json: %v in %q", strings.Join(args, " "), err, out)
+	}
+	if status.OK == nil {
+		t.Fatalf("aster %s --json: missing ok field in %q", strings.Join(args, " "), out)
+	}
+	exitCode := 0
+	if runErr != nil {
+		exitCode = 1
+	}
+	if *status.OK != (exitCode == 0) {
+		t.Fatalf("aster %s --json: exit %d disagrees with ok=%t, stderr %q", strings.Join(args, " "), exitCode, *status.OK, stderr)
+	}
 	if err := json.Unmarshal([]byte(out), res); err != nil {
 		t.Fatalf("aster %s --json: %v in %q", strings.Join(args, " "), err, out)
 	}

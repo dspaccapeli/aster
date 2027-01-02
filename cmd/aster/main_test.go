@@ -2,7 +2,12 @@ package main
 
 import (
 	"bytes"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -24,6 +29,81 @@ func TestCLIHelpAndVersion(t *testing.T) {
 		}
 		if !strings.Contains(out.String(), "aster") {
 			t.Fatalf("%s: expected version in stdout, got %q", flag, out.String())
+		}
+	}
+}
+
+// TestCLIHelpCoversAllSubcommands verifies that every user-facing subcommand dispatched in cmd/aster/main.go
+// (excluding internal hidden ones like "trace" and flag/help/version aliases) appears in `aster --help` output.
+func TestCLIHelpCoversAllSubcommands(t *testing.T) {
+	fset := token.NewFileSet()
+	const mainPath = "main.go"
+	f, err := parser.ParseFile(fset, mainPath, nil, 0)
+	if err != nil {
+		t.Fatalf("parse %s: %v", mainPath, err)
+	}
+
+	// Internal hidden commands and help/version aliases that are intentionally not listed as separate subcommands.
+	skip := map[string]bool{
+		"-h":        true,
+		"--help":    true,
+		"help":      true,
+		"-v":        true,
+		"--version": true,
+		"version":   true,
+		"trace":     true,
+	}
+
+	var subcommands []string
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "run" || fn.Body == nil {
+			continue
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			sw, ok := n.(*ast.SwitchStmt)
+			if !ok {
+				return true
+			}
+			ident, ok := sw.Tag.(*ast.Ident)
+			if !ok || ident.Name != "cmd" {
+				return true
+			}
+			for _, stmt := range sw.Body.List {
+				cc, ok := stmt.(*ast.CaseClause)
+				if !ok {
+					continue
+				}
+				for _, expr := range cc.List {
+					lit, ok := expr.(*ast.BasicLit)
+					if !ok || lit.Kind != token.STRING {
+						continue
+					}
+					val, err := strconv.Unquote(lit.Value)
+					if err != nil || skip[val] {
+						continue
+					}
+					subcommands = append(subcommands, val)
+				}
+			}
+			return false
+		})
+	}
+
+	if len(subcommands) == 0 {
+		t.Fatalf("found no subcommands in switch cmd in %s", mainPath)
+	}
+
+	var out, errBuf bytes.Buffer
+	if code := run([]string{"--help"}, &out, &errBuf); code != 0 {
+		t.Fatalf("aster --help: exit %d, stderr %q", code, errBuf.String())
+	}
+	help := out.String()
+
+	for _, sub := range subcommands {
+		re := regexp.MustCompile(`(?m)^\s+aster\s+` + regexp.QuoteMeta(sub) + `\b`)
+		if !re.MatchString(help) {
+			t.Errorf("subcommand %q in cmd/aster/main.go is missing from `aster --help` output:\n%s", sub, help)
 		}
 	}
 }
