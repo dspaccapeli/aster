@@ -64,7 +64,7 @@ func serve(t *testing.T, data []byte) string {
 	return srv.URL + "/x.tar.gz"
 }
 
-// The checksums are from before archives were unpacked with tar, so they show that an aster.lock from then still matches.
+// The checksums are from when Go's packages unpacked archives, so they show that an aster.lock from then still matches.
 func TestFetchArchiveEntries(t *testing.T) {
 	t.Parallel()
 	outside := t.TempDir()
@@ -158,8 +158,8 @@ func TestFetchArchiveFails(t *testing.T) {
 	for _, tc := range []struct{ name, url, want string }{
 		{"not found", srv.URL + "/missing", "404"},
 		{"cut short", srv.URL + "/cut-short", "download "},
-		{"half an archive", srv.URL + "/half", "unpack "},
-		{"not an archive", srv.URL + "/page", "unpack "},
+		{"half an archive", srv.URL + "/half", "decompress "},
+		{"not an archive", srv.URL + "/page", "not a .tar.gz"},
 		{"nobody listens", "http://127.0.0.1:1/x.tar.gz", "download "},
 		{"another scheme", "file://" + local, "must start with https://"},
 		{"an option", "--version", "must start with https://"},
@@ -176,14 +176,14 @@ func TestFetchArchiveFails(t *testing.T) {
 func TestFetchArchiveTools(t *testing.T) {
 	url := serve(t, makeTarGz(t, "x/", map[string]string{"x.aster": "pub fn x() {}\n"}))
 	programs := map[string]string{}
-	for _, name := range []string{"curl", "wget", "tar", "gzip"} {
+	for _, name := range []string{"curl", "wget", "gzip"} {
 		programs[name], _ = exec.LookPath(name)
 	}
 	for _, tc := range []struct{ tools, want string }{
-		{"curl tar gzip", ""},
-		{"wget tar gzip", ""},
-		{"tar gzip", "curl or GNU Wget"},
-		{"curl", "unpacked with tar, which was not found"},
+		{"curl gzip", ""},
+		{"wget gzip", ""},
+		{"gzip", "curl or GNU Wget"},
+		{"curl", "decompressed with gzip, which was not found"},
 	} {
 		t.Run(tc.tools, func(t *testing.T) {
 			bin := t.TempDir()
