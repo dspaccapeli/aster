@@ -12,8 +12,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  linux-clang:
-    name: Linux (clang sanitizers)
+  linux-go:
+    name: Linux (the compiler's own tests)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,18 +29,26 @@ jobs:
             sudo apt-get install -y clang
           fi
 
-      - name: C runtime and std strict warnings (clang)
-        run: clang -std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime runtime/core.c std/*/*.c
-
-      - name: Tests and sanitizers (clang ASan/LSan, TSan, UBSan)
+      - name: All tests but those in tests/
+        shell: bash # fails if any part of a pipe does
         env:
           CC: clang
           ASTER_TEST_SANITIZERS: "1"
-        run: go test -timeout 20m ./...
+        run: |
+          packages=$(go list ./... | grep -v '/tests$')
+          go test -timeout 20m $packages
 
-  linux-gcc:
-    name: Linux (gcc sanitizers)
+  # The tests of tests/ with each C compiler, in parts that run at the same time.
+  linux-tests:
+    name: Linux (${{ matrix.cc }} sanitizers, part ${{ matrix.part }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [clang, gcc]
+        part: [1, 2]
+    env:
+      CC: ${{ matrix.cc }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,28 +56,38 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Install gcc if needed
+      - name: Install the C compiler if needed
         run: |
-          if ! command -v gcc >/dev/null 2>&1; then
+          if ! command -v "$CC" >/dev/null 2>&1; then
             sudo apt-get update
-            sudo apt-get install -y gcc
+            sudo apt-get install -y "$CC"
           fi
 
-      - name: C runtime and std strict warnings (gcc)
-        run: gcc -std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime runtime/core.c std/*/*.c
+      - name: C runtime and std strict warnings
+        run: $CC -std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime runtime/core.c std/*/*.c
 
-      - name: Sanitizers (gcc ASan/LSan, TSan, UBSan)
+      - name: Tests and sanitizers (ASan/LSan, TSan, UBSan)
+        shell: bash # fails if any part of a pipe does
         env:
-          CC: gcc
           ASTER_TEST_SANITIZERS: "1"
-        run: go test -timeout 20m ./tests
+          PART: ${{ matrix.part }}
+          PARTS: 2
+        run: |
+          tests=$(go test -list . ./tests | grep '^Test' | awk -v part="$PART" -v parts="$PARTS" 'NR % parts == part % parts' | paste -sd '|')
+          go test -timeout 20m -run "^($tests)\$" ./tests
 
+  # The check that a merge requires. It always runs, since GitHub takes a required check that is skipped for passed.
   linux:
     name: Linux (clang + gcc sanitizers)
-    needs: [linux-clang, linux-gcc]
+    needs: [linux-go, linux-tests]
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - run: echo "Linux clang and gcc sanitizer jobs passed"
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ]; done
 
   tree-sitter:
     name: Tree-sitter grammar

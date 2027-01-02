@@ -200,6 +200,7 @@ func TestFetchArchiveTools(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			compiler(t) // is built here if no test has yet, which needs the whole PATH
 			t.Setenv("PATH", bin)
 			_, _, err := fetchURL(t, url)
 			if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
@@ -225,6 +226,7 @@ func TestFetchArchiveHTTP(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			compiler(t) // is built here if no test has yet, which needs the whole PATH
 			t.Setenv("PATH", bin)
 			testFetchArchiveHTTP(t, client)
 		})

@@ -64,6 +64,7 @@ fn main() -> i32 {
 
 func TestAllowUnsafe(t *testing.T) {
 	t.Parallel()
+	cache := t.TempDir() // for all cases, so that std is only compiled once
 	cases := []struct {
 		name     string
 		depFiles map[string]string
@@ -164,7 +165,7 @@ fn main() -> i32 { io.println(sub.val()); return 0 }
 			writeFile(t, filepath.Join(projDir, "aster.pkg"), manifestNoUnsafe)
 
 			opts := options{}
-			opts.CacheDir = t.TempDir()
+			opts.CacheDir = cache
 			opts.Output = filepath.Join(t.TempDir(), "bin")
 
 			// Must fail in both check and build when [allow] does not list it.
@@ -528,6 +529,7 @@ func notAllowed(t *testing.T, msgs []message) {
 // and the project that is built says who may import it.
 func TestAllowRestrictedPackages(t *testing.T) {
 	t.Parallel()
+	cache := t.TempDir() // for all cases, so that std is only compiled once
 	root := t.TempDir()
 	for name, text := range map[string]string{
 		// Like @aster/net, but it needs no C.
@@ -583,7 +585,7 @@ func TestAllowRestrictedPackages(t *testing.T) {
 				writeFile(t, filepath.Join(proj, "aster.pkg"), text+"[allow]\n"+allow)
 			}
 			opts := options{}
-			opts.CacheDir = t.TempDir()
+			opts.CacheDir = cache
 			opts.Output = filepath.Join(t.TempDir(), "bin")
 			if tc.needs != "" {
 				for _, allow := range []string{"", fmt.Sprintf("%q = [%s]\n", depName, tc.other)} {
