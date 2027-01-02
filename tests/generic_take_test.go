@@ -4,9 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // In generic code Ptr.take moves the value out of the slot (§3.6), into storage of its own: the slot can then be freed
@@ -315,21 +314,15 @@ fn main() -> i32 {
 // explicitly. Older compilers only warn, so the test makes the warning an error.
 func TestGenericTakeEmitsTypeCorrectC(t *testing.T) {
 	t.Parallel()
-	cfg := driver.ResolveCC("")
-	real, err := exec.LookPath(cfg.Compiler)
-	if err != nil {
+	real, flags := cCompiler(t)
+	if _, err := exec.LookPath(real); err != nil {
 		t.Skip("needs clang or gcc")
 	}
-	command := "exec '" + real + "' -Werror=incompatible-pointer-types"
-	if cfg.Sysroot != "" {
-		command += " -isysroot '" + cfg.Sysroot + "'"
-	}
+	command := "exec '" + strings.Join(append([]string{real}, flags...), "' '") + "' -Werror=incompatible-pointer-types"
 	cc := filepath.Join(t.TempDir(), filepath.Base(real)) // same name, so the driver passes it the same options
 	if err := os.WriteFile(cc, []byte("#!/bin/sh\n"+command+" \"$@\"\n"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	rt, _ := filepath.Abs("../runtime")
-	std, _ := filepath.Abs("../std")
 	for _, tc := range []struct {
 		name string
 		src  string
@@ -348,12 +341,9 @@ func TestGenericTakeEmitsTypeCorrectC(t *testing.T) {
 				t.Fatal(err)
 			}
 			out := filepath.Join(t.TempDir(), "app")
-			if _, err := driver.BuildProject(root, "app", driver.Options{
-				RuntimeDir: rt,
-				StdDir:     std,
-				CacheDir:   filepath.Join(t.TempDir(), "cache"),
-				Output:     out,
-				CC:         cc,
+			if err := buildProject(t, root, "app", options{
+				Output: out,
+				CC:     cc,
 			}); err != nil {
 				t.Fatalf("the emitted C converts pointers implicitly:\n%v", err)
 			}

@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func TestMissingReturnIsRejected(t *testing.T) {
@@ -67,7 +65,7 @@ fn g() -> i32 {
 			if !strings.Contains(src, "fn main") {
 				src += "\nfn main() -> i32 { return 0 }"
 			}
-			_, diagText, err := driver.CheckSource("neg.aster", []byte(src))
+			diagText, err := checkSource(t, "neg.aster", src)
 			if err == nil {
 				t.Fatalf("expected compile error containing %q, but it compiled", want)
 			}

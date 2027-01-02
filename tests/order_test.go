@@ -1,13 +1,10 @@
 package tests
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Operands and arguments that read a variable after an earlier one changed it (SPEC §4.5). Each line prints what left to
@@ -180,21 +177,12 @@ func TestReadAfterWriteInOneExpression(t *testing.T) {
 func TestReadAfterWriteIsOrderedInC(t *testing.T) {
 	t.Parallel()
 	root := writeProject(t, map[string]string{"app/main.aster": readAfterWriteProgram})
-	opts := packageOptions(t)
-	opts.CacheDir = filepath.Join(root, "cache")
+	opts := options{}
 	opts.Output = filepath.Join(root, "bin")
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
-	found, _ := filepath.Glob(filepath.Join(opts.CacheDir, "*", "app.c"))
-	if len(found) != 1 {
-		t.Fatalf("want one app.c in the cache, got %v", found)
-	}
-	src, err := os.ReadFile(found[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := string(src)
+	c := cachedFile(t, root, "app.c")
 
 	// The first group is a variable changed through a pointer. The closures here all change n.
 	change := regexp.MustCompile(`\w\(&\((v_\w+)\)\)|&_env\d+`)

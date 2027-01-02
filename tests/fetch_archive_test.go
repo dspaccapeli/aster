@@ -13,8 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/pkg"
 )
 
 func packArchive(t *testing.T, format tar.Format, entries []tar.Header, contents []string) []byte {
@@ -46,7 +44,7 @@ func fetchURL(t *testing.T, url string) (dir, sum string, err error) {
 	t.Helper()
 	proj, cache := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(proj, "aster.pkg"), fmt.Sprintf("[deps]\n\"@acme/x\" = { url = %q }\n", url))
-	lf, err := pkg.Fetch(proj, cache)
+	locked, err := fetch(t, proj, cache)
 	for _, pattern := range []string{".fetch-*", ".archive-*"} {
 		left, globErr := filepath.Glob(filepath.Join(cache, "src", pattern))
 		if globErr != nil || len(left) != 0 {
@@ -56,7 +54,7 @@ func fetchURL(t *testing.T, url string) (dir, sum string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	sum = lf.Packages["@acme/x"].SHA256
+	sum = locked["@acme/x"].SHA256
 	return filepath.Join(cache, "src", sum), sum, nil
 }
 

@@ -78,17 +78,6 @@ func mustPass(t *testing.T, src string) analysis {
 	return a
 }
 
-func mustFail(t *testing.T, src, want string) {
-	t.Helper()
-	a := analyze(t, src)
-	if a.errs == "" {
-		t.Fatalf("expected an error containing %q, but the program compiled", want)
-	}
-	if !strings.Contains(a.errs, want) {
-		t.Fatalf("expected an error containing %q, got:\n%s", want, a.errs)
-	}
-}
-
 // --- helpers for inspecting the drop plan ---
 
 func (a analysis) fn(t *testing.T, name string) (ast.DeclID, ast.Decl) {
@@ -324,16 +313,6 @@ fn t(o: Option<i32>) -> Option<i32> {
 
 // --- moves and control-flow merges ---
 
-func TestUseAfterMove(t *testing.T) {
-	mustFail(t, prelude+`
-fn t() -> i32 {
-    let r = mk(1)
-    take(sink r)
-    return r.id
-}
-`, "use of moved value")
-}
-
 func TestMoveInTerminatingBranchIsAllowed(t *testing.T) {
 	a := mustPass(t, prelude+`
 fn t(c: bool) {
@@ -365,151 +344,6 @@ fn t(c: bool) {
 	_, d := a.fn(t, "t")
 	if got := names(a.plan.BlockExits[d.Body]); got != "" {
 		t.Fatalf("drops = %q, want none (moved on every path)", got)
-	}
-}
-
-func TestMoveInElseOnlyIsConditional(t *testing.T) {
-	mustFail(t, prelude+`
-fn t(c: bool) {
-    let r = mk(1)
-    if c {
-    } else {
-        take(sink r)
-    }
-}
-`, "conditional move")
-}
-
-func TestMatchArmsMustAgreeOnMoves(t *testing.T) {
-	mustFail(t, prelude+`
-fn t(e: E) {
-    let r = mk(1)
-    match e {
-        E.A => { take(sink r) }
-        E.B => { }
-    }
-}
-`, "moved inconsistently across match arms")
-}
-
-func TestMatchArmsThatAllMoveAreAllowed(t *testing.T) {
-	mustPass(t, prelude+`
-fn t(e: E) {
-    let r = mk(1)
-    match e {
-        E.A => { take(sink r) }
-        E.B => { take(sink r) }
-    }
-}
-`)
-}
-
-func TestVariableDeclaredInsideLoopCanBeMoved(t *testing.T) {
-	mustPass(t, prelude+`
-fn t() {
-    var i = 0
-    while i < 3 {
-        let r = mk(i)
-        take(sink r)
-        i += 1
-    }
-}
-`)
-}
-
-func TestMoveOfOuterVariableInForLoop(t *testing.T) {
-	mustFail(t, prelude+`
-fn t() {
-    let r = mk(1)
-    for i in 0..3 {
-        take(sink r)
-    }
-}
-`, "defined outside loop")
-}
-
-func TestCannotMoveBorrowedParameter(t *testing.T) {
-	mustFail(t, prelude+`
-fn t(r: R) {
-    take(sink r)
-}
-`, "borrowed parameter")
-}
-
-func TestCannotMoveOutOfSliceIndex(t *testing.T) {
-	mustFail(t, prelude+`
-fn t(s: Slice<R>) {
-    let x = s[0]
-}
-`, "slice index")
-}
-
-func TestMoveIntoStructLiteralMovesTheSource(t *testing.T) {
-	mustFail(t, prelude+`
-struct W { r: R }
-fn t() -> i32 {
-    let r = mk(1)
-    let w = W { r: r }
-    return r.id
-}
-`, "use of moved value")
-}
-
-// --- call-site exclusivity ---
-
-func TestExclusivityAccepted(t *testing.T) {
-	cases := map[string]string{
-		"two lets of the same variable": `
-fn f(a: R, b: R) {}
-fn t() { let r = mk(1)  f(r, r) }`,
-		"disjoint fields": `
-struct P { x: i32, y: i32 }
-fn f(inout a: i32, inout b: i32) {}
-fn t() { var p = P { x: 1, y: 2 }  f(inout p.x, inout p.y) }`,
-		"inout and a different variable": `
-fn f(inout a: R, b: R) {}
-fn t() { var r = mk(1)  let s = mk(2)  f(inout r, s) }`,
-		"nested disjoint paths": `
-struct In { a: i32, b: i32 }
-struct Out { l: In, r: In }
-fn f(inout a: i32, inout b: i32) {}
-fn t() { var o = Out { l: In { a: 1, b: 2 }, r: In { a: 3, b: 4 } }  f(inout o.l.a, inout o.r.a) }`,
-		"sibling fields under one parent": `
-struct In { a: i32, b: i32 }
-struct Out { l: In }
-fn f(inout a: i32, inout b: i32) {}
-fn t() { var o = Out { l: In { a: 1, b: 2 } }  f(inout o.l.a, inout o.l.b) }`,
-	}
-	for name, src := range cases {
-		t.Run(name, func(t *testing.T) { mustPass(t, prelude+src) })
-	}
-}
-
-func TestExclusivityRejected(t *testing.T) {
-	cases := map[string]string{
-		"inout and let of the same variable": `
-fn f(inout a: R, b: R) {}
-fn t() { var r = mk(1)  f(inout r, r) }`,
-		"let first then inout": `
-fn f(a: R, inout b: R) {}
-fn t() { var r = mk(1)  f(r, inout r) }`,
-		"inout parent and inout child": `
-struct P { x: i32, y: i32 }
-fn f(inout a: P, inout b: i32) {}
-fn t() { var p = P { x: 1, y: 2 }  f(inout p, inout p.x) }`,
-		"nested same path": `
-struct In { a: i32, b: i32 }
-struct Out { l: In }
-fn f(inout a: i32, inout b: i32) {}
-fn t() { var o = Out { l: In { a: 1, b: 2 } }  f(inout o.l.a, inout o.l.a) }`,
-		"method receiver and argument": `
-impl R {
-    fn merge(inout self, other: R) {}
-}
-fn t() { var r = mk(1)  r.merge(r) }`,
-	}
-	for name, src := range cases {
-		t.Run(name, func(t *testing.T) { mustFail(t, prelude+src, "aliasing violation") })
 	}
 }
 
@@ -550,25 +384,6 @@ fn t(c: bool, e: E) {
 			if got := names(a.plan.BlockExits[d.Body]); got != "r" {
 				t.Errorf("drops at the end = %q, want r, which the path that goes on still owns", got)
 			}
-		})
-	}
-}
-
-func TestMoveBeforeLoopThatCanEndIsConditional(t *testing.T) {
-	for name, loop := range map[string]string{
-		"break":     `while true { if c { break } }`,
-		"condition": `while c {}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			mustFail(t, prelude+`
-fn t(c: bool) {
-    let r = mk(1)
-    if c {
-        take(sink r)
-        `+loop+`
-    }
-}
-`, "conditional move")
 		})
 	}
 }

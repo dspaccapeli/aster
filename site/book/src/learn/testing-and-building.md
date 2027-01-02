@@ -66,6 +66,7 @@ aster test ./... --filter=word    # only tests with "word" in their name
 aster test -v                     # with what the tests print
 aster test --timings              # show per-test and total durations
 aster test --timeout=5s           # stop a test after 5 seconds, not 30
+aster test --shrink-time=1m       # look longer for the smallest values that make a test.check fail
 ```
 
 ## Two kinds of builds

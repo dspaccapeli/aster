@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // What a package exports can use only its pub types and traits. Inside, private ones can be used anywhere.
@@ -68,7 +66,7 @@ func TestPrivateTypeExposed(t *testing.T) {
 			root := writeProject(t, map[string]string{
 				"app/main.aster": "struct Hidden { n: i32 }\nstruct Gen<T> { x: T }\ntrait Inner { fn go(self) -> i32 }\n" + tc.src + "\nfn main() {}\n",
 			})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error containing %q, got: %v", tc.want, err)
 			}

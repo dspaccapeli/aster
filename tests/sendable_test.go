@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // What may cross a thread is checked (D16, SPEC §6.3). Every program here that is rejected would otherwise let safe code
@@ -258,7 +256,7 @@ fn main() -> i32 { return 0 }`, `unknown attribute @fast on a type`},
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"neg.aster": tc.src})
-			err := driver.CheckFile(filepath.Join(root, "neg.aster"), packageOptions(t))
+			err := checkFile(t, filepath.Join(root, "neg.aster"), options{})
 			if err == nil {
 				t.Fatalf("expected compile error containing %q, but it compiled", tc.wantErr)
 			}
@@ -440,7 +438,7 @@ pub fn keep<T: Eq + Sendable>(sink v: T) -> i64 { return 6 }
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			files["app/main.aster"] = head + "    " + tc.body + "\n    return 0\n}\n"
-			err := driver.CheckProject(writeProject(t, files), "app", packageOptions(t))
+			err := checkProject(t, writeProject(t, files), "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("expected error containing %q, got: %v", tc.wantErr, err)
 			}

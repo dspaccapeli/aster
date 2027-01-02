@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func TestUnsafeRejections(t *testing.T) {
@@ -54,7 +52,7 @@ fn main() -> i32 { return 0 }`, `expected 'fn' or 'impl' after 'unsafe'`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, diagText, err := driver.CheckSource("neg.aster", []byte(tc.src))
+			diagText, err := checkSource(t, "neg.aster", tc.src)
 			if err == nil {
 				t.Fatalf("expected compile error containing %q, but it compiled", tc.wantErr)
 			}
@@ -107,7 +105,6 @@ fn main() -> i32 {
 func TestUnsafeFnAcrossPackages(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
 	_ = os.MkdirAll(filepath.Join(root, "lib"), 0755)
 	_ = os.MkdirAll(filepath.Join(root, "app"), 0755)
 	lib := `
@@ -122,14 +119,14 @@ pub fn safe_abs(x: i32) -> i32 {
 
 	bad := "import \"lib\"\nfn main() -> i32 { return lib.raw_abs(-1) }\n"
 	_ = os.WriteFile(filepath.Join(root, "app", "main.aster"), []byte(bad), 0644)
-	_, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rtDir, Output: out})
+	err := buildProject(t, root, "app", options{Output: out})
 	if err == nil || !strings.Contains(err.Error(), `call to unsafe function "raw_abs"`) {
 		t.Fatalf("expected the importer to be rejected, got %v", err)
 	}
 
 	good := "import \"lib\"\nfn main() -> i32 {\n    unsafe { return lib.raw_abs(-40) + lib.safe_abs(-2) }\n}\n"
 	_ = os.WriteFile(filepath.Join(root, "app", "main.aster"), []byte(good), 0644)
-	if _, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rtDir, Output: out}); err != nil {
+	if err := buildProject(t, root, "app", options{Output: out}); err != nil {
 		t.Fatalf("build failed:\n%v", err)
 	}
 	if code := runBin(t, out); code != 42 {

@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Every R prints its id when dropped and dot() prints a dot, so the output shows when each value goes. A call writes
@@ -163,7 +161,7 @@ func TestSinkArgumentRejections(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, text, err := driver.CheckSource("neg.aster", []byte(sinkArgPrelude+tc.src+"\nfn main() -> i32 { return 0 }\n"))
+			text, err := checkSource(t, "neg.aster", sinkArgPrelude+tc.src+"\nfn main() -> i32 { return 0 }\n")
 			if err == nil || !strings.Contains(text, tc.want) {
 				t.Fatalf("want an error containing %q, got:\n%s", tc.want, text)
 			}
@@ -273,6 +271,6 @@ func TestSinkArgumentParameterModeChange(t *testing.T) {
 // checkSinkArg checks src after the prelude and returns its errors.
 func checkSinkArg(t *testing.T, src string) string {
 	t.Helper()
-	_, text, _ := driver.CheckSource("neg.aster", []byte(sinkArgPrelude+src+"\nfn main() -> i32 { return 0 }\n"))
+	text, _ := checkSource(t, "neg.aster", sinkArgPrelude+src+"\nfn main() -> i32 { return 0 }\n")
 	return text
 }

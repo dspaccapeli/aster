@@ -1,14 +1,11 @@
 package tests
 
 import (
-	"os"
+	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
-	"aster-lang/internal/pkg"
 )
 
 // Structs and enums have Eq, Hash, Clone and core.Display by themselves when all that they hold does.
@@ -413,7 +410,7 @@ fn f(sink p: P) -> i32 { take(sink p) return p.x }`, `use of moved value`},
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": tc.src + "\nfn main() -> i32 { return 0 }\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v\nwant an error with %q", err, tc.want)
 			}
@@ -530,7 +527,7 @@ fn f(sink r: lib.Rec) -> i32 { take(sink r) return r.n }`, `use of moved value`}
 				"lib/lib.aster":  structuralLib,
 				"app/main.aster": "import \"lib\"\n" + tc.src + "\nfn main() -> i32 { return 0 }\n",
 			})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v\nwant an error with %q", err, tc.want)
 			}
@@ -546,21 +543,32 @@ func TestInterfaceOfStructuralTraits(t *testing.T) {
 		"lib/lib.aster":  structuralLib,
 		"app/main.aster": "import \"lib\"\nfn main() -> i32 { return lib.Session.new(0).n }\n",
 	})
-	opts := packageOptions(t)
-	opts.CacheDir = t.TempDir()
+	opts := options{}
 	opts.Output = filepath.Join(root, "bin")
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
-	found, err := filepath.Glob(filepath.Join(opts.CacheDir, "*", "lib.iface"))
-	if err != nil || len(found) != 1 {
-		t.Fatalf("lib.iface: found %v (%v)", found, err)
+	var iface struct {
+		Structs []struct {
+			Name       string
+			HasDrop    bool `json:"has_drop"`
+			DropsParts bool `json:"drops_parts"`
+			Lacks      map[string]string
+		}
+		Impls []struct {
+			Trait, Target string
+			Synthesized   bool
+		}
+		Templates []struct {
+			Name     string
+			Lacks    map[string]string
+			Inferred []struct {
+				Trait  string
+				Bounds []string
+			}
+		}
 	}
-	data, err := os.ReadFile(found[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	iface, err := pkg.DecodeInterface(data)
+	err := json.Unmarshal([]byte(cachedFile(t, root, "lib.iface")), &iface)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -625,10 +633,7 @@ func TestInferredGenericImplsAreCompiledOnce(t *testing.T) {
 			box := "Box<" + arg + ">"
 			src += "fn f" + string(rune('a'+i)) + "(x: " + box + ", y: " + box + ") -> bool { return x.clone() == y && x.hash() == y.hash() }\n"
 		}
-		out, diags, err := driver.CheckSource("app.aster", []byte(src+"fn main() -> i32 { return 0 }\n"))
-		if err != nil {
-			t.Fatalf("%s", diags)
-		}
+		out := generatedC(t, "app.aster", src+"fn main() -> i32 { return 0 }\n")
 		var bodies []string
 		for line := range strings.Lines(out) {
 			if strings.Contains(line, "_M_Box_") && strings.HasSuffix(line, ") {\n") {

@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // buildProjectAndRun writes appSrc as package `app`, builds it against the repo's std/ and
@@ -16,8 +14,6 @@ import (
 func buildProjectAndRun(t *testing.T, appSrc string) (int, string, string) {
 	t.Helper()
 	root := t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
-	stdDir, _ := filepath.Abs("../std")
 	appDir := filepath.Join(root, "app")
 	if err := os.MkdirAll(appDir, 0755); err != nil {
 		t.Fatal(err)
@@ -26,10 +22,8 @@ func buildProjectAndRun(t *testing.T, appSrc string) (int, string, string) {
 		t.Fatal(err)
 	}
 	outBin := filepath.Join(root, "app_bin")
-	if _, err := driver.BuildProject(root, "app", driver.Options{
-		RuntimeDir: rtDir,
-		StdDir:     stdDir,
-		Output:     outBin,
+	if err := buildProject(t, root, "app", options{
+		Output: outBin,
 	}); err != nil {
 		t.Fatalf("BuildProject failed:\n%v", err)
 	}

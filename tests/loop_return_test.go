@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // A path that returns goes to neither the head of a loop nor the code after it, so it may move a variable from outside the
@@ -120,7 +118,7 @@ func TestMovesThatALoopCannotMake(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			src := loopReturnPrelude + "fn main() -> i32 {\n var r = mk(1)\n " + tc.body + "\n return 0\n}\n"
 			root := writeProject(t, map[string]string{"neg.aster": src})
-			if err := driver.CheckFile(filepath.Join(root, "neg.aster"), packageOptions(t)); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if err := checkFile(t, filepath.Join(root, "neg.aster"), options{}); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error containing %q, got: %v", tc.want, err)
 			}
 		})

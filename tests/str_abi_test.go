@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // The C code of a package reads and makes text through runtime.h's functions.
@@ -105,9 +103,9 @@ fn main() -> i32 {
 	const want = "2\n0\na-b-1a-b-1\n0\ntrue\nfalse\na-b-3\nnothing\ntrue\n"
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		root := writeProject(t, files)
-		opts := packageOptions(t)
-		opts.Sanitizer, opts.CacheDir, opts.Output = san, filepath.Join(root, "cache"), filepath.Join(root, "bin")
-		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		opts := options{}
+		opts.Sanitizer, opts.Output = san, filepath.Join(root, "bin")
+		if err := buildProject(t, root, "app", opts); err != nil {
 			t.Fatalf("sanitizer %q: %v", san, err)
 		}
 		if code, out := runSanitized(t, opts.Output); code != 0 || out != want {

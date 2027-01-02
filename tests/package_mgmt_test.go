@@ -12,10 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/diag"
-	"aster-lang/internal/driver"
-	"aster-lang/internal/pkg"
 )
 
 func TestScopedImportsPathAndSubpackages(t *testing.T) {
@@ -50,13 +46,13 @@ fn main() -> i32 {
 }
 `)
 
-	opts := packageOptions(t)
-	opts.GlobalCacheDir = t.TempDir()
-	if err := driver.CheckProject(projDir, "app", opts); err != nil {
+	opts := options{}
+	opts.CacheDir = t.TempDir()
+	if err := checkProject(t, projDir, "app", opts); err != nil {
 		t.Fatalf("CheckProject failed: %v", err)
 	}
 	opts.Output = filepath.Join(t.TempDir(), "app")
-	rep, err := driver.BuildProject(projDir, "app", opts)
+	rep, err := buildWithReport(t, projDir, opts)
 	if err != nil {
 		t.Fatalf("BuildProject failed: %v", err)
 	}
@@ -167,25 +163,25 @@ fn main() -> i32 { io.println(sub.val()); return 0 }
 			manifestNoUnsafe := "name = \"app\"\n[deps]\n\"@acme/low\" = { path = \"../deps/low\" }\n"
 			writeFile(t, filepath.Join(projDir, "aster.pkg"), manifestNoUnsafe)
 
-			opts := packageOptions(t)
-			opts.GlobalCacheDir = t.TempDir()
+			opts := options{}
+			opts.CacheDir = t.TempDir()
 			opts.Output = filepath.Join(t.TempDir(), "bin")
 
 			// Must fail in both check and build when [allow] does not list it.
-			if err := driver.CheckProject(projDir, "app", opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			if err := checkProject(t, projDir, "app", opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("CheckProject: want error containing %q, got %v", tc.wantErr, err)
 			}
-			if _, err := driver.BuildProject(projDir, "app", opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+			if err := buildProject(t, projDir, "app", opts); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 				t.Fatalf("BuildProject: want error containing %q, got %v", tc.wantErr, err)
 			}
 
 			// Now allow "@acme/low" in root aster.pkg -> both check and build succeed.
 			manifestAllow := "name = \"app\"\n[deps]\n\"@acme/low\" = { path = \"../deps/low\" }\n[allow]\n\"@acme/low\" = [\"unsafe\"]\n"
 			writeFile(t, filepath.Join(projDir, "aster.pkg"), manifestAllow)
-			if err := driver.CheckProject(projDir, "app", opts); err != nil {
+			if err := checkProject(t, projDir, "app", opts); err != nil {
 				t.Fatalf("CheckProject with [allow] failed: %v", err)
 			}
-			rep, err := driver.BuildProject(projDir, "app", opts)
+			rep, err := buildWithReport(t, projDir, opts)
 			if err != nil {
 				t.Fatalf("BuildProject with [allow] failed: %v", err)
 			}
@@ -230,9 +226,9 @@ import "@acme/wrap"
 fn main() -> i32 { return wrap.call() }
 `)
 
-	opts := packageOptions(t)
-	opts.GlobalCacheDir = t.TempDir()
-	if err := driver.CheckProject(projDir, "app", opts); err == nil || !strings.Contains(err.Error(), "@acme/evil") {
+	opts := options{}
+	opts.CacheDir = t.TempDir()
+	if err := checkProject(t, projDir, "app", opts); err == nil || !strings.Contains(err.Error(), "@acme/evil") {
 		t.Fatalf("expected transitive unsafe rejection naming @acme/evil, got: %v", err)
 	}
 }
@@ -249,9 +245,9 @@ name = "offline"
 import "@acme/remote"
 fn main() -> i32 { return remote.val() }
 `)
-	opts := packageOptions(t)
-	opts.GlobalCacheDir = t.TempDir()
-	if err := driver.CheckProject(projDir, "app", opts); err == nil || !strings.Contains(err.Error(), `run "aster fetch"`) {
+	opts := options{}
+	opts.CacheDir = t.TempDir()
+	if err := checkProject(t, projDir, "app", opts); err == nil || !strings.Contains(err.Error(), `run "aster fetch"`) {
 		t.Fatalf("expected offline fetch prompt, got: %v", err)
 	}
 }
@@ -326,13 +322,13 @@ fn main() -> i32 {
 }
 `)
 
-	if _, err := pkg.Fetch(projA, globalCache); err != nil {
+	if _, err := fetch(t, projA, globalCache); err != nil {
 		t.Fatalf("Fetch projA: %v", err)
 	}
-	optsA := packageOptions(t)
-	optsA.GlobalCacheDir = globalCache
+	optsA := options{}
+	optsA.CacheDir = globalCache
 	optsA.Output = filepath.Join(t.TempDir(), "binA")
-	repA, err := driver.BuildProject(projA, "app", optsA)
+	repA, err := buildWithReport(t, projA, optsA)
 	if err != nil {
 		t.Fatalf("BuildProject projA: %v", err)
 	}
@@ -356,13 +352,13 @@ fn main() -> i32 {
     return 0
 }
 `)
-	if _, err := pkg.Fetch(projB, globalCache); err != nil {
+	if _, err := fetch(t, projB, globalCache); err != nil {
 		t.Fatalf("Fetch projB: %v", err)
 	}
-	optsB := packageOptions(t)
-	optsB.GlobalCacheDir = globalCache
+	optsB := options{}
+	optsB.CacheDir = globalCache
 	optsB.Output = filepath.Join(t.TempDir(), "binB")
-	repB, err := driver.BuildProject(projB, "app", optsB)
+	repB, err := buildWithReport(t, projB, optsB)
 	if err != nil {
 		t.Fatalf("BuildProject projB: %v", err)
 	}
@@ -381,25 +377,25 @@ name = "projC"
 import "@acme/unsafelib"
 fn main() -> i32 { return unsafelib.secret() }
 `)
-	if _, err := pkg.Fetch(projC, globalCache); err != nil {
+	if _, err := fetch(t, projC, globalCache); err != nil {
 		t.Fatalf("Fetch projC: %v", err)
 	}
-	optsC := packageOptions(t)
-	optsC.GlobalCacheDir = globalCache
+	optsC := options{}
+	optsC.CacheDir = globalCache
 	optsC.Output = filepath.Join(t.TempDir(), "binC")
-	if _, err := driver.BuildProject(projC, "app", optsC); err == nil || !strings.Contains(err.Error(), `"@acme/unsafelib" = ["unsafe"]`) {
+	if err := buildProject(t, projC, "app", optsC); err == nil || !strings.Contains(err.Error(), `"@acme/unsafelib" = ["unsafe"]`) {
 		t.Fatalf("expected cached unsafe dep to still be rejected, got: %v", err)
 	}
 
 	// Vendor projB, then build it against a brand-new empty global cache (100% offline/hermetic).
-	n, err := pkg.Vendor(projB, globalCache)
-	if err != nil || n != 1 {
-		t.Fatalf("Vendor projB: n=%d, err=%v", n, err)
+	vendored, _, err := aster(t, options{CacheDir: globalCache}, "vendor", projB)
+	if err != nil || !strings.HasPrefix(vendored, "vendored 1 package(s) ") {
+		t.Fatalf("Vendor projB: %q, err=%v", vendored, err)
 	}
-	optsVendor := packageOptions(t)
-	optsVendor.GlobalCacheDir = t.TempDir() // empty global cache!
+	optsVendor := options{}
+	optsVendor.CacheDir = t.TempDir() // empty global cache!
 	optsVendor.Output = filepath.Join(t.TempDir(), "binVendor")
-	repV, err := driver.BuildProject(projB, "app", optsVendor)
+	repV, err := buildWithReport(t, projB, optsVendor)
 	if err != nil {
 		t.Fatalf("BuildProject vendored projB: %v", err)
 	}
@@ -444,14 +440,14 @@ func TestLockPinsAllFetchedFiles(t *testing.T) {
 	runGit("commit", "-m", "one")
 	runGit("tag", "v1")
 	writeFile(t, filepath.Join(proj, "aster.pkg"), fmt.Sprintf("[deps]\n\"@acme/x\" = { git = %q, tag = \"v1\" }\n", repo))
-	lf, err := pkg.Fetch(proj, cache)
+	locked, err := fetch(t, proj, cache)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(cache, "src", lf.Packages["@acme/x"].SHA256, ".aster-cache")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(cache, "src", locked["@acme/x"].SHA256, ".aster-cache")); !os.IsNotExist(err) {
 		t.Fatalf("a directory that the lock file does not pin was fetched: %v", err)
 	}
-	if _, err := pkg.Vendor(proj, cache); err != nil {
+	if _, _, err := aster(t, options{CacheDir: cache}, "vendor", proj); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(proj, "vendor", "@acme", "x", "liby.a")); err != nil || string(got) != "one" {
@@ -461,7 +457,7 @@ func TestLockPinsAllFetchedFiles(t *testing.T) {
 	writeFile(t, lib, "two")
 	runGit("commit", "-am", "two")
 	runGit("tag", "-f", "v1")
-	if _, err := pkg.Fetch(proj, t.TempDir()); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+	if _, err := fetch(t, proj, t.TempDir()); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
 		t.Fatalf("want a checksum mismatch, got %v", err)
 	}
 }
@@ -495,17 +491,17 @@ fn main() -> i32 {
 `)
 
 	globalCache := t.TempDir()
-	lf, err := pkg.Fetch(projDir, globalCache)
+	locked, err := fetch(t, projDir, globalCache)
 	if err != nil {
 		t.Fatalf("Fetch git dep: %v", err)
 	}
-	if lf.Packages["@acme/greet"].Rev == "" || lf.Packages["@acme/greet"].SHA256 == "" {
-		t.Fatalf("unexpected lock entry: %+v", lf.Packages["@acme/greet"])
+	if locked["@acme/greet"].Rev == "" || locked["@acme/greet"].SHA256 == "" {
+		t.Fatalf("unexpected lock entry: %+v", locked["@acme/greet"])
 	}
-	opts := packageOptions(t)
-	opts.GlobalCacheDir = globalCache
+	opts := options{}
+	opts.CacheDir = globalCache
 	opts.Output = filepath.Join(t.TempDir(), "gitapp")
-	rep, err := driver.BuildProject(projDir, "app", opts)
+	rep, err := buildWithReport(t, projDir, opts)
 	if err != nil {
 		t.Fatalf("BuildProject gitapp: %v", err)
 	}
@@ -515,19 +511,17 @@ fn main() -> i32 {
 	}
 }
 
-// notAllowed returns the errors about [allow] in err, and fails if there are none or others.
-func notAllowed(t *testing.T, err error) []diag.Message {
+// notAllowed fails if there are no errors about [allow], or others.
+func notAllowed(t *testing.T, msgs []message) {
 	t.Helper()
-	msgs := diag.ErrorMessages(err)
 	if len(msgs) == 0 {
 		t.Fatal("want an error about [allow], got none")
 	}
 	for _, m := range msgs {
-		if m.Code != diag.CapabilityNotAllowed || m.Range == nil {
-			t.Fatalf("want only errors about [allow] that say where, got %v", err)
+		if m.Code != "capability-not-allowed" || m.File == "" {
+			t.Fatalf("want only errors about [allow] that say where, got %+v", m)
 		}
 	}
-	return msgs
 }
 
 // What a dependency uses of std and of other dependencies follows one rule: the package's own project says that it is restricted,
@@ -588,17 +582,16 @@ func TestAllowRestrictedPackages(t *testing.T) {
 				}
 				writeFile(t, filepath.Join(proj, "aster.pkg"), text+"[allow]\n"+allow)
 			}
-			opts := packageOptions(t)
-			opts.GlobalCacheDir = t.TempDir()
+			opts := options{}
+			opts.CacheDir = t.TempDir()
 			opts.Output = filepath.Join(t.TempDir(), "bin")
 			if tc.needs != "" {
 				for _, allow := range []string{"", fmt.Sprintf("%q = [%s]\n", depName, tc.other)} {
 					manifest(allow)
-					_, buildErr := driver.BuildProject(proj, "app", opts)
-					for _, err := range []error{driver.CheckProject(proj, "app", opts), buildErr} {
-						msgs := notAllowed(t, err)
-						if want := fmt.Sprintf("does not allow %q to use %q", depName, tc.needs); len(msgs) != 1 || !strings.Contains(msgs[0].Text, want) {
-							t.Fatalf("with %q: want one error that says %s, got %v", allow, want, err)
+					for _, msgs := range [][]message{buildMessages(t, proj, "app", opts), checkMessages(t, proj, "app", opts)} {
+						notAllowed(t, msgs)
+						if want := fmt.Sprintf("does not allow %q to use %q", depName, tc.needs); len(msgs) != 1 || !strings.Contains(msgs[0].Message, want) {
+							t.Fatalf("with %q: want one error that says %s, got %+v", allow, want, msgs)
 						}
 					}
 				}
@@ -606,10 +599,10 @@ func TestAllowRestrictedPackages(t *testing.T) {
 			} else {
 				manifest("")
 			}
-			if err := driver.CheckProject(proj, "app", opts); err != nil {
+			if err := checkProject(t, proj, "app", opts); err != nil {
 				t.Fatal(err)
 			}
-			rep, err := driver.BuildProject(proj, "app", opts)
+			rep, err := buildWithReport(t, proj, opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -619,8 +612,7 @@ func TestAllowRestrictedPackages(t *testing.T) {
 			// What the build left in the cache does not make up for a line that is gone.
 			if tc.needs != "" {
 				manifest("")
-				_, err := driver.BuildProject(proj, "app", opts)
-				notAllowed(t, err)
+				notAllowed(t, buildMessages(t, proj, "app", opts))
 			}
 		})
 	}
@@ -644,14 +636,14 @@ func TestAllowErrorGivesTheLines(t *testing.T) {
 		{"\"@acme/all\" = [\"std/os\"]\n", "change its line to this"},
 	} {
 		writeFile(t, filepath.Join(root, "aster.pkg"), deps+tc.allow)
-		opts := packageOptions(t)
-		opts.CacheDir = t.TempDir()
-		msgs := notAllowed(t, driver.CheckProject(root, "app", opts))
+		opts := options{}
+		msgs := checkMessages(t, root, "app", opts)
+		notAllowed(t, msgs)
 		if len(msgs) != 2 {
 			t.Fatalf("want one error for each dependency, got %+v", msgs)
 		}
 		all := msgs[0]
-		if filepath.Base(all.File) != "b.aster" || all.Start != (diag.LineCol{Line: 4, Column: 12}) {
+		if filepath.Base(all.File) != "b.aster" || all.Start != (lineCol{Line: 4, Column: 12}) {
 			t.Errorf("the error is at %s:%v, want the unsafe block", all.File, all.Start)
 		}
 		if len(all.Labels) == 0 || filepath.Base(all.Labels[0].File) != "a.aster" || all.Labels[0].Start.Line != 1 {
@@ -669,7 +661,7 @@ func TestAllowErrorGivesTheLines(t *testing.T) {
 			t.Fatalf("got the lines\n%s, want\n%s", lines, want)
 		}
 		writeFile(t, filepath.Join(root, "aster.pkg"), deps+lines)
-		if err := driver.CheckProject(root, "app", opts); err != nil {
+		if err := checkProject(t, root, "app", opts); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -694,7 +686,7 @@ func TestAllowCannotBeAvoided(t *testing.T) {
 		writeFile(t, filepath.Join(root, "app", "fs", "fs.aster"), "pub fn exists(path: str) -> bool { return true }\n")
 		writeFile(t, filepath.Join(root, "vendor", "@acme", "evil", "evil.aster"), fmt.Sprintf("import %q\npub fn go() -> i32 { _ = fs.exists(\"x\")\n return 0 }\n", tc.imp))
 		writeFile(t, filepath.Join(root, "vendor", "@acme", "evil", "fs", "fs.aster"), "pub fn exists(path: str) -> bool { unsafe { return true } }\n")
-		if err := driver.CheckProject(root, "app", packageOptions(t)); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if err := checkProject(t, root, "app", options{}); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("import %q: want %q, got %v", tc.imp, tc.want, err)
 		}
 	}
@@ -716,7 +708,7 @@ func TestRestrictedNamesOwnPackages(t *testing.T) {
 		writeFile(t, filepath.Join(root, "lib", "aster.pkg"), fmt.Sprintf("restricted = [%q]\n", entry))
 		writeFile(t, filepath.Join(root, "lib", "lib.aster"), "pub fn f() -> i32 { return 0 }\n")
 		writeFile(t, filepath.Join(root, "lib", "sub", "sub.aster"), "pub fn f() -> i32 { return 0 }\n")
-		err := driver.CheckProject(root, "app", packageOptions(t))
+		err := checkProject(t, root, "app", options{})
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Errorf("restricted = [%q]: want error %q, got %v", entry, want, err)
 		}

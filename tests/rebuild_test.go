@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // A package is rebuilt when something changes that it can see through its imports, however it reaches it, and not when
@@ -226,12 +224,11 @@ pub fn get() -> i32 {
 					"b/b.aster":     "import \"a\"\n" + tc.b + "\n",
 					"app/app.aster": "import \"b\"\n" + tc.app + "\n",
 				})
-				opts := packageOptions(t)
+				opts := options{}
 				opts.Release = release
-				opts.CacheDir = filepath.Join(root, "cache")
 				opts.Output = filepath.Join(root, "bin")
-				build := func(want int) *driver.BuildReport {
-					rep, err := driver.BuildProject(root, "app", opts)
+				build := func(want int) *buildReport {
+					rep, err := buildWithReport(t, root, opts)
 					if err != nil {
 						t.Fatal(err)
 					}

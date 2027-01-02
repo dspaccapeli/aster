@@ -5,8 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // TestReproducibleOutput builds one program several times, each into an empty cache, and expects the same generated
@@ -43,10 +41,10 @@ func generatedFiles(t *testing.T, src, cache string, release bool) map[string]st
 	if err := os.RemoveAll(cache); err != nil {
 		t.Fatal(err)
 	}
-	opts := packageOptions(t)
-	opts.Release, opts.CacheDir, opts.GlobalCacheDir = release, cache, cache
+	opts := options{}
+	opts.Release, opts.CacheDir = release, cache
 	opts.Output = filepath.Join(t.TempDir(), "app")
-	if _, err := driver.BuildFile(src, opts); err != nil {
+	if err := buildFile(t, src, opts); err != nil {
 		t.Fatalf("BuildFile failed:\n%v", err)
 	}
 	files := make(map[string]string)

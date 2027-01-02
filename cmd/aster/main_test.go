@@ -109,10 +109,12 @@ func TestCLITestHelpAndFlags(t *testing.T) {
 		t.Fatalf("test --bogus: expected exit 2, got %d", code)
 	}
 
-	out.Reset()
-	errBuf.Reset()
-	if code := run([]string{"test", "--timeout=bad"}, &out, &errBuf); code != 2 {
-		t.Fatalf("test --timeout=bad: expected exit 2, got %d", code)
+	for _, flag := range []string{"--timeout=bad", "--shrink-time=bad", "--shrink-time"} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{"test", flag}, &out, &errBuf); code != 2 {
+			t.Fatalf("test %s: expected exit 2, got %d", flag, code)
+		}
 	}
 }
 

@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const eqOperatorProgram = `
@@ -225,7 +223,7 @@ fn f(sink b: Box) -> bool { return b == take(sink b) }` + main,
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": tc.src})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want error containing %q, got: %v", tc.want, err)
 			}
@@ -309,7 +307,7 @@ fn f(inout nums: Slice<i32>) { both(nums[0..2], inout nums[2..4]) }`,
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, text, err := driver.CheckSource("neg.aster", []byte(tc.src))
+			text, err := checkSource(t, "neg.aster", tc.src)
 			if err == nil || !strings.Contains(text, tc.want) {
 				t.Fatalf("want error containing %q, got:\n%s", tc.want, text)
 			}

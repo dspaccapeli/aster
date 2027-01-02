@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // An argument that a call gets as a copy is evaluated before the call starts, so it counts for exclusivity no more than any
@@ -139,7 +137,7 @@ fn with(inout a: i64, f: fn() -> i64) {}
 		t.Run(tc.name, func(t *testing.T) {
 			src := argumentCopyPrelude + fns + "fn main() -> i32 {\n " + tc.body + "\n return 0\n}\n"
 			root := writeProject(t, map[string]string{"neg.aster": src})
-			if err := driver.CheckFile(filepath.Join(root, "neg.aster"), packageOptions(t)); err == nil || !strings.Contains(err.Error(), aliasing) {
+			if err := checkFile(t, filepath.Join(root, "neg.aster"), options{}); err == nil || !strings.Contains(err.Error(), aliasing) {
 				t.Fatalf("want an error containing %q, got: %v", aliasing, err)
 			}
 		})

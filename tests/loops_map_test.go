@@ -4,8 +4,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Every R prints its id when it is dropped.
@@ -264,7 +262,7 @@ impl A { borrow [i: i32](self) -> i32 { let x = 1
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": loopProgram(tc.src) + tc.decls + "\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}

@@ -4,15 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
-
-func checkSource(t *testing.T, src string) (string, error) {
-	t.Helper()
-	_, diagText, err := driver.CheckSource("neg.aster", []byte(src))
-	return diagText, err
-}
 
 // ptrProgram builds growable vectors out of Ptr<T> alone: one for i32, one for a move-only type
 // with Drop (whose elements must each be dropped exactly once), and a generic swap that works on
@@ -274,7 +266,7 @@ fn main() -> i32 {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			diagText, err := checkSource(t, tc.src)
+			diagText, err := checkSource(t, "neg.aster", tc.src)
 			if err == nil {
 				t.Fatalf("expected compile error containing %q, but it compiled", tc.wantErr)
 			}
@@ -351,7 +343,7 @@ func TestOpaquePtrHasNoElements(t *testing.T) {
 		t.Run(op, func(t *testing.T) {
 			name, _, _ := strings.Cut(op, "(")
 			want := name + "() is not available on Ptr<unit>"
-			diagText, err := checkSource(t, "fn f(p: Ptr<unit>, v: unit) { unsafe { p."+op+" } }\nfn main() -> i32 { return 0 }")
+			diagText, err := checkSource(t, "neg.aster", "fn f(p: Ptr<unit>, v: unit) { unsafe { p."+op+" } }\nfn main() -> i32 { return 0 }")
 			if err == nil || !strings.Contains(diagText, want) {
 				t.Fatalf("expected error containing %q, got:\n%s", want, diagText)
 			}
@@ -367,7 +359,7 @@ func TestOpaquePtrHasNoElements(t *testing.T) {
 		{"erased outside unsafe", "let p = Ptr<i32>.null().as_raw()", "Ptr<i32>.as_raw() is unsafe"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			diagText, err := checkSource(t, "fn main() -> i32 {\n    "+tc.src+"\n    return 0\n}\n")
+			diagText, err := checkSource(t, "neg.aster", "fn main() -> i32 {\n    "+tc.src+"\n    return 0\n}\n")
 			if err == nil || !strings.Contains(diagText, tc.wantErr) {
 				t.Fatalf("expected error containing %q, got:\n%s", tc.wantErr, diagText)
 			}

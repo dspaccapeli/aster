@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // TestRuntimeParkerHookContract verifies the runtime.h extension ABI (ASTER_RUNTIME_ABI and
@@ -173,9 +171,9 @@ fn main() -> i32 {
 	})
 
 	for _, san := range append([]string{""}, sanitizerModes()...) {
-		bopts := testBuildOpts(t, san)
+		bopts := options{Sanitizer: san}
 		bopts.Output = filepath.Join(tmp, "app_"+san)
-		rep, err := driver.BuildProject(tmp, "app", bopts)
+		rep, err := buildWithReport(t, tmp, bopts)
 		if err != nil {
 			t.Fatalf("sanitizer %q: BuildProject failed: %v", san, err)
 		}

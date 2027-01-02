@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Slice 15: generic code compiled once. A type parameter brings its descriptor and one witness table per bound.
@@ -60,7 +58,7 @@ fn main() -> i32 { return 0 }`, `method "go" of T is in both A and B`},
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": tc.src + "\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -248,7 +246,7 @@ func TestGenericMethodCheckedWithoutUsers(t *testing.T) {
 	root := writeProject(t, map[string]string{"lib/l.aster": `pub struct C<T> { v: T }
 impl<T> C<T> { pub fn same(self) -> i32 { return self.v } }
 `})
-	err := driver.CheckProject(root, "lib", packageOptions(t))
+	err := checkProject(t, root, "lib", options{})
 	if err == nil || !strings.Contains(err.Error(), "l.aster:2:") {
 		t.Fatalf("got %v, want an error in l.aster line 2", err)
 	}
@@ -310,7 +308,7 @@ fn main() -> i32 { let c = C<f64> { v: 1.5 }
 				src += "\nfn main() -> i32 { return 0 }"
 			}
 			root := writeProject(t, map[string]string{"app/main.aster": src + "\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -485,9 +483,9 @@ fn main() -> i32 {
 `,
 	})
 	out := filepath.Join(root, "bin")
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = out
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	if code := runBin(t, out); code != 20 {
@@ -518,7 +516,7 @@ fn main() -> i32 { let p = P<f64> { v: 1.5 }
 				src += "\nfn main() -> i32 { return 0 }"
 			}
 			root := writeProject(t, map[string]string{"app/main.aster": src + "\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -596,7 +594,7 @@ fn main() -> i32 { return 0 }`, "payload expects i32, got bool"},
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": tc.src + "\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -612,7 +610,7 @@ fn main() -> i32 { let o: Option<i32> = Option.None
  return core.max(1, 2) }`,
 	} {
 		root := writeProject(t, map[string]string{"app/main.aster": src + "\n"})
-		if err := driver.CheckProject(root, "app", packageOptions(t)); err != nil {
+		if err := checkProject(t, root, "app", options{}); err != nil {
 			t.Fatal(err)
 		}
 	}

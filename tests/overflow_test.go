@@ -9,8 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 var intTypes = []struct {
@@ -164,10 +162,10 @@ fn say(x: i32) -> i32 { io.print(x)
 
 	root := writeProject(t, map[string]string{"app/main.aster": src.String()})
 	for _, release := range []bool{false, true} {
-		opts := packageOptions(t)
+		opts := options{}
 		opts.Release = release
-		opts.CacheDir, opts.Output = filepath.Join(root, "cache"), filepath.Join(root, "bin")
-		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		opts.Output = filepath.Join(root, "bin")
+		if err := buildProject(t, root, "app", opts); err != nil {
 			t.Fatal(err)
 		}
 		for i, tc := range cases {
@@ -195,7 +193,7 @@ func TestWrappingAndCheckedMistakes(t *testing.T) {
 		{"a.wrapping_div(1)", "wrapping_div"},
 		{"f.wrapping_add(1.0)", "wrapping_add"},
 	} {
-		_, text, err := driver.CheckSource("neg.aster", []byte("fn main() -> i32 {\n let a = 1\n let b: u8 = 1\n let f = 1.5\n let c = "+tc.stmt+"\n return 0\n}"))
+		text, err := checkSource(t, "neg.aster", "fn main() -> i32 {\n let a = 1\n let b: u8 = 1\n let f = 1.5\n let c = "+tc.stmt+"\n return 0\n}")
 		if err == nil || !strings.Contains(text, tc.want) {
 			t.Errorf("%s: want an error with %q, got:\n%s", tc.stmt, tc.want, text)
 		}

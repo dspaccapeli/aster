@@ -6,15 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func TestSlice07ReleaseModeLTO(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
-	stdDir, _ := filepath.Abs("../std")
 	appDir := filepath.Join(root, "app")
 	_ = os.MkdirAll(appDir, 0755)
 
@@ -40,12 +36,10 @@ fn main() -> i32 {
 	_ = os.WriteFile(filepath.Join(appDir, "main.aster"), []byte(appSrc), 0644)
 	outBin := filepath.Join(root, "release_bin")
 
-	if _, err := driver.BuildProject(root, "app", driver.Options{
-		RuntimeDir: rtDir,
-		StdDir:     stdDir,
-		Output:     outBin,
-		Release:    true,
-		LTO:        true,
+	if err := buildProject(t, root, "app", options{
+		Output:  outBin,
+		Release: true,
+		LTO:     true,
 	}); err != nil {
 		t.Fatalf("Release BuildProject failed:\n%v", err)
 	}
@@ -92,7 +86,7 @@ fn main() -> i32 {
 	cache := t.TempDir()
 	for _, lto := range []bool{false, true} {
 		t.Run(map[bool]string{false: "release", true: "release_lto"}[lto], func(t *testing.T) {
-			rep := fromCheckout(t, project, std, driver.Options{Release: true, LTO: lto, GlobalCacheDir: cache})
+			rep := fromCheckout(t, project, std, options{Release: true, LTO: lto, CacheDir: cache})
 			if strings.Contains(rep.Profile, "LTO") != lto {
 				t.Fatalf("unexpected profile %q", rep.Profile)
 			}
@@ -106,15 +100,13 @@ fn main() -> i32 {
 func TestSlice07LineDirectivesInPanic(t *testing.T) {
 	t.Parallel()
 	tmpDir := t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
 	srcPath := filepath.Join(tmpDir, "boom.aster")
 	src := "fn main() -> i32 {\n    let x = 1\n    let y = x + 1\n    panic(\"kaboom\")\n    return y\n}\n"
 	_ = os.WriteFile(srcPath, []byte(src), 0644)
 	binPath := filepath.Join(tmpDir, "boom")
 
-	if _, err := driver.BuildFile(srcPath, driver.Options{
-		RuntimeDir: rtDir,
-		Output:     binPath,
+	if err := buildFile(t, srcPath, options{
+		Output: binPath,
 	}); err != nil {
 		t.Fatalf("BuildFile failed:\n%v", err)
 	}
@@ -133,7 +125,7 @@ func TestSlice07LineDirectivesInPanic(t *testing.T) {
 func TestSlice07DiagnosticSnippets(t *testing.T) {
 	t.Parallel()
 	src := "fn main() -> i32 {\n    let x = 1\n    x = 2\n    return x\n}\n"
-	_, diagText, err := driver.CheckSource("sample.aster", []byte(src))
+	diagText, err := checkSource(t, "sample.aster", src)
 	if err == nil {
 		t.Fatalf("expected type error")
 	}

@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const coreErgonomicsProgram = `
@@ -204,11 +202,7 @@ func TestCoreErgonomicsRejections(t *testing.T) {
 			if err := os.WriteFile(p, []byte(tc.src), 0o644); err != nil {
 				t.Fatal(err)
 			}
-			stdDir, err := filepath.Abs(filepath.Join("..", "std"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			err = driver.CheckFile(p, driver.Options{StdDir: stdDir})
+			err := checkFile(t, p, options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("expected error containing %q, got: %v", tc.want, err)
 			}

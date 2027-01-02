@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func TestLocalConstBasicAndMatch(t *testing.T) {
@@ -200,10 +198,10 @@ fn main() -> i32 {
 				"lib/lib.aster":  libSrc,
 				"app/main.aster": appSrc,
 			})
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Release = release
 			opts.Output = filepath.Join(root, "bin")
-			rep, err := driver.BuildProject(root, "app", opts)
+			rep, err := buildWithReport(t, root, opts)
 			if err != nil {
 				t.Fatalf("build (%s) failed:\n%v", mode, err)
 			}
@@ -297,7 +295,7 @@ func TestLocalConstErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, text, err := driver.CheckSource("local_const_err.aster", []byte(tc.src))
+			text, err := checkSource(t, "local_const_err.aster", tc.src)
 			if err == nil || !strings.Contains(text, tc.want) {
 				t.Fatalf("want error containing %q, got err=%v:\n%s", tc.want, err, text)
 			}

@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Two packages may each export a type (or trait) with the same name. They are different types, and so
@@ -41,19 +39,18 @@ pub fn call(f: fn(Pt) -> i32) -> i32 { return f(Pt { p: 9, q: 2 }) }
 `
 
 // writePkgs writes one source file per package and returns a function that builds package app.
-func writePkgs(t *testing.T, pkgs map[string]string) (root string, build func() (int, *driver.BuildReport, error)) {
+func writePkgs(t *testing.T, pkgs map[string]string) (root string, build func() (int, *buildReport, error)) {
 	t.Helper()
 	root = t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
 	for name, src := range pkgs {
 		_ = os.MkdirAll(filepath.Join(root, name), 0755)
 		if err := os.WriteFile(filepath.Join(root, name, name+".aster"), []byte(src), 0644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return root, func() (int, *driver.BuildReport, error) {
+	return root, func() (int, *buildReport, error) {
 		out := filepath.Join(root, "bin")
-		rep, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rtDir, Output: out})
+		rep, err := buildWithReport(t, root, options{Output: out})
 		if err != nil {
 			return 0, nil, err
 		}

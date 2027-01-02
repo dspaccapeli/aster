@@ -3,8 +3,6 @@ package tests
 import (
 	"path/filepath"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // unit is a type like any other (SPEC §3.1), with one value, which a call that returns nothing gives. These programs
@@ -308,10 +306,10 @@ func TestUnitResults(t *testing.T) {
 		})
 		t.Run(p.name+"/release", func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": p.src})
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Release = true
 			opts.Output = filepath.Join(root, "bin")
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatal(err)
 			}
 			code, out := runSanitized(t, opts.Output)

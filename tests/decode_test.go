@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const decodeLib = `import "std/core"
@@ -162,9 +160,9 @@ func TestDecode(t *testing.T) {
 			t.Fatalf("%s: exit %d, output:\n%s", san, code, out)
 		}
 	}
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Release, opts.Output = true, root+"/bin"
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	if code, out := runSanitized(t, opts.Output); code != 0 || out != decodeWant {
@@ -189,7 +187,7 @@ func TestDecodeErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": "import \"std/core\"\nimport \"std/vec\"\n" + tc.src + "\nfn main() -> i32 { return 0 }\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error containing %q, got: %v", tc.want, err)
 			}
@@ -230,9 +228,9 @@ func runDecode(t *testing.T, app, want string) {
 	t.Helper()
 	root := writeProject(t, map[string]string{"lib/lib.aster": decodeLib, "app/main.aster": app})
 	for _, release := range []bool{false, true} {
-		opts := packageOptions(t)
+		opts := options{}
 		opts.Release, opts.Output = release, root+"/bin"
-		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		if err := buildProject(t, root, "app", opts); err != nil {
 			t.Fatalf("release %v: %v", release, err)
 		}
 		if code, out := runSanitized(t, opts.Output); code != 0 || out != want {

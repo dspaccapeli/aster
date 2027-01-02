@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func TestDivisionByZeroPanics(t *testing.T) {
@@ -32,7 +30,7 @@ func TestDivisionByZeroPanics(t *testing.T) {
 func TestLiteralZeroDivisorIsRejected(t *testing.T) {
 	t.Parallel()
 	for _, stmt := range []string{"let b = a / 0", "let b = a % 0", "a /= 0"} {
-		_, text, err := driver.CheckSource("neg.aster", []byte("fn main() -> i32 {\n var a = 1\n "+stmt+"\n return 0\n}"))
+		text, err := checkSource(t, "neg.aster", "fn main() -> i32 {\n var a = 1\n "+stmt+"\n return 0\n}")
 		if err == nil || !strings.Contains(text, "division by zero") {
 			t.Errorf("%s: want a division by zero error, got:\n%s", stmt, text)
 		}

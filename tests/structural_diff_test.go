@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // test.eq says which fields, elements and keys differ. Text that looks like the syntax around it is no part of that syntax.
@@ -120,8 +118,8 @@ fn count(from: i32, to: i32) -> vec.Vec<i32> {
 	}
 	src += "\n@test\nfn equal() { test.eq(Empty {}, Empty {}) test.eq(ages([\"a\", \"b\"], [1, 2]), ages([\"b\", \"a\"], [2, 1])) }\n"
 	for _, san := range append([]string{""}, sanitizerModes()...) {
-		results, _ := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, san)})
-		if r := results["equal"]; !r.Passed {
+		results, _ := failuresOf(t, src, testOptions{Build: options{Sanitizer: san}})
+		if r := results["equal"]; r.Status != "passed" {
 			t.Errorf("sanitizer %q: equal: %+v", san, r)
 		}
 		for _, tc := range cases {
@@ -137,10 +135,10 @@ fn count(from: i32, to: i32) -> vec.Vec<i32> {
 				t.Errorf("sanitizer %q: %s: got\n%s\nwant the lines\n%s", san, tc.name, out, want)
 			}
 		}
-		if a := results["many"].Assertion; a == nil || len(a.Differences) != 10 || a.MoreDifferences != 2 || a.Differences[9].Path != "[9]" || *a.Differences[9].Got != "9" || *a.Differences[9].Want != "10" {
+		if a := results["many"].Assertion; a == nil || len(a.Differences) != 10 || a.MoreDifferences != 2 || a.Differences[9].Path != "[9]" || *a.Differences[9].Actual != "9" || *a.Differences[9].Expected != "10" {
 			t.Errorf("sanitizer %q: many: %+v", san, a)
 		}
-		if a := results["lost"].Assertion; a == nil || a.Got != "[1, 3]" || a.Want != "[1, 2, 3]" || len(a.Differences) != 1 || a.Differences[0].Got != nil || *a.Differences[0].Want != "2" {
+		if a := results["lost"].Assertion; a == nil || a.Actual != "[1, 3]" || *a.Expected != "[1, 2, 3]" || len(a.Differences) != 1 || a.Differences[0].Actual != nil || *a.Differences[0].Expected != "2" {
 			t.Errorf("sanitizer %q: lost: %+v", san, a)
 		}
 	}

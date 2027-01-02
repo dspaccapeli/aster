@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const closureTryPrelude = `
@@ -86,7 +84,7 @@ func TestTryInClosureRejections(t *testing.T) {
 			if err := os.WriteFile(path, []byte(closureTryPrelude+"fn main() {\n    "+tc.body+"\n}\n"), 0644); err != nil {
 				t.Fatal(err)
 			}
-			_, err := driver.BuildFile(path, driver.Options{RuntimeDir: "../runtime", Output: filepath.Join(t.TempDir(), "app")})
+			err := buildFile(t, path, options{Output: filepath.Join(t.TempDir(), "app")})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v\nwant %q", err, tc.want)
 			}

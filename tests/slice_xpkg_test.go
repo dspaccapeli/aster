@@ -4,15 +4,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // A Slice<T> must be the same C type in every package that mentions it.
 func TestSliceAcrossPackages(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
 	_ = os.MkdirAll(filepath.Join(root, "lib"), 0755)
 	_ = os.MkdirAll(filepath.Join(root, "app"), 0755)
 	lib := `
@@ -48,7 +45,7 @@ fn main() -> i32 {
 	_ = os.WriteFile(filepath.Join(root, "lib", "lib.aster"), []byte(lib), 0644)
 	_ = os.WriteFile(filepath.Join(root, "app", "main.aster"), []byte(app), 0644)
 	out := filepath.Join(root, "bin")
-	if _, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rtDir, Output: out}); err != nil {
+	if err := buildProject(t, root, "app", options{Output: out}); err != nil {
 		t.Fatalf("build failed:\n%v", err)
 	}
 	if code := runBin(t, out); code != 8 {

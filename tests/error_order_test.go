@@ -1,4 +1,4 @@
-package borrow_test
+package tests
 
 import (
 	"regexp"
@@ -26,7 +26,7 @@ func TestConditionalMoveErrorsFollowMessageOrder(t *testing.T) {
 	variable := regexp.MustCompile(`conditional move: variable "(\w+)"`)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			src := prelude + `
+			src := ownershipPrelude + `
 fn take3(sink x: R, sink y: R, sink z: R) -> bool { return true }
 fn t(q: bool, n: i32) {
     var c = mk(1)
@@ -35,7 +35,7 @@ fn t(q: bool, n: i32) {
     ` + tc.body + `
 }
 `
-			_, first := checkBorrow(t, src)
+			first, _ := checkSource(t, "test.aster", src)
 			var names []string
 			for _, m := range variable.FindAllStringSubmatch(first, -1) {
 				names = append(names, m[1])
@@ -44,7 +44,7 @@ fn t(q: bool, n: i32) {
 				t.Fatalf("errors name %q, want \"a b c\":\n%s", got, first)
 			}
 			for range 30 {
-				if _, next := checkBorrow(t, src); next != first {
+				if next, _ := checkSource(t, "test.aster", src); next != first {
 					t.Fatalf("the same source gave different errors:\n%s\nand:\n%s", first, next)
 				}
 			}

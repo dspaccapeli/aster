@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // closuresProgram exercises the non-escaping closures of slice 08: capture by reference, inout and
@@ -252,7 +250,7 @@ fn main() -> i32 {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, diagText, err := driver.CheckSource("neg.aster", []byte(tc.src))
+			diagText, err := checkSource(t, "neg.aster", tc.src)
 			if err == nil {
 				t.Fatalf("expected compile error containing %q, but it compiled", tc.wantErr)
 			}
@@ -273,7 +271,7 @@ func TestClosureCapturesDisjointFromCallArguments(t *testing.T) {
     each([1, 2], [w] |x| { w += x })
     return v + w
 }`
-	if _, diagText, err := driver.CheckSource("ok.aster", []byte(src)); err != nil {
+	if diagText, err := checkSource(t, "ok.aster", src); err != nil {
 		t.Fatalf("unexpected error:\n%s", diagText)
 	}
 }
@@ -355,8 +353,7 @@ fn main() -> i32 {
 	}
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		bin := filepath.Join(t.TempDir(), "app")
-		rt, _ := filepath.Abs("../runtime")
-		if _, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rt, Output: bin, Sanitizer: san, CacheDir: filepath.Join(t.TempDir(), "cache")}); err != nil {
+		if err := buildProject(t, root, "app", options{Output: bin, Sanitizer: san}); err != nil {
 			t.Fatalf("build (sanitizer %q): %v", san, err)
 		}
 		if code, out := runSanitized(t, bin); code != 42 {
@@ -535,9 +532,9 @@ fn main() -> i32 {
 `,
 	})
 	out := filepath.Join(root, "bin")
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = out
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	if code := runBin(t, out); code != 21 {

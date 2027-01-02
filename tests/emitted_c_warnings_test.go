@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const emittedCWarningsLib = `import "std/core"
@@ -430,13 +428,12 @@ func TestEmittedCStrictWarnings(t *testing.T) {
 			cacheDir := t.TempDir()
 			outBin := filepath.Join(t.TempDir(), "app")
 
-			opts := packageOptions(t)
+			opts := options{}
 			opts.CacheDir = cacheDir
-			opts.GlobalCacheDir = cacheDir
 			opts.Output = outBin
 			opts.Release = tc.release
 
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatalf("BuildProject (%s) failed:\n%v", tc.name, err)
 			}
 			if out, err := exec.Command(outBin).CombinedOutput(); err != nil {
@@ -452,7 +449,7 @@ func TestEmittedCStrictWarnings(t *testing.T) {
 					incDirs = append(incDirs, dir)
 				}
 			}
-			addInc(opts.RuntimeDir)
+			addInc(filepath.Join(repository, "runtime"))
 
 			err := filepath.WalkDir(cacheDir, func(path string, d fs.DirEntry, err error) error {
 				if err != nil {
@@ -482,11 +479,9 @@ func TestEmittedCStrictWarnings(t *testing.T) {
 				t.Fatalf("expected at least 5 emitted .c files in %s, found %d: %v", cacheDir, len(cFiles), cFiles)
 			}
 
-			ccCfg := driver.ResolveCC("")
+			cc, flags := cCompiler(t)
 			baseArgs := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"}
-			if ccCfg.Sysroot != "" {
-				baseArgs = append(baseArgs, "-isysroot", ccCfg.Sysroot)
-			}
+			baseArgs = append(baseArgs, flags...)
 			for _, inc := range incDirs {
 				baseArgs = append(baseArgs, "-iquote", inc)
 			}
@@ -508,7 +503,7 @@ func TestEmittedCStrictWarnings(t *testing.T) {
 					defer func() { <-sem }()
 
 					args := append(append([]string(nil), baseArgs...), cf)
-					out, err := exec.Command(ccCfg.Compiler, args...).CombinedOutput()
+					out, err := exec.Command(cc, args...).CombinedOutput()
 					if err != nil {
 						mu.Lock()
 						failures = append(failures, failure{
@@ -525,13 +520,13 @@ func TestEmittedCStrictWarnings(t *testing.T) {
 				sort.Slice(failures, func(i, j int) bool { return failures[i].file < failures[j].file })
 				var sb strings.Builder
 				fmt.Fprintf(&sb, "%d/%d emitted C files failed strict warning check (%s %s):\n",
-					len(failures), len(cFiles), ccCfg.Compiler, strings.Join(baseArgs, " "))
+					len(failures), len(cFiles), cc, strings.Join(baseArgs, " "))
 				for _, f := range failures {
 					fmt.Fprintf(&sb, "\n--- %s ---\n%s\n", f.file, f.out)
 				}
 				t.Fatal(sb.String())
 			}
-			t.Logf("verified %d emitted .c files cleanly with %s %s", len(cFiles), ccCfg.Compiler, strings.Join(baseArgs, " "))
+			t.Logf("verified %d emitted .c files cleanly with %s %s", len(cFiles), cc, strings.Join(baseArgs, " "))
 		})
 	}
 }

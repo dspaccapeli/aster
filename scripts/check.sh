@@ -70,6 +70,13 @@ if [ -n "$phase_tests" ]; then
     fail=1
 fi
 
+internal_imports="$(grep -n '"aster-lang/' tests/*.go || true)"
+if [ -n "$internal_imports" ]; then
+    echo "error: tests/ must run the aster program, not import its packages:" >&2
+    echo "$internal_imports" >&2
+    fail=1
+fi
+
 if [ "$fail" -ne 0 ]; then
     exit 1
 fi

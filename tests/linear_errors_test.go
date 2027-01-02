@@ -1,11 +1,11 @@
-package borrow_test
+package tests
 
 import (
 	"strings"
 	"testing"
 )
 
-const linearPrelude = `
+const linearErrorsPrelude = `
 @linear
 struct Tx { id: i32 }
 
@@ -141,7 +141,7 @@ fn f(sink p: P) -> i32 { let P { x, s: _ } = sink p
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			mustPass(t, linearPrelude+tc.src)
+			mustPass(t, linearErrorsPrelude+tc.src)
 		})
 	}
 }
@@ -290,7 +290,7 @@ fn f(sink p: P) { let P { x: _ } = sink p }`, []string{"unsafe"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			errs := analyze(t, linearPrelude+tc.src).errs
+			errs, _ := checkSource(t, "test.aster", linearErrorsPrelude+tc.src)
 			if n := strings.Count(errs, " error: "); n != len(tc.want) {
 				t.Errorf("%d errors, want %d", n, len(tc.want))
 			}

@@ -25,7 +25,7 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "  aster build  [file.aster|pkg-dir] [-o <output>] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
 	fmt.Fprintln(w, "  aster run    [file.aster|pkg-dir] [--release [--lto] | --debug-std] [--timings] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [-- args...]")
 	fmt.Fprintln(w, "  aster check  [file.aster|pkg-dir|./...] [--tests] [--json]")
-	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timings] [--timeout=30s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
+	fmt.Fprintln(w, "  aster test   [dir|file|./...] [--filter=<substr>] [-v] [--timings] [--timeout=30s] [--shrink-time=5s] [--release [--lto] | --debug-std] [--cc=clang|gcc] [--sanitizer=address|thread|undefined] [--json]")
 	fmt.Fprintln(w, "  aster list   [file.aster|pkg-dir|./...] [--json]")
 	fmt.Fprintln(w, "  aster query  symbol|references|exports|capabilities <name> [file.aster|pkg-dir|./...] [--json]")
 	fmt.Fprintln(w, "  aster doc    <pkg|pkg.Symbol>")
@@ -53,6 +53,8 @@ func usage(w io.Writer) {
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "  --json         print the result on stdout as one JSON object: diagnostics with files, lines and columns,")
 	fmt.Fprintln(w, "                 for test what happened in each test, and for list and query the answer.")
+	fmt.Fprintln(w, "  --shrink-time  with test: how long to look for smaller values that make a test.check fail, by default 5s, or 30s")
+	fmt.Fprintln(w, "                 with a sanitizer.")
 	fmt.Fprintln(w, "  --tests        with check: check the *_test.aster files of the packages too.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Build profiles (build, run and test):")
@@ -390,6 +392,18 @@ func runBinary(bin string, args []string, stderr io.Writer) int {
 	return 0
 }
 
+// durationFlag reads the flag `name` at args[*i] into d, if it is that one.
+func durationFlag(args []string, i *int, name string, d *time.Duration) (ok bool, err error) {
+	value, ok, err := flagValue(args, i, name)
+	if !ok || err != nil {
+		return ok, err
+	}
+	if *d, err = time.ParseDuration(value); err != nil || *d <= 0 {
+		return true, fmt.Errorf("invalid %s %q", name, value)
+	}
+	return true, nil
+}
+
 func parseTestArgs(args []string) (target string, topts driver.TestOptions, asJSON bool, err error) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -419,14 +433,14 @@ func parseTestArgs(args []string) (target string, topts driver.TestOptions, asJS
 			topts.Filter = filter
 			continue
 		}
-		if timeout, ok, err := flagValue(args, &i, "--timeout"); err != nil {
+		if ok, err := durationFlag(args, &i, "--timeout", &topts.Timeout); err != nil {
 			return "", topts, asJSON, err
 		} else if ok {
-			d, err := time.ParseDuration(timeout)
-			if err != nil || d <= 0 {
-				return "", topts, asJSON, fmt.Errorf("invalid --timeout %q", timeout)
-			}
-			topts.Timeout = d
+			continue
+		}
+		if ok, err := durationFlag(args, &i, "--shrink-time", &topts.Shrink); err != nil {
+			return "", topts, asJSON, err
+		} else if ok {
 			continue
 		}
 		if strings.HasPrefix(arg, "-") {

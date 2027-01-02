@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // An interface lists the packages that it mentions, and a release build's mentions more of them than a dev build's. Which
@@ -111,10 +109,10 @@ func TestMentionsDoNotChangeWhatNamesMean(t *testing.T) {
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				root := writeProject(t, tc.files)
-				opts := packageOptions(t)
+				opts := options{}
 				opts.Release = release
-				opts.CacheDir, opts.Output = filepath.Join(root, "cache"), filepath.Join(root, "bin")
-				_, err := driver.BuildProject(root, "app", opts)
+				opts.Output = filepath.Join(root, "bin")
+				err := buildProject(t, root, "app", opts)
 				if tc.err != "" {
 					if err == nil || !strings.Contains(err.Error(), tc.err) {
 						t.Fatalf("error %v, want %s", err, tc.err)

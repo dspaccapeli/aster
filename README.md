@@ -91,6 +91,7 @@ Requires Go (see [go.mod](go.mod)) and `clang` or `gcc` on macOS or Linux:
 go build -o aster ./cmd/aster
 go test ./...
 ASTER_TEST_SANITIZERS=1 go test ./tests   # ASan / TSan / UBSan
+ASTER_TEST_COMPILER=./aster go test -count=1 ./tests   # test this compiler, not one built from the checkout
 ```
 
 Inside a checkout, `./aster` uses the local `std/` and `runtime/` automatically.
