@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const argNamesLib = `
@@ -70,9 +68,9 @@ const argNamesWant = "90\n90\n7\n1\n5\n6\n8\nb\n3\n5\ntrue\ntrue\ntrue\n6\n"
 func TestArgumentNames(t *testing.T) {
 	t.Parallel()
 	root := writeProject(t, map[string]string{"lib/lib.aster": argNamesLib, "app/main.aster": argNamesApp})
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = root + "/bin"
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	if code, out := runSanitized(t, opts.Output); code != 0 || out != argNamesWant {
@@ -81,7 +79,7 @@ func TestArgumentNames(t *testing.T) {
 
 	// The names are part of the interface, so a build does not reuse what it made for the old ones.
 	writeFile(t, root+"/lib/lib.aster", strings.Replace(argNamesLib, "from: i32) { to = from }", "value: i32) { to = value }", 1))
-	_, err := driver.BuildProject(root, "app", opts)
+	err := buildProject(t, root, "app", opts)
 	if want := `"copy" has no parameter "from": argument 2 is for "value"`; err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("want an error containing %q, got: %v", want, err)
 	}
@@ -127,7 +125,7 @@ fn change(inout n: i32) {}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": decls + tc.src + "\nfn main() {}\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error containing %q, got: %v", tc.want, err)
 			}

@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // syncProgram exercises std/sync from several threads: a Mutex counter, a worker pool sharing one channel, a stream
@@ -154,9 +152,9 @@ fn main() -> i32 {
 }
 `})
 	bin := root + "/bin"
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = bin
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	code, out := runSanitized(t, bin)
@@ -222,7 +220,7 @@ func TestClosureReturnInferenceErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": pre + tc.src + "\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}

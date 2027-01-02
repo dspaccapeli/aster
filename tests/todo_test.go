@@ -1,15 +1,11 @@
 package tests
 
 import (
-	"bytes"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/diag"
-	"aster-lang/internal/driver"
 )
 
 // Every place where a todo() may stand, each reached by running the program with the case's number.
@@ -82,9 +78,9 @@ func TestTodoPanicsWhenReached(t *testing.T) {
 	t.Parallel()
 	bin := filepath.Join(t.TempDir(), "app")
 	root := writeProject(t, map[string]string{"app/main.aster": todoProgram})
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = bin
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ arg, before, msg string }{
@@ -144,14 +140,14 @@ func TestTodoRejectedInRelease(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			root := writeProject(t, map[string]string{"lib/lib.aster": tc.lib, "app/main.aster": app + tc.appTail})
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Output = filepath.Join(t.TempDir(), "app")
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatalf("a dev build must work: %v", err)
 			}
 			// The dev build is cached, which must not hide the todo.
 			opts.Release = true
-			_, err := driver.BuildProject(root, "app", opts)
+			err := buildProject(t, root, "app", opts)
 			if err == nil {
 				t.Fatal("the release build accepted a todo()")
 			}
@@ -187,15 +183,13 @@ fn main() {
     later()
 }
 `})
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(t.TempDir(), "app")
 	for _, build := range []string{"first", "cached"} {
-		var warnings bytes.Buffer
-		opts.Warn = func(m diag.Message) { warnings.WriteString(m.Rendered) }
-		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		_, got, err := aster(t, opts, opts.buildArgs(filepath.Join(root, "app"))...)
+		if err != nil {
 			t.Fatal(err)
 		}
-		got := warnings.String()
 		for want, n := range map[string]int{
 			"warning: ":                          4,
 			"a value of type T goes here":        2,
@@ -210,11 +204,9 @@ fn main() {
 	}
 
 	// A release build only has the errors.
-	var warnings bytes.Buffer
-	opts.Warn = func(m diag.Message) { warnings.WriteString(m.Rendered) }
 	opts.Release = true
-	if _, err := driver.BuildProject(root, "app", opts); err == nil || warnings.Len() > 0 {
-		t.Errorf("release build: error %v, warnings:\n%s", err, warnings.String())
+	if err := buildProject(t, root, "app", opts); err == nil || strings.Contains(err.Error(), "warning: ") {
+		t.Errorf("release build: want only errors, got %v", err)
 	}
 }
 
@@ -231,7 +223,7 @@ func TestTodoErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, msg, err := driver.CheckSource("main.aster", []byte(tc.src+"\n"))
+			msg, err := checkSource(t, "main.aster", tc.src+"\n")
 			if err == nil {
 				t.Fatal("no error")
 			}
@@ -255,10 +247,10 @@ fn main() {
     io.println(call(|s| s))
 }
 `})
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(t.TempDir(), "app")
 	opts.Release = true
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.Command(opts.Output).CombinedOutput(); err != nil || string(out) != "2\nlocal\n" {

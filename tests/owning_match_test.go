@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // A match owns what it matches when given a variable with `match sink x` or a value nothing else owns: each arm
@@ -162,7 +160,7 @@ fn main() -> i32 { return 0 }`, `cannot move out of borrowed parameter "o"`},
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": res + tc.src + "\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -190,9 +188,9 @@ fn main() -> i32 {
 `,
 	})
 	out := filepath.Join(root, "bin")
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = out
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	if code := runBin(t, out); code != 3 {

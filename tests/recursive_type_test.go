@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // A type that contains itself by value has no finite size. These used to overflow the compiler's stack, or
@@ -27,7 +25,7 @@ func TestTypesThatContainThemselvesAreRejected(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, text, err := driver.CheckSource("neg.aster", []byte(tc.src+"\nfn main() -> i32 { return 0 }"))
+			text, err := checkSource(t, "neg.aster", tc.src+"\nfn main() -> i32 { return 0 }")
 			if err == nil || !strings.Contains(text, tc.want) {
 				t.Fatalf("want an error containing %q, got:\n%s", tc.want, text)
 			}

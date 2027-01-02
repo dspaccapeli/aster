@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const constEnumLib = `enum Hidden { A, B(i32) }
@@ -208,7 +206,7 @@ func TestConstEnumErrors(t *testing.T) {
 		{"too large", "const A: Option<u8> = Option.Some(256)", "256 does not fit in u8"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, got, _ := driver.CheckSource("main.aster", []byte(tc.src+"\nfn main() {}\n"))
+			got, _ := checkSource(t, "main.aster", tc.src+"\nfn main() {}\n")
 			if !strings.Contains(got, tc.want) {
 				t.Errorf("got:\n%s\nwant: %s", got, tc.want)
 			}

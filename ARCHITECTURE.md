@@ -74,6 +74,7 @@ The compiler needs `std/`, `runtime/` and `templates/` on disk, and finds them b
 - **No mutable side-channel maps or `KindInvalid` sentinels**: Pass analysis results explicitly through `types.CheckedFile` and `borrow.DropPlan`. Do not stash ad-hoc mutable state in global maps, and use the canonical `types.Invalid` singleton rather than inventing synthetic invalid-kind sentinels.
 - **Strict C11 runtime and stdlib**: `runtime/core.c` and all `std/*/*.c` files must compile cleanly under `-std=c11 -Wall -Wextra -Werror -fsyntax-only -Iruntime` with both `clang` and `gcc`.
 - **File size discipline**: Every non-test `.go` file under `cmd/` and `internal/` must stay under 900 lines. Split large files along cohesive boundaries (e.g., `ownership.go` / `ownership_expr.go`).
+- **Tests of the language run the `aster` program**: Tests in `tests/` know the compiler only by its command line, so that they can test any compiler: the one that `ASTER_TEST_COMPILER` names, or else one built from the checkout. They import no package of `internal/`. A test that gives a program and expects output or an error belongs there; tests of single functions stay next to the function.
 - **Feature-named tests**: Tests in `tests/` and package directories must be named after the feature or invariant they verify. Phase-named test files (`slice[0-9]_test.go`, `hardening_*_test.go`) are prohibited.
 - **No committed build caches**: `.aster-cache/` directories must never be tracked in git.
 
@@ -85,7 +86,7 @@ Run the parity check script before pushing:
 ./scripts/check.sh
 ```
 
-`scripts/check.sh` runs `gofmt`, `go vet`, `golangci-lint` (when installed on `PATH`), strict C11 syntax checks on `runtime/core.c` and `std/*/*.c`, the 900-line non-test Go file cap, and repo hygiene checks (no tracked `.aster-cache/` paths and no phase-named test files). CI runs the same script in the `lint` job alongside `golangci-lint`.
+`scripts/check.sh` runs `gofmt`, `go vet`, `golangci-lint` (when installed on `PATH`), strict C11 syntax checks on `runtime/core.c` and `std/*/*.c`, the 900-line non-test Go file cap, and repo hygiene checks (no tracked `.aster-cache/` paths, no phase-named test files, and no imports of `internal/` in `tests/`). CI runs the same script in the `lint` job alongside `golangci-lint`.
 
 ### Opt-in Pre-commit Hook
 

@@ -16,9 +16,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"aster-lang/internal/driver"
-	"aster-lang/internal/pkg"
 )
 
 // checkout copies std/ and runtime/ to a new directory, as a checkout of the compiler has them, and writes files there.
@@ -50,23 +47,23 @@ func readFile(t *testing.T, path string) string {
 }
 
 // fromCheckout builds app of project with the std and runtime of a checkout, or with those of this repository if it is "".
-func fromCheckout(t *testing.T, project, checkout string, opts driver.Options) *driver.BuildReport {
+func fromCheckout(t *testing.T, project, checkout string, opts options) *buildReport {
 	t.Helper()
 	if checkout != "" {
-		opts.StdDir, opts.RuntimeDir = filepath.Join(checkout, "std"), filepath.Join(checkout, "runtime")
+		opts.Home = checkout
 	}
 	opts.Output = filepath.Join(project, "program")
-	rep, err := driver.BuildProject(project, "app", opts)
+	rep, err := buildWithReport(t, project, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return rep
 }
 
-func wantUpToDate(t *testing.T, what string, rep *driver.BuildReport) {
+func wantUpToDate(t *testing.T, what string, rep *buildReport) {
 	t.Helper()
-	if len(rep.Recompiled) > 0 || rep.CJobs > 0 || rep.Linked {
-		t.Errorf("%s: compiled %v in %d runs of the C compiler, linked: %v; want nothing to do", what, rep.Recompiled, rep.CJobs, rep.Linked)
+	if len(rep.Recompiled) > 0 || rep.RanCC || rep.Linked {
+		t.Errorf("%s: compiled %v, ran the C compiler: %v, linked: %v; want nothing to do", what, rep.Recompiled, rep.RanCC, rep.Linked)
 	}
 }
 
@@ -131,7 +128,7 @@ func panicProject(t *testing.T, cache string) string {
 		"aster.pkg":      fmt.Sprintf("[allow]\n\"@acme/lib\" = [\"unsafe\"]\n[deps]\n\"@acme/lib\" = { url = \"%s/lib.tar.gz\" }\n", srv.URL),
 		"app/main.aster": panicProgram,
 	})
-	if _, err := pkg.Fetch(project, cache); err != nil {
+	if _, err := fetch(t, project, cache); err != nil {
 		t.Fatal(err)
 	}
 	return project
@@ -163,7 +160,7 @@ func TestSharedCodeAcrossCheckouts(t *testing.T) {
 				}
 			}
 			coreLine := lineOf(t, coreC, `"Builder is too large"`)
-			opts := driver.Options{GlobalCacheDir: cache, Release: release}
+			opts := options{CacheDir: cache, Release: release}
 
 			rep := fromCheckout(t, project, first, opts)
 			wantPanics(rep.OutputBin, coreLine)
@@ -204,7 +201,7 @@ func TestDebugInfoLeadsToSources(t *testing.T) {
 	cache := t.TempDir()
 	project := panicProject(t, cache)
 	root := checkout(t, nil)
-	rep := fromCheckout(t, project, root, driver.Options{GlobalCacheDir: cache})
+	rep := fromCheckout(t, project, root, options{CacheDir: cache})
 	if err := os.RemoveAll(root); err != nil {
 		t.Fatal(err)
 	}
@@ -323,8 +320,8 @@ pub fn value() -> i32 { unsafe { return probe_tens() * 10 + aster_probe_ones() }
 	project := writeProject(t, map[string]string{
 		"app/main.aster": "import \"std/io\"\nimport \"std/probe\"\nfn main() -> i32 { io.println(probe.value())\n return 0 }\n",
 	})
-	opts := driver.Options{GlobalCacheDir: t.TempDir()}
-	wantOutput := func(rep *driver.BuildReport, want string) {
+	opts := options{CacheDir: t.TempDir()}
+	wantOutput := func(rep *buildReport, want string) {
 		t.Helper()
 		if out, err := exec.Command(rep.OutputBin).CombinedOutput(); err != nil || string(out) != want+"\n" {
 			t.Fatalf("got %q, %v, want %q", out, err, want)
@@ -369,9 +366,8 @@ func TestErrorsInSharedSources(t *testing.T) {
 		root := checkout(t, map[string]string{"std/probe/probe.aster": "pub fn value() -> i32 { return 0 }\n"})
 		writeFile(t, filepath.Join(root, filepath.FromSlash(tc.file)), tc.text)
 		tc.want = root + tc.want
-		_, err := driver.BuildProject(project, "app", driver.Options{
-			StdDir: filepath.Join(root, "std"), RuntimeDir: filepath.Join(root, "runtime"),
-			GlobalCacheDir: t.TempDir(), Output: filepath.Join(project, "program"),
+		err := buildProject(t, project, "app", options{
+			Home: root, CacheDir: t.TempDir(), Output: filepath.Join(project, "program"),
 		})
 		if err == nil || !slices.ContainsFunc(strings.Split(err.Error(), "\n"), func(line string) bool { return strings.HasPrefix(line, tc.want) }) {
 			t.Errorf("want an error at %s, got %v", tc.want, err)
@@ -383,9 +379,9 @@ func TestErrorsInSharedSources(t *testing.T) {
 func TestSharedCodeIgnoresProjectHeaders(t *testing.T) {
 	t.Parallel()
 	project := writeProject(t, map[string]string{"app/main.aster": "fn main() -> i32 { return 0 }\n"})
-	opts := packageOptions(t)
-	opts.GlobalCacheDir, opts.Output = t.TempDir(), filepath.Join(project, "program")
-	if _, err := driver.BuildProject(project, "app", opts); err != nil {
+	opts := options{}
+	opts.CacheDir, opts.Output = t.TempDir(), filepath.Join(project, "program")
+	if err := buildProject(t, project, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	dirs, err := filepath.Glob(filepath.Join(project, ".aster-cache", "*", "include"))
@@ -394,14 +390,14 @@ func TestSharedCodeIgnoresProjectHeaders(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(dirs[0], "std_score.h"), "#error left by an old build\n")
 
-	opts.GlobalCacheDir = t.TempDir()
+	opts.CacheDir = t.TempDir()
 	writeFile(t, filepath.Join(project, "app/main.aster"), "fn main() -> i32 { return 1 }\n")
-	if _, err := driver.BuildProject(project, "app", opts); err == nil {
+	if err := buildProject(t, project, "app", opts); err == nil {
 		t.Fatal("the project's own package did not read the header, so this test shows nothing")
 	}
 	other := writeProject(t, map[string]string{"app/main.aster": "fn main() -> i32 { return 0 }\n"})
 	opts.Output = filepath.Join(other, "program")
-	rep, err := driver.BuildProject(other, "app", opts)
+	rep, err := buildWithReport(t, other, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,9 +432,9 @@ fn main() -> i32 {
     return calc.add(2147483647, 1)
 }
 `)
-	opts := packageOptions(t)
-	opts.GlobalCacheDir = cache
-	build := func(project string) *driver.BuildReport {
+	opts := options{}
+	opts.CacheDir = cache
+	build := func(project string) *buildReport {
 		t.Helper()
 		rep := fromCheckout(t, project, "", opts)
 		for arg, want := range map[string]string{
@@ -471,25 +467,22 @@ fn main() -> i32 {
 // A C compiler that cannot rename what __FILE__ says still builds everything. Only panics in C files have the path then.
 func TestLockedCodeWithOldCCompiler(t *testing.T) {
 	t.Parallel()
-	cc := driver.ResolveCC("")
+	cc, flags := cCompiler(t)
 	family := "clang"
-	if out, err := exec.Command(cc.Compiler, "--version").Output(); err != nil {
+	if out, err := exec.Command(cc, "--version").Output(); err != nil {
 		t.Fatal(err)
 	} else if !strings.Contains(string(out), "clang") {
 		family = "gcc"
 	}
 	old := filepath.Join(t.TempDir(), family)
-	command := "exec '" + cc.Compiler + "'"
-	if cc.Sysroot != "" {
-		command += " -isysroot '" + cc.Sysroot + "'"
-	}
+	command := "exec '" + strings.Join(append([]string{cc}, flags...), "' '") + "'"
 	script := "#!/bin/sh\ncase \"$*\" in *-fmacro-prefix-map*) echo 'unknown argument' >&2; exit 1;; esac\n" + command + " \"$@\"\n"
 	if err := os.WriteFile(old, []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	cache := t.TempDir()
-	opts := packageOptions(t)
-	opts.GlobalCacheDir, opts.CC = cache, old
+	opts := options{}
+	opts.CacheDir, opts.CC = cache, old
 	rep := fromCheckout(t, panicProject(t, cache), "", opts)
 	for arg, want := range map[string]string{
 		"std":            fmt.Sprintf("app/main.aster:%d: Vec.remove: index out of bounds\n  in std/vec/vec.aster:", lineOf(t, panicProgram, "v.remove(7)")),
@@ -519,11 +512,11 @@ func TestLockedCodeFindsHeadersFromWorkingDirectory(t *testing.T) {
 		"app/main.aster":             "import \"@acme/lib\"\nfn main() -> i32 { return lib.value() - 7 }\n",
 		"native/include/installed.h": "#define INSTALLED 7\n",
 	})
-	if _, err := pkg.Fetch(project, cache); err != nil {
+	if _, err := fetch(t, project, cache); err != nil {
 		t.Fatal(err)
 	}
-	opts := packageOptions(t)
-	opts.GlobalCacheDir = cache
+	opts := options{}
+	opts.CacheDir = cache
 	t.Chdir(project)
 	t.Setenv("CPATH", filepath.Join("native", "include"))
 	rep := fromCheckout(t, project, "", opts)
@@ -539,7 +532,7 @@ func TestDebugStd(t *testing.T) {
 	project := panicProject(t, cache)
 	root := checkout(t, nil)
 	fetched, _ := filepath.Glob(filepath.Join(cache, "*"))
-	opts := driver.Options{GlobalCacheDir: cache, DebugStd: true}
+	opts := options{CacheDir: cache, DebugStd: true}
 	rep := fromCheckout(t, project, root, opts)
 	files := debugFiles(t, rep.OutputBin)
 	for _, name := range []string{"std/vec/vec.aster", "std/core/core.c", "runtime/runtime.h", "runtime/core.c"} {
@@ -568,8 +561,8 @@ func TestDebugStd(t *testing.T) {
 	}
 
 	opts.DebugStd, opts.Release = true, true
-	opts.StdDir, opts.RuntimeDir = filepath.Join(root, "std"), filepath.Join(root, "runtime")
-	if _, err := driver.BuildProject(project, "app", opts); err == nil || !strings.Contains(err.Error(), "--debug-std") {
+	opts.Home = root
+	if err := buildProject(t, project, "app", opts); err == nil || !strings.Contains(err.Error(), "--debug-std") {
 		t.Errorf("want an error for a release build, got %v", err)
 	}
 }
@@ -587,7 +580,7 @@ func TestReleaseProgramNamesNoDirectories(t *testing.T) {
 	writeFile(t, filepath.Join(project, "app", "main.aster"),
 		strings.Replace(panicProgram, "    return 0\n", own, 1)+"extern \"C\" fn aster_app_fail()\n")
 	root := checkout(t, nil)
-	rep := fromCheckout(t, project, root, driver.Options{GlobalCacheDir: cache, Release: true})
+	rep := fromCheckout(t, project, root, options{CacheDir: cache, Release: true})
 	program := readFile(t, rep.OutputBin)
 	for what, dir := range map[string]string{"project": project, "cache": cache, "checkout": root} {
 		if strings.Contains(program, dir) {

@@ -1,30 +1,15 @@
-package types_test
+package tests
 
 import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/diag"
-	"aster-lang/internal/lexer"
-	"aster-lang/internal/parser"
-	"aster-lang/internal/types"
 )
-
-func checkTypes(src string) string {
-	fs := diag.NewFileSet()
-	f := fs.AddFile("test.aster", []byte(src))
-	diags := &diag.Bag{}
-	toks := lexer.Scan(f, diags)
-	file := parser.Parse(f.ID, toks, diags)
-	types.Check(file, diags)
-	return diags.Format(fs)
-}
 
 func TestUndefinedPrintFunctionHint(t *testing.T) {
 	for _, name := range []string{"println", "print", "eprintln", "eprint", "unknown"} {
 		t.Run(name, func(t *testing.T) {
-			got := checkTypes(fmt.Sprintf(`fn main() { %s("hi") }`, name))
+			got, _ := checkSource(t, "test.aster", fmt.Sprintf(`fn main() { %s("hi") }`, name))
 			if !strings.Contains(got, fmt.Sprintf("undefined function %q", name)) {
 				t.Fatalf("missing undefined function diagnostic:\n%s", got)
 			}
@@ -142,7 +127,7 @@ fn main() -> i32 {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			errMsg := checkTypes(tc.src)
+			errMsg, _ := checkSource(t, "test.aster", tc.src)
 			if !strings.Contains(errMsg, tc.want) {
 				t.Fatalf("got %q, want error containing %q", errMsg, tc.want)
 			}
@@ -182,7 +167,7 @@ fn main() -> i32 {
     }
 }
 `
-	if errMsg := checkTypes(src); errMsg != "" {
+	if errMsg, _ := checkSource(t, "test.aster", src); errMsg != "" {
 		t.Fatalf("unexpected error:\n%s", errMsg)
 	}
 }
@@ -195,16 +180,9 @@ fn main() -> i32 {
     return apply(bad, 1)
 }
 `
-	fs := diag.NewFileSet()
-	f := fs.AddFile("test.aster", []byte(src))
-	diags := &diag.Bag{}
-	file := parser.Parse(f.ID, lexer.Scan(f, diags), diags)
-	types.Check(file, diags)
-	if len(diags.Diags) != 1 {
-		t.Fatalf("expected 1 diagnostic, got %d:\n%s", len(diags.Diags), diags.Format(fs))
-	}
-	if !strings.Contains(diags.Diags[0].Msg, `unsafe function "bad" cannot be used as a value`) {
-		t.Fatalf("unexpected diagnostic: %s", diags.Diags[0].Msg)
+	text, _ := checkSource(t, "test.aster", src)
+	if strings.Count(text, " error: ") != 1 || !strings.Contains(text, `unsafe function "bad" cannot be used as a value`) {
+		t.Fatalf("expected one error, about the unsafe function, got:\n%s", text)
 	}
 }
 
@@ -254,14 +232,87 @@ func TestTestAttrValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			fs := diag.NewFileSet()
-			f := fs.AddFile(tc.filename, []byte(tc.src))
-			diags := &diag.Bag{}
-			file := parser.Parse(f.ID, lexer.Scan(f, diags), diags)
-			types.CheckWithImports("main", file, nil, fs, diags)
-			got := diags.Format(fs)
+			got, _ := checkSource(t, tc.filename, tc.src)
 			if !strings.Contains(got, tc.want) {
 				t.Fatalf("got diagnostics:\n%s\nwant substring: %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNegativeCases(t *testing.T) {
+	cases := []struct {
+		name    string
+		src     string
+		wantErr string
+	}{
+		{
+			name: "reassign let",
+			src: `
+fn main() -> i32 {
+    let x = 1
+    x = 2
+    return x
+}
+`,
+			wantErr: "immutable",
+		},
+		{
+			name: "binary type mismatch",
+			src: `
+fn main() -> i32 {
+    let x = 1 + true
+    return 0
+}
+`,
+			wantErr: "matching number operands",
+		},
+		{
+			name: "return type mismatch",
+			src: `
+fn main() -> i32 {
+    return true
+}
+`,
+			wantErr: "cannot return value of type bool",
+		},
+		{
+			name: "undefined function",
+			src: `
+fn main() -> i32 {
+    return nope(1)
+}
+`,
+			wantErr: "undefined function",
+		},
+		{
+			name: "wrong arity",
+			src: `
+fn f(a: i32) -> i32 { return a }
+fn main() -> i32 { return f(1, 2) }
+`,
+			wantErr: "expects 1 argument",
+		},
+		{
+			name: "non-bool if condition",
+			src: `
+fn main() -> i32 {
+    if 123 { return 1 }
+    return 0
+}
+`,
+			wantErr: "if condition must be bool",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			diagText, err := checkSource(t, "neg.aster", tc.src)
+			if err == nil {
+				t.Fatalf("expected compile error containing %q, but succeeded", tc.wantErr)
+			}
+			if !strings.Contains(diagText, tc.wantErr) {
+				t.Fatalf("expected error containing %q, got:\n%s", tc.wantErr, diagText)
 			}
 		})
 	}

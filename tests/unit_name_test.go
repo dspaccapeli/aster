@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const unitNameProgram = `import "std/io"
@@ -102,7 +100,7 @@ func TestUnitNameErrors(t *testing.T) {
 		{"another type", "fn main() { let x = i32 }", `undefined identifier "i32"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, got, _ := driver.CheckSource("main.aster", []byte(tc.src+"\n"))
+			got, _ := checkSource(t, "main.aster", tc.src+"\n")
 			if !strings.Contains(got, tc.want) {
 				t.Errorf("got:\n%s\nwant: %s", got, tc.want)
 			}

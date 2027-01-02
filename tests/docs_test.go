@@ -1,7 +1,6 @@
 package tests
 
 import (
-	"bytes"
 	"fmt"
 	"html"
 	"maps"
@@ -11,8 +10,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // These tests keep the website's code correct. In a page of the tutorial (site/book/src/learn), the fence of a code block
@@ -140,9 +137,9 @@ func checkDocExample(t *testing.T, ex docExample) {
 	for name, text := range ex.files {
 		writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), text)
 	}
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(root, "app")
-	_, err := driver.BuildProject(root, "hello", opts)
+	err := buildProject(t, root, "hello", opts)
 
 	if ex.info == "rust,error" {
 		if err == nil {
@@ -174,14 +171,11 @@ func checkDocExample(t *testing.T, ex docExample) {
 
 	if ex.test != nil {
 		writeFile(t, filepath.Join(dir, "main_test.aster"), *ex.test)
-		var out bytes.Buffer
-		if _, err := driver.RunTests(dir, driver.TestOptions{Build: packageOptions(t), Stdout: &out}); err != nil {
-			t.Fatalf("aster test: %v", err)
-		}
+		out := testOutput(t, dir, testOptions{})
 		if ex.testOutput == nil {
 			t.Fatal("the page does not show what the test prints")
 		}
-		compareDoc(t, "what aster test prints", testTime.ReplaceAllString(out.String(), "(time)"),
+		compareDoc(t, "what aster test prints", testTime.ReplaceAllString(out, "(time)"),
 			testTime.ReplaceAllString(*ex.testOutput, "(time)"))
 	}
 }
@@ -246,9 +240,9 @@ fn move_back(inout ticket: Ticket) {
 
 	again := strings.TrimSuffix(code, "}\n") + "    show(ticket)\n}\n"
 	root := writeProject(t, map[string]string{"hello/aster.pkg": `name = "hello"`, "hello/main.aster": again})
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(root, "app")
-	if _, err := driver.BuildProject(root, "hello", opts); err == nil || !strings.Contains(err.Error(), "use of moved value") {
+	if err := buildProject(t, root, "hello", opts); err == nil || !strings.Contains(err.Error(), "use of moved value") {
 		t.Errorf("using the ticket after check_in: got %v, want an error about a moved value", err)
 	}
 }

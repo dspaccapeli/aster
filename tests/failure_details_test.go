@@ -9,24 +9,25 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"aster-lang/internal/driver"
 )
 
 // failuresOf runs the tests in src and returns their results by name.
-func failuresOf(t *testing.T, src string, opts driver.TestOptions) (results map[string]driver.TestCaseResult, file string) {
+func failuresOf(t *testing.T, src string, opts testOptions) (results map[string]testResult, file string) {
 	t.Helper()
 	dir := writeProject(t, map[string]string{"p/p_test.aster": src})
-	opts.Stdout = &strings.Builder{}
-	sum, err := driver.RunTests(filepath.Join(dir, "p"), opts)
-	if err != nil {
-		t.Fatalf("RunTests: %v", err)
-	}
-	results = make(map[string]driver.TestCaseResult)
-	for _, r := range sum.Results {
+	results = make(map[string]testResult)
+	for _, r := range runTests(t, filepath.Join(dir, "p"), opts).Tests {
 		results[r.Name] = r
 	}
 	return results, filepath.Join(dir, "p", "p_test.aster")
+}
+
+func text(s string) *string { return &s }
+
+// sameValues compares two assertions, without where their values differ.
+func sameValues(a, b assertion) bool {
+	a.Differences, b.Differences = nil, nil
+	return reflect.DeepEqual(a, b)
 }
 
 // The parts of a failure come from the test itself, so what the values look like as text does not matter.
@@ -101,35 +102,35 @@ fn many_values() {
 fn no_values() { test.check(1, |g| false) }
 `
 	for _, san := range append([]string{""}, sanitizerModes()...) {
-		got, file := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, san), Shrink: 2 * time.Minute}) // the smallest values, on a slow machine too
-		for name, want := range map[string]*driver.Assertion{
+		got, file := failuresOf(t, src, testOptions{Build: options{Sanitizer: san}, Shrink: 2 * time.Minute}) // the smallest values, on a slow machine too
+		for name, want := range map[string]*assertion{
 			"passes":                nil,
-			"text_like_the_message": {Op: "eq", Got: "1, want 2\nassertion failed: got 3", Want: ", want "},
-			"structs":               {Op: "eq", Got: "Name { first: a, last: b }", Want: "Name { first: a, last:  }"},
-			"no_text":               {Op: "ne"},
-			"zero_bytes":            {Op: "eq", Got: "a\x00b", Want: "a"},
+			"text_like_the_message": {Op: "eq", Actual: "1, want 2\nassertion failed: got 3", Expected: text(", want ")},
+			"structs":               {Op: "eq", Actual: "Name { first: a, last: b }", Expected: text("Name { first: a, last:  }")},
+			"no_text":               {Op: "ne", NotExpected: text("")},
+			"zero_bytes":            {Op: "eq", Actual: "a\x00b", Expected: text("a")},
 			"a_panic":               nil,
 			"generated":             nil,
 		} {
 			r, ok := got[name]
-			if a := r.Assertion; !ok || (a == nil) != (want == nil) || a != nil && (a.Op != want.Op || a.Got != want.Got || a.Want != want.Want) {
+			if a := r.Assertion; !ok || (a == nil) != (want == nil) || a != nil && !sameValues(*a, *want) {
 				t.Errorf("sanitizer %q: %s: got %+v, want %+v", san, name, a, want)
 			}
 		}
 
-		if r := got["passes"]; !r.Passed || r.Panic != nil || r.Counterexample != nil {
+		if r := got["passes"]; r.Status != "passed" || r.Panic != nil || r.Counterexample != nil {
 			t.Errorf("sanitizer %q: passes: %+v", san, r)
 		}
 		line := func(text string) int { return strings.Count(src[:strings.Index(src, text)], "\n") + 1 }
-		for name, want := range map[string]driver.Panic{
-			"structs": {Message: "test.eq failed", At: driver.Place{File: file, Line: line("fn structs")}},
-			"exits":   {Message: "no", At: driver.Place{File: file, Line: line("test.assert(false")}},
+		for name, want := range map[string]testPanic{
+			"structs": {Message: "test.eq failed", place: place{File: file, Line: line("fn structs")}},
+			"exits":   {Message: "no", place: place{File: file, Line: line("test.assert(false")}},
 		} {
-			if p := got[name].Panic; p == nil || p.Message != want.Message || p.At != want.At || p.In == nil || filepath.Base(p.In.File) != "test.aster" {
+			if p := got[name].Panic; p == nil || p.Message != want.Message || p.place != want.place || p.In == nil || filepath.Base(p.In.File) != "test.aster" {
 				t.Errorf("sanitizer %q: %s: panic %+v, want %+v", san, name, p, want)
 			}
 		}
-		if p := got["a_panic"].Panic; p == nil || p.Message != "bad name:\n" || p.At.File != file || p.At.Line != line("fn a_panic") || p.In == nil || *p.In != (driver.Place{File: file, Line: line(`panic("bad`)}) {
+		if p := got["a_panic"].Panic; p == nil || p.Message != "bad name:\n" || p.File != file || p.Line != line("fn a_panic") || p.In == nil || *p.In != (place{File: file, Line: line(`panic("bad`)}) {
 			t.Errorf("sanitizer %q: a_panic: %+v", san, p)
 		}
 
@@ -140,13 +141,13 @@ fn no_values() { test.check(1, |g| false) }
 			{"actual_index_panic", "_ = s[2]", "index 2 out of bounds (len 1)"},
 		} {
 			p := got[tc.name].Panic
-			if p == nil || p.Message != tc.message || p.At != (driver.Place{File: file, Line: line(tc.source)}) || p.In != nil {
+			if p == nil || p.Message != tc.message || p.place != (place{File: file, Line: line(tc.source)}) || p.In != nil {
 				t.Errorf("sanitizer %q: %s: panic %+v", san, tc.name, p)
 			}
 		}
 
 		c := got["generated"].Counterexample
-		if want := []driver.GeneratedValue{{Method: "text", Value: `"\"é"`}, {Method: "between", Value: "2"}}; c == nil || !c.Shrunk || c.Run == 0 || !slices.Equal(c.Values, want) {
+		if want := []generatedValue{{Method: "text", Value: `"\"é"`}, {Method: "between", Value: "2"}}; c == nil || !c.Shrunk || c.Run == 0 || !slices.Equal(c.Values, want) {
 			t.Errorf("sanitizer %q: generated: %+v, want the values %v", san, c, want)
 		}
 		if c := got["many_values"].Counterexample; c == nil || !c.Truncated || len(c.Values) != 50 {
@@ -172,9 +173,9 @@ fn hangs() {
 }
 `
 	// Long enough for the program to start and draw a value on a busy machine.
-	got, _ := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Timeout: 3 * time.Second})
+	got, _ := failuresOf(t, src, testOptions{Timeout: 3 * time.Second})
 	r := got["hangs"]
-	if c := r.Counterexample; !r.TimedOut || c == nil || c.Shrunk || c.Flaky || len(c.Values) != 1 || c.Values[0].Method != "between" {
+	if c := r.Counterexample; r.Status != "timeout" || c == nil || c.Shrunk || c.Flaky || len(c.Values) != 1 || c.Values[0].Method != "between" {
 		t.Errorf("got %+v, with %+v", r, r.Counterexample)
 	}
 }
@@ -195,13 +196,13 @@ fn fails_once() {
     })
 }
 `, "MARK", filepath.ToSlash(filepath.Join(t.TempDir(), "mark")))
-	got, _ := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, "")})
+	got, _ := failuresOf(t, src, testOptions{})
 	r := got["fails_once"]
 	if c := r.Counterexample; c == nil || !c.Flaky || c.Shrunk || len(c.Values) != 0 {
 		t.Errorf("counterexample: %+v", c)
 	}
 	// What the run said that did fail is not lost.
-	if a := r.Assertion; a == nil || !reflect.DeepEqual(*a, driver.Assertion{Op: "eq", Got: "7", Want: "8"}) || r.Panic == nil || r.Panic.Message != "test.eq failed" {
+	if a := r.Assertion; a == nil || !reflect.DeepEqual(*a, assertion{Op: "eq", Actual: "7", Expected: text("8")}) || r.Panic == nil || r.Panic.Message != "test.eq failed" {
 		t.Errorf("assertion %+v, panic %+v", a, r.Panic)
 	}
 }
@@ -240,13 +241,13 @@ fn runs_it_for_a_property() {
     })
 }
 `
-	got, file := failuresOf(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Shrink: 2 * time.Minute}) // as above
+	got, file := failuresOf(t, src, testOptions{Shrink: 2 * time.Minute}) // as above
 	line := strings.Count(src[:strings.Index(src, "fn runs_it()")], "\n") + 1
 	r := got["runs_it"]
-	if r.Assertion == nil || !reflect.DeepEqual(*r.Assertion, driver.Assertion{Op: "eq", Got: "false", Want: "true"}) || r.Panic == nil || r.Panic.At != (driver.Place{File: file, Line: line}) {
+	if r.Assertion == nil || !reflect.DeepEqual(*r.Assertion, assertion{Op: "eq", Actual: "false", Expected: text("true")}) || r.Panic == nil || r.Panic.place != (place{File: file, Line: line}) {
 		t.Errorf("runs_it: assertion %+v, panic %+v", r.Assertion, r.Panic)
 	}
-	if r := got["runs_it_and_ends"]; r.Passed || r.Assertion != nil || r.Panic != nil {
+	if r := got["runs_it_and_ends"]; r.Status == "passed" || r.Assertion != nil || r.Panic != nil {
 		t.Errorf("runs_it_and_ends: %+v", r)
 	}
 	// Both mistakes come after the same panic of the child, but the smallest values are for the one found first.
@@ -261,9 +262,9 @@ fn runs_it_for_a_property() {
 func TestOtherProgramsWriteNoTestReport(t *testing.T) {
 	t.Parallel()
 	dir := writeProject(t, map[string]string{"p/main.aster": "import \"std/test\"\nfn main() { test.eq(1, 2) }\n"})
-	opts := testBuildOpts(t, "")
+	opts := options{}
 	opts.Output = filepath.Join(dir, "p.bin")
-	if _, err := driver.BuildProject(dir, "p", opts); err != nil {
+	if err := buildProject(t, dir, "p", opts); err != nil {
 		t.Fatal(err)
 	}
 	report := filepath.Join(dir, "report")

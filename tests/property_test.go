@@ -1,31 +1,22 @@
 package tests
 
 import (
-	"bytes"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
-
-	"aster-lang/internal/driver"
 )
 
 // runProperties runs the tests in src and returns the output of each, without its status and time.
-func runProperties(t *testing.T, src string, opts driver.TestOptions) map[string]string {
+func runProperties(t *testing.T, src string, opts testOptions) map[string]string {
 	t.Helper()
 	dir := t.TempDir()
 	writeFiles(t, dir, map[string]string{"p/p_test.aster": src})
-	var out bytes.Buffer
-	opts.Stdout = &out
-	sum, err := driver.RunTests(filepath.Join(dir, "p"), opts)
-	if err != nil {
-		t.Fatalf("RunTests: %v", err)
-	}
 	got := make(map[string]string)
 	place := regexp.MustCompile(`(?m)^(panic at|  in) \S*/(\w+\.aster):\d+`)
-	for _, r := range sum.Results {
-		if r.Passed {
+	for _, r := range runTests(t, filepath.Join(dir, "p"), opts).Tests {
+		if r.Status == "passed" {
 			got[r.Name] = "passed"
 		} else {
 			got[r.Name] = place.ReplaceAllString(r.Output, "$1 $2")
@@ -252,8 +243,8 @@ fn no_runs() { test.check(0, |g| true) }
 		"no_runs":                    "panic at p_test.aster: test.check needs at least one run\n  in property.aster",
 	}
 	run := regexp.MustCompile(`^test\.check failed on run \d+\. (The smallest values found:\n  )?`)
-	options := func(san string) driver.TestOptions {
-		return driver.TestOptions{Build: testBuildOpts(t, san), Shrink: 2 * time.Minute} // the smallest values, on a slow machine too
+	options := func(san string) testOptions {
+		return testOptions{Build: options{Sanitizer: san}, Shrink: 2 * time.Minute} // the smallest values, on a slow machine too
 	}
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		got := runProperties(t, src, options(san))
@@ -290,7 +281,7 @@ fn hangs() {
 }
 `
 	// Long enough for the program to start and draw a value on a busy machine.
-	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(t, ""), Timeout: 3 * time.Second})
+	got := runProperties(t, src, testOptions{Timeout: 3 * time.Second})
 	if !regexp.MustCompile(`^test\.check failed on run \d+\. The values:\n  between \d+\n$`).MatchString(got["hangs"]) {
 		t.Errorf("got:\n%s", got["hangs"])
 	}
@@ -312,7 +303,7 @@ fn fails_once() {
 }
 `
 	src = strings.ReplaceAll(src, "MARK", filepath.ToSlash(filepath.Join(t.TempDir(), "mark")))
-	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(t, "")})["fails_once"]
+	got := runProperties(t, src, testOptions{})["fails_once"]
 	if !strings.Contains(got, "only once") || !strings.Contains(got, "but not when it ran again with the same values") {
 		t.Errorf("got:\n%s", got)
 	}
@@ -339,7 +330,7 @@ fn writes_too_far() {
     })
 }
 `
-	got := runProperties(t, src, driver.TestOptions{Build: testBuildOpts(t, "address")})["writes_too_far"]
+	got := runProperties(t, src, testOptions{Build: options{Sanitizer: "address"}})["writes_too_far"]
 	if !strings.Contains(got, "The smallest values found:\n  between 10\n") || !strings.Contains(got, "heap-buffer-overflow") {
 		t.Errorf("got:\n%s", got)
 	}
@@ -359,13 +350,14 @@ func hasSanitizer(t *testing.T, name string) bool {
 func TestStdProperties(t *testing.T) {
 	t.Parallel()
 	for _, san := range append([]string{""}, sanitizerModes()...) {
-		var out bytes.Buffer
-		sum, err := driver.RunTests("testdata/std_properties", driver.TestOptions{Build: testBuildOpts(t, san), Stdout: &out})
-		if err != nil {
-			t.Fatalf("sanitizer %q: %v", san, err)
+		sum := runTests(t, "testdata/std_properties", testOptions{Build: options{Sanitizer: san}})
+		if !sum.OK || sum.Passed == 0 {
+			t.Errorf("sanitizer %q: %d passed", san, sum.Passed)
 		}
-		if sum.Failed > 0 || sum.Passed == 0 {
-			t.Errorf("sanitizer %q:\n%s", san, out.String())
+		for _, r := range sum.Tests {
+			if r.Status != "passed" {
+				t.Errorf("sanitizer %q: %s: %s\n%s", san, r.Name, r.Status, r.Output)
+			}
 		}
 	}
 }

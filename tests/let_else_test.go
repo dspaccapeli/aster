@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // The types and functions that the programs below share.
@@ -260,7 +258,7 @@ func TestLetElseErrors(t *testing.T) {
 		{"sink of a value", `let Option.Some(r) = sink make(1) else { return }`, "sink takes a variable here"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, got, _ := driver.CheckSource("main.aster", []byte(letElsePrelude+"fn say(what: str, n: i64) {}\nfn main() {\n"+strings.ReplaceAll(tc.body, " let ", "\nlet ")+"\n}\n"))
+			got, _ := checkSource(t, "main.aster", letElsePrelude+"fn say(what: str, n: i64) {}\nfn main() {\n"+strings.ReplaceAll(tc.body, " let ", "\nlet ")+"\n}\n")
 			if !strings.Contains(got, tc.want) {
 				t.Errorf("got:\n%s\nwant: %s", got, tc.want)
 			}

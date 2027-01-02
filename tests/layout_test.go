@@ -8,8 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // The runtime computes the layout of a generic struct or enum instance from its type arguments' descriptors, and
@@ -87,8 +85,10 @@ typedef struct { uint32_t tag; union { uint8_t x; uint16_t y; }; } E1;
 	}
 	rt, _ := filepath.Abs("../runtime")
 	bin := filepath.Join(dir, "layout")
-	if err := driver.CompileC(driver.ResolveCC(""), []string{src}, rt, bin); err != nil {
-		t.Fatal(err)
+	cc, flags := cCompiler(t)
+	flags = append(flags, "-std=c11", "-I", rt, src, "-lpthread", "-o", bin)
+	if out, err := exec.Command(cc, flags...).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 	if out, err := exec.Command(bin).CombinedOutput(); err != nil {
 		t.Fatalf("computed layouts differ from C's:\n%s", out)

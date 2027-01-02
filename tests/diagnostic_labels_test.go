@@ -1,4 +1,4 @@
-package borrow_test
+package tests
 
 import (
 	"strings"
@@ -142,10 +142,10 @@ fn main() {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			a := analyze(t, tc.src)
+			errs, _ := checkSource(t, "test.aster", tc.src)
 			for _, w := range tc.want {
-				if !strings.Contains(a.errs, w) {
-					t.Errorf("expected diagnostic containing %q, got:\n%s", w, a.errs)
+				if !strings.Contains(errs, w) {
+					t.Errorf("expected diagnostic containing %q, got:\n%s", w, errs)
 				}
 			}
 		})

@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const staticTraitProgram = `
@@ -302,10 +300,10 @@ func TestStaticTraitMethodsDevAndRelease(t *testing.T) {
 			root := writeProject(t, map[string]string{
 				"app/main.aster": staticTraitProgram,
 			})
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Release = release
 			opts.Output = filepath.Join(t.TempDir(), "app")
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatalf("BuildProject (%s) failed:\n%v", name, err)
 			}
 			out, err := exec.Command(opts.Output).CombinedOutput()
@@ -423,10 +421,10 @@ fn main() -> i32 {
 		}
 		t.Run(name, func(t *testing.T) {
 			root := writeProject(t, files)
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Release = release
 			opts.Output = filepath.Join(t.TempDir(), "app")
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatalf("BuildProject (%s) failed:\n%v", name, err)
 			}
 			out, err := exec.Command(opts.Output).CombinedOutput()
@@ -461,7 +459,7 @@ fn main() -> i32 {
 }
 `,
 	})
-	if err := driver.CheckProject(okRoot, "app", packageOptions(t)); err != nil {
+	if err := checkProject(t, okRoot, "app", options{}); err != nil {
 		t.Fatalf("expected impl in type's package to be in sight, got: %v", err)
 	}
 
@@ -481,7 +479,7 @@ fn main() -> i32 {
 }
 `,
 	})
-	err := driver.CheckProject(errRoot, "app", packageOptions(t))
+	err := checkProject(t, errRoot, "app", options{})
 	if err == nil || !strings.Contains(err.Error(), `Add: import "traits"`) {
 		t.Fatalf("expected unseen impl error mentioning traits, got: %v", err)
 	}
@@ -641,7 +639,7 @@ fn f<T: Bump>(inout a: T) { T.bump(a) }
 			root := writeProject(t, map[string]string{
 				"app/main.aster": tc.src + "\nfn main() -> i32 { return 0 }\n",
 			})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want error containing %q", err, tc.want)
 			}

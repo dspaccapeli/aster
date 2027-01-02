@@ -4,8 +4,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Named accessors that give a place, `borrow leader(inout self) -> Player`. Every R prints its id when it is dropped.
@@ -327,7 +325,7 @@ fn go(w: W) { for x in w { } }`},
 		t.Run(tc.name, func(t *testing.T) {
 			src := accessorsPrelude + tc.decls + "\nfn go_on(inout t: Team) -> Option<i32> { " + tc.src + "\n return Option.None }\nfn main() -> i32 { return 0 }\n"
 			root := writeProject(t, map[string]string{"app/main.aster": src})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -393,7 +391,7 @@ fn main() -> i32 { var t = lib.Table.new()
 		"let k = lib.Table.new()\n k.head().n = 1": `cannot assign to immutable variable "k"`,
 	} {
 		bad := map[string]string{"lib/lib.aster": files["lib/lib.aster"], "app/main.aster": strings.Replace(files["app/main.aster"], " return 0 }", " "+use+"\n return 0 }", 1)}
-		err := driver.CheckProject(writeProject(t, bad), "app", packageOptions(t))
+		err := checkProject(t, writeProject(t, bad), "app", options{})
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: got %v, want an error with %q", use, err, want)
 		}

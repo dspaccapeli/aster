@@ -68,20 +68,6 @@ fn t() {
 	}
 }
 
-func TestMoveInsideInnerLoopOfOuterLoopVariableIsRejected(t *testing.T) {
-	mustFail(t, prelude+`
-fn t() {
-    let a = mk(1)
-    while true {
-        let b = mk(2)
-        for i in 0..3 {
-            take(sink b)
-        }
-    }
-}
-`, "defined outside loop")
-}
-
 func TestMatchArmThatReturnsMayMoveWhileLaterArmUsesTheValue(t *testing.T) {
 	a := mustPass(t, prelude+`
 fn t(e: E) {
@@ -101,20 +87,6 @@ fn t(e: E) {
 	if got := names(a.plan.BlockExits[d.Body]); got != "r" {
 		t.Fatalf("fallthrough drops = %q, want r (alive on the only path that falls through)", got)
 	}
-}
-
-func TestMatchWhereEveryArmReturnsLeavesNothingToMerge(t *testing.T) {
-	mustPass(t, prelude+`
-fn t(e: E) -> i32 {
-    let r = mk(1)
-    match e {
-        E.A => { take(sink r)
-                 return 1 }
-        E.B => { take(sink r)
-                 return 2 }
-    }
-}
-`)
 }
 
 func TestTryAfterMoveDoesNotDropMovedValue(t *testing.T) {
@@ -161,31 +133,6 @@ fn t() -> i32 {
 	}
 }
 
-func TestUseOfOuterValueAfterInnerShadowIsMoved(t *testing.T) {
-	mustFail(t, prelude+`
-fn t() -> i32 {
-    let r = mk(1)
-    take(sink r)
-    {
-        let r = mk(2)
-    }
-    return peek(r)
-}
-`, "use of moved value")
-}
-
-func TestReinitializationOnOnlyOneBranchIsConditional(t *testing.T) {
-	mustFail(t, prelude+`
-fn t(c: bool) {
-    var r = mk(1)
-    take(sink r)
-    if c {
-        r = mk(2)
-    }
-}
-`, "conditional move")
-}
-
 func TestReinitializationOnBothBranchesRestoresTheValue(t *testing.T) {
 	a := mustPass(t, prelude+`
 fn t(c: bool) {
@@ -204,46 +151,6 @@ fn t(c: bool) {
 	}
 }
 
-func TestMoveThenReinitializeThenMoveAgain(t *testing.T) {
-	mustPass(t, prelude+`
-fn t() {
-    var r = mk(1)
-    take(sink r)
-    r = mk(2)
-    take(sink r)
-    r = mk(3)
-}
-`)
-}
-
-func TestFieldAssignmentOnMovedValueIsRejected(t *testing.T) {
-	mustFail(t, prelude+`
-fn t() {
-    var r = mk(1)
-    take(sink r)
-    r.id = 5
-}
-`, "use of moved value")
-}
-
-func TestUseOfMovedValueInLoopCondition(t *testing.T) {
-	mustFail(t, prelude+`
-fn t() {
-    let r = mk(1)
-    take(sink r)
-    while peek(r) > 0 { }
-}
-`, "use of moved value")
-}
-
-func TestMovingInoutParameterIsRejected(t *testing.T) {
-	mustFail(t, prelude+`
-fn t(inout r: R) {
-    take(sink r)
-}
-`, "borrowed parameter")
-}
-
 func TestInoutParameterReassignmentDropsTheOldValue(t *testing.T) {
 	a := mustPass(t, prelude+`
 fn t(inout r: R) {
@@ -254,108 +161,6 @@ fn t(inout r: R) {
 	if !a.plan.AssignDrops[assigns[0]] {
 		t.Fatalf("assigning through an inout parameter must drop the old value")
 	}
-}
-
-func TestSinkReceiverConsumesTheVariable(t *testing.T) {
-	mustFail(t, prelude+`
-impl R {
-    fn finish(sink self) -> i32 { return self.id }
-}
-fn t() -> i32 {
-    let r = mk(1)
-    let a = r.finish()
-    return r.id
-}
-`, "use of moved value")
-}
-
-func TestMovedInOneArmOfNestedIfIsConditional(t *testing.T) {
-	mustFail(t, prelude+`
-fn t(a: bool, b: bool) {
-    let r = mk(1)
-    if a {
-        if b {
-            take(sink r)
-        }
-    }
-}
-`, "conditional move")
-}
-
-func TestBothBranchesTerminateSoNothingFollowsToCheck(t *testing.T) {
-	mustPass(t, prelude+`
-fn t(c: bool) -> i32 {
-    let r = mk(1)
-    if c {
-        take(sink r)
-        return 1
-    } else {
-        return 2
-    }
-}
-`)
-}
-
-// Regression: a variable moved before a loop and re-initialized inside it used to compile, but the
-// checker analysed the body once, believing the variable was Moved on every iteration. The assignment
-// therefore recorded no drop of the previous iteration's value, and the variable was not dropped after
-// the loop, so every value but the first was leaked. The merge rule in SPEC.md section 4.5 forbids it.
-func TestReassignInsideLoopOfVariableMovedBeforeTheLoopIsRejected(t *testing.T) {
-	mustFail(t, prelude+`
-fn t() {
-    var r = mk(1)
-    take(sink r)
-    var i = 0
-    while i < 3 {
-        r = mk(i)
-        i += 1
-    }
-}
-`, "same ownership state on every path through this loop")
-}
-
-func TestReassignInsideForLoopOfVariableMovedBeforeTheLoopIsRejected(t *testing.T) {
-	mustFail(t, prelude+`
-fn t() {
-    var r = mk(1)
-    take(sink r)
-    for i in 0..3 {
-        r = mk(i)
-    }
-}
-`, "same ownership state on every path through this loop")
-}
-
-// The same hazard through an early exit: the value is re-initialized and the loop is left with `break`,
-// while a zero-iteration run leaves it moved.
-func TestReinitializeThenBreakIsRejected(t *testing.T) {
-	mustFail(t, prelude+`
-fn t(c: bool) {
-    var r = mk(1)
-    take(sink r)
-    while c {
-        r = mk(2)
-        break
-    }
-}
-`, "same ownership state on every path through this loop")
-}
-
-func TestReinitializeThenContinueIsRejected(t *testing.T) {
-	mustFail(t, prelude+`
-fn t() {
-    var r = mk(1)
-    take(sink r)
-    var i = 0
-    while i < 3 {
-        i += 1
-        if i == 2 {
-            r = mk(i)
-            continue
-        }
-    }
-}
-`, "same ownership state on every path through this loop")
 }
 
 // Loops that leave every outer variable in the state it started in are unaffected.
@@ -383,20 +188,4 @@ fn t() {
 	if !found {
 		t.Fatal("assignment to r not found")
 	}
-}
-
-func TestLoopThatLeavesMovedVariableMovedIsAccepted(t *testing.T) {
-	mustPass(t, prelude+`
-fn t() {
-    var r = mk(1)
-    take(sink r)
-    var i = 0
-    while i < 3 {
-        i += 1
-        if i == 2 {
-            continue
-        }
-    }
-}
-`)
 }

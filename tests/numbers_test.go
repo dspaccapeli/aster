@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const limitsPackage = `
@@ -34,10 +32,10 @@ func runWithLimits(t *testing.T, src string) (int, string) {
 		if san == "thread" {
 			continue
 		}
-		opts := packageOptions(t)
-		opts.Sanitizer, opts.CacheDir = san, t.TempDir()
+		opts := options{}
+		opts.Sanitizer = san
 		opts.Output = filepath.Join(t.TempDir(), "out")
-		rep, err := driver.BuildProject(root, "app", opts)
+		rep, err := buildWithReport(t, root, opts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -203,7 +201,7 @@ func TestChangedConstantRebuildsImporters(t *testing.T) {
 		"app/main.aster": "import \"lib\"\nfn main() -> i32 { return lib.N }",
 		"lib/lib.aster":  "pub const N = 1\n",
 	})
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(t.TempDir(), "out")
 	for _, want := range []int{1, 2} {
 		if want == 2 {
@@ -211,7 +209,7 @@ func TestChangedConstantRebuildsImporters(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		rep, err := driver.BuildProject(root, "app", opts)
+		rep, err := buildWithReport(t, root, opts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -261,7 +259,7 @@ func TestNumberAndConstantErrors(t *testing.T) {
 		{"fn f() {}\n" + stmt("f = f"), `cannot change function "f"`},
 	}
 	for _, tc := range cases {
-		_, text, err := driver.CheckSource("neg.aster", []byte(tc.src))
+		text, err := checkSource(t, "neg.aster", tc.src)
 		if err == nil || !strings.Contains(text, tc.want) {
 			t.Errorf("%s\nwant an error containing %q, got:\n%s", tc.src, tc.want, text)
 		}
@@ -271,7 +269,7 @@ func TestNumberAndConstantErrors(t *testing.T) {
 		"app/main.aster":      "import \"limits\"\nfn main() -> i32 { return limits.HIDDEN }",
 		"limits/limits.aster": limitsPackage[:strings.Index(limitsPackage, "pub const NAME")] + "const HIDDEN = 3\n",
 	})
-	err := driver.CheckProject(root, "app", packageOptions(t))
+	err := checkProject(t, root, "app", options{})
 	if err == nil || !strings.Contains(err.Error(), `exports no constant or plain function "HIDDEN"`) {
 		t.Errorf("private constant: got %v", err)
 	}

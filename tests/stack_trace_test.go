@@ -10,31 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"aster-lang/internal/driver"
-	"aster-lang/internal/trace"
 )
-
-// A program that panics starts its compiler as `aster trace`. In these tests that is the test itself.
-func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == "trace" {
-		if err := trace.Print(os.Stderr, os.Args[2:]); err != nil {
-			fmt.Fprintln(os.Stderr, "trace:", err)
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
-
-func tracer(t *testing.T) string {
-	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return self
-}
 
 var traceFiles = map[string]string{
 	"aster.pkg": "",
@@ -190,14 +166,21 @@ func splitTrace(out string) (msg, calls string) {
 	return out[:i], regexp.MustCompile(`(:\d+) +`).ReplaceAllString(out[i:], "$1  ")
 }
 
-func buildTraced(t *testing.T, opts driver.Options) (root string) {
+func buildTraced(t *testing.T, opts options) (root string) {
 	t.Helper()
 	root = writeProject(t, traceFiles)
 	opts.Output = filepath.Join(root, "program")
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	return root
+}
+
+// runTraced runs what buildTraced built, with stack traces.
+func runTraced(root, arg string, env ...string) ([]byte, error) {
+	cmd := exec.Command(filepath.Join(root, "program"), arg)
+	cmd.Env = append(append(os.Environ(), "ASTER_TRACE=1"), env...)
+	return cmd.CombinedOutput()
 }
 
 // A panic in a dev build is followed by the calls that led to it (SPEC §5.3).
@@ -206,11 +189,11 @@ func TestStackTrace(t *testing.T) {
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		t.Run("sanitizer="+san, func(t *testing.T) {
 			t.Parallel()
-			opts := packageOptions(t)
-			opts.Tracer, opts.Sanitizer = tracer(t), san
+			opts := options{}
+			opts.Sanitizer = san
 			root := buildTraced(t, opts)
 			for _, tt := range traces {
-				out, _ := exec.Command(filepath.Join(root, "program"), tt.arg).CombinedOutput()
+				out, _ := runTraced(root, tt.arg)
 				msg, calls := splitTrace(string(out))
 				if want := wantTrace(t, tt.calls); !strings.HasPrefix(msg, "panic at ") || calls != want {
 					t.Errorf("%s: got\n%swant after the message\n%s", tt.arg, out, want)
@@ -218,7 +201,7 @@ func TestStackTrace(t *testing.T) {
 			}
 
 			// Functions of std are named as well.
-			out, _ := exec.Command(filepath.Join(root, "program"), "sort").CombinedOutput()
+			out, _ := runTraced(root, "sort")
 			main := traceFiles["app/main.aster"]
 			want := fmt.Sprintf(`^called from:
   app/main.aster:%d  a closure
@@ -230,7 +213,7 @@ $`, lineOf(t, main, "// in sort"), lineOf(t, main, "// sort"))
 			}
 
 			// A trace has an end.
-			out, _ = exec.Command(filepath.Join(root, "program"), "very deep").CombinedOutput()
+			out, _ = runTraced(root, "very deep")
 			if _, calls := splitTrace(string(out)); !regexp.MustCompile(`^called from:\n  \S+  count \(\d+ times\)\n  \.\.\.\n$`).MatchString(calls) {
 				t.Errorf("very deep: got\n%s", out)
 			}
@@ -245,16 +228,13 @@ func TestNoStackTrace(t *testing.T) {
 		lineOf(t, traceFiles["app/main.aster"], "// best"), lineOf(t, readFile(t, "../std/core/option.aster"), "panic(msg)"))
 	run := func(t *testing.T, root string, env ...string) string {
 		t.Helper()
-		cmd := exec.Command(filepath.Join(root, "program"), "std")
-		cmd.Env = append(os.Environ(), env...)
-		out, err := cmd.CombinedOutput()
+		out, err := runTraced(root, "std", env...)
 		if err == nil {
 			t.Error("the program did not panic")
 		}
 		return string(out)
 	}
-	dev := packageOptions(t)
-	dev.Tracer = tracer(t)
+	dev := options{}
 
 	t.Run("release", func(t *testing.T) {
 		t.Parallel()
@@ -264,15 +244,19 @@ func TestNoStackTrace(t *testing.T) {
 		if out := run(t, root); out != message {
 			t.Errorf("got\n%swant\n%s", out, message)
 		}
-		if strings.Contains(readFile(t, filepath.Join(root, "program")), "called from") || strings.Contains(readFile(t, filepath.Join(root, "program")), dev.Tracer) {
+		if strings.Contains(readFile(t, filepath.Join(root, "program")), "called from") || strings.Contains(readFile(t, filepath.Join(root, "program")), compiler(t)) {
 			t.Error("a release program names the compiler")
 		}
 	})
 	t.Run("without the compiler", func(t *testing.T) {
 		t.Parallel()
 		opts := dev
-		opts.Tracer = filepath.Join(t.TempDir(), "gone")
-		if out := run(t, buildTraced(t, opts)); out != message {
+		opts.Compiler = copyCompiler(t)
+		root := buildTraced(t, opts)
+		if err := os.Remove(opts.Compiler); err != nil {
+			t.Fatal(err)
+		}
+		if out := run(t, root); out != message {
 			t.Errorf("got\n%swant\n%s", out, message)
 		}
 	})
@@ -312,20 +296,30 @@ func TestNoStackTrace(t *testing.T) {
 func TestStackTraceOfAnotherCompiler(t *testing.T) {
 	t.Parallel()
 	root := writeProject(t, map[string]string{"app/main.aster": "fn main() {}\n"})
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(root, "program")
-	for _, tracer := range []string{"/first/aster", "/second/aster", ""} {
-		opts.Tracer = tracer
-		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	compilers := []string{copyCompiler(t), copyCompiler(t)}
+	for _, opts.Compiler = range compilers {
+		if err := buildProject(t, root, "app", opts); err != nil {
 			t.Fatal(err)
 		}
 		program := readFile(t, opts.Output)
-		for _, name := range []string{"/first/aster", "/second/aster"} {
-			if got := strings.Contains(program, name); got != (name == tracer) {
-				t.Errorf("built by %q: names %q: %v", tracer, name, got)
+		for _, name := range compilers {
+			if got := strings.Contains(program, name); got != (name == opts.Compiler) {
+				t.Errorf("built by %q: names %q: %v", opts.Compiler, name, got)
 			}
 		}
 	}
+}
+
+// copyCompiler puts a copy of the compiler in a folder of its own and returns its path.
+func copyCompiler(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "aster")
+	if err := os.WriteFile(path, []byte(readFile(t, compiler(t))), 0755); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 // `aster test` prints the trace of the values that it shows, and not one for each that it tried.
@@ -345,9 +339,7 @@ fn grades() {
     })
 }
 `
-	build := testBuildOpts(t, "")
-	build.Tracer = tracer(t)
-	got := runProperties(t, src, driver.TestOptions{Build: build, Shrink: 2 * time.Minute})["grades"]
+	got := runProperties(t, src, testOptions{Build: options{Trace: true}, Shrink: 2 * time.Minute})["grades"]
 	msg, calls := splitTrace(got)
 	if !strings.Contains(msg, "between 500001\n") || strings.Count(got, "called from:") != 1 {
 		t.Errorf("got\n%s", got)

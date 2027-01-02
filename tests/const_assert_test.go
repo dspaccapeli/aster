@@ -4,9 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/diag"
-	"aster-lang/internal/driver"
 )
 
 func TestConstAssert(t *testing.T) {
@@ -22,15 +19,9 @@ fn main() {
 LOCAL}
 `
 	local := "    const assert(CAPACITY == 64)\n"
-	got, diagnostics, err := driver.CheckSource("main.aster", []byte(assertions+strings.Replace(program, "LOCAL", local, 1)))
-	if err != nil {
-		t.Fatalf("check failed: %v\n%s", err, diagnostics)
-	}
+	got := generatedC(t, "main.aster", assertions+strings.Replace(program, "LOCAL", local, 1))
 	blankLines := strings.Repeat("\n", strings.Count(assertions, "\n"))
-	want, _, err := driver.CheckSource("main.aster", []byte(blankLines+strings.Replace(program, "LOCAL", "\n", 1)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	want := generatedC(t, "main.aster", blankLines+strings.Replace(program, "LOCAL", "\n", 1))
 	if got != want {
 		t.Fatal("passing assertions changed the emitted C")
 	}
@@ -64,7 +55,7 @@ func TestConstAssertErrors(t *testing.T) {
 		{"closure", "fn f(g: fn(i32) -> i32) {}\nfn h() { f(|x| { const assert(false); return x }) }", "compile-time assertion failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, diagnostics, err := driver.CheckSource("main.aster", []byte(tc.src+"\nfn main() {}\n"))
+			diagnostics, err := checkSource(t, "main.aster", tc.src+"\nfn main() {}\n")
 			if err == nil || !strings.Contains(diagnostics, tc.want) {
 				t.Fatalf("expected %q, got %v\n%s", tc.want, err, diagnostics)
 			}
@@ -90,7 +81,7 @@ func TestConstShortCircuit(t *testing.T) {
 		{"zero divisor", "const N = 0\nconst assert(N == 0 || 8 / N > 1)", "division by zero"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, diagnostics, err := driver.CheckSource("main.aster", []byte(tc.src+"\nfn main() {}\n"))
+			diagnostics, err := checkSource(t, "main.aster", tc.src+"\nfn main() {}\n")
 			if tc.want == "" && err != nil || !strings.Contains(diagnostics, tc.want) || tc.want != "" && err == nil {
 				t.Fatalf("expected %q, got %v\n%s", tc.want, err, diagnostics)
 			}
@@ -110,10 +101,10 @@ func TestConstAssertInFunctionsRuns(t *testing.T) {
 			"fn main() -> i32 {\n    const assert = 3\n    const assert(assert == 3)\n    return pick(4) + assert\n}\n",
 	})
 	for _, release := range []bool{false, true} {
-		opts := packageOptions(t)
+		opts := options{}
 		opts.Release = release
-		opts.CacheDir, opts.Output = filepath.Join(root, "cache"), filepath.Join(root, "bin")
-		if _, err := driver.BuildProject(root, "app", opts); err != nil {
+		opts.Output = filepath.Join(root, "bin")
+		if err := buildProject(t, root, "app", opts); err != nil {
 			t.Fatal(err)
 		}
 		if code := runBin(t, opts.Output); code != 7 {
@@ -129,10 +120,9 @@ func TestConstAssertImportedConstant(t *testing.T) {
 		"app/main.aster": "fn main() {}\n",
 		"app/wire.aster": "import \"lib\"\nconst assert(lib.WIRE_TAG == 2, \"wire tag must stay 2\")\n",
 	})
-	err := driver.CheckProject(root, "app", packageOptions(t))
-	messages := diag.ErrorMessages(err)
-	if len(messages) != 1 || messages[0].Code != diag.ConstAssertFailed || messages[0].Range == nil ||
+	messages := checkMessages(t, root, "app", options{})
+	if len(messages) != 1 || messages[0].Code != "const-assertion-failed" ||
 		filepath.Base(messages[0].File) != "wire.aster" || messages[0].Start.Line != 2 {
-		t.Fatalf("expected the assertion diagnostic at wire.aster:2, got %+v (error: %v)", messages, err)
+		t.Fatalf("expected the assertion diagnostic at wire.aster:2, got %+v", messages)
 	}
 }

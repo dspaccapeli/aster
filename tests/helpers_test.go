@@ -5,8 +5,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // writeProject creates files, given by path, under a new directory and returns it.
@@ -35,18 +33,6 @@ func writeFile(tb testing.TB, path, content string) {
 	}
 }
 
-func packageOptions(t *testing.T) driver.Options {
-	t.Helper()
-	dir := func(name string) string {
-		abs, err := filepath.Abs(filepath.Join("..", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return abs
-	}
-	return driver.Options{StdDir: dir("std"), RuntimeDir: dir("runtime")}
-}
-
 func buildAndRun(t *testing.T, src string) (int, string) {
 	t.Helper()
 	tmpDir := t.TempDir()
@@ -55,15 +41,8 @@ func buildAndRun(t *testing.T, src string) (int, string) {
 		t.Fatalf("write source: %v", err)
 	}
 	binPath := filepath.Join(tmpDir, "app")
-	rtDir, err := filepath.Abs("../runtime")
-	if err != nil {
-		t.Fatalf("abs runtime: %v", err)
-	}
-	if _, err := driver.BuildFile(srcPath, driver.Options{
-		RuntimeDir: rtDir,
-		Output:     binPath,
-	}); err != nil {
-		t.Fatalf("BuildFile failed:\n%v", err)
+	if err := buildFile(t, srcPath, options{Output: binPath}); err != nil {
+		t.Fatal(err)
 	}
 
 	cmd := exec.Command(binPath)

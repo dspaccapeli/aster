@@ -9,9 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"aster-lang/internal/driver"
-	"aster-lang/internal/pkg"
 )
 
 // Sanitizer runs are opt-in: set ASTER_TEST_SANITIZERS=1 (and CC if the default compiler lacks the
@@ -64,13 +61,13 @@ func runSanitized(t *testing.T, bin string) (int, string) {
 func runInEveryMode(t *testing.T, files map[string]string, want string) {
 	t.Helper()
 	root := writeProject(t, files)
-	run := func(name string, change func(*driver.Options)) {
+	run := func(name string, change func(*options)) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Output = filepath.Join(t.TempDir(), "app")
 			change(&opts)
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatal(err)
 			}
 			if exit, out := runSanitized(t, opts.Output); exit != 0 || out != want {
@@ -78,10 +75,10 @@ func runInEveryMode(t *testing.T, files map[string]string, want string) {
 			}
 		})
 	}
-	run("dev", func(*driver.Options) {})
-	run("release", func(o *driver.Options) { o.Release = true })
+	run("dev", func(*options) {})
+	run("release", func(o *options) { o.Release = true })
 	for _, san := range sanitizerModes() {
-		run(san, func(o *driver.Options) { o.Sanitizer = san })
+		run(san, func(o *options) { o.Sanitizer = san })
 	}
 }
 
@@ -99,27 +96,11 @@ func sanitizedProgram(t *testing.T, src, san string) string {
 	return sanitizedPackage(t, dir, san)
 }
 
+// sanitizedPackage builds the package in pkgDir.
 func sanitizedPackage(t *testing.T, pkgDir, san string) string {
 	t.Helper()
-	abs, err := filepath.Abs(pkgDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rt, _ := filepath.Abs("../runtime")
-	std, _ := filepath.Abs("../std")
-	globalCache, err := pkg.GlobalCacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
 	bin := filepath.Join(t.TempDir(), "app")
-	if _, err := driver.BuildProject(filepath.Dir(abs), filepath.Base(abs), driver.Options{
-		RuntimeDir:     rt,
-		StdDir:         std,
-		CacheDir:       filepath.Join(t.TempDir(), "cache"),
-		GlobalCacheDir: globalCache,
-		Output:         bin,
-		Sanitizer:      san,
-	}); err != nil {
+	if err := buildFile(t, pkgDir, options{Output: bin, Sanitizer: san}); err != nil {
 		t.Fatalf("build %s with -fsanitize=%s failed (is it supported by your C compiler? try CC=gcc):\n%v", pkgDir, san, err)
 	}
 	return bin

@@ -8,8 +8,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const jsonCaseEnd = "\n=====\n"
@@ -116,9 +114,9 @@ fn main() -> i32 {
 	t.Setenv("CASES", filepath.Join(root, "cases.txt"))
 	for _, san := range append([]string{""}, sanitizerModes()...) {
 		t.Run("mode "+san, func(t *testing.T) {
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Output, opts.Sanitizer = filepath.Join(t.TempDir(), "app"), san
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatal(err)
 			}
 			code, out := runSanitized(t, opts.Output)

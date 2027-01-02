@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Every R prints its id when it is dropped.
@@ -345,7 +343,7 @@ struct C { s: str }`},
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": containerProgram(tc.src) + tc.decls + "\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -379,7 +377,7 @@ func TestBoundedImpls(t *testing.T) {
 	t.Parallel()
 	root := writeProject(t, map[string]string{"app/main.aster": containerProgram(`let v = rs(1)
  v.contains(R { id: 1 })`)})
-	err := driver.CheckProject(root, "app", packageOptions(t))
+	err := checkProject(t, root, "app", options{})
 	if err == nil || !strings.Contains(err.Error(), `type std/vec.Vec<R> has no method "contains" because R does not implement Eq`) {
 		t.Fatalf("got %v", err)
 	}
@@ -433,11 +431,11 @@ fn main() -> i32 { var b = mid.box()
 `,
 	}
 	root := writeProject(t, files)
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(root, "app.bin")
-	build := func() *driver.BuildReport {
+	build := func() *buildReport {
 		t.Helper()
-		rep, err := driver.BuildProject(root, "app", opts)
+		rep, err := buildWithReport(t, root, opts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -463,7 +461,7 @@ fn main() -> i32 { let c = lib.Cell<str>.new("a")
  pub fn same(self) -> i32 { return self.v }
 }
 `)
-	_, err := driver.BuildProject(root, "app", opts)
+	err := buildProject(t, root, "app", opts)
 	if err == nil || !strings.Contains(err.Error(), filepath.Join("lib", "b.aster")+":16:") {
 		t.Fatalf("got %v, want an error in lib/b.aster line 16", err)
 	}
@@ -486,7 +484,7 @@ impl<T: S> C<T> { pub fn f(self) -> i32 { return 1 } }`},
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"lib/l.aster": tc.src + "\n"})
-			err := driver.CheckProject(root, "lib", packageOptions(t))
+			err := checkProject(t, root, "lib", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -503,7 +501,7 @@ impl<T> C<T> { pub fn f(self, help: i32) -> i32 { return help }
 struct D<T> { v: T }
 impl<T> D<T> { fn f(self) { help() } }
 `})
-	if err := driver.CheckProject(root, "lib", packageOptions(t)); err != nil {
+	if err := checkProject(t, root, "lib", options{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -524,7 +522,7 @@ fn main() -> i32 { let c = lib.C<i32>.new(1)
 			root := writeProject(t, map[string]string{"app/main.aster": tc.src, "lib/l.aster": `pub struct C<T> { v: T }
 impl<T> C<T> { pub fn new(sink v: T) -> C<T> { return C<T> { v: v } }
  fn hidden(self) {} }`})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -542,9 +540,9 @@ fn main() -> i32 { while true { match io.read_line() {
  Option.None => { break } } }
  return 0 }
 `})
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(root, "app.bin")
-	rep, err := driver.BuildProject(root, "app", opts)
+	rep, err := buildWithReport(t, root, opts)
 	if err != nil {
 		t.Fatal(err)
 	}

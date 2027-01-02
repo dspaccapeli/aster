@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // A package with a transaction that has to be ended, and a generic type that can hold one.
@@ -314,9 +312,9 @@ fn main() {
     ` + tc.src + `
 }
 `})
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Output = filepath.Join(root, "bin")
-			_, err := driver.BuildProject(root, "app", opts)
+			err := buildProject(t, root, "app", opts)
 			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Count(err.Error(), " error: ") != 1 {
 				t.Fatalf("got %v\nwant one error: %q", err, tc.want)
 			}

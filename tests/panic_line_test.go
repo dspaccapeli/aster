@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 type panicLineCase struct {
@@ -157,9 +155,9 @@ fn main() {
 		t.Run(map[bool]string{false: "dev", true: "release"}[release], func(t *testing.T) {
 			t.Parallel()
 			root := writeProject(t, files)
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Release, opts.Output = release, filepath.Join(root, "program")
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatal(err)
 			}
 			for arg, w := range want {

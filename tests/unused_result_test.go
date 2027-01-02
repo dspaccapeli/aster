@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const unusedResultPrelude = `struct Res { n: i64 }
@@ -133,7 +131,7 @@ func TestUnusedResultErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := unusedResultPrelude + "fn say(what: str, n: i64) {}\nfn f() -> Result<i64, str> {\n" + tc.body + "\nreturn Result.Ok(1)\n}\nfn main() {}\n"
-			_, got, _ := driver.CheckSource("main.aster", []byte(src))
+			got, _ := checkSource(t, "main.aster", src)
 			if tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
 				t.Errorf("got:\n%s\nwant: %s", got, tc.want)
 			}

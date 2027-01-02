@@ -1,22 +1,12 @@
 package tests
 
 import (
-	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"aster-lang/internal/driver"
 )
-
-func testBuildOpts(t *testing.T, san string) driver.Options {
-	t.Helper()
-	opts := packageOptions(t)
-	opts.Sanitizer = san
-	return opts
-}
 
 func writeFiles(t *testing.T, root string, files map[string]string) {
 	t.Helper()
@@ -68,27 +58,20 @@ fn struct_and_vec_drop() {
 	appDir := filepath.Join(tmp, "app")
 
 	// Normal build & check must ignore *_test.aster and compile fn main cleanly.
-	if err := driver.CheckProject(tmp, "app", testBuildOpts(t, "")); err != nil {
+	if err := checkProject(t, tmp, "app", options{}); err != nil {
 		t.Fatalf("CheckProject failed: %v", err)
 	}
-	bopts := testBuildOpts(t, "")
+	bopts := options{}
 	bopts.Output = filepath.Join(tmp, "app_bin")
-	if _, err := driver.BuildProject(tmp, "app", bopts); err != nil {
+	if err := buildProject(t, tmp, "app", bopts); err != nil {
 		t.Fatalf("BuildProject failed: %v", err)
 	}
 
 	// Run aster test, plain and under the sanitizers.
 	for _, san := range append([]string{""}, sanitizerModes()...) {
-		var out bytes.Buffer
-		sum, err := driver.RunTests(appDir, driver.TestOptions{
-			Build:  testBuildOpts(t, san),
-			Stdout: &out,
-		})
-		if err != nil {
-			t.Fatalf("sanitizer %q: RunTests error: %v\noutput:\n%s", san, err, out.String())
-		}
+		sum := runTests(t, appDir, testOptions{Build: options{Sanitizer: san}})
 		if sum.Passed != 2 || sum.Failed != 0 {
-			t.Fatalf("sanitizer %q: got %d passed, %d failed; want 2 passed, 0 failed\noutput:\n%s", san, sum.Passed, sum.Failed, out.String())
+			t.Fatalf("sanitizer %q: want 2 passed, 0 failed, got %+v", san, sum)
 		}
 	}
 }
@@ -131,43 +114,21 @@ fn b_only() {
 	})
 
 	// Recursive ./... discovers both pkg_a and pkg_b; panics do not abort other tests.
-	var out bytes.Buffer
-	sum, err := driver.RunTests(filepath.Join(tmp, "..."), driver.TestOptions{Build: testBuildOpts(t, ""), Stdout: &out})
-	if err != nil {
-		t.Fatalf("RunTests ./... error: %v", err)
-	}
-	if sum.Passed != 3 || sum.Failed != 2 {
-		t.Fatalf("got %d passed, %d failed; want 3 passed, 2 failed\noutput:\n%s", sum.Passed, sum.Failed, out.String())
-	}
-	if !strings.Contains(out.String(), "assertion failed: got 4, want 5") {
-		t.Fatalf("expected got/want message in output:\n%s", out.String())
-	}
-	if !strings.Contains(out.String(), "boom") {
-		t.Fatalf("expected panic message in output:\n%s", out.String())
+	out := testOutput(t, filepath.Join(tmp, "..."), testOptions{})
+	for _, want := range []string{"assertion failed: got 4, want 5", "boom", "FAIL  3 passed, 2 failed\n"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in output:\n%s", want, out)
+		}
 	}
 
 	// --filter runs only matching tests.
-	out.Reset()
-	sum, err = driver.RunTests(filepath.Join(tmp, "..."), driver.TestOptions{
-		Build:  testBuildOpts(t, ""),
-		Filter: "passes_",
-		Stdout: &out,
-	})
-	if err != nil {
-		t.Fatalf("RunTests --filter error: %v", err)
-	}
-	if sum.Passed != 2 || sum.Failed != 0 {
-		t.Fatalf("filter: got %d passed, %d failed; want 2 passed, 0 failed\noutput:\n%s", sum.Passed, sum.Failed, out.String())
+	if out := testOutput(t, filepath.Join(tmp, "..."), testOptions{Filter: "passes_"}); !strings.HasSuffix(out, "ok    2 passed\n") {
+		t.Fatalf("filter: want 2 passed, got:\n%s", out)
 	}
 
 	// Single-file *_test.aster target works too.
-	out.Reset()
-	sum, err = driver.RunTests(filepath.Join(tmp, "pkg_b", "b_test.aster"), driver.TestOptions{Build: testBuildOpts(t, ""), Stdout: &out})
-	if err != nil {
-		t.Fatalf("RunTests single file error: %v", err)
-	}
-	if sum.Passed != 1 || sum.Failed != 0 {
-		t.Fatalf("single file: got %d passed, %d failed\noutput:\n%s", sum.Passed, sum.Failed, out.String())
+	if out := testOutput(t, filepath.Join(tmp, "pkg_b", "b_test.aster"), testOptions{}); !strings.HasSuffix(out, "ok    1 passed\n") {
+		t.Fatalf("single file: want 1 passed, got:\n%s", out)
 	}
 }
 
@@ -184,17 +145,9 @@ fn hangs() {
 }
 `,
 	})
-	var out bytes.Buffer
-	sum, err := driver.RunTests(filepath.Join(tmp, "slow_test.aster"), driver.TestOptions{
-		Build:   testBuildOpts(t, ""),
-		Timeout: 150 * time.Millisecond,
-		Stdout:  &out,
-	})
-	if err != nil {
-		t.Fatalf("RunTests timeout error: %v", err)
-	}
-	if sum.Failed != 1 || len(sum.Results) != 1 || !sum.Results[0].TimedOut {
-		t.Fatalf("expected 1 timed-out test, got %+v\noutput:\n%s", sum, out.String())
+	sum := runTests(t, filepath.Join(tmp, "slow_test.aster"), testOptions{Timeout: 150 * time.Millisecond})
+	if sum.Failed != 1 || len(sum.Tests) != 1 || sum.Tests[0].Status != "timeout" {
+		t.Fatalf("expected 1 timed-out test, got %+v", sum)
 	}
 }
 
@@ -223,40 +176,24 @@ fn a_slow() {
 		"PASS  zzz :: z_quick\n" +
 		"    quick output\n" +
 		"ok    3 passed\n"
-	var out bytes.Buffer
-	opts := driver.TestOptions{Build: testBuildOpts(t, ""), Stdout: &out, Verbose: true}
-	for _, jobs := range []int{2, 1, 2} {
-		out.Reset()
-		opts.Jobs = jobs
-		summary, err := driver.RunTests(filepath.Join(project, "..."), opts)
-		if err != nil || summary.Failed != 0 {
-			t.Fatalf("jobs=%d: summary=%+v, err=%v", jobs, summary, err)
-		}
-		if got := out.String(); got != want {
-			t.Fatalf("jobs=%d: got %q, want %q", jobs, got, want)
-		}
-		got := summary.Results
-		if len(got) != 3 || got[0].Name != "child" || got[1].Name != "a_slow" || got[2].Name != "z_quick" {
-			t.Fatalf("jobs=%d: unexpected result order: %+v", jobs, got)
+	all := filepath.Join(project, "...")
+	opts := testOptions{Verbose: true}
+	for range 3 {
+		if got := testOutput(t, all, opts); got != want {
+			t.Fatalf("got %q, want %q", got, want)
 		}
 	}
-	out.Reset()
+	if got := runTests(t, all, opts).Tests; len(got) != 3 || got[0].Name != "child" || got[1].Name != "a_slow" || got[2].Name != "z_quick" {
+		t.Fatalf("unexpected result order: %+v", got)
+	}
 	opts.Timings = true
-	if _, err := driver.RunTests(filepath.Join(project, "..."), opts); err != nil {
-		t.Fatal(err)
-	}
-	if got := out.String(); !strings.Contains(got, "zzz :: a_slow (") || !strings.Contains(got, "ok    3 passed (") {
+	if got := testOutput(t, all, opts); !strings.Contains(got, "zzz :: a_slow (") || !strings.Contains(got, "ok    3 passed (") {
 		t.Fatalf("missing requested timings:\n%s", got)
 	}
 
 	writeFiles(t, project, map[string]string{"zzz/same_test.aster": "@test\nfn child() {}\n"})
-	out.Reset()
-	opts.Timings = false
-	sum, err := driver.RunTests(filepath.Join(project, "..."), opts)
-	if err != nil || len(sum.Results) != 4 {
-		t.Fatalf("with a same-named child: summary=%+v, err=%v", sum, err)
-	}
-	if sum.Results[0].Pkg != "." || sum.Results[1].Pkg != "." || sum.Results[2].Pkg != "aaa" || sum.Results[3].Pkg != "zzz" {
-		t.Fatalf("unexpected package labels or order: %+v", sum.Results)
+	got := runTests(t, all, testOptions{}).Tests
+	if len(got) != 4 || got[0].Package != "." || got[1].Package != "." || got[2].Package != "aaa" || got[3].Package != "zzz" {
+		t.Fatalf("with a same-named child: unexpected package labels or order: %+v", got)
 	}
 }

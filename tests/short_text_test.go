@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Short text is kept in the str itself, and longer text in a block that is counted. Nothing but the time they take tells
@@ -175,10 +173,10 @@ fn main() -> i32 {
 				continue
 			}
 			root := writeProject(t, files)
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Release, opts.Sanitizer = release, san
-			opts.CacheDir, opts.Output = filepath.Join(root, "cache"), filepath.Join(root, "bin")
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			opts.Output = filepath.Join(root, "bin")
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatalf("release %v, sanitizer %q: %v", release, san, err)
 			}
 			if code, out := runSanitized(t, opts.Output); code != 0 || out != "done\n" {
@@ -210,9 +208,9 @@ fn main() -> i32 {
     return 0
 }
 `})
-			opts := packageOptions(t)
-			opts.CacheDir, opts.Output = filepath.Join(root, "cache"), filepath.Join(root, "bin")
-			if _, err := driver.BuildProject(root, "app", opts); err == nil || !strings.Contains(err.Error(), why) {
+			opts := options{}
+			opts.Output = filepath.Join(root, "bin")
+			if err := buildProject(t, root, "app", opts); err == nil || !strings.Contains(err.Error(), why) {
 				t.Errorf("error %v, want one with %q", err, why)
 			}
 		})

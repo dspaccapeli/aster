@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Regression tests for Hardening Slice C: .iface transitive drops, build cache soundness,
@@ -98,11 +96,10 @@ fn main() -> i32 {
 }
 `,
 	})
-	opts := packageOptions(t)
-	opts.CacheDir = filepath.Join(t.TempDir(), "cache")
+	opts := options{}
 	opts.Output = filepath.Join(t.TempDir(), "app")
 
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatalf("initial build: %v", err)
 	}
 	if code, out := runSanitized(t, opts.Output); code != 0 {
@@ -131,7 +128,7 @@ pub fn make(t: i64) -> Handle {
 	if err := os.WriteFile(filepath.Join(root, "lib", "lib.aster"), []byte(updated), 0644); err != nil {
 		t.Fatal(err)
 	}
-	rep, err := driver.BuildProject(root, "app", opts)
+	rep, err := buildWithReport(t, root, opts)
 	if err != nil {
 		t.Fatalf("rebuild after private layout edit: %v", err)
 	}
@@ -155,16 +152,14 @@ import "a"
 fn main() -> i32 { return a.val() + 1 }
 `,
 	})
-	cacheDir := filepath.Join(t.TempDir(), "cache")
 	binB := filepath.Join(t.TempDir(), "bin_b")
 	binA := filepath.Join(t.TempDir(), "bin_a")
 
-	opts := packageOptions(t)
-	opts.CacheDir = cacheDir
+	opts := options{}
 
 	// Build b first (compiles `a` as a library, isMain=false).
 	opts.Output = binB
-	if _, err := driver.BuildProject(root, "b", opts); err != nil {
+	if err := buildProject(t, root, "b", opts); err != nil {
 		t.Fatalf("build b: %v", err)
 	}
 	if code, out := runSanitized(t, binB); code != 8 {
@@ -173,7 +168,7 @@ fn main() -> i32 { return a.val() + 1 }
 
 	// Build a as entry binary sharing the same cache (must recompile `a` with isMain=true).
 	opts.Output = binA
-	if _, err := driver.BuildProject(root, "a", opts); err != nil {
+	if err := buildProject(t, root, "a", opts); err != nil {
 		t.Fatalf("build a: %v", err)
 	}
 	if code, out := runSanitized(t, binA); code != 7 {
@@ -182,7 +177,7 @@ fn main() -> i32 { return a.val() + 1 }
 
 	// Build b again sharing the same cache (must recompile `a` with isMain=false, no duplicate _main).
 	opts.Output = binB
-	if _, err := driver.BuildProject(root, "b", opts); err != nil {
+	if err := buildProject(t, root, "b", opts); err != nil {
 		t.Fatalf("rebuild b: %v", err)
 	}
 	if code, out := runSanitized(t, binB); code != 8 {
@@ -200,21 +195,20 @@ fn main() -> i32 { return 11 }
 fn main() -> i32 { return 22 }
 `,
 	})
-	opts := packageOptions(t)
-	opts.CacheDir = filepath.Join(t.TempDir(), "cache")
+	opts := options{}
 
-	codeA, err := driver.RunFile(filepath.Join(root, "prog", "a.aster"), opts)
-	if err != nil || codeA != 11 {
-		t.Fatalf("a.aster: code=%d err=%v, want 11", codeA, err)
+	codeA, out := runFile(t, filepath.Join(root, "prog", "a.aster"), opts)
+	if codeA != 11 {
+		t.Fatalf("a.aster: exit status %d, want 11, output:\n%s", codeA, out)
 	}
-	codeB, err := driver.RunFile(filepath.Join(root, "prog", "b.aster"), opts)
-	if err != nil || codeB != 22 {
-		t.Fatalf("b.aster: code=%d err=%v, want 22", codeB, err)
+	codeB, out := runFile(t, filepath.Join(root, "prog", "b.aster"), opts)
+	if codeB != 22 {
+		t.Fatalf("b.aster: exit status %d, want 22, output:\n%s", codeB, out)
 	}
 	// Running a.aster again must still produce 11 (not overwritten by b.aster).
-	codeA2, err := driver.RunFile(filepath.Join(root, "prog", "a.aster"), opts)
-	if err != nil || codeA2 != 11 {
-		t.Fatalf("a.aster rerun: code=%d err=%v, want 11", codeA2, err)
+	codeA2, out := runFile(t, filepath.Join(root, "prog", "a.aster"), opts)
+	if codeA2 != 11 {
+		t.Fatalf("a.aster rerun: exit status %d, want 11, output:\n%s", codeA2, out)
 	}
 }
 

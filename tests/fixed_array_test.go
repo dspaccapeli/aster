@@ -5,17 +5,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func runFixedArrayProject(t *testing.T, files map[string]string, release bool) (int, string) {
 	t.Helper()
 	root := writeProject(t, files)
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(t.TempDir(), "app")
 	opts.Release = release
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatalf("BuildProject(release=%v) failed:\n%v", release, err)
 	}
 	cmd := exec.Command(opts.Output)
@@ -34,9 +32,9 @@ func runFixedArrayProject(t *testing.T, files map[string]string, release bool) (
 func expectFixedArrayErr(t *testing.T, files map[string]string, wantSubstr string) {
 	t.Helper()
 	root := writeProject(t, files)
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = filepath.Join(t.TempDir(), "app")
-	_, err := driver.BuildProject(root, "app", opts)
+	err := buildProject(t, root, "app", opts)
 	if err == nil {
 		t.Fatalf("expected build error containing %q, but build succeeded", wantSubstr)
 	}

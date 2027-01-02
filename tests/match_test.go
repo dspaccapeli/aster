@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Patterns besides one variant or number: text, constants, characters, and several in one arm (SPEC §5.1).
@@ -262,7 +260,7 @@ fn f(n: i32, b: bool, s: str, k: K, p: P, x: f64) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, text, err := driver.CheckSource("neg.aster", []byte(decls+" "+tc.body+"\n}\nfn main() -> i32 { return 0 }\n"))
+			text, err := checkSource(t, "neg.aster", decls+" "+tc.body+"\n}\nfn main() -> i32 { return 0 }\n")
 			if err == nil || !strings.Contains(text, tc.want) {
 				t.Fatalf("want an error containing %q, got:\n%s", tc.want, text)
 			}
@@ -379,7 +377,7 @@ fn main() -> i32 {
 		t.Errorf("exit %d, output:\n%s", code, out)
 	}
 	const want = `pattern enum "b.Tree" does not match scrutinee type a.Tree<i32>`
-	if err := driver.CheckProject(project("b"), "app", packageOptions(t)); err == nil || !strings.Contains(err.Error(), want) {
+	if err := checkProject(t, project("b"), "app", options{}); err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("want an error containing %q, got: %v", want, err)
 	}
 }

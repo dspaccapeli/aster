@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func TestSlice03OwnershipAndDropOrder(t *testing.T) {
@@ -310,7 +308,7 @@ fn main() -> i32 {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, diagText, err := driver.CheckSource("neg.aster", []byte(tc.src))
+			diagText, err := checkSource(t, "neg.aster", tc.src)
 			if err == nil {
 				t.Fatalf("expected compile error containing %q, but succeeded", tc.wantErr)
 			}

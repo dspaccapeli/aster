@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const sliceRulesPrelude = `
@@ -75,7 +73,7 @@ func TestSliceRejections(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, text, err := driver.CheckSource("neg.aster", []byte(sliceRulesPrelude+tc.src))
+			text, err := checkSource(t, "neg.aster", sliceRulesPrelude+tc.src)
 			if err == nil || !strings.Contains(text, tc.want) {
 				t.Fatalf("want an error containing %q, got:\n%s", tc.want, text)
 			}
@@ -95,9 +93,7 @@ fn main() -> i32 { return work([1]) }`
 	if err := os.WriteFile(filepath.Join(dir, "main.aster"), []byte(src), 0644); err != nil {
 		t.Fatal(err)
 	}
-	rt, _ := filepath.Abs("../runtime")
-	std, _ := filepath.Abs("../std")
-	_, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rt, StdDir: std, Output: filepath.Join(root, "bin")})
+	err := buildProject(t, root, "app", options{Output: filepath.Join(root, "bin")})
 	if err == nil || !strings.Contains(err.Error(), `a closure cannot own the slice "s"`) {
 		t.Fatalf("want an error for the capture, got: %v", err)
 	}

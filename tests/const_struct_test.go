@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 const constStructLib = `
@@ -371,9 +369,9 @@ pub const DEFAULTS = lib.Opaque {}
 			t.Fatalf("%s: exit %d, output:\n%s", san, code, out)
 		}
 	}
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Release, opts.Output = true, root+"/bin"
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	if code, out := runSanitized(t, opts.Output); code != 0 || out != want {
@@ -501,7 +499,7 @@ impl Drop for Size { fn drop(inout self) {} }`,
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"lib/lib.aster": constStructLib, "app/main.aster": tc.src + main})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("want an error containing %q, got: %v", tc.want, err)
 			}

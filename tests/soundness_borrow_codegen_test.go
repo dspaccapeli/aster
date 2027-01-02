@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Regression tests for Hardening Slice B: borrow, type, and codegen soundness fixes.
@@ -300,7 +298,7 @@ fn main() -> i32 {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": tc.src})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), "cannot mutate through read-only borrow accessor") {
 				t.Fatalf("got %v, want read-only borrow accessor error", err)
 			}

@@ -6,8 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // A library type implements core.Display and core.Ord; another package prints it, compares it, and calls a method
@@ -105,7 +103,7 @@ fn show(p: P) { io.println(p) }`, `type P does not implement trait "Display" req
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			root := writeProject(t, map[string]string{"app/main.aster": tc.src + "\nfn main() -> i32 { return 0 }\n"})
-			err := driver.CheckProject(root, "app", packageOptions(t))
+			err := checkProject(t, root, "app", options{})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want an error with %q", err, tc.want)
 			}
@@ -117,9 +115,9 @@ fn show(p: P) { io.println(p) }`, `type P does not implement trait "Display" req
 func buildAndRunProject(t *testing.T, root string) (int, string) {
 	t.Helper()
 	bin := filepath.Join(root, "bin")
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Output = bin
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command(bin).Output()

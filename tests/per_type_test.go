@@ -2,13 +2,10 @@ package tests
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // A release build makes a version of a generic function for each type (internal/codegen/pertype.go). The program says the
@@ -228,11 +225,10 @@ func TestVersionsPerType(t *testing.T) {
 	for _, release := range []bool{false, true} {
 		for _, san := range append([]string{""}, sanitizerModes()...) {
 			root := perTypeProject(t)
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Release, opts.Sanitizer = release, san
-			opts.CacheDir = filepath.Join(root, "cache")
 			opts.Output = filepath.Join(root, "bin")
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatalf("release %v, sanitizer %q: %.3000s", release, san, err)
 			}
 			if code, out := runSanitized(t, opts.Output); code != 0 || out != perTypeOutput {
@@ -245,22 +241,13 @@ func TestVersionsPerType(t *testing.T) {
 // packageC builds the project in root, whose program is app, and returns the C of one of its packages.
 func packageC(t *testing.T, root, name string, release bool) string {
 	t.Helper()
-	opts := packageOptions(t)
+	opts := options{}
 	opts.Release = release
-	opts.CacheDir = filepath.Join(root, "cache")
 	opts.Output = filepath.Join(root, "bin")
-	if _, err := driver.BuildProject(root, "app", opts); err != nil {
+	if err := buildProject(t, root, "app", opts); err != nil {
 		t.Fatalf("%.3000s", err)
 	}
-	paths, err := filepath.Glob(filepath.Join(opts.CacheDir, "*", name+".c"))
-	if err != nil || len(paths) != 1 {
-		t.Fatalf("%s.c: %v, %v", name, paths, err)
-	}
-	data, err := os.ReadFile(paths[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
+	return cachedFile(t, root, name+".c")
 }
 
 // The versions are there, and call each other: nothing else would show if release code went back to the shared body.
@@ -396,11 +383,10 @@ fn main() -> i32 {
 	for _, release := range []bool{false, true} {
 		for _, san := range append([]string{""}, sanitizerModes()...) {
 			root := writeProject(t, map[string]string{"app/main.aster": src})
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Release, opts.Sanitizer = release, san
-			opts.CacheDir = filepath.Join(root, "cache")
 			opts.Output = filepath.Join(root, "bin")
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatalf("release %v, sanitizer %q: %.3000s", release, san, err)
 			}
 			if code, out := runSanitized(t, opts.Output); code != 0 || out != want {
@@ -494,11 +480,10 @@ func TestGenericCodeWithTypesOfItsOwn(t *testing.T) {
 	for _, release := range []bool{false, true} {
 		for _, san := range append([]string{""}, sanitizerModes()...) {
 			root := writeProject(t, ownTypesFiles)
-			opts := packageOptions(t)
+			opts := options{}
 			opts.Release, opts.Sanitizer = release, san
-			opts.CacheDir = filepath.Join(root, "cache")
 			opts.Output = filepath.Join(root, "bin")
-			if _, err := driver.BuildProject(root, "app", opts); err != nil {
+			if err := buildProject(t, root, "app", opts); err != nil {
 				t.Fatalf("release %v, sanitizer %q: %.3000s", release, san, err)
 			}
 			if code, out := runSanitized(t, opts.Output); code != 0 || out != want {

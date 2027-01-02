@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Every R prints its id when dropped, and dot() prints a dot, so the output shows when each value goes.
@@ -256,7 +254,7 @@ fn f() -> Result<i32, R> { return Result.Ok(mk().r?) }`, "would move the error o
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, text, err := driver.CheckSource("neg.aster", []byte(containerPrelude+tc.src+"\nfn main() -> i32 { return 0 }"))
+			text, err := checkSource(t, "neg.aster", containerPrelude+tc.src+"\nfn main() -> i32 { return 0 }")
 			if err == nil || !strings.Contains(text, tc.want) {
 				t.Fatalf("want an error containing %q, got:\n%s", tc.want, text)
 			}

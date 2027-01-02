@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func TestLocalStructEnumFnBasic(t *testing.T) {
@@ -540,7 +538,7 @@ fn main() -> i32 {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, text, err := driver.CheckSource("local_decl_err.aster", []byte(tc.src))
+			text, err := checkSource(t, "local_decl_err.aster", tc.src)
 			if err == nil || !strings.Contains(text, tc.want) {
 				t.Fatalf("expected error containing %q, got err=%v:\n%s", tc.want, err, text)
 			}

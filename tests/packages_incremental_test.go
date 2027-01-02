@@ -7,8 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func runBin(t *testing.T, binPath string) int {
@@ -28,7 +26,6 @@ func runBin(t *testing.T, binPath string) int {
 func TestSlice05MultiPackageAndIncrementalCache(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
 	mathDir := filepath.Join(root, "math")
 	appDir := filepath.Join(root, "app")
 	_ = os.MkdirAll(mathDir, 0755)
@@ -83,10 +80,10 @@ fn main() -> i32 {
 	_ = os.WriteFile(appFile, []byte(appSrc), 0644)
 
 	outBin := filepath.Join(root, "app_bin")
-	opts := driver.Options{RuntimeDir: rtDir, GlobalCacheDir: t.TempDir(), Output: outBin}
+	opts := options{CacheDir: t.TempDir(), Output: outBin}
 
 	// Build 1: cold build compiles the prelude, std/core, then math and app.
-	rep1, err := driver.BuildProject(root, "app", opts)
+	rep1, err := buildWithReport(t, root, opts)
 	if err != nil {
 		t.Fatalf("Build 1 failed:\n%v", err)
 	}
@@ -98,7 +95,7 @@ fn main() -> i32 {
 	}
 
 	// Build 2: no changes -> both cached.
-	rep2, err := driver.BuildProject(root, "app", opts)
+	rep2, err := buildWithReport(t, root, opts)
 	if err != nil {
 		t.Fatalf("Build 2 failed:\n%v", err)
 	}
@@ -111,7 +108,7 @@ fn main() -> i32 {
 	mathSrcV2 := strings.Replace(mathSrcV1, "return n", "return n + 10", 1)
 	_ = os.WriteFile(mathFile, []byte(mathSrcV2), 0644)
 
-	rep3, err := driver.BuildProject(root, "app", opts)
+	rep3, err := buildWithReport(t, root, opts)
 	if err != nil {
 		t.Fatalf("Build 3 failed:\n%v", err)
 	}
@@ -126,13 +123,12 @@ fn main() -> i32 {
 func TestSlice05CyclicImportRejected(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
 	_ = os.MkdirAll(filepath.Join(root, "a"), 0755)
 	_ = os.MkdirAll(filepath.Join(root, "b"), 0755)
 	_ = os.WriteFile(filepath.Join(root, "a", "a.aster"), []byte("import \"b\"\nfn main() -> i32 { return 0 }\n"), 0644)
 	_ = os.WriteFile(filepath.Join(root, "b", "b.aster"), []byte("import \"a\"\npub fn f() -> i32 { return 1 }\n"), 0644)
 
-	_, err := driver.BuildProject(root, "a", driver.Options{RuntimeDir: rtDir})
+	err := buildProject(t, root, "a", options{})
 	if err == nil || !strings.Contains(err.Error(), "import cycle detected") {
 		t.Fatalf("expected import cycle error, got: %v", err)
 	}
@@ -140,7 +136,6 @@ func TestSlice05CyclicImportRejected(t *testing.T) {
 
 func TestSlice05VisibilityAndCoherenceRejected(t *testing.T) {
 	t.Parallel()
-	rtDir, _ := filepath.Abs("../runtime")
 
 	t.Run("private function rejected", func(t *testing.T) {
 		root := t.TempDir()
@@ -149,7 +144,7 @@ func TestSlice05VisibilityAndCoherenceRejected(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(root, "lib", "lib.aster"), []byte("fn secret() -> i32 { return 1 }\n"), 0644)
 		_ = os.WriteFile(filepath.Join(root, "app", "main.aster"), []byte("import \"lib\"\nfn main() -> i32 { return lib.secret() }\n"), 0644)
 
-		_, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rtDir})
+		err := buildProject(t, root, "app", options{})
 		if err == nil || !strings.Contains(err.Error(), "not exported") {
 			t.Fatalf("expected not-exported error, got: %v", err)
 		}
@@ -162,7 +157,7 @@ func TestSlice05VisibilityAndCoherenceRejected(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(root, "lib", "lib.aster"), []byte("pub struct Box { hidden: i32 }\npub fn make() -> Box { return Box { hidden: 7 } }\n"), 0644)
 		_ = os.WriteFile(filepath.Join(root, "app", "main.aster"), []byte("import \"lib\"\nfn main() -> i32 { let b = lib.make(); return b.hidden }\n"), 0644)
 
-		_, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rtDir})
+		err := buildProject(t, root, "app", options{})
 		if err == nil || !strings.Contains(err.Error(), "is private") {
 			t.Fatalf("expected private-field error, got: %v", err)
 		}
@@ -184,7 +179,7 @@ impl iface.Show for lib.Item {
 fn main() -> i32 { return 0 }
 `), 0644)
 
-		_, err := driver.BuildProject(root, "app", driver.Options{RuntimeDir: rtDir})
+		err := buildProject(t, root, "app", options{})
 		if err == nil || !strings.Contains(err.Error(), "coherence violation") {
 			t.Fatalf("expected coherence violation error, got: %v", err)
 		}

@@ -4,8 +4,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 // Callable types say how a call uses what the closure holds: `fn` reads it, `inout fn` may change it and `sink fn` uses
@@ -839,7 +837,7 @@ func checkCallables(t *testing.T, src string) error {
 		src += "\n" + callableMain("")
 	}
 	root := writeProject(t, map[string]string{"test.aster": callablePrelude + src})
-	return driver.CheckFile(filepath.Join(root, "test.aster"), packageOptions(t))
+	return checkFile(t, filepath.Join(root, "test.aster"), options{})
 }
 
 func TestCallableUsesAccepted(t *testing.T) {
@@ -1294,10 +1292,7 @@ fn five() -> i32 { return 5 }
  let n = f() + g() + once(sink f) + once(sink g)`, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, diags, err := driver.CheckSource("t.aster", []byte(pre+callableMain(tc.body)))
-			if err != nil {
-				t.Fatal(diags)
-			}
+			c := generatedC(t, "t.aster", pre+callableMain(tc.body))
 			if n := strings.Count(c, "aster_alloc("); n != tc.allocs {
 				t.Fatalf("%d allocations in the generated C, want %d:\n%s", n, tc.allocs, c)
 			}
@@ -1315,10 +1310,7 @@ fn make<T>(f: fn() -> T) -> T { return f() }
 fn apply<T>(x: T, f: fn(T) -> bool) -> bool { return f(x) }
 `
 	bodies := func(uses string) int {
-		c, diags, err := driver.CheckSource("t.aster", []byte(pre+callableMain(uses)))
-		if err != nil {
-			t.Fatal(diags)
-		}
+		c := generatedC(t, "t.aster", pre+callableMain(uses))
 		n := 0
 		for _, line := range strings.Split(c, "\n") {
 			if strings.Contains(line, "(const AsterTypeInfo* ti_T") && strings.HasSuffix(line, "{") {

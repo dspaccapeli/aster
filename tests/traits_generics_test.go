@@ -3,8 +3,6 @@ package tests
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func TestSlice04PolymorphicGenericsSingleBody(t *testing.T) {
@@ -49,10 +47,7 @@ fn main() -> i32 {
 }
 `
 	// Verify true witness-table polymorphism: only ONE C definition of `max`.
-	cSrc, diagText, err := driver.CheckSource("poly.aster", []byte(src))
-	if err != nil {
-		t.Fatalf("CheckSource failed:\n%s", diagText)
-	}
+	cSrc := generatedC(t, "poly.aster", src)
 	defCount := strings.Count(cSrc, "aster_main_F_max(")
 	// Expected: 1 forward proto + 1 function def + 2 call sites = 4 occurrences,
 	// and specifically only 1 function body opening `aster_main_F_max(...) {`.
@@ -210,7 +205,7 @@ fn main() -> i32 { return 0 }
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, diagText, err := driver.CheckSource("neg.aster", []byte(tc.src))
+			diagText, err := checkSource(t, "neg.aster", tc.src)
 			if err == nil {
 				t.Fatalf("expected compile error containing %q, but succeeded", tc.wantErr)
 			}

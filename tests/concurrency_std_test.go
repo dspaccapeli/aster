@@ -5,15 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"aster-lang/internal/driver"
 )
 
 func TestSlice06ThreadSpawnJoin(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
-	stdDir, _ := filepath.Abs("../std")
 	appDir := filepath.Join(root, "app")
 	_ = os.MkdirAll(appDir, 0755)
 
@@ -39,10 +35,8 @@ fn main() -> i32 {
 	_ = os.WriteFile(filepath.Join(appDir, "main.aster"), []byte(appSrc), 0644)
 	outBin := filepath.Join(root, "app_bin")
 
-	if _, err := driver.BuildProject(root, "app", driver.Options{
-		RuntimeDir: rtDir,
-		StdDir:     stdDir,
-		Output:     outBin,
+	if err := buildProject(t, root, "app", options{
+		Output: outBin,
 	}); err != nil {
 		t.Fatalf("BuildProject failed:\n%v", err)
 	}
@@ -98,8 +92,6 @@ fn main() -> i32 {
     return 1
 }
 `
-	rtDir, _ := filepath.Abs("../runtime")
-	stdDir, _ := filepath.Abs("../std")
 
 	sanitizers := append([]string{""}, sanitizerModes()...)
 
@@ -115,11 +107,9 @@ fn main() -> i32 {
 			_ = os.WriteFile(filepath.Join(appDir, "main.aster"), []byte(appSrc), 0644)
 			outBin := filepath.Join(root, "app_bin")
 
-			if _, err := driver.BuildProject(root, "app", driver.Options{
-				RuntimeDir: rtDir,
-				StdDir:     stdDir,
-				Output:     outBin,
-				Sanitizer:  san,
+			if err := buildProject(t, root, "app", options{
+				Output:    outBin,
+				Sanitizer: san,
 			}); err != nil {
 				t.Fatalf("BuildProject(san=%q) failed:\n%v", san, err)
 			}
@@ -133,8 +123,6 @@ fn main() -> i32 {
 func TestSlice06OwnershipPreventsUseAfterSpawn(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	rtDir, _ := filepath.Abs("../runtime")
-	stdDir, _ := filepath.Abs("../std")
 	appDir := filepath.Join(root, "app")
 	_ = os.MkdirAll(appDir, 0755)
 
@@ -157,10 +145,7 @@ fn main() -> i32 {
 }
 `
 	_ = os.WriteFile(filepath.Join(appDir, "main.aster"), []byte(appSrc), 0644)
-	_, err := driver.BuildProject(root, "app", driver.Options{
-		RuntimeDir: rtDir,
-		StdDir:     stdDir,
-	})
+	err := buildProject(t, root, "app", options{})
 	if err == nil || !strings.Contains(err.Error(), "use of moved value") {
 		t.Fatalf("expected use-after-move error when touching job after thread.spawn, got: %v", err)
 	}

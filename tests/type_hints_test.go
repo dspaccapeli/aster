@@ -1,10 +1,8 @@
-package types_test
+package tests
 
 import (
 	"strings"
 	"testing"
-
-	"aster-lang/internal/pkg"
 )
 
 func TestStandardTypeHints(t *testing.T) {
@@ -30,35 +28,34 @@ func TestStandardTypeHints(t *testing.T) {
 		{"struct P {}\nfn f(x: P<i32>) {}", `type "P" does not take type arguments`},
 		{"fn f(x: i32<i32>) {}", `type "i32" does not take type arguments`},
 	} {
-		fs, diags := checkWithBag(tc.src, nil)
-		if got := diags.Format(fs); !strings.Contains(got, tc.want) {
+		got, _ := checkSource(t, "test.aster", tc.src)
+		if !strings.Contains(got, tc.want) {
 			t.Errorf("%s\nexpected an error containing %q, got:\n%s", tc.src, tc.want, got)
 		}
 	}
 }
 
 func TestStandardTypeHintWithTheImport(t *testing.T) {
-	fs, diags := checkWithBag("import \"std/vec\"\nfn f(x: Vec<i32>) {}", map[string]*pkg.Interface{"vec": {PkgPath: "std/vec"}})
-	if got := diags.Format(fs); !strings.Contains(got, "did you mean vec.Vec<T>?\n") {
+	got, _ := checkSource(t, "test.aster", "import \"std/vec\"\nfn f(x: Vec<i32>) {}")
+	if !strings.Contains(got, "did you mean vec.Vec<T>?\n") {
 		t.Errorf("expected a hint that does not ask for the import, got:\n%s", got)
 	}
 }
 
 func TestOwnTypesGetNoHint(t *testing.T) {
 	src := "struct Vec<T> { x: T }\nstruct String {}\nfn f(v: Vec<i32>, s: String) {}\n"
-	if fs, diags := checkWithBag(src, nil); diags.HasErrors() {
-		t.Errorf("unexpected errors:\n%s", diags.Format(fs))
+	if got, err := checkSource(t, "test.aster", src); err != nil {
+		t.Errorf("unexpected errors:\n%s", got)
 	}
 }
 
 func TestEmptyRustLoopHint(t *testing.T) {
-	fs, diags := checkWithBag("fn f() { loop {} }", nil)
-	if got := diags.Format(fs); !strings.Contains(got, "use `while true { ... }`") {
+	got, _ := checkSource(t, "test.aster", "fn f() { loop {} }")
+	if !strings.Contains(got, "use `while true { ... }`") {
 		t.Errorf("expected a loop hint, got:\n%s", got)
 	}
-	fs, diags = checkWithBag("struct loop {}\nfn f() { loop {} }", nil)
-	if diags.HasErrors() {
-		t.Errorf("unexpected errors for an empty struct literal:\n%s", diags.Format(fs))
+	if got, err := checkSource(t, "test.aster", "struct loop {}\nfn f() { loop {} }"); err != nil {
+		t.Errorf("unexpected errors for an empty struct literal:\n%s", got)
 	}
 }
 
@@ -79,8 +76,7 @@ func TestMissingReturnPointsOutLastExpressions(t *testing.T) {
 		{"fn f(x: bool) -> i32 { if x { return 1 } }", 0},
 		{"fn g() {}\nfn f() -> i32 { g() }", 0},
 	} {
-		fs, diags := checkWithBag(tc.src, nil)
-		got := diags.Format(fs)
+		got, _ := checkSource(t, "test.aster", tc.src)
 		if !strings.Contains(got, "can reach its end without returning") || strings.Count(got, note) != tc.notes {
 			t.Errorf("%s\nexpected a missing return with %d notes, got:\n%s", tc.src, tc.notes, got)
 		}
