@@ -1269,7 +1269,8 @@ name = "myapp"
   `.` or `..` part.
 - `aster fetch` downloads `git` and `url` dependencies and pins each by SHA-256 in `aster.lock`; `aster vendor` copies the locked
   sources into `vendor/`. The hash covers every file, and the target of every symlink. Aster drops anything named `.git`,
-  `.aster-cache` or `.DS_Store`. `build` and `check` never use the network, and no dependency can run code during a build.
+  `.aster-cache` or `.DS_Store`, and the links in a `url` archive. `build` and `check` never use the network, and no dependency
+  can run code during a build.
 - An external package, direct or indirect, may use only what the **root** `aster.pkg` lists for it under `[allow]`. Anything else
   is an error, which gives the line to add. An entry is one of:
   - `"unsafe"`: `unsafe`, `extern "C"`, companion `.c` files, `link` and `unsafe impl Sendable` (§6.3).
