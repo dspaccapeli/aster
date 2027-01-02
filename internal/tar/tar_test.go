@@ -14,9 +14,32 @@ import (
 	"testing"
 )
 
+type readEntry struct {
+	Name string
+	Kind Kind
+	Data []byte
+}
+
+func readArchive(archive []byte) ([]readEntry, error) {
+	var entries []readEntry
+	err := Walk(bytes.NewReader(archive), func(e Entry, data io.Reader) error {
+		out := readEntry{Name: e.Name, Kind: e.Kind}
+		if e.Kind == File {
+			var err error
+			out.Data, err = io.ReadAll(data)
+			if err != nil {
+				return err
+			}
+		}
+		entries = append(entries, out)
+		return nil
+	})
+	return entries, err
+}
+
 // readWithGo is Read, but with Go's package.
-func readWithGo(archive []byte) ([]Entry, error) {
-	var entries []Entry
+func readWithGo(archive []byte) ([]readEntry, error) {
+	var entries []readEntry
 	r := gotar.NewReader(bytes.NewReader(archive))
 	for {
 		h, err := r.Next()
@@ -26,7 +49,7 @@ func readWithGo(archive []byte) ([]Entry, error) {
 		if err != nil {
 			return nil, err
 		}
-		e := Entry{Name: h.Name, Kind: Other}
+		e := readEntry{Name: h.Name, Kind: Other}
 		switch h.Typeflag {
 		case gotar.TypeXGlobalHeader:
 			continue
@@ -42,7 +65,7 @@ func readWithGo(archive []byte) ([]Entry, error) {
 	}
 }
 
-func describe(entries []Entry) string {
+func describe(entries []readEntry) string {
 	var sb strings.Builder
 	for _, e := range entries {
 		fmt.Fprintf(&sb, "%d %q %q\n", e.Kind, e.Name, e.Data)
@@ -59,7 +82,7 @@ func sameAsGo(t *testing.T, archive []byte) {
 	if len(want) == 0 {
 		t.Fatal("the archive is empty")
 	}
-	got, err := Read(archive)
+	got, err := readArchive(archive)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +222,7 @@ func TestReadDamaged(t *testing.T) {
 				if rng.Intn(4) == 0 {
 					damaged = damaged[:rng.Intn(len(damaged))]
 				}
-				got, err := Read(damaged)
+				got, err := readArchive(damaged)
 				if err != nil {
 					continue
 				}
@@ -237,7 +260,7 @@ func TestReadRejects(t *testing.T) {
 		"zeros inside":    {append(make([]byte, blockSize), whole...), "zeros"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if got, err := Read(tc.archive); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if got, err := readArchive(tc.archive); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("want an error with %q, got %v, %v", tc.want, got, err)
 			}
 		})

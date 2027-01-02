@@ -30,7 +30,7 @@ From now on, `import "@aster/task"` makes the package available as `task`, like 
   - `{ path = "../other" }` for a local folder on your machine (useful while developing a library alongside an app; not fetched or locked)
 - If a dependency has subfolders with `.aster` files, you can import them too: `import "@org/name/sub"`.
 - `aster fetch` is the only command that downloads anything. `aster build`, `run` and `test` never use the network, and a package can't run code while you build.
-- To download, `fetch` runs programs that most machines have: `git` for a `git` dependency, and `curl` (or GNU Wget) and `gzip` for a `url` one.
+- To download, `fetch` runs programs that most machines have: `git` for a `git` dependency, and `curl` (or GNU Wget) and `gzip` for a `url` one. A URL with a literal `.` or `..` path segment requires `curl`.
 - `fetch` also writes `aster.lock`, with a checksum of each remote package. Commit it together with `aster.pkg`. If someone changes what is behind the tag, the next `fetch` stops with an error instead of giving you the new code.
 - `aster vendor` copies the packages to the folder `vendor/`. Do this if you want to have them in your own repository.
 

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 )
@@ -23,37 +24,33 @@ const (
 type Entry struct {
 	Name string
 	Kind Kind
-	Data []byte // what a file holds: a part of the archive, not a copy
 }
 
 const blockSize = 512
 
-// Read returns the entries of an archive in their order. A name can occur more than once. What it does not understand is
-// an error, because skipping it could give other files than the archive has.
-func Read(archive []byte) ([]Entry, error) {
-	var entries []Entry
-	rest := archive
-	var longName string       // from a GNU header about the next entry
-	var pax map[string]string // from a pax header about the next entry
+// Walk reads entries in archive order. The visitor can read the entry's data until it returns.
+func Walk(archive io.Reader, visit func(Entry, io.Reader) error) error {
+	var longName string
+	var pax map[string]string
+	var block [blockSize]byte
+	var at int64
 	for {
-		at := len(archive) - len(rest)
-		fail := func(err error) ([]Entry, error) { return nil, fmt.Errorf("tar header at byte %d: %w", at, err) }
-		if len(rest) == 0 {
-			return entries, nil // some programs leave out the two blocks of zeros at the end
-		}
-		if len(rest) < blockSize {
+		fail := func(err error) error { return fmt.Errorf("tar header at byte %d: %w", at, err) }
+		if _, err := io.ReadFull(archive, block[:]); err != nil {
+			if err == io.EOF {
+				return nil // some programs omit the two zero blocks at the end
+			}
 			return fail(errCutShort)
 		}
-		block := rest[:blockSize]
-		rest = rest[blockSize:]
-		if isZero(block) {
-			if len(rest) > 0 && (len(rest) < blockSize || !isZero(rest[:blockSize])) {
-				return fail(errors.New("a block of zeros inside the archive"))
+		if isZero(block[:]) {
+			_, err := io.ReadFull(archive, block[:])
+			if err == io.EOF || err == nil && isZero(block[:]) {
+				return nil
 			}
-			return entries, nil
+			return fail(errors.New("a block of zeros inside the archive"))
 		}
 
-		h, err := parseHeader(block)
+		h, err := parseHeader(block[:])
 		if err != nil {
 			return fail(err)
 		}
@@ -80,36 +77,54 @@ func Read(archive []byte) ([]Entry, error) {
 		if strings.IndexByte("123456", h.kind) >= 0 {
 			h.size = 0 // links, devices, directories and pipes have no data, whatever their size says
 		}
-		if h.size < 0 || h.size > int64(len(rest)) {
+		if h.size < 0 {
 			return fail(errCutShort)
 		}
-		data := rest[:h.size]
-		padded := (h.size + blockSize - 1) / blockSize * blockSize
-		rest = rest[min(padded, int64(len(rest))):]
-
+		data := &io.LimitedReader{R: archive, N: h.size}
 		switch h.kind {
-		case 'x':
-			if pax, err = parsePax(string(data)); err != nil {
+		case 'x', 'L':
+			const maxMetadataSize = 1 << 20 // matches Go's archive/tar limit for extended headers
+			if h.size > maxMetadataSize {
+				return fail(errors.New("extended header exceeds 1 MiB"))
+			}
+			metadata, err := io.ReadAll(data)
+			if err != nil {
 				return fail(err)
 			}
-		case 'L':
-			longName = cString(data)
+			if h.kind == 'x' {
+				if pax, err = parsePax(string(metadata)); err != nil {
+					return fail(err)
+				}
+			} else {
+				longName = cString(metadata)
+			}
 		case 'g', 'K': // a comment of git, say, and the target of a link
 		case 'S':
 			return fail(errSparse)
-		case '0':
-			entries = append(entries, Entry{Name: h.name, Kind: File, Data: data})
-		case 0: // from before there were kinds
-			if strings.HasSuffix(h.name, "/") {
-				entries = append(entries, Entry{Name: h.name, Kind: Dir})
-			} else {
-				entries = append(entries, Entry{Name: h.name, Kind: File, Data: data})
-			}
-		case '5':
-			entries = append(entries, Entry{Name: h.name, Kind: Dir})
 		default:
-			entries = append(entries, Entry{Name: h.name, Kind: Other})
+			kind := Other
+			switch {
+			case h.kind == '5' || h.kind == 0 && strings.HasSuffix(h.name, "/"):
+				kind = Dir
+			case h.kind == '0' || h.kind == 0:
+				kind = File
+			}
+			if err := visit(Entry{Name: h.name, Kind: kind}, data); err != nil {
+				return fail(err)
+			}
 		}
+
+		if _, err := io.Copy(io.Discard, data); err != nil {
+			return fail(err)
+		}
+		if data.N != 0 {
+			return fail(errCutShort)
+		}
+		padding := (blockSize - h.size%blockSize) % blockSize
+		if _, err := io.Copy(io.Discard, io.LimitReader(archive, padding)); err != nil {
+			return fail(err)
+		}
+		at += blockSize + h.size + padding
 	}
 }
 

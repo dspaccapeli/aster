@@ -47,9 +47,11 @@ func fetchURL(t *testing.T, url string) (dir, sum string, err error) {
 	proj, cache := t.TempDir(), t.TempDir()
 	writeFile(t, filepath.Join(proj, "aster.pkg"), fmt.Sprintf("[deps]\n\"@acme/x\" = { url = %q }\n", url))
 	lf, err := pkg.Fetch(proj, cache)
-	left, globErr := filepath.Glob(filepath.Join(cache, "src", ".fetch-*"))
-	if globErr != nil || len(left) != 0 {
-		t.Errorf("the fetch left %v, %v", left, globErr)
+	for _, pattern := range []string{".fetch-*", ".archive-*"} {
+		left, globErr := filepath.Glob(filepath.Join(cache, "src", pattern))
+		if globErr != nil || len(left) != 0 {
+			t.Errorf("the fetch left %v, %v", left, globErr)
+		}
 	}
 	if err != nil {
 		return "", "", err
@@ -139,6 +141,8 @@ func TestFetchArchiveEntries(t *testing.T) {
 func TestFetchArchiveFails(t *testing.T) {
 	t.Parallel()
 	whole := makeTarGz(t, "x/", map[string]string{"x.aster": strings.Repeat("pub fn x() {}\n", 100)})
+	badTrailer := bytes.Clone(whole)
+	badTrailer[len(badTrailer)-8] ^= 1
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/cut-short":
@@ -146,6 +150,8 @@ func TestFetchArchiveFails(t *testing.T) {
 			_, _ = w.Write(whole[:len(whole)/2])
 		case "/half":
 			_, _ = w.Write(whole[:len(whole)/2])
+		case "/bad-trailer":
+			_, _ = w.Write(badTrailer)
 		case "/page":
 			_, _ = w.Write([]byte("<html>sign in</html>"))
 		default:
@@ -159,6 +165,7 @@ func TestFetchArchiveFails(t *testing.T) {
 		{"not found", srv.URL + "/missing", "404"},
 		{"cut short", srv.URL + "/cut-short", "download "},
 		{"half an archive", srv.URL + "/half", "decompress "},
+		{"bad gzip trailer", srv.URL + "/bad-trailer", "decompress "},
 		{"not an archive", srv.URL + "/page", "not a .tar.gz"},
 		{"nobody listens", "http://127.0.0.1:1/x.tar.gz", "download "},
 		{"another scheme", "file://" + local, "must start with https://"},
@@ -202,4 +209,83 @@ func TestFetchArchiveTools(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFetchArchiveHTTP(t *testing.T) {
+	programs := map[string]string{}
+	for _, name := range []string{"curl", "wget", "gzip"} {
+		programs[name], _ = exec.LookPath(name)
+	}
+	for _, client := range []string{"curl", "wget"} {
+		t.Run(client, func(t *testing.T) {
+			bin := t.TempDir()
+			for _, name := range []string{client, "gzip"} {
+				if programs[name] == "" {
+					t.Skipf("%s not installed", name)
+				}
+				if err := os.Symlink(programs[name], filepath.Join(bin, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", bin)
+			testFetchArchiveHTTP(t, client)
+		})
+	}
+}
+
+func testFetchArchiveHTTP(t *testing.T, client string) {
+	archive := makeTarGz(t, "x/", map[string]string{"x.aster": "pub fn x() {}\n"})
+	var encoded bytes.Buffer
+	gz := gzip.NewWriter(&encoded)
+	if _, err := gz.Write(archive); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("content encoding", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/x.tar.gz" {
+				w.Header().Set("Content-Encoding", "identity")
+				w.Header().Set("Location", "/download.tar.gz")
+				w.WriteHeader(http.StatusFound)
+				return
+			}
+			w.Header().Set("Content-Encoding", "gzip")
+			_, _ = w.Write(encoded.Bytes())
+		}))
+		defer srv.Close()
+		if _, _, err := fetchURL(t, srv.URL+"/x.tar.gz"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("partial content", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(archive)-1, len(archive)+512))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(archive)
+		}))
+		defer srv.Close()
+		if _, _, err := fetchURL(t, srv.URL+"/x.tar.gz"); err == nil || !strings.Contains(err.Error(), "206") {
+			t.Fatalf("expected HTTP 206 error, got %v", err)
+		}
+	})
+	t.Run("literal path", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/a/../x.tar.gz" {
+				http.NotFound(w, r)
+				return
+			}
+			_, _ = w.Write(archive)
+		}))
+		defer srv.Close()
+		_, _, err := fetchURL(t, srv.URL+"/a/../x.tar.gz")
+		if client == "wget" {
+			if err == nil || !strings.Contains(err.Error(), "requires curl") {
+				t.Fatalf("expected a curl requirement, got %v", err)
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+	})
 }
